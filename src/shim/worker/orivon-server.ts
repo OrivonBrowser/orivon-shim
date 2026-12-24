@@ -15,11 +15,13 @@ import { originChannel, type OriginChannel } from '../origin-channel.js'
 import { pageFs, type PageMail, whileWaiting } from './page-wait.js'
 import { decode, Mailbox } from './port-mailbox.js'
 import { type WireError, toWireError } from './protocol.js'
+import { servePicked } from './served-picks.js'
+import type { PickCalls } from './symbols.js'
 import { isWritableDescriptor, type Relayed, relayWritable, type WritableDescriptor } from './relayed-writable.js'
 import { CALL_BY, LATE, NOTICES, ReplyWriter, STORE_CHANGE, STORE_SHARED, type SharesNames, encodeReply } from './sync-channel.js'
 
 /** The `orivon.fs` calls the page's blocking twin has a form of. */
-const BLOCKING_FS = new Set(['stat', 'readFile', 'writeFile', 'mkdir', 'readdir', 'rm', 'rename', 'open'])
+const BLOCKING_FS = new Set(['stat', 'readFile', 'writeFile', 'mkdir', 'readdir', 'rmdir', 'utimes', 'chmod', 'rm', 'rename', 'open'])
 /** What a file the page's blocking side holds open answers, under the names of `FileHandle`. */
 const BLOCKING_HANDLE = ['read', 'write', 'stat', 'truncate', 'sync', 'close']
 
@@ -215,7 +217,7 @@ function channelOf (buffer: unknown): ReplyWriter | undefined {
   }
 }
 
-export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: RunSpawnSync, mail?: PageMail): OrivonServer {
+export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: RunSpawnSync, mail?: PageMail, picks?: PickCalls): OrivonServer {
   const handles = new Map<number, LiveHandle>()
   const readers = new Map<number, ReadableStreamDefaultReader<unknown>>()
   /** The writable streams a Worker holds, until each is over. */
@@ -363,7 +365,9 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
       } else {
         const before = 'sent' in request ? request.sent?.flatMap(([id, count]) => writables.get(id)?.written(count) ?? []) ?? [] : []
         if (before.length > 0) await Promise.all(before)
-        const { fn, self } = target(request)
+        const { fn, self } = 'path' in request && request.path[0] === 'picked'
+          ? { fn: async (...args: unknown[]) => await servePicked(orivon, request.path[1] ?? '', args, picks), self: undefined }
+          : target(request)
         if (typeof fn !== 'function') throw new TypeError(`orivon has no method ${'path' in request ? request.path.join('.') : request.method}`)
         // Its Worker is gone, and another realm may already have what it held.
         if (disposed) throw new Error('the Worker that asked has gone')
@@ -494,6 +498,8 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
     } else {
       const [name, member] = request.path
       if (name !== 'fs' || member === undefined || !BLOCKING_FS.has(member) || blocking.fs() === undefined) return false
+      // A browser without the member answers through the call's own route, which says so.
+      if (member !== 'open' && typeof (blocking.fs() as unknown as Record<string, unknown>)[member] !== 'function') return false
       opens = member === 'open'
       const fs = (opens ? blocking.forFiles() : blocking.fs()) as unknown as Record<string, (...all: unknown[]) => unknown>
       run = (...args) => fs[member]!(...args)

@@ -27,6 +27,8 @@ export interface Transport {
   end: () => Promise<void>
   /** Closes the connection; with an error, resets it. */
   destroy: (error?: Error) => Promise<void>
+  /** Cuts the connection with an RST (`TcpSocket.reset`), where its handle has it. */
+  readonly reset?: () => Promise<void>
   readonly addresses: { remoteAddress?: string, remotePort?: number, localAddress?: string, localPort?: number }
   setNoDelay: (noDelay?: boolean) => Promise<void>
   setKeepAlive: (enable?: boolean, initialDelay?: number) => Promise<void>
@@ -66,6 +68,7 @@ export function handleTransport (handle: TcpSocket): Transport {
       if (error !== undefined) writer.abort(error).catch(() => {})
       await handle.close()
     },
+    ...(typeof handle.reset === 'function' ? { reset: async () => { await handle.reset?.() } } : {}),
     addresses: handle,
     setNoDelay: async (noDelay) => { await handle.setNoDelay(noDelay ?? true) },
     setKeepAlive: async (enable, delay) => { await handle.setKeepAlive(enable ?? false, delay) }

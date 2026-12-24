@@ -67,6 +67,8 @@ export interface PageSeat {
   renew?: ((address: string) => void) | undefined
   /** Ends the page's document with nothing in its place (`contents-life.ts`): the next load makes it anew. */
   crash?: (() => void) | undefined
+  /** Brings a page shown in a window of the system back into a frame of the tab, loaded again; nothing elsewhere. */
+  home?: (() => void) | undefined
   /** Reloads the page's document, leaving the app as it is. */
   reload?: (() => void) | undefined
   /** Calls `listener` as the page leaves for a document no load asked for, with its address where the seat knows it. */

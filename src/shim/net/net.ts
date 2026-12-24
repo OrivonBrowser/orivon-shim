@@ -5,7 +5,7 @@
 // calls net.isIP() before every send, not a socket method, and its absence
 // is what silently breaks the DHT with no error at all.
 
-import { retryLimited, retryLimitedListen } from '../limit-retry.js'
+import { retryLimitedListen } from '../limit-retry.js'
 import { getOrivon } from '../orivon-global.js'
 import { Socket, createConnectFactory } from './socket.js'
 import { Server as ListenerServer, createServerFactory, serverArguments, kListenKind } from './server.js'
@@ -35,7 +35,7 @@ export {
   getDefaultAutoSelectFamily, getDefaultAutoSelectFamilyAttemptTimeout,
   setDefaultAutoSelectFamily, setDefaultAutoSelectFamilyAttemptTimeout
 } from './auto-select-family.js'
-const connect = createConnectFactory(async (opts) => await retryLimited(async () => await getOrivon().net.connect(opts)))
+const connect = createConnectFactory(async (opts) => await retryLimitedListen(async () => await getOrivon().net.connect(opts)))
 const listen = Object.assign(async (opts: Parameters<NetListenFn>[0]) => await retryLimitedListen(async () => await getOrivon().net.listen(opts)), { [kListenKind]: 'tcp' })
 const createServer = createServerFactory(listen)
 /** Node's `new net.Server([options][, connectionListener])`: the class takes how to listen before them. */

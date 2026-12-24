@@ -38,7 +38,7 @@
 // The window's load may release the frame's page only once these are done.
 
 import { drawNotice } from './error-overlay.js'
-import { tabOf } from './hidden-frame.js'
+import { tabOf, type TabOf } from './hidden-frame.js'
 import { identityStep } from './identity.js'
 import { installFiles } from './install-files.js'
 import { createPageHost, loadBundle } from './page-hold.js'
@@ -168,6 +168,30 @@ function heldUntil (host: PageHost, ready: Promise<void>): PageHost {
 }
 
 /**
+ * A window of the system whose tab is gone, or was loaded anew, has no app behind it: it closes itself, as the tab's
+ * own look at it cannot.
+ */
+function closeWithTab (global: RealmGlobal, { tab, runtime }: TabOf): void {
+  const view = global as unknown as { close?: () => void, setInterval?: (run: () => void, ms: number) => unknown, clearInterval?: (timer: any) => void }
+  const close = view.close?.bind(global)
+  if (close === undefined) return
+  // Added as the page boots, before any listener of its own: listeners are heard in the order they were added, and a
+  // page's `beforeunload` must not have the browser ask about a window with no app behind it.
+  let closing = false
+  ;(global as { addEventListener?: (type: string, listener: (event: { stopImmediatePropagation?: () => void }) => void, capture: boolean) => void })
+    .addEventListener?.('beforeunload', (event) => { if (closing) event.stopImmediatePropagation?.() }, true)
+  const timer = view.setInterval?.(() => {
+    let gone = true
+    try { gone = (tab as { closed?: boolean }).closed === true || tab[RUNTIME_GLOBAL]?.runtime !== runtime } catch { /* the tab shows another site */ }
+    if (!gone) return
+    // Looked at until it has closed: a close a page stopped is made again.
+    if ((global as { closed?: boolean }).closed === true) { view.clearInterval?.(timer); return }
+    closing = true
+    close()
+  }, 500)
+}
+
+/**
  * Whether the config says the scripts of `global`'s page call `require`. The first page listed is the tab's; a
  * frame's is the later one its address ends with, as the window model matches a frame to its window.
  */
@@ -248,6 +272,8 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
 
     if (frame !== undefined) {
       releaseLinks(global, page)
+      // Read before the window model gives this window a `close` of the app's.
+      if (frame.apart) closeWithTab(global, frame)
       global[RUNTIME_GLOBAL] = { env, runtime: null }
       await loadBundle(global, { url: config.runtime, format: 'iife' })
       const runtime = global[RUNTIME_GLOBAL]?.runtime

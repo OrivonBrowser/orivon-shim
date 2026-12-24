@@ -21,13 +21,15 @@ export interface MenuKeyListeners {
 
 export interface MenuKeys {
   listen: (on: boolean) => void
+  /** Also reads `target`, a window that is no frame of the tab's, while it is reading at all. */
+  add: (target: Target) => void
 }
 
 type Target = Pick<Window, 'addEventListener' | 'removeEventListener'>
 type Timer = (run: () => void, ms?: number) => unknown
 
 export function createMenuKeys (global: Partial<Target> & { readonly document?: Document | undefined, setTimeout?: Timer }, listeners: MenuKeyListeners): MenuKeys {
-  const attached = new Map<Target, () => void>()
+  const attached = new Map<object, () => void>()
   let observer: MutationObserver | undefined
 
   const bind = (target: Target): (() => void) => {
@@ -64,8 +66,11 @@ export function createMenuKeys (global: Partial<Target> & { readonly document?: 
 
   const add = (target: Target | null | undefined): void => {
     try {
-      if (target == null || attached.has(target) || typeof target.addEventListener !== 'function') return
-      attached.set(target, bind(target))
+      if (target == null || typeof target.addEventListener !== 'function') return
+      // By document: a window keeps its `window` object from one page to the next, and loses the listeners.
+      const key = (target as { document?: object }).document ?? target
+      if (attached.has(key)) return
+      attached.set(key, bind(target))
     } catch {
       // A frame of another origin is out of reach.
     }
@@ -84,6 +89,7 @@ export function createMenuKeys (global: Partial<Target> & { readonly document?: 
   const left = (event: Event): void => { if (event.isTrusted) listeners.pointerleave() }
 
   return {
+    add (target) { if (attached.size > 0) add(target) },
     listen (on) {
       if (on === attached.size > 0 || typeof global.addEventListener !== 'function') return
       const window = global as Target

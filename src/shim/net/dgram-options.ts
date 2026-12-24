@@ -1,15 +1,14 @@
 // The options of a datagram socket, answered as Node 24 answers them.
 //
 // `setTTL` is carried by the datagrams of a browser that takes a time to live (dgram-socket.ts).
-// Every other option that only tunes how a datagram travels (the loopback of multicast, broadcast, the
-// interface a multicast leaves by, the size of the buffers) does nothing here: the browser sends and receives with its
-// own settings, and a datagram it sends to a multicast or broadcast address is refused whatever the socket asked for
-// (a send the browser refuses already reports success, see the table). It checks its arguments, and the state of the
-// socket, in Node's order, and answers what Node answers, so a library that tunes a socket before it tries multicast
-// goes on to its own fallback. A call that would change what the socket receives, a membership of a multicast group,
-// refuses as a call the caller has no right to make: `EACCES`, with `errno`, `syscall` and the reason, which is the
-// shape of `refused.ts`. Where Node answers a bad argument or a group never joined with an error whatever the system
-// holds, so does this file, with Node's own.
+// Each call checks its arguments, and the state of the socket, in Node's order, and answers what Node answers; what a
+// browser with multicast then does with it is dgram-multicast.ts's. In a browser without multicast the calls that only
+// tune how a datagram travels (the loopback of multicast, broadcast, the interface a multicast leaves by) do nothing:
+// it refuses every datagram to a multicast or broadcast address whatever the socket asked for (a send the browser
+// refuses already reports success, see the table), and a membership of a group refuses as a call the caller has no
+// right to make: `EACCES`, with `errno`, `syscall` and the reason, which is the shape of `refused.ts`. The size of the
+// buffers does nothing in any browser. Where Node answers a bad argument or a group never joined with an error
+// whatever the system holds, so does this file, with Node's own.
 //
 // `state` is where the socket is: `unbound` until its bind has settled (Node has no file descriptor to set an option
 // on until then, and says `EBADF`), `bound`, and `closed`, which Node's calls answer with different internal errors
@@ -89,20 +88,28 @@ export function setBufferSize (call: 'uv_recv_buffer_size' | 'uv_send_buffer_siz
 }
 
 /** An address from 224.0.0.0 to 239.255.255.255, or an IPv6 one that begins `ff`: one a group can have. */
-function isGroup (address: string): boolean {
+export function isGroup (address: string): boolean {
   const family = isIP(address)
   if (family === 4) return Number(address.split('.')[0]) >= 224 && Number(address.split('.')[0]) <= 239
   return family === 6 && /^ff/i.test(address)
 }
 
-/** The refusal of a socket asked to join a group. */
-function noMulticast (syscall: string): NodeShapedError {
-  const fields = systemError('EACCES', syscall)
-  return Object.assign(new Error(`${syscall} EACCES - Orivon does not join multicast groups: a Web3site's sockets send and receive datagrams to and from one address at a time.`),
-    fields, { orivonCode: 'denied' as const })
+/** The refusal of a group call by a browser with multicast: the permission is not held, or the socket reaches this computer alone. */
+export function noDiscovery (syscall: string): NodeShapedError {
+  return refusedGroup(syscall, 'Orivon joins a multicast group only for a site with the net.udp.discovery permission, from a socket bound on every interface.')
 }
 
-function needsGroup (address: unknown): void {
+/** The refusal of a socket asked to join a group. */
+function noMulticast (syscall: string): NodeShapedError {
+  return refusedGroup(syscall, 'Orivon does not join multicast groups: a Web3site\'s sockets send and receive datagrams to and from one address at a time.')
+}
+
+function refusedGroup (syscall: string, why: string): NodeShapedError {
+  const fields = systemError('EACCES', syscall)
+  return Object.assign(new Error(`${syscall} EACCES - ${why}`), fields, { orivonCode: 'denied' as const })
+}
+
+export function needsGroup (address: unknown): void {
   if (address === undefined || address === null || address === '' || address === false || address === 0) {
     throw codedError(TypeError, 'ERR_MISSING_ARGS', 'The "multicastAddress" argument must be specified')
   }
@@ -121,7 +128,7 @@ export function dropMembership (state: SocketState, group: unknown): never {
   throw systemError(isIP(String(group)) === 0 ? 'EINVAL' : 'EADDRNOTAVAIL', 'dropMembership')
 }
 
-function sourceAndGroup (state: SocketState, source: unknown, group: unknown): void {
+export function sourceAndGroup (state: SocketState, source: unknown, group: unknown): void {
   if (typeof source !== 'string') throw invalidArgType('sourceAddress', 'of type string', source)
   if (typeof group !== 'string') throw invalidArgType('groupAddress', 'of type string', group)
   if (state === 'closed') throw notRunning()

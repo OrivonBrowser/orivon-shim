@@ -5,12 +5,19 @@
 
 import { normalize } from 'path/posix'
 import type { DirectoryHandle, FileHandle, FileStat } from '../../contracts/handles.js'
-import { resolvePickedPath, type PickedEntry } from '../../shim-electron/picked-paths.js'
+import { PICKED_ROOT, resolvePickedPath, type PickedEntry } from '../../shim-electron/picked-paths.js'
+import type { PickCalls } from '../worker/symbols.js'
+import { fileElsewhere, folderElsewhere, kindElsewhere, pickCalls } from './picked-elsewhere.js'
 import { fsError, guarded, pathText, type PathLike } from './paths.js'
 import {
   assertRootMkdirAllowed, assertRootOpenAllowed, rootDirectoryHandle, rootIsDirectoryError
 } from './root.js'
 import { openFlagged } from './flags.js'
+import { retryLimited } from '../limit-retry.js'
+import { toFsError } from './errors.js'
+import { onWindows } from './host-system.js'
+import { renameWithOpenFiles } from './open-moves.js'
+import { followRename } from './open-paths.js'
 
 /** The size one read asks of a handle at a time: a pick's `readFile`, and `FileHandle#readFile`. */
 export const READ_CHUNK = 1024 * 1024
@@ -32,6 +39,8 @@ interface PickedOps {
 export interface PickedTarget {
   readonly id: string
   readonly ops: PickedOps
+  /** The picked folder's handle; `undefined` for a single picked file. */
+  readonly folder: DirectoryHandle | undefined
   /** Where the path points inside the pick, `''` for the pick's own folder. */
   readonly rel: string
   /** The path as the caller wrote it, for the errors it reads. */
@@ -190,14 +199,50 @@ export function pickedTarget (path: PathLike, syscall: string): PickedTarget | u
   const resolved = resolvePickedPath(text)
   if (resolved === undefined) return undefined
   if (resolved.status === 'list') throw listError(syscall, text)
-  if (resolved.status === 'stale') throw stalePickError(syscall, text)
+  if (resolved.status === 'stale') {
+    const calls = pickCalls()
+    if (calls === undefined) throw stalePickError(syscall, text)
+    return targetElsewhere(calls, resolved.id, text)
+  }
   const { entry, relative } = resolved
   return {
     id: entry.id,
     ops: entry.kind === 'file' ? fileOps(entry) : directoryOps(entry.handle),
+    folder: entry.kind === 'file' ? undefined : entry.handle,
     rel: relative,
     text,
     path: normalize(text).replace(/(.)\/+$/, '$1')
+  }
+}
+
+/** A pick of the page above this Worker: what it is is asked at the first call, and every call is then the page's. */
+function targetElsewhere (calls: PickCalls, id: string, text: string): PickedTarget {
+  const path = normalize(text).replace(/(.)\/+$/, '$1')
+  const folder = folderElsewhere(calls, id)
+  let made: Promise<PickedOps> | undefined
+  const ops = async (syscall: string): Promise<PickedOps> => {
+    made ??= kindElsewhere(calls, id).then((pick) => pick.kind === 'file'
+      ? fileOps({ kind: 'file', id, name: pick.name, handle: fileElsewhere(calls, id) })
+      : directoryOps(folder))
+    return await made.catch(() => { throw stalePickError(syscall, text) })
+  }
+  return {
+    id,
+    folder,
+    rel: path.slice(`${PICKED_ROOT}/${id}/`.length),
+    text,
+    path,
+    ops: {
+      stat: async (rel) => await (await ops('stat')).stat(rel),
+      entryStat: async (rel) => await (await ops('stat')).entryStat(rel),
+      readdir: async (rel, syscall) => await (await ops(syscall ?? 'scandir')).readdir(rel, syscall),
+      mkdir: async (rel, opts) => { await (await ops('mkdir')).mkdir(rel, opts) },
+      rm: async (rel, opts) => { await (await ops('rm')).rm(rel, opts) },
+      rename: async (from, to) => { await (await ops('rename')).rename(from, to) },
+      readFile: async (rel) => await (await ops('open')).readFile(rel),
+      writeFile: async (rel, data) => { await (await ops('open')).writeFile(rel, data) },
+      open: async (rel, flags) => await (await ops('open')).open(rel, flags)
+    }
   }
 }
 
@@ -230,7 +275,30 @@ export async function pickedRename (from: PickedTarget | undefined, to: PickedTa
   if (from === undefined || to === undefined || from.id !== to.id) {
     throw fsError('EXDEV', 'cross-device link not permitted (a pick is a separate place from the app\'s files and from every other pick)', 'rename', fromText)
   }
-  await from.ops.rename(from.rel, to.rel)
+  const { folder } = from
+  if (!onWindows() || from.rel === '' || to.rel === '' || folder === undefined) { await from.ops.rename(from.rel, to.rel); return }
+  // The open files are known by their stand-in paths, and the pick by paths inside it.
+  const base = from.path.slice(0, from.path.length - from.rel.length)
+  const inside = (path: string): string => path.slice(base.length)
+  try {
+    await renameWithOpenFiles(from.path, to.path, {
+      rename: async (source, target) => { await folder.rename(inside(source), inside(target)) },
+      rm: async (path) => { await folder.rm(inside(path)) },
+      exists: async (path) => await folder.stat(inside(path)).then(() => true, (error: unknown) => {
+        if ((error as { code?: unknown }).code === 'notFound') return false
+        throw error
+      })
+    }, () => { followRename(from.path, to.path) })
+  } catch (error) {
+    throw toFsError(error)
+  }
+}
+
+/** A file a rename moved, opened again where it is now: `path` is its stand-in path. Asked of the handle itself, outside the line of `fs` calls (open-moves.ts). */
+export async function pickedReopen (path: string, flags: string): Promise<FileHandle> {
+  const { folder, rel } = pickedTarget(path, 'open') as PickedTarget
+  const again = /^(w|xw)/.test(flags) ? 'r+' : flags.replace('x', '')
+  return await openFlagged(async (at, mode) => await retryLimited(async () => await (folder as DirectoryHandle).open(at, mode)), rel, again)
 }
 
 /** `fs.open` on a pick: the handle `NodeFileHandle` wraps. A folder opens read-only as a directory; a file shares the pick's handle. */
@@ -264,7 +332,7 @@ export function pickedPresenceSync (path: PathLike): PickedPresence | undefined 
   }
   const resolved = resolvePickedPath(text)
   if (resolved === undefined) return undefined
-  if (resolved.status === 'stale') return 'absent'
+  if (resolved.status === 'stale') return pickCalls() === undefined ? 'absent' : 'unknown'
   if (resolved.status === 'list') return 'unknown'
   const { entry, relative } = resolved
   if (relative === '') return 'present'

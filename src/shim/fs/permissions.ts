@@ -1,13 +1,16 @@
-// chmod and lchmod. orivon.fs has no mode to set, so the shim keeps it (modes.ts): the path must exist and be inside the
-// app's files, and `stat` answers the mode from then on. ownership.ts is chown's.
+// chmod and lchmod. The path must exist and be inside the app's files; the disk is given the mode where it takes it, the
+// record keeps it otherwise (modes.ts), and `stat` answers it from then on. ownership.ts is chown's.
 
 import { findStat } from './core.js'
 import { findStatSync } from './core-sync.js'
-import { changeMode } from './modes.js'
+import { changeMode, modeBits } from './modes.js'
+import { diskChmod, diskChmodSync } from './disk-entries.js'
+import { onDisk } from './times.js'
+import { getOrivon } from '../orivon-global.js'
 import { flushRecords, flushRecordsSync } from './records.js'
-import { trySyncFs } from './sync-orivon.js'
+import { guardedSync, syncFs, trySyncFs } from './sync-orivon.js'
 import { systemAccess } from './system-bin.js'
-import { assertMode, confineSync, fsError, pathText, type PathLike } from './paths.js'
+import { assertMode, confineSync, fsError, guarded, pathText, type PathLike } from './paths.js'
 import type { NodeCallback } from './handle.js'
 import { fromEventLoop } from '../uncaught.js'
 
@@ -16,7 +19,9 @@ export async function doChmod (path: PathLike, mode: unknown): Promise<void> {
   // A program the shim installs is refused here (`EPERM`): its stat would answer, and the mode would be kept.
   systemAccess(path, 'chmod')
   const { stat, identity } = await findStat(path, 'chmod', true)
-  changeMode(identity, stat, mode)
+  const call = { syscall: 'chmod', path }
+  const set = onDisk(identity) && await diskChmod(identity, modeBits(mode), call)
+  changeMode(identity, stat, mode, set ? await guarded(async () => await getOrivon().fs.stat(identity), call) : stat)
   await flushRecords()
 }
 
@@ -47,6 +52,8 @@ export function chmodSyncWith (exists: (path: PathLike) => boolean, path: PathLi
     return
   }
   const { stat, identity } = findStatSync(path, 'chmod', 'fs.chmodSync', true)
-  changeMode(identity, stat, mode)
+  const call = { syscall: 'chmod', path }
+  const set = onDisk(identity) && diskChmodSync(identity, modeBits(mode), call, 'fs.chmodSync')
+  changeMode(identity, stat, mode, set ? guardedSync(() => syncFs('fs.chmodSync').stat(identity), call) : stat)
   flushRecordsSync('fs.chmodSync')
 }

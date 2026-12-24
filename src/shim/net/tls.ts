@@ -75,7 +75,7 @@ interface HandshakeState {
  * they wait on this same promise.
  */
 function secureDial (dial: SecureDialFn, plan: TlsPlan | OrivonShimError, state: HandshakeState, servernameNow: () => unknown): NetDialFn {
-  return async ({ host, port, signal }) => {
+  return async ({ host, port, signal, localPort }) => {
     if (plan instanceof Error) throw plan
     const servername = servernameNow()
     // `app.importCertificate`'s choice (`src/shim-electron/client-certificates.ts`), for a connection that brings none.
@@ -83,7 +83,7 @@ function secureDial (dial: SecureDialFn, plan: TlsPlan | OrivonShimError, state:
       ? (globalThis as { [key: symbol]: ((host: string, port: number) => Promise<{ pfx: Uint8Array, passphrase: string } | undefined>) | undefined })[Symbol.for('orivon.tls.clientCertificate')]
       : undefined
     const chosen = choose === undefined ? undefined : await choose(typeof servername === 'string' && servername !== '' ? servername : host, port)
-    const handle = await dial({ ...plan.broker, ...chosen, host, port, ...(signal === undefined ? {} : { signal }) })
+    const handle = await dial({ ...plan.broker, ...chosen, host, port, ...(signal === undefined ? {} : { signal }), ...(localPort === undefined ? {} : { localPort }) })
     // Node checks identity against `servername || host`.
     const identity = typeof servername === 'string' && servername !== '' ? servername : host
     const verdict = verdictFor(handle, plan, identity)
@@ -240,6 +240,7 @@ class NodeTLSSocket extends Socket {
         host,
         port,
         signal,
+        from: this.leaving,
         listening: (event) => this.listenerCount(event) > 0,
         emit: (event, ...args) => { fromEventLoop(() => { this.emit(event, ...args) }) },
         server: this.server,

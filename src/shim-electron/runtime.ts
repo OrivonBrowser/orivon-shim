@@ -101,6 +101,7 @@ export function createElectronRuntime (seed: RuntimeSeed, factories: RuntimeFact
     require: table.require,
     define: table.define,
     process: roleProcesses(parts),
+    expects: (global) => parts.windows.expects?.(global) === true,
     adopt: (frame) => {
       if (parts.config === null) throw refuse('BrowserWindow', 'invalid-usage', 'A hidden frame joins the runtime a boot started, and this page has no boot.')
       guardMessages(frame.global)
@@ -234,7 +235,7 @@ function joinTab (env: BootEnv, tab: RuntimeApi): RuntimeApi {
   table.define(REMOTE_MAIN_SPECIFIER, createRemoteMain())
   const { ipc, app, windows } = tab.parts
   const parts: RuntimeParts = { ...env, orivon: global.orivon ?? env.orivon, electron: electronOf(() => electron), ipc, app, windows }
-  return { parts, require: table.require, define: table.define, process: roleProcesses(parts), adopt: tab.adopt }
+  return { parts, require: table.require, define: table.define, process: roleProcesses(parts), adopt: tab.adopt, expects: tab.expects ?? (() => false) }
 }
 
 /**

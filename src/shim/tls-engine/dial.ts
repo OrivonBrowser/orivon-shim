@@ -7,7 +7,8 @@ import type { TcpSocket } from '../../contracts/handles.js'
 import { codedError } from '../node-errors.js'
 import { invalidArgType } from '../arg-errors.js'
 import { getOrivon } from '../orivon-global.js'
-import { retryLimited } from '../limit-retry.js'
+import { retryLimitedListen } from '../limit-retry.js'
+import { dialFrom, type LocalEnd } from '../net/local-end.js'
 import { refusedConnect } from '../net/refused.js'
 import { alpnList } from '../net/tls-options.js'
 import { verificationError } from '../net/tls-verify-errors.js'
@@ -49,6 +50,8 @@ export interface EngineDialRequest {
   readonly host: string
   readonly port: number
   readonly signal: AbortSignal | undefined
+  /** The end of its own the connect asked for (../net/local-end.ts). */
+  readonly from?: LocalEnd | undefined
   /** Whether the app listens for an event on the socket, or on the server that made it. */
   readonly listening: (event: 'keylog' | 'OCSPResponse' | 'session') => boolean
   readonly emit: (event: string, ...args: unknown[]) => void
@@ -100,7 +103,7 @@ async function dialTransport (request: EngineDialRequest): Promise<Transport> {
   if (request.wrapped !== undefined) return streamTransport(request.wrapped)
   const { host, port, signal } = request
   try {
-    const handle = await retryLimited(async () => await getOrivon().net.connect({ host, port, ...(signal === undefined ? {} : { signal }) }))
+    const handle = await dialFrom(async (opts) => await retryLimitedListen(async () => await getOrivon().net.connect(opts)), { host, port, ...(signal === undefined ? {} : { signal }) }, request.from)
     return handleTransport(handle)
   } catch (error) {
     // The permission this call needs is the plain connection's.

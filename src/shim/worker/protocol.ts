@@ -3,6 +3,7 @@
 // MessagePort that carries the Worker's orivon.* calls to the page
 // (orivon-server.ts, orivon-client.ts).
 
+import type { PickedAnswer, PickedAsk } from './picked-link.js'
 import type { OriginCarried, OriginStart } from './origin-link.js'
 import type { PageMail } from './page-wait.js'
 import type { PortMail } from './node-port.js'
@@ -144,6 +145,7 @@ export type ToWorker =
   | { readonly type: 'resize', readonly columns: number, readonly rows: number }
   | PipeMessage
   | OriginCarried
+  | PickedAnswer
 
 /** What an end of a pipe past stderr tells the other (../child-process/extra-pipe.ts). No `data` ends it. */
 export type PipeMessage =
@@ -169,6 +171,7 @@ export interface WireError {
 }
 
 export type FromWorker =
+  | PickedAsk
   /** `takesSignals` is set when the program can be sent a `signal` message: a WASIX one, which may also be `resize`d. */
   | { readonly type: 'started', readonly takesSignals?: boolean }
   | { readonly type: 'output', readonly stream: StreamName, readonly data: Uint8Array }

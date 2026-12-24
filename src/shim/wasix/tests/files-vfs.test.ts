@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { encodeEntry, LINK_DIR } from '../../fs/link-store.js'
 import { entryNameFor } from '../../fs/link-entry-name.js'
+import { rootMarksWritten } from '../../fs/root-index.js'
 import { Oflags } from '../../wasi/preview1/flags.js'
 import type { Call } from '../kernel/types.js'
 import { openPath } from '../kernel/vfs/open.js'
@@ -51,6 +52,9 @@ describe('the calls a file costs', () => {
     const { vfs, calls, disk } = await counted()
     await writeFile(join(disk.root, 'main.c'), 'int main;')
     await open(vfs, 'main.c').then(async (file) => { await file.release() })
+    // The first open of a name marks it for a listing of the root, behind the call. A name is marked once, so no
+    // later open writes it.
+    await rootMarksWritten()
     calls.length = 0
     const file = await open(vfs, 'main.c')
     await file.stat(noCall)

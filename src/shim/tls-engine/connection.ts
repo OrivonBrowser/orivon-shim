@@ -354,6 +354,8 @@ export class TlsConnection {
       }),
       closed: this.closed,
       close: async () => { await this.close() },
+      // Nothing more is sent after it, a close_notify included.
+      ...(this.transport.reset === undefined ? {} : { reset: async () => { this.shutdownSent = true; await this.transport.reset?.() } }),
       setNoDelay: this.transport.setNoDelay,
       setKeepAlive: this.transport.setKeepAlive,
       remoteAddress: addresses.remoteAddress,

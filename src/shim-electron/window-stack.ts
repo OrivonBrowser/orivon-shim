@@ -12,6 +12,7 @@ import { layFrame, PLACE_ATTRIBUTE, SIZE_ATTRIBUTE_NAME } from './frame-box.js'
 import { electronEvent } from './window-load.js'
 import { createWindowChrome, CHROME_MARK, TITLE_HEIGHT, type ChromeButton, type ResizeEdge, type WindowChrome } from './window-frame.js'
 import { isLayer, type LayerTheme } from './page-layer.js'
+import type { SystemPlace } from './window-system.js'
 import type { RealmGlobal } from './seams.js'
 
 export interface Rectangle { x: number, y: number, width: number, height: number }
@@ -36,6 +37,10 @@ export interface PaintedSource {
   readonly close: () => void
   /** `true` for a window with no title bar (`frame: false`, `titleBarStyle`). */
   readonly frameless: boolean
+  /** Brings a window of the system back into the tab, to be painted from then on. */
+  readonly home?: (() => void) | undefined
+  /** The page's document, for a window of the system, which the tab's own layout does not reach. */
+  readonly document?: (() => Document | undefined) | undefined
 }
 
 export interface WindowSettings {
@@ -96,7 +101,7 @@ interface View {
   readonly innerHeight?: number
   readonly screenX?: number
   readonly screenY?: number
-  readonly screen?: { readonly width?: number, readonly height?: number }
+  readonly screen?: { readonly width?: number, readonly height?: number, readonly availWidth?: number, readonly availHeight?: number }
   addEventListener?: (type: string, listener: (event: Event) => void, capture?: boolean) => void
 }
 
@@ -123,6 +128,10 @@ export class PaintedWindow {
   /** Maximised by `fill`, which a size or a place the app gives undoes. */
   private filled = false
   frame: HTMLElement | undefined
+  /** The window of the system the page is in; the window is not painted while it has one. */
+  system: SystemPlace | undefined
+  /** What the app was last told cannot be done to a window of the system. */
+  private readonly warned = new Set<string>()
   private chrome: WindowChrome | undefined
   /** What the last paint placed, for `resize` and `move`. */
   private last: Rectangle | undefined
@@ -138,6 +147,7 @@ export class PaintedWindow {
   /** `true` while the window stands painted in the tab. */
   get visible (): boolean {
     if (!this.shown || this.destroyed || this.refused) return false
+    if (this.system !== undefined) return true
     for (let at = this.parent; at instanceof PaintedWindow; at = at.parent) if (at.minimized) return false
     return true
   }
@@ -146,6 +156,11 @@ export class PaintedWindow {
 
   /** The bounds in the tab's viewport: stored for a window that is not painted, fitted to the tab for one that is. */
   local (): Rectangle {
+    const real = this.system?.bounds()
+    if (real !== undefined) {
+      const origin = this.stack.origin()
+      return { ...real, x: real.x - origin.x, y: real.y - origin.y }
+    }
     const { width: vw, height: vh } = this.stack.viewport()
     const title = this.titleHeight()
     if (this.fullScreen) return { x: 0, y: 0, width: vw, height: vh }
@@ -219,6 +234,12 @@ export class PaintedWindow {
   setBounds (given: Partial<Rectangle>): void {
     const origin = this.stack.origin()
     if (Object.values(given).some((value) => value !== undefined)) this.place()
+    // The browser moves a window of the system when it will, and `resize` and `move` come once it has (`looked`).
+    this.system?.move({
+      x: given.x, y: given.y,
+      width: given.width === undefined ? undefined : this.limit(finite(given.width, this.settings.width), this.settings.minWidth, this.settings.maxWidth),
+      height: given.height === undefined ? undefined : this.limit(finite(given.height, this.settings.height), this.settings.minHeight, this.settings.maxHeight)
+    })
     this.change((settings) => {
       const at = this.position()
       settings.x = given.x === undefined ? at.x : finite(given.x - origin.x, at.x)
@@ -245,7 +266,7 @@ export class PaintedWindow {
    */
   fill (): void {
     const { settings } = this
-    if (this.placed || this.maximized || this.fullScreen || this.parent !== undefined || settings.modal ||
+    if (this.system !== undefined || this.placed || this.maximized || this.fullScreen || this.parent !== undefined || settings.modal ||
       !settings.maximizable || !settings.resizable || settings.maxWidth > 0 || settings.maxHeight > 0) return
     const before = this.local()
     this.maximized = true
@@ -255,8 +276,33 @@ export class PaintedWindow {
     this.emit('maximize')
   }
 
+  /** Says what a window of the system cannot do, once. */
+  private cannot (member: string): boolean {
+    if (this.system === undefined) return false
+    if (!this.warned.has(member)) console.warn(`BrowserWindow.${member}: a page cannot do this to a window of the system.`)
+    this.warned.add(member)
+    return true
+  }
+
+  /** Reads where a window of the system is now, and says `resize` and `move` for what changed since the last look. */
+  looked (): void {
+    if (this.system?.bounds() === undefined) return
+    const after = this.local()
+    const before = this.last
+    this.last = after
+    if (before === undefined) return
+    if (after.width !== before.width || after.height !== before.height) this.emit('resize')
+    if (after.x !== before.x || after.y !== before.y) this.emit('move')
+  }
+
   center (): void {
     this.place()
+    const real = this.system?.bounds()
+    if (real !== undefined) {
+      const screen = (this.stack.tab as unknown as View).screen
+      this.system?.move({ x: Math.round(((screen?.availWidth ?? real.width) - real.width) / 2), y: Math.round(((screen?.availHeight ?? real.height) - real.height) / 2) })
+      return
+    }
     this.change((settings) => {
       settings.x = undefined
       settings.y = undefined
@@ -276,12 +322,14 @@ export class PaintedWindow {
     if (!this.shown) return
     this.shown = false
     this.stack.leave(this)
+    // A page cannot hide a window of the system: its page goes back to a frame, painted when it is shown again.
+    if (this.system !== undefined) this.source.home?.()
     this.stack.paint()
     this.emit('hide')
   }
 
   minimize (): void {
-    if (this.minimized || !this.settings.minimizable) return
+    if (this.cannot('minimize') || this.minimized || !this.settings.minimizable) return
     this.minimized = true
     this.minimizedAt = this.stack.stamp()
     this.stack.leave(this)
@@ -299,7 +347,7 @@ export class PaintedWindow {
   }
 
   maximize (): void {
-    if (this.maximized || !this.settings.maximizable) return
+    if (this.cannot('maximize') || this.maximized || !this.settings.maximizable) return
     const before = this.local()
     this.maximized = true
     this.minimized = false
@@ -321,7 +369,7 @@ export class PaintedWindow {
   }
 
   setFullScreen (on: boolean): void {
-    if (this.fullScreen === on || (on && !this.settings.fullScreenable)) return
+    if ((on && this.cannot('setFullScreen')) || this.fullScreen === on || (on && !this.settings.fullScreenable)) return
     const before = this.local()
     this.fullScreen = on
     this.stack.paint()
@@ -330,7 +378,7 @@ export class PaintedWindow {
   }
 
   setAlwaysOnTop (on: boolean): void {
-    if (this.settings.alwaysOnTop === on) return
+    if ((on && this.cannot('setAlwaysOnTop')) || this.settings.alwaysOnTop === on) return
     this.settings.alwaysOnTop = on
     this.stack.paint()
     this.emit('always-on-top-changed', on)
@@ -346,6 +394,8 @@ export class PaintedWindow {
   /** The page's frame, which every load that makes a new one hands over. */
   attach (frame: HTMLElement | undefined): void {
     this.frame = frame
+    // A frame of the tab's is where the page is now: the window of the system it had is closed (`tab-page.ts`).
+    if (frame !== undefined) this.system = undefined
     this.refused = false
     this.stack.paint()
   }
@@ -356,6 +406,7 @@ export class PaintedWindow {
     this.parent = undefined
     this.chrome?.remove()
     this.chrome = undefined
+    this.system = undefined
     this.stack.remove(this)
   }
 
@@ -386,6 +437,12 @@ export class PaintedWindow {
 
   /** Puts the chrome and the page's frame where they are now. `index` counts the windows from the lowest. */
   draw (index: number): void {
+    if (this.system !== undefined) {
+      this.chrome?.hide()
+      // A modal window of its own holds it, as it holds a painted one.
+      this.source.document?.()?.documentElement?.toggleAttribute?.('inert', !this.settings.enabled || this.stack.blocked(this))
+      return
+    }
     const z = BASE_Z + index * BAND
     const painted = this.visible
     if (painted && !this.seen) this.stack.later(() => { if (this.visible) this.seen = true })
@@ -551,7 +608,8 @@ export class WindowStack {
 
   /** The highest window that can hold the focus, other than `not`. */
   private top (not?: PaintedWindow): PaintedWindow | undefined {
-    return this.order().reverse().find((each) => each !== not && each.visible && !each.minimized && each.settings.focusable && !each.destroyed)
+    // A window of the system takes the focus by its own events, not by being left on top.
+    return this.order().reverse().find((each) => each !== not && each.system === undefined && each.visible && !each.minimized && each.settings.focusable && !each.destroyed)
   }
 
   /**
@@ -675,6 +733,10 @@ export class WindowStack {
 
   /** The keyboard goes to the page of `next`, where another page has it: the first window's script may have focused a field of its own. */
   private giveKeys (next: PaintedWindow): void {
+    if (next.system !== undefined) {
+      next.system.focus()
+      return
+    }
     const frame = next.frame as (HTMLElement & { readonly contentWindow?: { focus?: () => void } | null }) | undefined
     const own = this.holder()
     if (isLayer(own)) return
@@ -718,8 +780,25 @@ export class WindowStack {
     this.paint()
   }
 
+  /** The focus and size events of a window of the system: the one place its focus is heard. */
+  private hear (window: PaintedWindow, event: 'focus' | 'blur' | 'resize'): void {
+    if (window.destroyed || window.system === undefined) return
+    if (event === 'resize') { window.looked(); return }
+    if (event === 'focus') { this.focus(window); return }
+    if (this.active !== window) return
+    this.active = null
+    window.announce('blur')
+    this.deps.tabFocus?.()
+    this.paint()
+  }
+
   /** A pointer pressed in a window's own page: the window comes up, and a drag region of a frameless one moves it. */
   bindPage (window: PaintedWindow, realm: RealmGlobal): void {
+    if (window.system !== undefined) {
+      window.system.listen(realm, (event) => { this.hear(window, event) })
+      window.looked()
+      return
+    }
     const page = realm as unknown as View & { getComputedStyle?: (element: Element) => CSSStyleDeclaration }
     page.addEventListener?.('pointerdown', (event) => {
       this.focus(window)
@@ -751,7 +830,8 @@ export class WindowStack {
         const has = pageFocused(document)
         if (has === this.held) return
         this.held = has
-        this.active?.announce(has ? 'focus' : 'blur')
+        // A window of the system hears its own: the tab loses the focus as such a window takes it.
+        if (this.active?.system === undefined) this.active?.announce(has ? 'focus' : 'blur')
       })
     }
     view.addEventListener?.('focus', check)

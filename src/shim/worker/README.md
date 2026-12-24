@@ -6,7 +6,7 @@
 thread, sharing `runtime-fork.ts`'s `setupChildProcess` for the Node process a child gets), the
 thread hub that numbers and registers the threads of one process (`thread-hub.ts`), the
 page-side server and Worker-side client that carry the Worker's `orivon.*` calls to the page
-(`orivon-server.ts`, `orivon-client.ts`), the shared-memory channel for its synchronous calls
+(`orivon-server.ts`, `orivon-client.ts`; `served-picks.ts` answers a Worker's calls on what the person picked in the page, and `picked-link.ts` brings those calls to the page from a child the child host runs), the shared-memory channel for its synchronous calls
 (`sync-channel.ts`), `node-port.ts` (a web `MessagePort` in Node's shape: `worker_threads`'
 `parentPort`, `MessageChannel` and `MessagePort`), `held-program.ts` (a classic script that runs only
 once the SQLite engine has loaded), and `launch.ts`, which starts a Worker.

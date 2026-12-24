@@ -38,10 +38,18 @@ describe('timeouts', () => {
 describe('concurrency', () => {
   const run = async (concurrency: number | boolean | undefined): Promise<string[]> => {
     const log: string[] = []
+    // With more than one at once, `a` is held until `c` has ended: no timer decides which of the two ends first.
+    let cEnded = (): void => {}
+    const afterC = new Promise<void>((resolve) => { cEnded = resolve })
     await runSuite((h) => {
       void h.test('parent', concurrency === undefined ? {} : { concurrency }, async (t) => {
-        const sub = (name: string, ms: number): Promise<void> => t.test(name, async () => { log.push(`start ${name}`); await new Promise((resolve) => { setTimeout(resolve, ms) }); log.push(`end ${name}`) })
-        await Promise.all([sub('a', 30), sub('b', 2), sub('c', 2)])
+        const sub = (name: string): Promise<void> => t.test(name, async () => {
+          log.push(`start ${name}`)
+          await (name === 'a' && concurrency !== undefined ? afterC : new Promise((resolve) => { setTimeout(resolve, 2) }))
+          log.push(`end ${name}`)
+          if (name === 'c') cEnded()
+        })
+        await Promise.all([sub('a'), sub('b'), sub('c')])
       })
     })
     return log

@@ -349,12 +349,13 @@ export function existsSync (path: PathLike): boolean {
 
 export interface StatSyncOptions extends StatOptions { throwIfNoEntry?: boolean }
 
-/** statSync/lstatSync's shared `{ throwIfNoEntry: false }`: Node returns `undefined` for a missing path instead of throwing ENOENT (measured) -- any OTHER failure (a denial, EACCES) still throws, exactly as it always did. */
+/** statSync/lstatSync's shared `{ throwIfNoEntry: false }`: Node returns `undefined` for a missing path, and one through a file, instead of throwing (measured) -- any OTHER failure (a denial, EACCES) still throws, exactly as it always did. */
 function statOrUndefined (run: () => NodeStats, options: StatSyncOptions | undefined): NodeStats | NodeBigIntStats | undefined {
   const bigint = wantsBigInt(options)
   if (options?.throwIfNoEntry === false) {
     try { return statsFor(run(), bigint) } catch (error) {
-      if ((error as { code?: string }).code === 'ENOENT') return undefined
+      const { code } = error as { code?: string }
+      if (code === 'ENOENT' || code === 'ENOTDIR') return undefined
       throw error
     }
   }

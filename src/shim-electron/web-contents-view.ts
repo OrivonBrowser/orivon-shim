@@ -157,6 +157,8 @@ export interface Views {
   contents: () => readonly WebContents[]
   /** Where the page of the view that holds `contents` stands in the tab, as it was last placed; `undefined` for one placed nowhere. */
   areaOf: (contents: WebContents) => Area | undefined
+  /** `true` for a window with views to draw. */
+  draws: (window: BrowserWindowLike) => boolean
 }
 
 export function createViews (deps: ViewDeps): Views {
@@ -523,7 +525,9 @@ export function createViews (deps: ViewDeps): Views {
     return { x, y, width, height, shown, z, opacity, inert }
   }
 
-  return { View, WebContentsView, contentViewOf, setContentViewOf, layout, contents: () => [...made, ...deps.others?.() ?? []], areaOf }
+  const draws = (window: BrowserWindowLike): boolean => (contentViews.get(window)?.[VIEW].children.length ?? 0) > 0
+
+  return { View, WebContentsView, contentViewOf, setContentViewOf, layout, draws, contents: () => [...made, ...deps.others?.() ?? []], areaOf }
 }
 
 /** What `getCurrentWindow()` answers in the page of a view the build lists: a window whose `webContents` is the view's. */

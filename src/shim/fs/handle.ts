@@ -38,10 +38,11 @@ import { ReadStream, WriteStream, type ReadStreamOptions, type WriteStreamOption
 import { BaseInterface, type ReadlineInterface } from '../polyfills/readline-interface.js'
 import { webStreamOf } from './web-stream.js'
 import { isAppendFlag, LocalCursor } from './cursor.js'
-import { appendingAlone, appendsWhereTold } from './host-system.js'
+import { appendingAlone, appendsWhereTold, onWindows } from './host-system.js'
 import { toUnixTimestamp } from './timestamp.js'
-import { checkTimes, keepTimes } from './times.js'
-import { changeMode, creationMode, keepNewMode } from './modes.js'
+import { checkTimes, diskTimes, keepTimes, onDisk } from './times.js'
+import { diskChmod, diskChmodSync, diskUtimes, diskUtimesSync } from './disk-entries.js'
+import { changeMode, creationMode, keepNewMode, modeBits } from './modes.js'
 import { flushRecords, flushRecordsSync, loadRecord } from './records.js'
 import { keyOf } from './store-keys.js'
 import { identityOf } from './open-paths.js'
@@ -54,10 +55,12 @@ import {
 } from './root.js'
 import { besidePageFile } from './page-files.js'
 import { guardedSync, syncFs, syncFsForFiles, syncFsHasOpen, syncFsWithOpen, trySyncFs, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
-import { closeBlockingSide, handleOverBlocking, openBlockingSide, openFiles, readable, takeDescriptor, type OpenFile } from './open-files.js'
+import { heldWith, movable } from './open-moves.js'
+import { retryLimited } from '../limit-retry.js'
+import { closeBlockingSide, handleOverBlocking, openBlockingSide, openFiles, readable, reopenFlags, takeDescriptor, type OpenFile } from './open-files.js'
 import { toFsError, type FsCall } from './errors.js'
 import { extraPipe, pipeSides, standardSides } from './std-descriptors.js'
-import { pickedOpen, pickedTarget, READ_CHUNK } from './picked.js'
+import { pickedOpen, pickedReopen, pickedTarget, READ_CHUNK } from './picked.js'
 import { isPicked, openTarget } from './sync-target.js'
 import { systemHandle } from './system-bin.js'
 import { fromEventLoop, queueFromEventLoop, throwUncaught } from '../uncaught.js'
@@ -201,6 +204,7 @@ export class NodeFileHandle extends EventEmitter {
     const file: OpenFile = { fd, path, flags, cursor, handle, blocking, refused, blockingClosed: false, device, name }
     // Not enumerable: the record holds the handle, and `inspect` would print every FileHandle as a circular reference.
     Object.defineProperty(handle, 'file', { value: file, writable: true, enumerable: false })
+    if (asynchronous !== undefined) heldWith(file, asynchronous)
     openFiles.set(fd, file)
     return file
   }
@@ -241,7 +245,8 @@ export class NodeFileHandle extends EventEmitter {
     if (installed !== undefined) return NodeFileHandle.register({ ...installed, cursor: new LocalCursor(0), flags }).handle
     const picked = pickedTarget(path, 'open')
     if (picked !== undefined) {
-      const handle = await pickedOpen(picked, flags)
+      const opened = await pickedOpen(picked, flags)
+      const handle = onWindows() && picked.rel !== '' ? movable(opened, async (at) => await pickedReopen(at, flags)) : opened
       const cursor = await guarded(async () => await openCursor(handle, flags), { syscall: 'open', path })
       return NodeFileHandle.register({ asynchronous: handle, cursor, path: picked.path, flags, isRoot: picked.rel === '' }).handle
     }
@@ -254,9 +259,21 @@ export class NodeFileHandle extends EventEmitter {
     const kept = canCreate(flags) ? creationMode(mode, false) : undefined
     const existed = !(canCreate(flags) && (kept !== undefined || watchersExist())) || await getOrivon().fs.stat(confined).then(() => true, () => false)
     const { at, handle, cursor, blocking, refused } = await openSides(path, confined, flags)
-    const made = NodeFileHandle.register({ asynchronous: besidePageFile(handle, blocking), blocking, refused, cursor, path: at, flags, name: nameUsed(path, at) }).handle
+    let file: OpenFile
+    const beside = besidePageFile(handle, blocking)
+    // Where an open file cannot be moved, one that a rename can give back and open again by its new name.
+    const asynchronous = onWindows()
+      ? movable(beside, async (to) => {
+        const again = await retryLimited(async () => await getOrivon().fs.open(to, reopenFlags(flags)))
+        const side = openBlockingSide(to, flags)
+        Object.assign(file, { blocking: side.blocking, refused: side.refused, blockingClosed: false })
+        return besidePageFile(again, side.blocking)
+      }, () => { closeBlockingSide(file) })
+      : beside
+    file = NodeFileHandle.register({ asynchronous, blocking, refused, cursor, path: at, flags, name: nameUsed(path, at) })
+    const made = file.handle
     if (!existed) announce(at, 'rename')
-    if (kept !== undefined && !existed) { keepNewMode(at, kept); await flushRecords() }
+    if (kept !== undefined && !existed) { keepNewMode(at, kept, await handle.stat().catch(() => undefined)); await flushRecords() }
     return made
   }
 
@@ -270,8 +287,10 @@ export class NodeFileHandle extends EventEmitter {
       let stat = await read()
       checkTimes(atime, mtime, 'futime')
       await loadRecord(keyOf(handle.identity))
-      if (stat.isDirectory && touches(handle.identity, mtime) && await touch(handle.identity)) stat = await read()
-      keepTimes(handle.identity, stat, atime, mtime, 'futime')
+      let written: FileStat | undefined
+      if (!handle.file.device && handle.file.detached !== true && onDisk(handle.identity) && await diskUtimes(handle.identity, diskTimes(atime, mtime), { syscall: 'futime' })) written = await read()
+      else if (stat.isDirectory && touches(handle.identity, mtime) && await touch(handle.identity)) stat = await read()
+      keepTimes(handle.identity, stat, atime, mtime, 'futime', undefined, written)
       await flushRecords()
     })
   }
@@ -495,7 +514,10 @@ export class NodeFileHandle extends EventEmitter {
     await this.call('fchmod', async () => {
       assertMode(mode)
       await loadRecord(keyOf(this.identity))
-      changeMode(this.identity, await guarded(async () => await this.handle.stat(), { syscall: 'fchmod' }), mode)
+      const read = async (): Promise<FileStat> => await guarded(async () => await this.handle.stat(), { syscall: 'fchmod' })
+      const stat = await read()
+      const set = onDisk(this.identity) && this.file.detached !== true && await diskChmod(this.identity, modeBits(mode), { syscall: 'fchmod' })
+      changeMode(this.identity, stat, mode, set ? await read() : stat)
       await flushRecords()
     })
   }
@@ -976,7 +998,9 @@ export function fchmodSync (fd: number, mode: unknown): void {
   if (isRootPath(file.path)) return
   // A file with no blocking side is stat by its path: the mode needs no handle.
   const stat = guardedSync(() => file.blocking === undefined ? syncFs('fs.fchmodSync').stat(file.path) : file.blocking.stat(), { syscall: 'fchmod' })
-  changeMode(identityOf(file), stat, mode)
+  const identity = identityOf(file)
+  const set = onDisk(identity) && file.detached !== true && diskChmodSync(identity, modeBits(mode), { syscall: 'fchmod' }, 'fs.fchmodSync')
+  changeMode(identity, stat, mode, set ? guardedSync(() => syncFs('fs.fchmodSync').stat(identity), { syscall: 'fchmod' }) : stat)
   flushRecordsSync('fs.fchmodSync')
 }
 
@@ -1068,7 +1092,7 @@ export class SyncNodeFileHandle {
     const cursor = guardedSync(() => openCursorSync(blocking, flags), { syscall: 'open', path })
     const file = NodeFileHandle.register({ blocking, cursor, path: at, flags, name: nameUsed(path, at) })
     if (!existed) announce(at, 'rename')
-    if (kept !== undefined && !existed) { keepNewMode(at, kept); flushRecordsSync('fs.openSync') }
+    if (kept !== undefined && !existed) { keepNewMode(at, kept, blocking.stat() as { mode?: number }); flushRecordsSync('fs.openSync') }
     return new SyncNodeFileHandle(file)
   }
 
@@ -1110,8 +1134,11 @@ export class SyncNodeFileHandle {
     let stat = read()
     checkTimes(atime, mtime, 'futime')
     const identity = identityOf(handle.file)
-    if (stat.isDirectory && touches(identity, mtime) && touchSync(syncFsForFiles('fs.futimesSync'), identity)) stat = read()
-    keepTimes(identity, stat, atime, mtime, 'futime')
+    let written: FileStat | undefined
+    // A page's open file answers its stat from memory, so the disk's date would only make the kept one look stale.
+    if (syncFsHasOpen() && !handle.file.device && handle.file.detached !== true && onDisk(identity) && diskUtimesSync(identity, diskTimes(atime, mtime), { syscall: 'futime' }, 'fs.futimesSync')) written = read()
+    else if (stat.isDirectory && touches(identity, mtime) && touchSync(syncFsForFiles('fs.futimesSync'), identity)) stat = read()
+    keepTimes(identity, stat, atime, mtime, 'futime', undefined, written)
     flushRecordsSync('fs.futimesSync')
   }
 

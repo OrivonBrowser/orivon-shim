@@ -120,6 +120,21 @@ original does (the browser takes a call's `signal` by its own realm's class, so 
 function or another object is a stand-in of the receiver's realm whose calls reach the original, each argument and
 answer crossing in turn.
 
+**A window made at a click is a window of the system (`window-system.ts`).** Where the browser can open one, a later
+window that would be painted over the tab is asked for with `window.open` instead, during the click or key press that
+made it, and its page stands there. A window made with `show: false` is one only where `ready-to-show` is listened for
+before its page is loaded: otherwise nothing says it is ever to be seen. It is the same seat (`tab-page.ts`): the page boots, finds the tab's runtime
+through `opener` (`tabOf`, which the tab must expect it for), and joins by `adopt`, matched by its window as a frame is
+by its element. A page sizes, moves, focuses and closes such a window and no more, so what a window cannot do there
+brings its page back into a frame, to be painted from then on for this site (kept under the partitions' prefix in
+`localStorage`): `hide`, a `close` the app prevents for a page the browser does not ask about, and a view or a `<webview>`,
+which are drawn in the tab. The person's close is heard in the page's `beforeunload`, after `navigate` has told a navigation from it
+(`hearUnload`), so a prevented `close` has the browser ask while the page is still there; a close the app or the tab
+makes keeps the page's `beforeunload` out (`silenceUnload`). A refused window is painted, and none is asked for again until the tab is loaded anew.
+Nothing tells a page that the browser has this: `orivon.app.openDevTools` came in the same release and stands for it.
+The tab looks at the window every 250 ms for a close or a move; the page of a window whose tab's runtime is gone closes
+itself.
+
 **What is painted (`base-window.ts`, `window-stack.ts`, `window-frame.ts`).** A later window is painted while it is
 shown, inside the tab and never as a tab of the browser's: a tab cannot be sized, placed, hidden or stacked, and
 `window.open` needs a click. Its chrome is a box of its own under the page's frame, since moving an `iframe` reloads it:
@@ -601,7 +616,8 @@ moved there with `fs.promises` of the runtime's Node layer, so it moves what `fs
 **What is in a picked folder is copied, then deleted (`trash-picked.ts`).** The order keeps the person's file safe: walk
 it, copy it 1 MiB at a time, flush, read each copy back byte by byte against the original, walk again and compare names,
 sizes and dates, write the entry's `.trashinfo` (until then it is marked `X-Unfinished=true`), and only then delete
-through the pick, file by file, stopping at a file that changed or a folder something appeared in. A folder of many
+through the pick, file by file, stopping at a file that changed or a folder something appeared in. A folder ends
+with the pick's `rmdir` where the browser has it, which takes it only while empty, so a file made meanwhile is kept. A folder of many
 files meets the site's call budget, so each call on the pick is asked again while the browser answers that it is busy. A failure before the
 deletion removes the copy; one during it keeps the copy and names what is left. A pick has no `lstat`, so a link that
 stays inside the folder is copied as what it points at; the deletion asks every folder to go without `recursive` first,

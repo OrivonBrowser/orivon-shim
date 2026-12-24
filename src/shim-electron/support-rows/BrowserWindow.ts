@@ -7,6 +7,22 @@ const NO_WINDOW = 'the browser owns the tab\'s window'
 const PAINTED = 'A later window is painted inside the tab, with a title bar (none with `frame: false` or a `titleBarStyle`) the person drags, ' +
   'minimises, maximises and closes with, and edges that resize it. The first window is the tab, which a page cannot size, move, stack, hide or ' +
   'decorate: there this does nothing.'
+/** What a window made during a click is instead of painted, where the browser can open one. */
+const SYSTEM = ' In Orivon, a window made during a click or a key press of the tab\'s page, whose first page is one the app lists, with a ' +
+  'frame, not `transparent`, `modal` or `focusable: false`, and at least 360 by 240, is a window of the system instead, outside the tab, under a ' +
+  'bar with the site\'s name. The browser first asks the person, and the load waits for the answer. Refused, it is painted in the tab, the load ' +
+  'goes on, and the app is not asked again until the tab is loaded anew. A `window.open` of the app\'s page answers that window\'s own `window`, ' +
+  'which reads `closed` if it was refused. Its `getBounds` and `setBounds`, `setSize`, `setPosition` and `center` are the real window\'s, and ' +
+  '`resize`, `move`, `focus` and `blur` are its own; a move is seen within 250 ms. A window made with `show: false` is one only where `ready-to-show` is listened for before its page loads, and `isVisible` then answers ' +
+  'what `show` was called. `minimize`, `maximize`, `setFullScreen` and `setAlwaysOnTop` do nothing there and say so once. A `modal` window of ' +
+  'such a window is painted in the tab, and the page in the window is inert while it is up. The person\'s close button fires `close` while the ' +
+  'page is still there. A listener that prevents it and does not hide the window has the browser ask the person whether to leave, where they ' +
+  'have used the page: kept, the page stays as it was; left, the window closes and `closed` fires. Where the browser does not ask, the page ' +
+  'loads again in a hidden frame and `show` paints it in the tab. The browser\'s own reload of the window looks to the ' +
+  'page like the person\'s close, so `close` fires for it too; `location.reload()` and a navigation fire none. So does a page after `hide`, from a `close` listener or not, or once the window is given a view or a `<webview>`: what was typed in it is lost, ' +
+  'and it is painted from then on for this site. The application menu\'s ' +
+  'bar, its accelerators and `popup` are in it as in a painted window. A page there that goes to another site stays in it: `did-navigate` fires with ' +
+  'the address before, as for a painted one, and its size and place are no longer read. It closes when the tab is closed, reloaded or leaves the app.'
 /** The `about` of the export's module in `support.json`. */
 export const ABOUT = 'The tab, and the windows painted in it'
 
@@ -26,8 +42,8 @@ export const OWN: readonly SupportRow[] = [
     '`webSecurity: false` the window\'s page reads other sites\' answers, as in Electron: its `fetch`, and its asynchronous `XMLHttpRequest`, send a ' +
     'request to another origin through the shim\'s `http` or `https`, which needs the network permission of the host and carries the cookies of the ' +
     'window\'s session, never the person\'s, through its `webRequest` hooks. A request body is read whole before it leaves, and `cache`, `integrity` ' +
-    'and `keepalive` are not applied. The tab\'s page is also main\'s, so main\'s `fetch` goes the same way.',
-    'the first window is the tab, a later one is painted in it')
+    'and `keepalive` are not applied. The tab\'s page is also main\'s, so main\'s `fetch` goes the same way.' + SYSTEM,
+    'the tab, then windows painted in it or of the system')
 ]
 
 /** The rows of its members. */

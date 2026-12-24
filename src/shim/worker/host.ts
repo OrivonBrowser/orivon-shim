@@ -27,6 +27,7 @@ import { setOrivon } from '../orivon-global.js'
 import { childThreads } from './hosted-workers.js'
 import { createChildWorker } from './launch.js'
 import { serveOrivon } from './orivon-server.js'
+import { picksOfThePage } from './picked-link.js'
 import { toWireError } from './protocol.js'
 import { PipeWriter } from './stdin-pipe.js'
 import { hasSharedMemory } from './sync-channel.js'
@@ -127,9 +128,11 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
 
   const orivonChannel = new MessageChannel()
   // A child's spawnSync/execSync/execFileSync is served here, where its orivon.* is (spawn.ts's own launch does the same on the page).
+  const picks = picksOfThePage((message) => { port.postMessage(message) })
   const server = serveOrivon(
     orivonChannel.port1, orivon,
-    async (payload, registerChild) => await runSpawnSync(spawn, payload as SpawnSyncRequest, registerChild)
+    async (payload, registerChild) => await runSpawnSync(spawn, payload as SpawnSyncRequest, registerChild),
+    undefined, picks.calls
   )
 
   let worker: ReturnType<typeof createChildWorker>
@@ -192,6 +195,7 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
   const endInput = (): void => { if (input === undefined) worker.postMessage({ type: 'stdin-end' }); else input.end() }
 
   const dispatch = (message: ToHostChild): void => {
+    if (picks.answer(message)) return
     if (message.type === 'terminate') {
       worker.terminate()
       disposeOnce()
@@ -204,6 +208,7 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
   }
   const disconnect = (): void => {
     orphaned = true
+    picks.end()
     endInput()
     // A program has no channel to close, but its end of the page's link does (origin-link.ts).
     if (start.type === 'fork' || start.origin !== undefined) worker.postMessage({ type: 'disconnect' })

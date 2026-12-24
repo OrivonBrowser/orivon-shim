@@ -37,6 +37,8 @@ export interface MenuHostDeps {
   readonly places?: {
     /** `true` once the first window has closed. */
     readonly tabClosed?: () => boolean
+    /** `true` for a window of the system, whose `place` is in its own document. */
+    readonly own?: (window: unknown) => boolean
     readonly active: () => object | undefined
     readonly place: (window: unknown) => Box | null
     readonly realm: (window: unknown) => { readonly document?: unknown } | undefined
@@ -136,7 +138,9 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
     (deps.windows.BrowserWindow as { getFocusedWindow?: () => unknown } | undefined)?.getFocusedWindow?.() ?? first()
   const contentsOf = (window: unknown): unknown => (window as { webContents?: unknown } | undefined)?.webContents ?? deps.windows.tab
 
-  const layerNow = (): PageLayer => {
+  /** The tab's layer, or one in the realm of a window of the system. */
+  const layerNow = (realm: LayerRealm = global): PageLayer => {
+    if (realm !== global) return createPageLayer(realm, deps.theme() ?? PLAIN_THEME)
     layer ??= createPageLayer(global, deps.theme() ?? PLAIN_THEME)
     return layer
   }
@@ -155,7 +159,12 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
     : (window as { isFullScreen?: () => boolean }).isFullScreen?.() === true
   /** The tab's page is held, so there is nothing yet to draw the first window's bar over. */
   const held = (): boolean => deps.page.held === true && placeOf(current()) === undefined
-  const focus = createMenuFocus(() => global.document)
+  /** The realm of a window of the system, which what is drawn for it is drawn in. */
+  const apartRealm = (window: unknown): typeof global | undefined =>
+    deps.places?.own?.(window) === true ? deps.places.realm(window) as unknown as typeof global : undefined
+  /** Where the bar of the window it is up for is drawn. */
+  const barRealm = (): typeof global => apartRealm(barOn?.window) ?? global
+  const focus = createMenuFocus(() => barRealm().document)
 
   const barMode = (): BarMode => {
     const window = current()
@@ -170,7 +179,7 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
   const bar = createMenuBar({
     setTimeout: (run, ms) => (global.setTimeout ?? setTimeout)(run, ms),
     clearTimeout: (timer) => { (global.clearTimeout ?? clearTimeout)(timer as number) },
-    draw: (menu, held) => drawBar(layerNow(), global.document as Document, menu, press, held, barOn?.place ?? undefined),
+    draw: (menu, held) => drawBar(layerNow(barRealm()), barRealm().document as Document, menu, press, held, barOn?.place ?? undefined),
     busy: () => open !== undefined || (bar.drawn?.focused() ?? -1) !== -1
   })
 
@@ -223,10 +232,11 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
   }
 
   const show = (menu: ElectronMenu, at: { x: number, y: number }, more: { index?: number, place?: Box | undefined, positioningItem?: number | undefined, window: unknown, callback?: (() => void) | undefined }): void => {
-    const document = global.document
+    const own = apartRealm(more.window)
+    const document = (own ?? global).document
     if (document === undefined) return
     const shown = new Set<ElectronMenu>()
-    const dropdown = drawDropdown(layerNow(), document, menu, {
+    const dropdown = drawDropdown(layerNow(own), document, menu, {
       ...at,
       positioningItem: more.positioningItem,
       top: more.index === undefined || more.place !== undefined ? undefined : BAR_HEIGHT,
@@ -306,6 +316,20 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
     })
   }
 
+  const reached = new WeakSet<object>()
+  /** A window of the system is no frame of the tab's: its keys are read, and a box of its own closes its menu, once asked. */
+  const reach = (window: unknown): void => {
+    const own = apartRealm(window)
+    if (own === undefined) return
+    keys.add(own as unknown as Window)
+    if (own.document?.documentElement == null || reached.has(own.document)) return
+    reached.add(own.document)
+    onModal(own, () => {
+      close()
+      dismissBar()
+    })
+  }
+
   const refresh = (): void => {
     pending = false
     const window = current()
@@ -313,6 +337,7 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
     keys.listen(menu !== null || ownMenus || menus.shownMenu() !== null || open !== undefined)
     const document = global.document
     if (document === undefined) return
+    reach(window)
     if (held()) {
       if (waiting || menu === null) return
       waiting = true
@@ -345,6 +370,7 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
   let was: { window: unknown, place: string } | undefined
   deps.places?.onChange(() => {
     const window = current()
+    reach(window)
     const place = JSON.stringify(placeOf(window) ?? null)
     if (was !== undefined && was.window === window && was.place === place) return
     const other = was?.window !== window
@@ -478,7 +504,7 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
     pointerleave: () => { bar.gone() },
     blur: () => {
       altDown = undefined
-      if (global.document?.hasFocus?.() === false) {
+      if (barRealm().document?.hasFocus?.() === false) {
         close()
         dismissBar()
       }
@@ -500,6 +526,7 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
     const given = typeof options.x === 'number' && typeof options.y === 'number'
     // Keys are read while a menu is open, whether or not the app set one.
     keys.listen(true)
+    reach(window)
     show(menu, given ? { x: (place?.x ?? 0) + (options.x as number), y: (place?.y ?? 0) + (options.y as number) } : { x: pointer.clientX, y: pointer.clientY }, {
       window,
       positioningItem: options.positioningItem === undefined ? undefined : Math.max(0, drawnItems(menu).indexOf(menu.items[options.positioningItem] as ElectronMenuItem)),
