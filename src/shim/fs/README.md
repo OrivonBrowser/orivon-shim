@@ -505,7 +505,9 @@ a name that came, went or moved is `rename`; new content is `change`, or `rename
 file therefore says `rename` alone, where Node on Linux adds a `change`. The app's own writes are heard from the browser
 alone, so once. When the browser lost track of a part, every name below it is listed (at most 200 listings) and told as
 `rename`. A watched file is its folder watched, filtered to its name. The watched folder going away says `rename` with its
-name and then nothing, as Node does; the browser's limit and a lost pick end the watcher with `'error'`. `watchFile` of a
+name and then nothing, as Node does; a lost pick ends the watcher with `'error'`. A call refused `limit` is asked again as the
+shim's other calls are, and one still refused, or a recursive watch grown past the browser's number of folders, goes on by
+looking (below). `watchFile` of a
 file there makes its `stat` when the watch says so, and once a minute besides.
 
 **Where the browser has no watch, and in a picked file, a watcher looks for itself** ([`watch-picked.ts`](watch-picked.ts)):

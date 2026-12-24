@@ -177,7 +177,7 @@
         {
           "level": "different",
           "members": ["watch"],
-          "note": "Sees only the writes your own site made. In a folder the person picked it hears the browser's own watch, so what other programs write is heard too, each change once: `rename` for a name that came, went or moved and `change` for new content, where a new file says `rename` alone and, after more changes than the browser keeps, every name below is told as `rename` and a removed one is not named. The watch starts a moment after the call, and ends with an `error` event at the browser's limit of watched folders (`ENOSPC`) or when the pick is lost (`ENOENT`). A symbolic link is not followed. In a picked file, and in a browser with no watch, it looks every two seconds instead, at most 200 calls a look, so a large tree is told of later.",
+          "note": "Sees only the writes your own site made. In a folder the person picked it hears the browser's own watch, so what other programs write is heard too, each change once: `rename` for a name that came, went or moved and `change` for new content, where a new file says `rename` alone and, after more changes than the browser keeps, every name below is told as `rename` and a removed one is not named. The watch starts a moment after the call, and ends with an `error` event when the pick is lost (`ENOENT`). Past the browser's limit of watched folders, or while it keeps refusing calls as too frequent, it looks every two seconds instead. A symbolic link is not followed. In a picked file, and in a browser with no watch, it looks every two seconds instead, at most 200 calls a look, so a large tree is told of later.",
           "report": "writes made outside this site are missed",
           "absent": false
         },
@@ -464,7 +464,7 @@
         {
           "level": "different",
           "members": ["watch"],
-          "note": "Sees only the writes your own site made. In a folder the person picked it hears the browser's own watch, so what other programs write is heard too, each change once: `rename` for a name that came, went or moved and `change` for new content, where a new file says `rename` alone and, after more changes than the browser keeps, every name below is told as `rename` and a removed one is not named. The watch starts a moment after the call, and ends with an `error` event at the browser's limit of watched folders (`ENOSPC`) or when the pick is lost (`ENOENT`). A symbolic link is not followed. In a picked file, and in a browser with no watch, it looks every two seconds instead, at most 200 calls a look, so a large tree is told of later.",
+          "note": "Sees only the writes your own site made. In a folder the person picked it hears the browser's own watch, so what other programs write is heard too, each change once: `rename` for a name that came, went or moved and `change` for new content, where a new file says `rename` alone and, after more changes than the browser keeps, every name below is told as `rename` and a removed one is not named. The watch starts a moment after the call, and ends with an `error` event when the pick is lost (`ENOENT`). Past the browser's limit of watched folders, or while it keeps refusing calls as too frequent, it looks every two seconds instead. A symbolic link is not followed. In a picked file, and in a browser with no watch, it looks every two seconds instead, at most 200 calls a look, so a large tree is told of later.",
           "report": "writes made outside this site are missed",
           "absent": false
         },
