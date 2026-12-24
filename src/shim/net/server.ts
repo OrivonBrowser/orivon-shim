@@ -3,10 +3,9 @@
 // does to the sockets already accepted, are listener.ts's. A listen on a path
 // binds inside the app (local/endpoints.ts).
 //
-// HOST IS NOT A PARAMETER orivon.net.listen HAS, only a scope: loopback or
-// every interface (../bind-scope.ts). A loopback host or one meaning "every
-// interface" is honoured; any other refuses by name -- README.md's Design
-// notes say why.
+// HOST IS NOT A PARAMETER orivon.net.listen HAS: it takes a scope, loopback or
+// every interface, and in some browsers one address in it (../bind-scope.ts).
+// Any other host refuses by name -- README.md's Design notes say why.
 //
 // A listen on a port this realm is still letting go of waits for the broker to
 // let it go (../port-releases.ts), so listen, close, listen in one turn ends
@@ -24,7 +23,7 @@ import { holdHandle } from './handle-ref.js'
 import { refusedOpen } from './refused.js'
 import { refuseShim } from '../errors.js'
 import { invalidArgType, invalidOption } from '../arg-errors.js'
-import { familyOption, openAtScope, scopeForHost } from '../bind-scope.js'
+import { bindTarget, familyOption, openBound, type BindTarget } from '../bind-scope.js'
 import { portReleased, releasingPort } from '../port-releases.js'
 import { inspectValue } from './inspect-value.js'
 import type { BindScope, IpFamily } from '../../contracts/index.js'
@@ -36,7 +35,7 @@ import { clusterListen, type SharedListen } from './cluster-hook.js'
 import { adoptable } from '../callable-class.js'
 import { kAdopt, kRelease, kShare, registerHandleClass } from './passable.js'
 
-export type NetListenFn = (opts: { port: number, scope: BindScope, family?: IpFamily }) => Promise<TcpServer>
+export type NetListenFn = (opts: { port: number, scope: BindScope, family?: IpFamily, address?: string }) => Promise<TcpServer>
 
 /**
  * Which listens of two functions may take over each other's kept handle: those that carry one kind here (every plain
@@ -158,7 +157,7 @@ function parseListenArgs (args: readonly unknown[]): ParsedListen {
 function listenError (error: unknown, host: string | undefined, port: number, any: string): ReturnType<typeof toNodeError> {
   const refused = refusedOpen(error, 'listen', host, port, any)
   if (refused !== undefined) return refused
-  return toNodeError(error, { syscall: 'listen', address: host ?? any, port })
+  return toNodeError(error, { syscall: 'listen', address: host ?? any, ...(port > 0 ? { port } : {}) })
 }
 
 /** One listen() on its way: waiting for its port, or asked of the broker and not answered. */
@@ -182,12 +181,12 @@ function choosePort (): number {
 }
 
 /**
- * What a listen on a host the browser cannot bind fails with. The browser binds loopback or every interface, never one
- * other address, and binding wider than asked would expose a listener the app meant to keep narrower: so an address
- * or a name is Node's `EADDRNOTAVAIL`, as for an address of no interface here.
+ * What a listen on a host the browser cannot bind fails with: a name, or an address in a browser that opens loopback or
+ * every interface alone. Binding wider than asked would expose a listener the app meant to keep narrower, so it is
+ * Node's `EADDRNOTAVAIL`, as for an address of no interface here.
  */
 function hostError (host: string, port: number): Error {
-  return systemError('EADDRNOTAVAIL', 'listen', { address: host, port })
+  return systemError('EADDRNOTAVAIL', 'listen', { address: host, ...(port > 0 ? { port } : {}) })
 }
 
 export class Server extends adoptable(EventEmitter) implements ListenerOwner {
@@ -244,7 +243,7 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
    */
   listen (...args: readonly unknown[]): this {
     const { port, host, path, exclusive, callback, fd, signal, ipv6Only = false } = parseListenArgs(args)
-    const wanted = scopeForHost(host)
+    const target = bindTarget(host)
     if (this.listener !== null || this.pending !== null) {
       throw codedError(Error, 'ERR_SERVER_ALREADY_LISTEN', 'Listen method has been called more than once without closing.')
     }
@@ -261,7 +260,7 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
     // A listen made again takes a handle of its own.
     gone(this.listenedIn)
     this.listenedIn = born(path === undefined ? 'TCPSERVERWRAP' : 'PIPESERVERWRAP', this)
-    if (fd !== undefined || (path === undefined && wanted === undefined)) {
+    if (fd !== undefined || (path === undefined && target === undefined)) {
       this.closing = false
       const error = fd !== undefined ? systemError('EINVAL', 'listen', {}) : hostError(host as string, port)
       queueFromEventLoop(() => { this.emit('error', error) })
@@ -269,13 +268,14 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
     }
     this.closing = false
     // A cluster worker's address is the primary's to say, and Node's worker answers null until it has.
-    const family = familyOption(host, ipv6Only)
+    // A chosen address decides the version itself.
+    const family = target?.address === undefined ? familyOption(host, ipv6Only) : {}
     const dual = family.family !== undefined
     const early = host === undefined && path === undefined && shared === undefined
-      ? (wanted === 'local' ? (dual ? '::1' : '127.0.0.1') : (dual ? '::' : '0.0.0.0'))
+      ? (target?.scope === 'local' ? (dual ? '::1' : '127.0.0.1') : (dual ? '::' : '0.0.0.0'))
       : undefined
     const attempt: ListenAttempt = { port, asked: false, early, named: host !== undefined, answer: Promise.resolve(null), abandoned: false }
-    attempt.answer = path !== undefined ? this.openLocal(path, attempt) : this.openPort(port, host, wanted as BindScope, family, shared, attempt)
+    attempt.answer = path !== undefined ? this.openLocal(path, attempt) : this.openPort(port, host, target as BindTarget, family, shared, attempt)
     this.pending = attempt
     if (signal !== undefined) this.closeOnAbort(signal)
     attempt.answer.then((listener) => {
@@ -313,9 +313,9 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
 
   // Async, never a bare call: getOrivon() throws SYNCHRONOUSLY before the preload has run, and that must arrive as
   // 'error', never a throw out of listen().
-  private async openPort (port: number, host: string | undefined, wanted: BindScope, family: { family?: IpFamily }, shared: SharedListen | undefined, attempt: ListenAttempt): Promise<Listener | null> {
+  private async openPort (port: number, host: string | undefined, target: BindTarget, family: { family?: IpFamily }, shared: SharedListen | undefined, attempt: ListenAttempt): Promise<Listener | null> {
     // A kept listener is taken over only by a listen for the same versions.
-    const kept = `${kindOf(this.doListen)}:${wanted}${family.family === undefined ? '' : `+${family.family}`}`
+    const kept = `${kindOf(this.doListen)}:${target.scope}${family.family === undefined ? '' : `+${family.family}`}${target.address === undefined ? '' : `@${target.address}`}`
     const key = `${kept}:${String(port)}`
     const reused = port === 0 || shared !== undefined ? undefined : Listener.takeKept(key)
     if (reused !== undefined) {
@@ -330,7 +330,7 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
     // A cluster worker's listener is the primary's, and its connections do not end with it: closed at once, never kept.
     if (shared !== undefined) return new Listener(await shared({ port, host, server: this }), `cluster:${key}`, true)
     attempt.asked = true
-    const handle = await openAtScope((scope) => this.doListen({ port: attempt.port, scope, ...family }), wanted)
+    const handle = await openBound(async (scope, chosen) => await this.doListen({ port: attempt.port, scope, ...family, ...chosen }), target)
     // Kept under the port it has, which a listen on port 0 learns only here.
     return new Listener(handle, `${kept}:${String(handle.localPort)}`)
   }

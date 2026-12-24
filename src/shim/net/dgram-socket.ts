@@ -22,8 +22,9 @@ import { peerPort, readSend, validateNumber, validateString, validateUint32, typ
 import { lookup } from './dns-lookup.js'
 import * as options from './dgram-options.js'
 import { notRunning, type SocketState } from './dgram-options.js'
+import { DISCOVERY_PORTS, Multicast, discoveryOf, multicastHops } from './dgram-multicast.js'
 import { refusedOpen } from './refused.js'
-import { ipFamilies, mappedIpv4, openAtScope, scopeForHost } from '../bind-scope.js'
+import { bindTarget, chosenEndpoints, ipFamilies, mappedIpv4, openBound, type BindTarget } from '../bind-scope.js'
 import { listenSpec } from './server-handle.js'
 import { portReleased, releasingPort } from '../port-releases.js'
 import type { BindScope, IpFamily } from '../../contracts/index.js'
@@ -39,7 +40,7 @@ import { kAdopt, kShare, registerHandleClass } from './passable.js'
 import { Buffer } from 'buffer'
 import { adoptable } from '../callable-class.js'
 
-export type UdpBindFn = (opts: { port: number, scope: BindScope, family?: IpFamily }) => Promise<UdpSocket>
+export type UdpBindFn = (opts: { port: number, scope: BindScope, family?: IpFamily, address?: string, reuseAddress?: true }) => Promise<UdpSocket>
 /** Resolves a send's hostname to a literal of the socket's family (4 unless named); dns.lookup unless a test supplies one. */
 export type UdpLookupFn = (hostname: string, family?: 4 | 6) => Promise<string>
 
@@ -58,6 +59,9 @@ export interface SocketOptions {
   lookup?: CustomLookup
   /** A `udp6` socket takes IPv6 alone; without it, both versions on one port, as Node's does. */
   ipv6Only?: boolean
+  /** Either one shares a discovery port with the programs that already hold it, where the browser can. */
+  reuseAddr?: boolean
+  reusePort?: boolean
   recvBufferSize?: number
   sendBufferSize?: number
   receiveBlockList?: BlockList
@@ -104,7 +108,7 @@ function defaultLookup (hostname: string, family: 4 | 6 = 4): Promise<string> {
 function bindError (error: unknown, host: string | undefined, port: number): ReturnType<typeof toNodeError> {
   const refused = refusedOpen(error, 'bind', host, port)
   if (refused !== undefined) return refused
-  return toNodeError(error, { syscall: 'bind', address: host ?? '0.0.0.0', port })
+  return toNodeError(error, { syscall: 'bind', address: host ?? '0.0.0.0', ...(port > 0 ? { port } : {}) })
 }
 
 /** The error of a bind or a connect to an address of the other family, which the system refuses as an argument. */
@@ -156,6 +160,7 @@ export class Socket extends adoptable(EventEmitter) {
   private queuedSends = 0
   /** What `setTTL` set. */
   private ttl: number | undefined
+  private readonly multicast: Multicast
   /** The context the socket was made in, which its messages and errors are told in. */
   private readonly made = born('UDPWRAP', this) ?? frameHere()
   private refed = true
@@ -169,6 +174,16 @@ export class Socket extends adoptable(EventEmitter) {
     if (typeof messageListener === 'function') this.on('message', messageListener)
     this.settings = settings
     this.type = settings.type ?? 'udp4'
+    this.multicast = new Multicast({
+      udp4: this.type === 'udp4',
+      handle: () => this.closing ? null : this.handle,
+      whenBound: (call) => {
+        if (this.bindState === 'unbound') this.bind({ port: 0 })
+        if (this.bindState !== 'bound') this.enqueue(call)
+        else call()
+      },
+      report: (error) => { if (!this.closing && this.listenerCount('error') > 0) callIn(this.made, () => { this.emit('error', error) }) }
+    })
     const { lookup: custom, recvBufferSize, sendBufferSize, receiveBlockList, sendBlockList, signal } = settings
     if (custom !== undefined && typeof custom !== 'function') throw invalidArgType('lookup', 'of type function', custom)
     if (recvBufferSize) validateUint32('options.recvBufferSize', recvBufferSize)
@@ -242,11 +257,11 @@ export class Socket extends adoptable(EventEmitter) {
     this.resolveAddress(address, (error, ip) => {
       if (this.closing) return
       if (error !== null) { this.bindFailed(error); return }
-      const wanted = scopeForHost(ip)
-      // The browser binds loopback or every interface: any other address is one this computer does not give.
-      if (wanted === undefined) { this.bindFailed(systemError('EADDRNOTAVAIL', 'bind', { address: ip, ...(port !== 0 ? { port } : {}) })); return }
+      const target = bindTarget(ip)
+      // An address the browser cannot open is one this computer does not give.
+      if (target === undefined) { this.bindFailed(systemError('EADDRNOTAVAIL', 'bind', { address: ip, ...(port !== 0 ? { port } : {}) })); return }
       if (ipFamilies() && isIP(ip) !== (this.type === 'udp6' ? 6 : 4)) { this.bindFailed(wrongFamily('bind', ip, port)); return }
-      this.open(port, ip, wanted)
+      this.open(port, ip, target)
     })
     return this
   }
@@ -258,20 +273,33 @@ export class Socket extends adoptable(EventEmitter) {
     this.emit('error', error)
   }
 
-  private open (port: number, host: string, wanted: BindScope): void {
+  private open (port: number, host: string, target: BindTarget): void {
     // A port this realm is still letting go of is asked for once the broker
     // has let it go (../port-releases.ts); a socket closed meanwhile never asks.
     // `this.bindFn` can throw synchronously (getOrivon() does), and every
     // failure here surfaces through 'error', never a throw.
     const before = portReleased('udp', port)
     this.bindPort = port
-    const family: { family?: IpFamily } = this.type === 'udp6' && ipFamilies()
+    const family: { family?: IpFamily } = this.type === 'udp6' && target.address === undefined && ipFamilies()
       ? { family: host === '::1' || this.settings.ipv6Only === true ? 'ipv6' : 'both' }
       : {}
     const promise = (async () => {
       if (before !== undefined) await before
       if (this.closing) return null
-      return await openAtScope((scope) => this.bindFn({ port, scope, ...family }), wanted)
+      const shares = (this.settings.reuseAddr === true || this.settings.reusePort === true) && DISCOVERY_PORTS.has(port) && chosenEndpoints()
+      const handle = await openBound(async (scope, chosen) => {
+        // Sharing needs the permission and every interface: refused, the port is bound as before.
+        if (shares && scope === 'network') {
+          try {
+            return await this.bindFn({ port, scope, reuseAddress: true, ...family, ...chosen })
+          } catch (error) {
+            if ((error as { code?: unknown } | null)?.code !== 'denied') throw error
+          }
+        }
+        return await this.bindFn({ port, scope, ...family, ...chosen })
+      }, target)
+      if (typeof handle.joinGroup === 'function') this.multicast.found = await discoveryOf(handle)
+      return handle
     })()
     this.bindPromise = promise
     // Two-argument then(): a 'listening' listener that throws is the app's own
@@ -430,11 +458,17 @@ export class Socket extends adoptable(EventEmitter) {
       if (size > LIMITS.maxDatagramBytes) { report(systemError('EMSGSIZE', 'send', context)); return }
       const to = this.destination(ip)
       if (typeof to !== 'string') { report(systemError(to.code, 'send', context)); return }
-      // A limit at or above the system's own cuts no path short, and a datagram that names one is not sent through a
-      // proxy or a tunnel, so only a lower one is named.
-      const hops = this.ttl !== undefined && this.ttl < DEFAULT_TTL && this.handle?.datagramTtl === true ? { ttl: this.ttl } : {}
-      ;(this.writer as Writer).write({ data: Buffer.concat(list), address: to, port, family: familyOf(to), ...hops })
-        .then(() => { report(null) }, (error: unknown) => { report(toNodeError(error, context)) })
+      // Node's sockets send to the limited broadcast address only after setBroadcast(true).
+      if (to === '255.255.255.255' && this.multicast.bound && !this.multicast.broadcast) { report(systemError('EACCES', 'send', context)); return }
+      // A group has its own time to live. For another address, a limit at or above the system's own cuts no path
+      // short, and a datagram that names one is not sent through a proxy or a tunnel, so only a lower one is named.
+      const ttl = options.isGroup(to) ? multicastHops(to, this.multicast.ttl) : this.ttl !== undefined && this.ttl < DEFAULT_TTL ? this.ttl : undefined
+      const hops = ttl !== undefined && this.handle?.datagramTtl === true ? { ttl } : {}
+      const data = Buffer.concat(list)
+      this.multicast.after(() => {
+        ;(this.writer as Writer).write({ data, address: to, port, family: familyOf(to), ...hops })
+          .then(() => { report(null) }, (error: unknown) => { report(toNodeError(error, context)) })
+      })
     }
     if (peer !== null) { put(peer.address); return }
     this.resolveAddress(call.address ?? (this.type === 'udp6' && (this.settings.lookup !== undefined || ipFamilies()) ? '::1' : '127.0.0.1'), (error, ip) => {
@@ -464,7 +498,8 @@ export class Socket extends adoptable(EventEmitter) {
     this.closing = true
     const handle = this.handle
     const pending = handle !== null
-      ? (this[kShare]?.keep(handle) === true ? Promise.resolve() : handle.close())
+      // Behind a datagram still waiting for a multicast call to be answered.
+      ? (this[kShare]?.keep(handle) === true ? Promise.resolve() : this.multicast.pending?.then(async () => { await handle.close() }) ?? handle.close())
       : (this.bindPromise?.then(async (bound) => { await bound?.close() }) ?? Promise.resolve())
     const released = pending.catch(() => {})
     // A bind on this port in this realm waits until the broker has let it go.
@@ -504,21 +539,52 @@ export class Socket extends adoptable(EventEmitter) {
   }
 
   setTTL (ttl: number): number { const set = options.setTTL(this.optionState(), ttl); this.ttl = ttl | 0; return set }
-  setMulticastTTL (ttl: number): number { return options.setMulticastTTL(this.optionState(), ttl) }
-  setMulticastLoopback<T> (flag: T): T { return options.setMulticastLoopback(this.optionState(), flag) }
-  setBroadcast (_flag: boolean): void { options.setBroadcast(this.optionState()) }
-  setMulticastInterface (interfaceAddress: string): void { options.setMulticastInterface(this.optionState(), interfaceAddress) }
+  setMulticastTTL (ttl: number): number { const set = options.setMulticastTTL(this.optionState(), ttl); this.multicast.ttl = ttl | 0; return set }
+  setMulticastLoopback<T> (flag: T): T {
+    const set = options.setMulticastLoopback(this.optionState(), flag)
+    if (this.multicast.bound) this.multicast.loopback(Boolean(flag))
+    return set
+  }
+
+  setBroadcast (flag: boolean): void { options.setBroadcast(this.optionState()); this.multicast.broadcast = Boolean(flag) }
+  setMulticastInterface (interfaceAddress: string): void {
+    options.setMulticastInterface(this.optionState(), interfaceAddress)
+    if (this.multicast.bound) this.multicast.useInterface(interfaceAddress)
+  }
+
   setRecvBufferSize (size: number): void { setReceiveSize(this.optionState(), size); if (size !== 0) this.receiveSize = size }
   setSendBufferSize (size: number): void { setSendSize(this.optionState(), size); if (size !== 0) this.sendSize = size }
   getRecvBufferSize (): number { setReceiveSize(this.optionState(), 0); return this.receiveSize || DEFAULT_BUFFER_SIZE }
   getSendBufferSize (): number { setSendSize(this.optionState(), 0); return this.sendSize || DEFAULT_BUFFER_SIZE }
-  addMembership (multicastAddress: string, _multicastInterface?: string): void { options.addMembership(this.optionState(), multicastAddress) }
-  dropMembership (multicastAddress: string, _multicastInterface?: string): void { options.dropMembership(this.optionState(), multicastAddress) }
-  addSourceSpecificMembership (sourceAddress: string, groupAddress: string, _multicastInterface?: string): void {
-    options.addSourceSpecificMembership(this.optionState(), sourceAddress, groupAddress)
+  addMembership (multicastAddress: string, multicastInterface?: string): void {
+    if (!this.takesGroups()) options.addMembership(this.optionState(), multicastAddress)
+    options.needsGroup(multicastAddress)
+    this.healthCheck()
+    this.multicast.join('addMembership', String(multicastAddress), undefined, multicastInterface)
   }
-  dropSourceSpecificMembership (sourceAddress: string, groupAddress: string, _multicastInterface?: string): void {
-    options.dropSourceSpecificMembership(this.optionState(), sourceAddress, groupAddress)
+
+  dropMembership (multicastAddress: string, multicastInterface?: string): void {
+    if (!this.takesGroups()) options.dropMembership(this.optionState(), multicastAddress)
+    options.needsGroup(multicastAddress)
+    this.healthCheck()
+    this.multicast.leave('dropMembership', String(multicastAddress), undefined, multicastInterface)
+  }
+
+  addSourceSpecificMembership (sourceAddress: string, groupAddress: string, multicastInterface?: string): void {
+    if (!this.takesGroups()) options.addSourceSpecificMembership(this.optionState(), sourceAddress, groupAddress)
+    options.sourceAndGroup(this.optionState(), sourceAddress, groupAddress)
+    this.multicast.join('addSourceSpecificMembership', groupAddress, sourceAddress, multicastInterface)
+  }
+
+  dropSourceSpecificMembership (sourceAddress: string, groupAddress: string, multicastInterface?: string): void {
+    if (!this.takesGroups()) options.dropSourceSpecificMembership(this.optionState(), sourceAddress, groupAddress)
+    options.sourceAndGroup(this.optionState(), sourceAddress, groupAddress)
+    this.multicast.leave('dropSourceSpecificMembership', groupAddress, sourceAddress, multicastInterface)
+  }
+
+  /** Whether group calls go to the browser: a bound socket that has them, or one not bound yet in a browser that may. */
+  private takesGroups (): boolean {
+    return this.multicast.bound || (this.handle === null && !this.closing && chosenEndpoints())
   }
 }
 

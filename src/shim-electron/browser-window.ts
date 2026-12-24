@@ -61,10 +61,12 @@ import { arrivedAddress, electronEvent, failedLoad, matchPage, type PageSeat, ty
 import { createPageOpens } from './window-open.js'
 import { ASK_PAGE, pageRefuses } from './unload-ask.js'
 import { PARTITION_ROOT } from './session-storage.js'
-import { hasSystemWindows, openSystemWindow } from './window-system.js'
+import { hasSystemWindows, openSystemWindow, type UnloadAnswer } from './window-system.js'
 
 /** What a window does once the person has closed its window of the system. */
 const GONE = Symbol('orivon.electron.windowGone')
+const UNLOADING = Symbol('unloading')
+const STAYED = Symbol('stayed')
 
 /** The options a window reads. Every other one is accepted and has no effect: there is no window to shape. */
 interface WindowOptions {
@@ -483,6 +485,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       icon: () => iconOf(window),
       close: () => { window.close() },
       home: () => { home(window) },
+      document: () => window[STATE].seat?.realm()?.document as Document | undefined,
       unplaced: unplaced(given),
       frameless: given.frame === false || (given.titleBarStyle !== undefined && given.titleBarStyle !== 'default')
     }, readSettings(given), state.shown, parentFor(given.parent))
@@ -501,9 +504,13 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     seat.onMove?.(() => {
       const realm = seat.realm()
       const half = window[STATE].painted
-      if (realm === undefined || half === undefined || seen.has(realm)) return
-      seen.add(realm)
+      if (realm === undefined || half === undefined) return
+      // By document: a window keeps its `window` object from one page to the next, and loses the listeners.
+      const loaded = (realm.document as object | undefined) ?? realm
+      if (seen.has(loaded)) return
+      seen.add(loaded)
       stack.bindPage(half, realm)
+      half.system?.hearUnload(realm, () => window[UNLOADING](), () => { window[STAYED]() })
       const document = realm.document as Document | undefined
       const Observer = (realm as { MutationObserver?: typeof MutationObserver }).MutationObserver
       let last = ''
@@ -588,13 +595,39 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       env.app.windowCreated(this)
     }
 
-    /** The person closed the window of the system: it is gone, so a listener that keeps the window gets it back in the tab, hidden. */
+    /** What `close` answered as the person's close was about to take the page. */
+    #heard: { readonly prevented: boolean } | undefined
+
+    /** Emits `close` for the person's own close, and answers whether it was prevented; a listener that throws is reported. */
+    #saysClose (): boolean {
+      const event = electronEvent()
+      try { this.emit('close', event) } catch (error) { env.report(error) }
+      return event.defaultPrevented
+    }
+
+    /** The person is closing the window of the system, and its page is still alive: what becomes of the page. */
+    [UNLOADING] (): UnloadAnswer {
+      if (this[STATE].destroyed || this.listenerCount('close') === 0) return undefined
+      const prevented = this.#saysClose()
+      // Destroyed or hidden by the listener: the page has nothing left to ask about.
+      if (this[STATE].destroyed || this[STATE].painted?.system === undefined) return 'go'
+      this.#heard = { prevented }
+      return prevented ? 'stay' : undefined
+    }
+
+    /** The person kept the page: the next close is heard anew. */
+    [STAYED] (): void { this.#heard = undefined }
+
+    /**
+     * The person closed the window of the system: it is gone, so a listener that keeps the window gets it back in the
+     * tab, hidden. `close` is not said again where the page's going already said it.
+     */
     [GONE] (): void {
       if (this[STATE].destroyed) return
-      const event = electronEvent()
-      this.emit('close', event)
+      const prevented = this.#heard === undefined ? this.#saysClose() : this.#heard.prevented
+      this.#heard = undefined
       if (this[STATE].destroyed) return
-      if (!event.defaultPrevented) { this.closed(); return }
+      if (!prevented) { this.closed(); return }
       // `hide` from the listener has done this already.
       const half = this[STATE].painted
       if (half?.system !== undefined) {

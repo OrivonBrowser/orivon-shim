@@ -14,9 +14,12 @@ const SYSTEM = ' In Orivon, a window made during a click or a key press of the t
   'goes on, and the app is not asked again until the tab is loaded anew. A `window.open` of the app\'s page answers that window\'s own `window`, ' +
   'which reads `closed` if it was refused. Its `getBounds` and `setBounds`, `setSize`, `setPosition` and `center` are the real window\'s, and ' +
   '`resize`, `move`, `focus` and `blur` are its own; a move is seen within 250 ms. A window made with `show: false` is one only where `ready-to-show` is listened for before its page loads, and `isVisible` then answers ' +
-  'what `show` was called. `minimize`, `maximize`, `setFullScreen` and `setAlwaysOnTop` do nothing there and say so once. The person\'s close button ' +
-  'fires `close`; a listener that prevents it cannot keep the window, so the page loads again in a hidden frame and `show` paints it in the tab, as ' +
-  'it does after `hide` or once the window is given a view or a `<webview>`, and that page is painted from then on for this site. The application menu\'s ' +
+  'what `show` was called. `minimize`, `maximize`, `setFullScreen` and `setAlwaysOnTop` do nothing there and say so once. A `modal` window of ' +
+  'such a window is painted in the tab, and the page in the window is inert while it is up. The person\'s close button fires `close` while the ' +
+  'page is still there. A listener that prevents it and does not hide the window has the browser ask the person whether to leave, where they ' +
+  'have used the page; if they leave, or the browser does not ask, the page loads again in a hidden frame and `show` paints it in the tab. So ' +
+  'does a page after `hide`, from a `close` listener or not, or once the window is given a view or a `<webview>`: what was typed in it is lost, ' +
+  'and it is painted from then on for this site. The application menu\'s ' +
   'bar, its accelerators and `popup` are in it as in a painted window. A page there that goes to another site stays in it: `did-navigate` fires with ' +
   'the address before, as for a painted one, and its size and place are no longer read. It closes when the tab is closed, reloaded or leaves the app.'
 /** The `about` of the export's module in `support.json`. */

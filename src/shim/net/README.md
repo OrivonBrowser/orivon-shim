@@ -20,13 +20,26 @@ as real methods, present so feature detection (`typeof socket.setBroadcast === '
 works. `ref`/`unref` are no-ops returning `this`, as Node's contract allows. The options of a dgram socket
 are in [`dgram-options.ts`](dgram-options.ts). `setTTL` goes with each datagram (`Datagram.ttl`) when it is below 64, the
 system's usual limit: a limit that cuts no path short is left off, because a datagram that names one is refused on the
-person's proxy or tunnel. Those that only tune how a datagram travels (`setMulticastTTL`,
-`setMulticastLoopback`, `setBroadcast`, `setMulticastInterface`, the two buffer sizes) check their arguments and the socket's
-state as Node does, change nothing, and answer what Node answers. The browser sends and receives with its own settings and
-refuses every datagram to a multicast or broadcast address, so no setting could change what is sent. A membership of a
-multicast group would change what the socket receives, so `addMembership` and `addSourceSpecificMembership` refuse with
-`EACCES` and a reason, as a refused bind does, and `dropMembership` and `dropSourceSpecificMembership` throw what Node throws
-for a group never joined.
+person's proxy or tunnel. The two buffer sizes check their arguments and the socket's state as Node does and change
+nothing.
+
+**Multicast, broadcast and shared ports** ([`dgram-multicast.ts`](dgram-multicast.ts)), in a browser whose datagram
+sockets have `joinGroup`, for a site with the `net.udp.discovery` permission and a socket bound on every interface.
+`addMembership`, `addSourceSpecificMembership` and their drops keep the socket's memberships and throw what Node throws
+(`EADDRINUSE`, `ENODEV`, `ENOBUFS` at 20 groups, `EADDRNOTAVAIL`, `EINVAL`, `ENOPROTOOPT`); without the permission, or
+on loopback, they are `EACCES`. The browser's calls are asynchronous, so one it refuses anyway (the person's proxy is
+on, no card could join) is the socket's `'error'` where something listens for it. A datagram sent after a call waits
+for it. The browser names no loopback interface and no IPv6 zone, so an interface given as one is left to the system.
+`setMulticastTTL` goes with each datagram to a group, no higher than 4 to a group a router may forward (the browser
+refuses more), and 0 is sent as 1. A send to 255.255.255.255 before `setBroadcast(true)` is `EACCES`, as in Node; a
+directed broadcast address is not told apart from another. `reuseAddr` and `reusePort` ask for `reuseAddress` on ports
+1900, 3702, 5353, 6771 and 21027, and bind as usual where that is refused. On macOS the person is asked once whether
+Orivon may reach the local network, and after a no a send to a group is not sent.
+
+In a browser without `joinGroup`, the multicast options check their arguments and answer what Node answers but change
+nothing, `addMembership` and `addSourceSpecificMembership` refuse with `EACCES`, and `dropMembership` and
+`dropSourceSpecificMembership` throw what Node throws for a group never joined. Without the permission the same
+options change nothing and report no error.
 
 **[`tls.ts`](tls.ts) has two routes.** What the browser's TLS honours exactly goes to it; the rest goes to the
 shim's own ([`../tls-engine/`](../tls-engine/README.md), `route.ts` says which). On the browser's route a custom
@@ -105,8 +118,21 @@ forwarding lookup answers; an address the name does not resolve to (a lookup tha
 that goes on by the name is no failed attempt and emits no `connectionAttemptFailed`. The `dns.lookup` of the shim passed as
 `lookup` is the default. A lookup that throws
 ends the socket with its error, where Node throws out of `connect`. `localAddress` and `localPort` are checked as Node
-checks them and not sent: `orivon.net.connect` binds no local end. A TLS socket is always dialled by name, because the
+checks them (the next paragraph says what is carried). A TLS socket is always dialled by name, because the
 browser verifies the certificate for the name it is given.
+
+**The end of a connect's own** ([`local-end.ts`](local-end.ts)): `localPort` goes to `orivon.net.connect` and
+`connectSecure`, in `net`, `tls` and `http` alike. One that is taken is Node's `bind EADDRINUSE`, asked once; one below
+1024 is `bind EACCES` with nothing dialled. No browser call takes a local address, so `localAddress` is honoured where
+the connection left from it anyway (the address the system routes by, or every interface), and otherwise the
+connection is closed and the connect is `bind EADDRNOTAVAIL`: the peer has seen it, which is the difference from
+Node's refusal before the dial. The browser gives no port of the app's choosing to a connection through the person's
+proxy or tunnel, and on Linux and Windows a port that the program listens on cannot also be connected from. A browser
+without the option is asked nothing and checks nothing.
+
+**`resetAndDestroy()` is the handle's `reset`** where the browser has it: an RST, with what was not sent dropped, a
+write under way included, so the peer reads `ECONNRESET`. Without it the write side is aborted, which waits for a write
+under way. `destroy()` sends a FIN, and so do `closeAllConnections` and the other closes of `http`, as Node's do.
 
 **The `blockList` option screens the addresses this folder can see, and checks the one the browser picks once it is connected**
 ([`block-list-option.ts`](block-list-option.ts)). `net.connect`, `new net.Socket`, `net.createServer` and `tls.createServer`
@@ -133,15 +159,21 @@ both on one port (`ipv6Only` IPv6 alone), `::1` IPv6 alone, any other host IPv4.
 nothing new, which `orivon.net.localAddresses` tells apart, since an option cannot be asked about. The browser reports
 an IPv4 peer in the plain form, so a socket accepted by an IPv6 listener writes Node's `::ffff:a.b.c.d`.
 
-**[`server.ts`](server.ts) and [`dgram-socket.ts`](dgram-socket.ts) map a bind address onto a
-scope, and refuse an address that is neither loopback nor "every interface"**
-([`../bind-scope.ts`](../bind-scope.ts), `ADR-0034`). `127.0.0.1`, `::1` and `localhost` ask for
+**A listen or a bind on one address** (`bindTarget`) asks `orivon.net` for that `address`, at the `'local'` scope for
+one in `127.0.0.0/8` and at `'network'` otherwise, and `address()` answers it. An address this computer does not have is
+Node's `EADDRNOTAVAIL`. A permission that refuses it is not asked again more narrowly. What was opened is read back: a
+browser that ignored the option opened the scope's own, which is closed and reported `EADDRNOTAVAIL`. A browser
+without the option (`chosenEndpoints`) is asked nothing and refuses the same way. A name, and an address with a zone,
+refuse in every browser.
+
+**[`server.ts`](server.ts) and [`dgram-socket.ts`](dgram-socket.ts) map every other bind address onto a
+scope** ([`../bind-scope.ts`](../bind-scope.ts), `ADR-0034`). `127.0.0.1`, `::1` and `localhost` ask for
 `'local'`; no host, `0.0.0.0` and `::` ask for `'network'`, which is Node's own default. An app
 holding only the local grant that binds with no host is not refused: the `'network'` ask is
 refused as `'denied'`, is asked again as `'local'`, and `address()` reports the loopback address
 it actually got. An app holding the network grant is served on every interface as before. A
 refusal of any other host names the fix; a warning would be quiet exactly where the mistake is a
-security one, and the broker binds loopback or every interface, never one other address. Accepted
+security one, and a listener is never opened wider than the address asked. Accepted
 sockets close with the server, unlike Node: the broker closes derived handles with the server
 handle ([`handle-contracts.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/architecture/handle-contracts.md) section TcpServer).
 

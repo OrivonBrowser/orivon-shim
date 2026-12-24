@@ -127,8 +127,10 @@ before its page is loaded: otherwise nothing says it is ever to be seen. It is t
 through `opener` (`tabOf`, which the tab must expect it for), and joins by `adopt`, matched by its window as a frame is
 by its element. A page sizes, moves, focuses and closes such a window and no more, so what a window cannot do there
 brings its page back into a frame, to be painted from then on for this site (kept under the partitions' prefix in
-`localStorage`): `hide`, a `close` the app prevents after the person pressed the button, and a view or a `<webview>`,
-which are drawn in the tab. A refused window is painted, and none is asked for again until the tab is loaded anew.
+`localStorage`): `hide`, a `close` the app prevents and the person overrules, and a view or a `<webview>`,
+which are drawn in the tab. The person's close is heard in the page's `beforeunload`, after `navigate` has told a navigation from it
+(`hearUnload`), so a prevented `close` has the browser ask while the page is still there; a close the app or the tab
+makes keeps the page's `beforeunload` out (`silenceUnload`). A refused window is painted, and none is asked for again until the tab is loaded anew.
 Nothing tells a page that the browser has this: `orivon.app.openDevTools` came in the same release and stands for it.
 The tab looks at the window every 250 ms for a close or a move; the page of a window whose tab's runtime is gone closes
 itself.

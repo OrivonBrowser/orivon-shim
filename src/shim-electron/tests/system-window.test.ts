@@ -10,6 +10,8 @@ import { fakeAppCore, fakeEnv, fakeIpcBus, fakePageHost, manualTasks } from './s
 import { fakeWindow, type FakeWindow } from './support/fake-window.js'
 import { addContentsMembers, type ContentsMemberDeps } from '../contents-members.js'
 import { realmOf } from '../web-contents.js'
+import { PLACE_ATTRIBUTE } from '../frame-box.js'
+import { createMenuKeys } from '../menu-keys.js'
 
 const APP = '/orivon/app/.orivon/install/app'
 const CONFIG: BootConfig = {
@@ -29,13 +31,15 @@ const CONFIG: BootConfig = {
 interface FakeFrame { readonly attributes: Record<string, string>, readonly style: { cssText: string }, setAttribute: (n: string, v: string) => void, addEventListener: () => void }
 
 /** A window the fake browser made: an empty document until `load`, and what a page asked of it. */
-type Child = FakeWindow & { closed: boolean, asked: string[], load: () => void, close: () => void }
+type Child = FakeWindow & { closed: boolean, asked: string[], navigates: Array<() => void>, load: () => void, close: () => void }
 
 function child (): Child {
   const made = fakeWindow('about:blank') as Child
   Object.assign(made, {
     closed: false,
     asked: [] as string[],
+    navigates: [] as Array<() => void>,
+    navigation: { addEventListener: (_type: string, listener: () => void) => { made.navigates.push(listener) } },
     innerWidth: 500,
     innerHeight: 400,
     screenX: 100,
@@ -58,6 +62,7 @@ function make (given: { feature?: boolean, active?: boolean, popup?: Child | nul
   document.createElement = (tag) => {
     if (tag !== 'iframe') return createElement(tag)
     const frame: FakeFrame = { attributes: {}, style: { cssText: '' }, setAttribute: (name, value) => { frame.attributes[name] = value }, addEventListener: () => {} }
+    Object.assign(frame, { contentWindow: fakeWindow('about:blank'), getAttribute: (name: string) => frame.attributes[name] ?? null, toggleAttribute: () => {}, removeAttribute: (name: string) => { delete frame.attributes[name] } })
     return frame
   }
   document.documentElement.appendChild = (frame) => { added.push(frame) }
@@ -100,6 +105,18 @@ async function second (made: ReturnType<typeof make>, options: object = {}) {
 }
 
 afterEach(() => { vi.restoreAllMocks() })
+
+type Win = Awaited<ReturnType<typeof second>>['window']
+
+/** The browser asks the page whether it may go; what its listeners did with that. */
+function unload (popup: Child): { refused: boolean, silenced: boolean } {
+  const seen = { refused: false, silenced: false }
+  popup.fire('beforeunload', {
+    preventDefault: () => { seen.refused = true },
+    stopImmediatePropagation: () => { seen.silenced = true }
+  })
+  return seen
+}
 
 describe('a window of the system', () => {
   it('is asked for during a click, with the window\'s size and place, and the load waits for the page to join', async () => {
@@ -224,9 +241,9 @@ describe('a window of the system', () => {
     await made.join(made.popup)
     const navigated: string[] = []
     window.webContents.on('did-navigate', (_event: unknown, url: string) => { navigated.push(url) })
-    // orivon:locked-global -- a fake window this test made, not a page global
+    // orivon:locked-global -- a fake window of this test's own, made to answer as another site's does
     Object.defineProperty(made.popup, 'document', { configurable: true, get: () => { throw new Error('cross-origin') } })
-    // orivon:locked-global -- a fake window this test made, not a page global
+    // orivon:locked-global -- a fake window of this test's own, made to answer as another site's does
     Object.defineProperty(made.popup, 'location', { configurable: true, get: () => ({ get href (): string { throw new Error('cross-origin') } }) })
     made.popup.fire('pagehide', {})
     await made.tasks.drain()
@@ -234,6 +251,213 @@ describe('a window of the system', () => {
     await made.look()
     expect([navigated.length, window.isDestroyed(), events.includes('closed')]).toEqual([1, false, false])
     expect(() => window.getBounds()).not.toThrow()
+  })
+
+  it.each([['destroy', (window: Win) => { window.destroy() }], ['hide', (window: Win) => { window.hide() }]])('%s() is not stopped by the page\'s beforeunload, nor run again through its window.close', async (_name, act) => {
+    const made = make()
+    const browsers = vi.fn(() => { made.popup.closed = true })
+    Object.assign(made.popup, { close: browsers })
+    const { window, events } = await second(made)
+    await made.join(made.popup)
+    act(window)
+    expect(browsers).toHaveBeenCalledTimes(1)
+    expect(unload(made.popup).silenced).toBe(true)
+    expect(events).not.toContain('close')
+  })
+
+  describe('the person closing it', () => {
+    const listening = async (keep: (window: Win, event: { preventDefault: () => void }) => void) => {
+      const made = make()
+      const { window, events } = await second(made)
+      await made.join(made.popup)
+      window.on('close', (event: { preventDefault: () => void }) => { keep(window, event) })
+      const closes = (): number => events.filter((name) => name === 'close').length
+      const gone = async (): Promise<void> => { made.popup.closed = true; await made.look(); await made.tasks.drain() }
+      return { made, window, closes, gone }
+    }
+
+    it('says close while its page is alive, and closes with no second close', async () => {
+      const { made, window, closes, gone } = await listening(() => {})
+      expect(unload(made.popup)).toEqual({ refused: false, silenced: false })
+      expect([closes(), window.isDestroyed()]).toEqual([1, false])
+      await gone()
+      expect([closes(), window.isDestroyed()]).toEqual([1, true])
+    })
+
+    it('has the browser ask where a listener prevents close, and says nothing more when the person leaves', async () => {
+      const { made, window, closes, gone } = await listening((_window, event) => { event.preventDefault() })
+      expect(unload(made.popup).refused).toBe(true)
+      expect(closes()).toBe(1)
+      await gone()
+      expect([closes(), window.isDestroyed(), window.isVisible(), made.added.length]).toEqual([1, false, false, 1])
+    })
+
+    it('says close again after the person stayed', async () => {
+      const { made, closes } = await listening((_window, event) => { event.preventDefault() })
+      unload(made.popup)
+      made.popup.fire('pointerdown', { composedPath: () => [] })
+      unload(made.popup)
+      expect(closes()).toBe(2)
+    })
+
+    it('lets the page go with no question where a listener prevents close and hides the window', async () => {
+      const { made, window, closes } = await listening((each, event) => { event.preventDefault(); each.hide() })
+      expect(unload(made.popup)).toEqual({ refused: false, silenced: true })
+      expect([closes(), window.isDestroyed(), made.added.length]).toEqual([1, false, 1])
+    })
+
+    it('is not what a navigation or a reload of the page is', async () => {
+      const { made, closes } = await listening((_window, event) => { event.preventDefault() })
+      for (const listener of made.popup.navigates) listener()
+      expect(unload(made.popup).refused).toBe(false)
+      expect(closes()).toBe(0)
+    })
+
+    it('closes the window though a close listener throws, which is run once', async () => {
+      const thrown = vi.fn(() => { throw new Error('the app') })
+      const { window, gone, made } = await listening(thrown)
+      await gone()
+      await made.look()
+      expect([thrown.mock.calls.length, window.isDestroyed()]).toEqual([1, true])
+    })
+  })
+
+  it('places the frame of the next page where that one is not a window of the system\'s', async () => {
+    const made = make()
+    const { window } = await second(made)
+    await made.join(made.popup)
+    void window.loadURL('about:blank').catch(() => {})
+    await made.tasks.drain()
+    expect(made.popup.closed).toBe(true)
+    expect(made.added.map((frame) => Object.keys(frame.attributes).includes(PLACE_ATTRIBUTE))).toEqual([true])
+  })
+
+  it('has its page inert while a modal window of its own is up', async () => {
+    const made = make()
+    const inert = new Set<string>()
+    const root = (made.popup.document as unknown as { documentElement: { toggleAttribute?: (name: string, on: boolean) => void } }).documentElement
+    root.toggleAttribute = (name, on) => { if (on) inert.add(name); else inert.delete(name) }
+    const { window } = await second(made)
+    await made.join(made.popup)
+    const child = new made.BrowserWindow({ modal: true, parent: window, width: 500, height: 400 })
+    await made.tasks.drain()
+    expect([...inert]).toEqual(['inert'])
+    child.destroy()
+    await made.tasks.drain()
+    expect([...inert]).toEqual([])
+  })
+
+  /** The window's document has loaded: the person allowed it, and its boot has not joined. */
+  const loadedThere = (popup: Child): void => {
+    popup.load()
+    Object.assign(popup.document as object, { readyState: 'complete', URL: 'https://app.example/worker.html' })
+  }
+
+  it('shows the page last asked for where the person refuses the window', async () => {
+    const made = make()
+    const { window } = await second(made)
+    void window.loadURL('app://bundle/index.html').catch(() => {})
+    await made.tasks.drain()
+    made.popup.closed = true
+    await made.look()
+    expect(made.added.map((frame) => frame.attributes['src'])).toEqual(['https://app.example/index.html'])
+  })
+
+  it('that the person closed while its page was loading is closed, and the next one is still asked for', async () => {
+    const made = make()
+    const { window } = await second(made)
+    loadedThere(made.popup)
+    Object.assign(made.popup.document as object, { readyState: 'loading' })
+    await made.look()
+    made.popup.closed = true
+    await made.look()
+    expect([window.isDestroyed(), made.added.length]).toEqual([true, 0])
+    Object.assign(made.popup, { closed: false })
+    await second(made)
+    expect(made.realm.opened).toHaveLength(2)
+  })
+
+  it('whose page loads without joining the app says the load failed', async () => {
+    const made = make()
+    const { window } = await second(made)
+    const failed: unknown[] = []
+    window.webContents.on('did-fail-load', (_event: unknown, code: number) => { failed.push(code) })
+    loadedThere(made.popup)
+    await made.look()
+    await made.look()
+    expect(failed).toEqual([-2])
+  })
+
+  it('whose next page loads without joining says so once the page before it has gone', async () => {
+    const made = make()
+    const { window } = await second(made)
+    await made.join(made.popup)
+    const failed: unknown[] = []
+    window.webContents.on('did-fail-load', (_event: unknown, code: number) => { failed.push(code) })
+    Object.assign(made.popup.document as object, { readyState: 'complete', URL: 'https://app.example/worker.html' })
+    const settable = { href: 'https://app.example/worker.html' }
+    // orivon:locked-global -- a fake window of this test's own, whose address can be set as a window's can
+    Object.defineProperty(made.popup, 'location', { configurable: true, value: settable })
+    void window.loadURL('app://bundle/index.html').catch(() => {})
+    await made.tasks.drain()
+    await made.look()
+    expect(failed).toEqual([])
+    const unjoined = { readyState: 'complete', URL: 'https://app.example/index.html' }
+    // orivon:locked-global -- a fake window of this test's own, given the document of the page that did not join
+    Object.defineProperty(made.popup, 'document', { configurable: true, value: unjoined })
+    await made.look()
+    await made.look()
+    expect(failed).toEqual([-2])
+  })
+
+  it('loads a page of the app again once the window has gone to another site', async () => {
+    const made = make()
+    const { window } = await second(made)
+    await made.join(made.popup)
+    const set: string[] = []
+    const failed: string[] = []
+    // orivon:locked-global -- a fake window of this test's own, made to answer as another site's does
+    Object.defineProperty(made.popup, 'document', { configurable: true, get: () => { throw new Error('cross-origin') } })
+    // orivon:locked-global -- a fake window of this test's own, made to answer as another site's does
+    Object.defineProperty(made.popup, 'location', { configurable: true, get: () => ({ get href (): string { throw new Error('cross-origin') }, set href (to: string) { set.push(to) } }) })
+    void window.loadURL('app://bundle/index.html').catch((error: Error) => { failed.push(error.message) })
+    await made.tasks.drain()
+    expect([set, failed]).toEqual([['https://app.example/index.html'], []])
+  })
+
+  it('is still visible after a later load is refused', async () => {
+    const made = make()
+    const { window } = await second(made)
+    await made.join(made.popup)
+    await window.loadURL('app://bundle/nowhere.html').catch(() => {})
+    await made.tasks.drain()
+    expect([window.isVisible(), made.popup.closed]).toEqual([true, false])
+  })
+
+  it('hears the focus of the next document of its window', async () => {
+    const made = make()
+    await second(made)
+    await made.join(made.popup)
+    const window_ = made.popup as unknown as { addEventListener: (type: string, listener: () => void, capture?: boolean) => void }
+    const added: string[] = []
+    const add = window_.addEventListener
+    window_.addEventListener = (type, listener, capture) => { added.push(type); add.call(window_, type, listener, capture) }
+    // orivon:locked-global -- a fake window of this test's own, given the document of its next page
+    Object.defineProperty(made.popup, 'document', { configurable: true, value: Object.create(made.popup.document as object) })
+    await made.join(made.popup)
+    expect(added.filter((type) => type === 'focus')).toHaveLength(1)
+  })
+
+  it('has its keys read again in the next document of its window', () => {
+    const bound: string[] = []
+    const target = { document: {}, addEventListener: (type: string) => { bound.push(type) }, removeEventListener: () => {} }
+    const keys = createMenuKeys({ addEventListener: () => {}, removeEventListener: () => {} } as never, {} as never)
+    keys.listen(true)
+    keys.add(target as never)
+    keys.add(target as never)
+    target.document = {}
+    keys.add(target as never)
+    expect(bound.filter((type) => type === 'keydown')).toHaveLength(2)
   })
 
   it('says once what a page cannot do to it', async () => {

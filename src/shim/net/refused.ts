@@ -15,7 +15,7 @@
 // the shim narrowed (`../bind-scope.ts`), not an address a name resolved to, not a port a permission lists.
 
 import { systemError, type NodeShapedError } from '../node-errors.js'
-import { scopeForHost } from '../bind-scope.js'
+import { bindTarget } from '../bind-scope.js'
 
 /** The browser's own words for a refusal, or `undefined` for a failure that is none. */
 function refusalWords (error: unknown): string | undefined {
@@ -42,7 +42,7 @@ export function refusedOpen (error: unknown, syscall: 'listen' | 'bind', host: s
   const words = refusalWords(error)
   if (words === undefined) return undefined
   const [protocol, action, key] = syscall === 'listen' ? ['TCP', 'listen on', 'net.tcp.listen'] : ['UDP', 'bind', 'net.udp.bind']
-  const local = host !== undefined && scopeForHost(host) === 'local'
+  const local = host !== undefined && bindTarget(host)?.scope === 'local'
   const what = port > 0 ? `${protocol} port ${String(port)}` : `a free ${protocol} port`
   const where = local ? `on ${host}` : 'on every interface'
   const [listed, again] = port > 0 ? [`${String(port)} in the ports of`, 'of'] : ['ports in', 'in']

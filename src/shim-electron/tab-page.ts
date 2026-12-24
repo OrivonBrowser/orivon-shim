@@ -238,11 +238,15 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
    * Puts the listed page at `path` in a window of the system, where this window is to have one. A window the person
    * refused before it showed anything gives way to a frame, which the load goes on in.
    */
+  /** The document a window of the system showed as its next one was asked for. */
+  let before: unknown
   const openOut = (path: string): boolean => {
     const system = options.system?.(new URL(path, new URL('/', tab.location?.href ?? '')).href)
     if (system === undefined) return false
     const { place } = system
     out = place
+    before = undefined
+    let allowed = false
     forget = options.register(place.window, () => target?.kind === 'listed' ? target.path : undefined, ({ global, page, close }) => {
       // A later document of the same window: the page left without the tab having heard it.
       if (current !== undefined) left()
@@ -251,15 +255,18 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     })
     place.watch(() => {
       system.looked()
-      // The page left and nothing joined in its place: another site has no load event the tab could hear.
-      if (out === place && place.joined && current === undefined && !expected && !place.closed && place.elsewhere()) loaded()
+      if (!place.closed && place.committed()) allowed = true
+      // A document nothing joined from, which has no load event the tab could hear: one a load asked for, once the
+      // document before it has gone, or one the page went to by itself.
+      if (out === place && current === undefined && !place.closed && place.elsewhere() && (expected ? place.document() !== before : place.joined)) loaded()
       if (out !== place || !place.closed) return
-      if (place.joined) { system.gone(); return }
+      if (place.joined || allowed) { system.gone(); return }
       out = undefined
       forget()
       place.close()
       system.refused()
-      if (!closed) keep(addFrame(path))
+      // The page last asked for, which the load under way waits for.
+      if (!closed) keep(addFrame(target?.kind === 'listed' ? target.path : path))
     })
     return true
   }
@@ -411,7 +418,12 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       if ((element === undefined && out === undefined) || shown !== undefined || wasServed) {
         discard()
         if (!first || !openOut(next.path)) keep(addFrame(next.path))
-      } else contentWindow()?.location.assign(new URL(next.path, new URL('/', tab.location?.href ?? '')).href)
+      } else {
+        before = out?.document()
+        // `href`: of a window showing another site, it is what a page may still set.
+        const location = contentWindow()?.location
+        if (location !== undefined) location.href = new URL(next.path, new URL('/', tab.location?.href ?? '')).href
+      }
       return
     }
     discard()
