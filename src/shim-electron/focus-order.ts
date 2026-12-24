@@ -2,6 +2,14 @@
 // gets the new copy in Electron, so where a read is under way the event waits for it, briefly, and no `blur` or later
 // `focus` passes one that waits.
 
+/**
+ * Whether a tab's page has the focus as a window has it. A browser can leave `document.hasFocus()` true on a tab the
+ * person has switched away from, with no `blur`; no window out of sight has the focus.
+ */
+export function pageFocused (document: { hasFocus?: () => boolean, visibilityState?: string } | null | undefined): boolean {
+  return document?.hasFocus?.() === true && document.visibilityState !== 'hidden'
+}
+
 /** The longest a `focus` waits. */
 export const FOCUS_WAIT_MS = 150
 

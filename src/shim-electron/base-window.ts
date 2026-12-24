@@ -7,6 +7,7 @@
 
 import { refuseDestroyed } from './destroyed.js'
 import { EventEmitter } from './emitter.js'
+import { pageFocused } from './focus-order.js'
 import type { FullScreen } from './full-screen.js'
 import { electronEvent, type PageSeat, type PageWindow } from './window-load.js'
 import type { ViewLike, Views } from './web-contents-view.js'
@@ -125,8 +126,8 @@ export function createBaseWindow (deps: BaseDeps) {
     /** Whether the window has the focus and the tab has it. */
     isFocused (): boolean {
       const { painted } = this[STATE]
-      if (painted !== undefined) return painted.focused && (deps.tab as unknown as PageWindow).document?.hasFocus?.() === true
-      return this.page()?.document?.hasFocus?.() === true && !deps.tabBlurred()
+      if (painted !== undefined) return painted.focused && pageFocused((deps.tab as unknown as PageWindow).document)
+      return pageFocused(this.page()?.document) && !deps.tabBlurred()
     }
 
     isDestroyed (): boolean { return this[STATE].destroyed }

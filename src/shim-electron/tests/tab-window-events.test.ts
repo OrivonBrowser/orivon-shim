@@ -76,6 +76,18 @@ describe('the tab\'s window events', () => {
     expect(seen).toEqual(['blur', 'app blur', 'focus', 'app focus', 'blur', 'app blur'])
   })
 
+  it('a tab the person leaves blurs its window and coming back focuses it, where the browser leaves the page its focus', async () => {
+    const { made, win, seen } = watched()
+    win.on('focus', () => { seen.push('focus') })
+    win.on('blur', () => { seen.push('blur') })
+    for (const hidden of [true, false]) {
+      made.state.hidden = hidden
+      made.document.dispatchEvent(new Event('visibilitychange'))
+      await wait(5)
+    }
+    expect(seen).toEqual(['blur', 'focus'])
+  })
+
   it('focus and blur, and browser-window-focus and -blur of app, read a task later', async () => {
     const { made, win, app, seen } = watched()
     win.on('blur', () => seen.push('blur'))

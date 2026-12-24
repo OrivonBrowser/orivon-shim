@@ -16,7 +16,7 @@ import { createServedPages } from './served-page.js'
 import { ClipboardItem } from './clipboard-item.js'
 import { createClipboard, ASYNC_FROM } from './clipboard.js'
 import { MIRRORS } from './clipboard-mirror.js'
-import { holdFocus } from './focus-order.js'
+import { holdFocus, pageFocused } from './focus-order.js'
 import { createImportCertificate } from './client-certificates.js'
 import { createContentTracing } from './content-tracing.js'
 import { createCookieStorage, type CookieFs } from './cookie-storage.js'
@@ -560,7 +560,7 @@ const webContentsModule: ModuleFactory = ({ windows, global }) => {
     webContents: refusingProxy({
       getAllWebContents: all,
       fromId: (id: number) => all().find((contents) => (contents as { id: number }).id === id),
-      getFocusedWebContents: () => global.document?.hasFocus?.() === true ? windows.tab : null,
+      getFocusedWebContents: () => pageFocused(global.document) ? windows.tab : null,
       fromDevToolsTargetId: (id: string) => all().find((contents) => (contents as { getOrCreateDevToolsTargetId: () => string }).getOrCreateDevToolsTargetId() === id),
       fromFrame: (frame: unknown) => all().find((contents) => (contents as { mainFrame: WebFrameMain }).mainFrame.framesInSubtree.includes(frame as WebFrameMain))
     }, (member) => notConsidered(`webContents.${member}`), REFUSED_MEMBERS.webContents ?? [])
