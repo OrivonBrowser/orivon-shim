@@ -1,19 +1,28 @@
 // A program's bytes made ready to run: its memory imported (own-memory.ts), its growth followed (memory-bounds.ts),
 // compiled. Whoever starts several kernels of one program prepares it once and hands each the result, so no kernel
-// rewrites and compiles the same bytes again and the engine's optimised code outlives them.
+// rewrites and compiles the same bytes again and the engine's optimised code outlives them. A program published with that
+// rewriting done and marked (runnable.ts) is compiled as it is.
 
+import { sharesMemory } from '../../arena/marked.js'
+import { addNullChecks } from '../../arena/null-checks.js'
+import { addArena } from '../../arena/rewrite.js'
+import { allowCallCasts, engineHasCasts } from '../../call-casts.js'
 import { followMemoryGrowth } from '../../memory-bounds.js'
 import { type ModuleInfo, readModuleInfo } from '../../module-info.js'
+import { addPreemptionChecks } from '../../preempt-checks.js'
+import { armsTimers } from '../../preempt-marked.js'
 import { importOwnMemory } from './own-memory.js'
+import { isRunnable, marked } from './runnable.js'
 
 export interface Compiled {
   readonly module: WebAssembly.Module
   readonly info: ModuleInfo
 }
 
-/** A `Compiled` with what a kernel remembers it by. */
+/** A `Compiled` with what a kernel remembers it by, and whether it was asked to allow casts. */
 export interface Prepared extends Compiled {
   readonly key: string
+  readonly casts: boolean
 }
 
 export async function digestOf (bytes: Uint8Array): Promise<string> {
@@ -21,13 +30,48 @@ export async function digestOf (bytes: Uint8Array): Promise<string> {
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-export async function compileRunnable (bytes: Uint8Array, wasm: typeof WebAssembly): Promise<Compiled> {
-  const runnable = followMemoryGrowth(importOwnMemory(bytes))
-  const info = readModuleInfo(runnable)
-  return { info, module: await wasm.compile(runnable as Uint8Array<ArrayBuffer>) }
+function rewritten (bytes: Uint8Array, shares: boolean, checks: boolean): Uint8Array {
+  let own = importOwnMemory(bytes)
+  if (checks) own = addNullChecks(own)
+  return followMemoryGrowth(shares || sharesMemory(own, readModuleInfo(own)) ? addArena(own) : own)
+}
+
+/**
+ * The bytes to publish in place of `bytes`: rewritten once here, calls of another type allowed too, and compiled as they are
+ * by every start. The same bytes where they are that already. An engine without WebAssembly GC compiles none that has such calls.
+ */
+export function runnable (bytes: Uint8Array): Uint8Array {
+  return isRunnable(bytes) ? bytes : marked(allowCallCasts(rewritten(bytes, false, false)))
+}
+
+/**
+ * `shares` gives the program the arena, as its own export `__orivon_shared` does; `casts` lets its calls allow another
+ * type; `checks` makes a read or write near address 0 the signal it is on Linux; `preempt` makes loops look for
+ * signals, where unsaid for a program that arms timers.
+ */
+export async function compileRunnable (bytes: Uint8Array, wasm: typeof WebAssembly, shares = false, casts = false, checks = false, preempt?: boolean): Promise<Compiled> {
+  const asMarked = !shares && !checks && isRunnable(bytes)
+  const plain = asMarked ? bytes : rewritten(bytes, shares, checks)
+  // What it adds reaches no memory, so it comes after what rewrites memory accesses, marked bytes' among them.
+  let ready = casts && engineHasCasts(wasm) ? allowCallCasts(plain) : plain
+  // Last: what it adds reads the thread's own word, which no other rewriter is to check or redirect.
+  if (preempt ?? armsTimers(ready, readModuleInfo(ready))) ready = addPreemptionChecks(ready)
+  const compiled = async (made: Uint8Array): Promise<Compiled> => {
+    const info = readModuleInfo(made)
+    return { info: casts ? info : { ...info, castsRefused: true }, module: await wasm.compile(made as Uint8Array<ArrayBuffer>) }
+  }
+  try {
+    return await compiled(ready)
+  } catch (error) {
+    if (ready === plain || !(error instanceof wasm.CompileError)) throw error
+    const without = await compiled(plain)
+    console.warn(`orivon WASIX host: the program did not compile with calls of another type allowed and loops checked, so it runs without both: ${error.message}`)
+    return without
+  }
 }
 
 export async function prepareProgram (bytes: Uint8Array, wasm: typeof WebAssembly = WebAssembly): Promise<Prepared> {
-  const [key, compiled] = await Promise.all([digestOf(bytes), compileRunnable(bytes, wasm)])
-  return { key, ...compiled }
+  // As a spawn asks for it unless its environment says otherwise (call-casts.ts asksForCasts).
+  const [key, compiled] = await Promise.all([digestOf(bytes), compileRunnable(bytes, wasm, false, true)])
+  return { key, casts: true, ...compiled }
 }

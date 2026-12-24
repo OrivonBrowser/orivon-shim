@@ -12,12 +12,12 @@
 // A change is written once, as a generator of steps (`Steps`), and runs under two drivers: `runBlocking` where the realm has
 // a synchronous channel, so the whole of it is one uninterrupted stretch of this thread, and `runAsking` where it has none.
 
-import type { Orivon } from '../../contracts/capability-api.js'
 import { isLimit, LIMIT_RETRY_DELAYS_MS, retryLimited, storeQueue } from '../limit-retry.js'
 import { orivonIfAny } from '../orivon-global.js'
 import { CALL_BY, LATE, STORE_CHANGE, type StoreChanger } from '../worker/sync-channel.js'
 import { fsError } from './errors.js'
-import { isExists, isMissing, storeFs, writeAll, writeAllSync, type LinkEntry } from './link-store.js'
+import { madeElsewhere } from './notices.js'
+import { isExists, isMissing, storeFs, writeAll, writeAllSync, type LinkEntry, type StoreFs } from './link-store.js'
 import { LINK_DIR } from './store-keys.js'
 import { spin } from './sync-agent.js'
 import { retriedSync, sleepSync, syncFs, trySyncFs, type SyncOrivonFs } from './sync-orivon.js'
@@ -104,7 +104,7 @@ const firstState = (): State => ({ gen: newId(), seq: 0, hard: false, log: [] })
 
 // ---- Steps and their two drivers --------------------------------------------------------------------------------------
 
-type AsyncFs = Orivon['fs']
+type AsyncFs = StoreFs
 
 /** One call of orivon.fs, as each driver makes it. */
 export interface Step {
@@ -565,7 +565,10 @@ async function takenFor (batch: readonly Queued[]): Promise<void> {
   for (let tries = 0; ; tries += 1) {
     const twin = trySyncFs()
     const steps = attempt(wait, (hold) => serve(hold, batch))
-    if ((twin === undefined ? await runAsking(steps) : runBlocking(twin, steps)) !== undefined) return
+    const done = twin === undefined ? await runAsking(steps) : runBlocking(twin, steps)
+    // The blocking twin is not the fs a host gave the store (link-store.ts): what that remembers is told.
+    if (twin !== undefined) madeElsewhere()
+    if (done !== undefined) return
     assertPatience(wait)
     await new Promise((resolve) => setTimeout(resolve, pauseAfter(tries)))
   }

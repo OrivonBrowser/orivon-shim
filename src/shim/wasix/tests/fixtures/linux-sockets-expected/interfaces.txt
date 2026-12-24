@@ -1,0 +1,30 @@
+ioctl(fd, SIOCGIFINDEX, &r): 0 
+index 1
+ioctl(fd, SIOCGIFFLAGS, &r): 0 
+up 1 loopback 1 running 1
+ioctl(fd, SIOCGIFADDR, &r): 0 
+address 127.0.0.1 family 1
+ioctl(fd, SIOCGIFNETMASK, &r): 0 
+netmask 255.0.0.0
+ioctl(fd, SIOCGIFMTU, &r): 0 
+mtu 65536
+ioctl(fd, SIOCGIFHWADDR, &r): 0 
+loopback hardware 772 0
+ioctl(fd, SIOCGIFNAME, &r): 0 
+name lo
+ioctl(fd, SIOCGIFINDEX, &r): -1 ENODEV
+ioctl(fd, SIOCGIFCONF, &conf): 0 
+conf lists lo 1, whole records 1
+ioctl(fd, SIOCGIFCONF, &conf): 0 
+size needed 1
+ioctl(fd, SIOCOUTQ, &n): 0 
+unsent 0
+ioctl(fd, SIOCATMARK, &n) < 0: 1 
+ioctl(1000, SIOCGIFFLAGS, &r): -1 EBADF
+ioctl(pipes[0], SIOCGIFFLAGS, &r): -1 other
+if_nametoindex 1 0
+if_indextoname lo
+nameindex first 1 lo
+getifaddrs(&list): 0 
+getifaddrs lo 1
+exit 0

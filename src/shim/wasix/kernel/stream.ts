@@ -1,8 +1,8 @@
 // The site's input and output as open files: stdin read from an `InputSource`, stdout and stderr written to a `Sink`
-// (site-output.ts), which is awaited so that a slow reader slows the program. A program reads them as Wasmer presents its own.
+// (site-output.ts), which is awaited so that a slow reader slows the program. They are a program's pipes: no
+// terminal, and a "named pipe" to libuv.
 
 import type { Filestat } from '../../wasi/memory.js'
-import { Filetype } from '../../wasi/memory.js'
 import type { Sink } from '../../wasi/stdio.js'
 import { msToNs } from '../../wasi/time.js'
 import { Changes } from './changes.js'
@@ -17,7 +17,10 @@ export const FDFLAG_NONBLOCK = 4
 export const RIGHT_FD_READ = 1n << 1n
 export const RIGHT_FD_WRITE = 1n << 6n
 
-/** What Wasmer gives stdin, stdout and stderr: no seek and no tell, so `isatty` answers yes. */
+/** preview1's filetype of a stream socket, which the C library asks of the other end for nothing but its type. */
+const SOCKET_STREAM = 6
+
+/** What stdin, stdout and stderr may do: no seek and no tell. */
 const INPUT_RIGHTS = 0x820009bn
 const OUTPUT_RIGHTS = 0x82000d9n
 
@@ -25,7 +28,7 @@ const NOTHING = { hangup: false, error: 0, available: 0, outputEdge: 0, inputEdg
 
 abstract class Stream extends Changes implements OpenFile {
   readonly kind = 'stream' as const
-  readonly filetype = Filetype.CHARACTER_DEVICE
+  readonly filetype = SOCKET_STREAM
   flags: number
   readonly rights: { readonly base: bigint, readonly inheriting: bigint }
 

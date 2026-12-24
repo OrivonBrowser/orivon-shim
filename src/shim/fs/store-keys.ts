@@ -9,8 +9,17 @@ export function keyOf (confined: string): string {
   return normalize(confined).replace(/^\.\//, '').replace(/(.)\/+$/, '$1')
 }
 
+/** A removal asks the name of every record the realm holds, and the hash is slow: thousands of files would take minutes. */
+const names = new Map<string, string>()
+const NAMES_MOST = 1 << 17
+
 export function recordNameFor (key: string): string {
-  return `m${entryNameFor(key)}`
+  let name = names.get(key)
+  if (name === undefined) {
+    if (names.size >= NAMES_MOST) names.clear()
+    names.set(key, name = `m${entryNameFor(key)}`)
+  }
+  return name
 }
 
 /** Whether `key` is `folder` or inside it. */

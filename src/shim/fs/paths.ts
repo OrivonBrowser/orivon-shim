@@ -8,7 +8,6 @@
 // errors.ts's: `guarded` maps a failed orivon.fs call through its toFsError.
 
 import { isAbsolute, normalize } from 'path/posix'
-import { getOrivon } from '../orivon-global.js'
 import { codedError } from '../node-errors.js'
 import { fsQueue, retryLimitedInLine } from '../limit-retry.js'
 import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
@@ -18,6 +17,7 @@ import { fsError, pathText, toFsError, type FsCall, type NodeFsError, type PathL
 import { followLinks, hasLinks, isHidden, isShared, keyOf, learnLinks, learnLinksSync, loadTable, loadTableSync, namesAnything, refresh, refreshSync, tableVersion, wasNameSince } from './links.js'
 import { pageHooks } from './page-hooks.js'
 import { systemRefusal } from './system-bin.js'
+import { appFs } from './disk-names.js'
 
 export { fsError, pathText, type FsCall, type NodeFsError, type PathLike }
 
@@ -185,7 +185,7 @@ export async function confine (path: PathLike, syscall: string, followLast: bool
   }
   const { confined, inTmpdir } = found
   if (inTmpdir) {
-    tmpdirReady ??= getOrivon().fs.mkdir(TMPDIR_CONFINED, { recursive: true }).catch(() => { tmpdirReady = undefined })
+    tmpdirReady ??= appFs().mkdir(TMPDIR_CONFINED, { recursive: true }).catch(() => { tmpdirReady = undefined })
     await tmpdirReady
   }
   // A path call of the callback family sees what an open descriptor of the page has written.

@@ -128,6 +128,7 @@ function spawnSyncCore (
   const wire = request({
     command,
     args,
+    ...(typeof options.argv0 === 'string' ? { argv0: options.argv0 } : {}),
     cwd: childDirectory(options.cwd),
     ppid: (globalThis as { process?: { pid?: number } }).process?.pid ?? 1,
     env: environmentOf(options.env),

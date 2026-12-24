@@ -2,7 +2,9 @@
 
 import { GuestMemory } from '../../wasi/memory.js'
 import type { AnyCallName } from '../abi.js'
+import { ARENA } from '../arena/layout.js'
 import { Flag, GuestChannel } from '../channel.js'
+import { CpuTimes } from '../cpu-time.js'
 import type { RunMessage } from '../messages.js'
 import { deliverSignals } from './reentry.js'
 import { trapFunction } from './trap.js'
@@ -12,14 +14,19 @@ export function createGuest (run: RunMessage, ring: () => void, wasm: typeof Web
   const channel = new GuestChannel(run.channel, ring)
   const memory = new GuestMemory()
   memory.bind(run.memory)
+  if (run.arena !== undefined) memory.bindUpper(run.arena, ARENA)
   const trap = trapFunction(wasm)
   let left = false
   let failure: unknown
   let instance: WebAssembly.Instance
+  const cpu = new CpuTimes(run.cpuTimes)
+  cpu.begin(run.cpuSlot)
+  channel.blocked = (blocked) => { if (blocked) cpu.blocks(run.cpuSlot); else cpu.wakes(run.cpuSlot) }
 
   const guest: Guest = {
     run,
     channel,
+    cpu,
     memory,
     wasm,
     get instance () { return instance },
@@ -51,7 +58,8 @@ export function createGuest (run: RunMessage, ring: () => void, wasm: typeof Web
     onSignals: () => {},
     onLibraries: () => {},
     onUnwound: undefined,
-    onRewind: undefined
+    onRewind: undefined,
+    constructing: 0
   }
   return guest
 }

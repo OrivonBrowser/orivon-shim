@@ -1,0 +1,50 @@
+setsockopt(rx, SOL_SOCKET, SO_TIMESTAMP, &one, sizeof one): 0 
+setsockopt(rx, IPPROTO_IP, IP_PKTINFO, &one, sizeof one): 0 
+setsockopt(rx, IPPROTO_IP, IP_RECVTTL, &one, sizeof one): 0 
+setsockopt(rx, IPPROTO_IP, IP_RECVTOS, &one, sizeof one): 0 
+setsockopt(rx, IPPROTO_IP, IP_RECVORIGDSTADDR, &one, sizeof one): 0 
+sendto(tx, "first", 5, 0, (struct sockaddr *)&a, sizeof a): 5 
+packet 5 first time 1 pktinfo 1 ttl 7 tos 4 dest 1 flags 0
+sendmsg(tx, &m, 0): 6 
+packet 6 second time 1 pktinfo 1 ttl 3 tos 4 dest 1 flags 0
+sendmmsg(tx, out, 3, 0): 3 
+lengths 2 4 1
+recvmmsg(rx, in, 4, MSG_WAITFORONE, 0): 3 
+got 2 4 1 from the sender 1
+recvmmsg(rx, in, 4, 0, &limit): 1 
+recvmmsg(rx, in, 4, MSG_DONTWAIT, 0): 1 
+recv(rx, room[0], 4, MSG_DONTWAIT): -1 EAGAIN
+recv(rx, room[0], 4, MSG_ERRQUEUE): -1 EAGAIN
+recv(rx, small, 4, MSG_PEEK | MSG_TRUNC): 10 
+recv(rx, small, 4, MSG_PEEK): 4 
+truncated 4 flag 1
+setsockopt(tx, IPPROTO_UDP, UDP_CORK, &one, sizeof one): 0 
+recv(rx, room[0], 16, MSG_DONTWAIT): -1 EAGAIN
+setsockopt(tx, IPPROTO_UDP, UDP_CORK, &zero, sizeof zero): 0 
+recv(rx, room[0], 16, 0): 4 
+recv(rx, room[0], 16, 0): 4 
+setsockopt(tx, IPPROTO_UDP, UDP_SEGMENT, &segment, sizeof segment): 0 
+send(tx, "abcdefgh", 8, 0): 8 
+recv(rx, room[0], 16, 0): 3 
+recv(rx, room[0], 16, 0): 3 
+recv(rx, room[0], 16, 0): 2 
+listening state 10
+connect(client, (struct sockaddr *)&listening, sizeof listening): 0 
+established 1 rtt 1
+setsockopt(conn, SOL_SOCKET, SO_RCVLOWAT, &low, sizeof low): 0 
+recv(conn, text, sizeof text, MSG_DONTWAIT): 3 
+recv(conn, text, sizeof text, 0): 5 
+setsockopt(conn, SOL_SOCKET, SO_PEEK_OFF, &off, sizeof off): 0 
+recv(conn, text, 3, MSG_PEEK): 3 
+peeked 234
+recv(conn, text, 3, MSG_PEEK): 3 
+peeked 567
+recv(conn, text, 4, 0): 4 
+read 0123
+send(conn, "m", 1, MSG_MORE | MSG_NOSIGNAL): 1 
+recv(client, text, 1, MSG_WAITALL): 1 
+shutdown(conn, SHUT_WR): 0 
+recv(client, text, 1, 0): 0 
+send(conn, "x", 1, MSG_NOSIGNAL): -1 EPIPE
+after the peer left: broken
+exit 0

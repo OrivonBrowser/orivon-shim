@@ -9,7 +9,7 @@ rmdir("d") -> ENOTEMPTY
 unlink("d") -> EISDIR
 unlink("missing") -> ENOENT
 unlink("f/") -> ENOTDIR
-rmdir(".") -> ENOTEMPTY
+rmdir(".") -> EINVAL
 rmdir("d/..") -> ENOTEMPTY
 rename("missing", "z") -> ENOENT
 rename("d", "d/sub") -> EINVAL
@@ -24,4 +24,4 @@ rename("f/", "g") -> ENOTDIR
 unlink("t/x") -> ok
 rmdir("t/") -> ok
 remove("f") -> ok
-ls .: ..:3 .:3
+ls .: ..:4 .:4

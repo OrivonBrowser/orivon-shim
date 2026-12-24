@@ -5,6 +5,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { fixture } from './support/fixture.js'
 import { buildGuest } from './support/guest-bundle.mjs'
 import { runProgram } from './support/run-program.js'
+import { dropBuffer } from '../collect.js'
 
 let guestSource = ''
 beforeAll(async () => { guestSource = await buildGuest(esbuild) })
@@ -12,15 +13,26 @@ beforeAll(async () => { guestSource = await buildGuest(esbuild) })
 const size = (): number => process.memoryUsage().rss / 2 ** 20
 
 describe('the memory of programs that have ended', () => {
+  it('is asked back without using any', async () => {
+    const before = size()
+    let most = before
+    for (let round = 0; round < 12; round++) {
+      dropBuffer(1024 ** 3)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      most = Math.max(most, size())
+    }
+    expect(most - before).toBeLessThan(200)
+  })
+
   it('is given back, so that children that use much of it do not add up', async () => {
     const before = size()
     let most = before
     const watch = setInterval(() => { most = Math.max(most, size()) }, 10)
     const program = fixture('thread-side')
-    const result = await runProgram(program, { guestSource, files: { 'thread-side.wasm': program }, args: ['thread-side', 'children', '12'] })
+    const result = await runProgram(program, { guestSource, files: { 'thread-side.wasm': program }, args: ['thread-side', 'children', '24'], deepStack: false })
     clearInterval(watch)
     expect(result.stdout).toBe('done\n')
-    // Twelve children of 100 MB held at once would be 1200 more.
-    expect(most - before).toBeLessThan(700)
+    // Twenty-four children of 100 MB held at once would be 2400 more. A system may take its time to count one as gone.
+    expect(most - before).toBeLessThan(1200)
   })
 })

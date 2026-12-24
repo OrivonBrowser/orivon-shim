@@ -16,7 +16,7 @@ it('hands a kernel a module it takes as its own, compiling nothing', async () =>
   if (program.kind !== 'threaded' || program.prepared === undefined) throw new Error(`not prepared: ${program.kind}`)
 
   const compile = vi.fn(WebAssembly.compile)
-  const compiler = new Compiler({ ...WebAssembly, compile })
+  const compiler = new Compiler({ ...WebAssembly, compile }, true)
   const bytes = program.bytes.slice()
   compiler.adopt(bytes, program.prepared)
   expect((await compiler.compile(bytes)).module).toBe(program.prepared.module)

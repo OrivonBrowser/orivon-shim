@@ -5,7 +5,7 @@
 // beside it (named with its `.ts`, as type stripping needs), and the alias
 // table read as JSON beside this file (README.md).
 
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { builtinModules, createRequire } from 'node:module'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -26,6 +26,7 @@ import { registerSourcePass } from './source-pass.ts'
 import { compiledAhead } from './precompiled.ts'
 import { escapeFilter, exactly, registerBareHooks } from './resolve-filters.ts'
 import { registerSyncHold } from './sync-agent.ts'
+import { listPackaged, holdsChildProcess } from './packaged-programs.ts'
 
 interface AliasTable {
   readonly virtualRoot: string
@@ -452,6 +453,14 @@ export function carryContext (source: string, file: string): string {
   return carry(source, file)
 }
 
+// What vite.js and webpack.js lay beside a site's pages, and how they tell that it needs them.
+export function packagedPrograms (): readonly { readonly name: string, readonly path: string }[] {
+  return listPackaged()
+}
+export function startsPrograms (file: string): boolean {
+  return holdsChildProcess(file)
+}
+
 // What `@orivon/shim/vite` and `@orivon/shim/webpack` (vite.js, webpack.js) rewrite a module with.
 export function carryMapped (source: string, options: { readonly carrier: string, readonly scripts?: 'require', readonly mappings?: string | undefined }): { readonly code: string, readonly mappings: string } | undefined {
   return mapped(source, options)
@@ -619,7 +628,21 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
         return args.kind === 'require-call' ? requireWrapper(path) : { path }
       })
       build.onResolve({ filter: /^@electron\/remote\/main$/ }, (args) => optional.shared?.(REMOTE_MAIN, args) ?? { path: REMOTE_MAIN_MODULE })
+      // A site that asks for `child_process` gets the programs a WASIX one may need beside its output (packaged-programs.ts).
+      let startsChildren = false
+      build.onStart(() => { startsChildren = false })
+      build.onEnd((result) => {
+        const { outdir, outfile, write } = build.initialOptions
+        const folder = outdir ?? (outfile === undefined ? undefined : dirname(outfile))
+        if (!startsChildren || folder === undefined || write === false || result.errors.length > 0) return
+        for (const file of listPackaged()) {
+          const to = resolve(build.initialOptions.absWorkingDir ?? process.cwd(), folder, file.name)
+          mkdirSync(dirname(to), { recursive: true })
+          copyFileSync(file.path, to)
+        }
+      })
       const answerRow = async (entry: AliasTable['entries'][number], args: OnResolveArgs): Promise<OnResolveResult> => {
+        if (entry.specifier === 'child_process' && !isShimTree(args.importer)) startsChildren = true
         // The runtime holds a module under its bare name, which answers the `node:` form too, and under the prefixed one where Node offers only that.
         const stub = optional.shared?.(entry.prefixOnly === true ? `node:${entry.specifier}` : entry.specifier, args)
         if (stub !== undefined) return stub

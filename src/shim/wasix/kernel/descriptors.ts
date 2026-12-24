@@ -1,59 +1,170 @@
 // A process's descriptors. An open file is shared by every descriptor that copies it, here and in children, and is
 // released when the last one closes.
 //
-// The numbers of the folders a program starts with stay theirs: the C library keeps a table of them and resolves every
-// path against one. A program may put a file of its own there (`exec 3<file`): the number holds that file, paths still
-// go to the folder, and closing the file puts the folder back, so no new file is ever given the number.
+// The folders a program starts with are where its C library resolves every path from. A program starts with them at 3,
+// 4 and 5, where a library that scans from 3 finds them. There their numbers stay theirs: a program may put a file of
+// its own on one (`exec 3<file`), paths still go to the folder, and closing the file puts the folder back.
+// A library that first asks for HIDDEN_FOLDERS has them moved out of the program's sight, to numbers from there on: no
+// number below the limit is theirs then, as on Linux. A new program (`exec`, `posix_spawn`) starts at 3, 4 and 5 again.
 
 import type { Descriptor, DescriptorTable, OpenFile, Preopen } from './types.js'
 import { Gone } from './call.js'
 import { E, fail } from './errno.js'
 import { LIMITS } from './limits.js'
 
+/** The number a library asks for to have the folders out of sight, and the first of theirs then. */
+export const HIDDEN_FOLDERS = 0x7fff0000
+const FIRST_FOLDER = 3
+
 const counts = new WeakMap<OpenFile, number>()
+
+const stillHeld = new WeakMap<OpenFile, () => void>()
+
+/** How many descriptors, and holds, keep `file` open. */
+export function holdsOf (file: OpenFile): number {
+  return counts.get(file) ?? 0
+}
+
+/** Runs `run` each time a hold on `file` is given back and others are left; undefined stops it. One listener a file. */
+export function onStillHeld (file: OpenFile, run: (() => void) | undefined): void {
+  if (run === undefined) stillHeld.delete(file)
+  else stillHeld.set(file, run)
+}
 
 function retain (file: OpenFile): void {
   counts.set(file, (counts.get(file) ?? 0) + 1)
 }
 
+const releasing = new WeakMap<OpenFile, Array<() => void | Promise<void>>>()
+
+/** Runs `run` when the last descriptor of `file` closes, after the calls under way on it and before the file is released:
+ * the close is done when what it returns is. */
+export function onReleased (file: OpenFile, run: () => void | Promise<void>): void {
+  releasing.set(file, [...releasing.get(file) ?? [], run])
+}
+
+/** Runs `then` once the calls under way on `file` are done, at once where there are none: as on Linux, a call holds the file it was made on. */
+function afterCalls (file: OpenFile, then: () => void | Promise<void>): void | Promise<void> {
+  const calls = file.settled?.()
+  return calls === undefined ? then() : calls.then(then)
+}
+
 /** Drops one reference; releases the file when it was the last. */
 function drop (file: OpenFile): void | Promise<void> {
   const left = (counts.get(file) ?? 0) - 1
-  if (left > 0) { counts.set(file, left); return }
+  if (left > 0) {
+    counts.set(file, left)
+    stillHeld.get(file)?.()
+    return
+  }
   counts.delete(file)
-  return file.release()
+  return afterCalls(file, () => letGo(file))
+}
+
+function letGo (file: OpenFile): void | Promise<void> {
+  const pending = (releasing.get(file) ?? []).map((run) => run()).filter((done) => done !== undefined)
+  releasing.delete(file)
+  return pending.length === 0 ? file.release() : Promise.all(pending).then(() => file.release())
+}
+
+/** Keeps a file alive while it travels between processes with no descriptor of its own; the returned function gives it back. */
+export function holdFile (file: OpenFile): () => void | Promise<void> {
+  retain(file)
+  let held = true
+  return () => {
+    if (!held) return
+    held = false
+    return drop(file)
+  }
 }
 
 /** Gives back a file that got no descriptor, unless another descriptor holds it (`/dev/stdin` and its kind). */
+export function discardFile (file: OpenFile): void | Promise<void> {
+  if (!counts.has(file)) return letGo(file)
+}
+
 function discard (file: OpenFile): void {
-  if (counts.has(file)) return
-  const released = file.release()
+  const released = discardFile(file)
   if (released !== undefined) released.catch((error) => { console.error('orivon WASIX host: a file was not released', error) })
+}
+
+/** Opens both, or neither: a table with room for one or none leaves nothing behind. */
+export async function addBoth (table: DescriptorTable, files: readonly [OpenFile, OpenFile], options: { readonly closeOnExec?: boolean } = {}): Promise<[number, number]> {
+  let first: number
+  try {
+    first = table.add(files[0], options)
+  } catch (error) {
+    discard(files[1])
+    throw error
+  }
+  try {
+    return [first, table.add(files[1], options)]
+  } catch (error) {
+    await table.close(first)
+    throw error
+  }
 }
 
 export class Descriptors implements DescriptorTable {
   #closed = false
   readonly #entries = new Map<number, Descriptor>()
   readonly #preopens = new Map<number, Preopen>()
+  onClosed: DescriptorTable['onClosed'] = undefined
+  limit: number = LIMITS.descriptors
 
   get preopens (): ReadonlyMap<number, Preopen> {
     return this.#preopens
   }
 
   get (fd: number): Descriptor | undefined {
-    return this.#entries.get(fd)
+    return this.#entries.get(fd) ?? this.#hidden(fd)
   }
 
   need (fd: number): Descriptor {
-    const found = this.#entries.get(fd)
+    const found = this.get(fd)
     if (found === undefined) throw fail(E.BADF)
     return found
+  }
+
+  /** A folder out of sight, which paths name but which is no descriptor: it is not in `entries` and cannot be closed. */
+  #hidden (fd: number): Descriptor | undefined {
+    if (fd < HIDDEN_FOLDERS) return undefined
+    const preopen = this.#preopens.get(fd)
+    return preopen === undefined ? undefined : { file: preopen.file, closeOnExec: false, preopenName: preopen.name }
+  }
+
+  hideFolders (): void {
+    this.#numberFolders(HIDDEN_FOLDERS)
+  }
+
+  /** Numbers the folders from `first` on, and gives up or takes the descriptors the old and new numbers are. */
+  #numberFolders (first: number): void {
+    const folders = [...this.#preopens]
+    if (folders.length === 0 || folders[0]![0] === first) return
+    this.#preopens.clear()
+    folders.forEach(([old, preopen], index) => {
+      // A file the program or its parent put on the number stays.
+      if (this.#entries.get(old)?.preopenName !== undefined) {
+        this.#entries.delete(old)
+        void drop(preopen.file)
+      }
+      const fd = first + index
+      this.#preopens.set(fd, preopen)
+      if (first < HIDDEN_FOLDERS && !this.#entries.has(fd)) this.#put(fd, preopen.file, false)
+    })
+  }
+
+  checkRoom (): void {
+    let fd = 0
+    while (this.#entries.has(fd)) fd++
+    if (fd >= this.limit) throw fail(E.MFILE)
   }
 
   add (file: OpenFile, options: { readonly closeOnExec?: boolean, readonly minimum?: number, readonly preopenName?: string } = {}): number {
     let fd = Math.max(0, options.minimum ?? 0)
     while (this.#entries.has(fd)) fd++
-    if (this.#closed || fd >= LIMITS.descriptors) {
+    // As on Linux, no new number reaches the limit: a program may size a table by it.
+    if (this.#closed || fd >= this.limit) {
       discard(file)
       throw this.#closed ? new Gone() : fail(E.MFILE)
     }
@@ -66,21 +177,29 @@ export class Descriptors implements DescriptorTable {
   }
 
   async set (fd: number, file: OpenFile, options: { readonly closeOnExec?: boolean } = {}): Promise<void> {
-    if (fd < 0 || fd >= LIMITS.descriptors) throw fail(E.BADF)
+    if (fd < 0 || fd >= this.limit) throw fail(E.BADF)
     if (this.#closed) {
       discard(file)
       throw new Gone()
     }
     const old = this.#entries.get(fd)
     this.#put(fd, file, options.closeOnExec ?? false)
-    if (old !== undefined) await drop(old.file)
+    if (old !== undefined) await this.#gone(old)
+  }
+
+  /** A descriptor that is no longer in the table. */
+  #gone (entry: Descriptor): void | Promise<void> {
+    this.onClosed?.(this, entry.file)
+    return drop(entry.file)
   }
 
   #put (fd: number, file: OpenFile, closeOnExec: boolean): void {
     retain(file)
     // The folder itself, put back on its number, is the program's preopen again.
     const preopen = this.#preopens.get(fd)
-    this.#entries.set(fd, { file, closeOnExec, ...(preopen?.file === file ? { preopenName: preopen.name } : {}) })
+    // It says close-on-exec, so that a program looking for numbers it would hand a child finds none it did not open;
+    // across exec it is put back all the same.
+    this.#entries.set(fd, preopen?.file === file ? { file, closeOnExec: true, preopenName: preopen.name } : { file, closeOnExec })
   }
 
   /** Frees `fd`, or gives it back to the folder the program started with there. */
@@ -91,24 +210,28 @@ export class Descriptors implements DescriptorTable {
   }
 
   async close (fd: number): Promise<void> {
-    const entry = this.need(fd)
+    const entry = this.#entries.get(fd)
+    if (entry === undefined) throw fail(E.BADF)
     this.#vacate(fd)
-    await drop(entry.file)
+    await this.#gone(entry)
   }
 
   async move (from: number, to: number): Promise<void> {
-    const entry = this.need(from)
-    if (to < 0 || to >= LIMITS.descriptors) throw fail(E.BADF)
+    const entry = this.#entries.get(from)
+    if (entry === undefined) throw fail(E.BADF)
+    if (to < 0 || to >= this.limit) throw fail(E.BADF)
     if (from === to) return
     const old = this.#entries.get(to)
     const { preopenName: _, ...moved } = entry
     this.#vacate(from)
     this.#entries.set(to, moved)
-    if (old !== undefined) await drop(old.file)
+    if (old !== undefined) await this.#gone(old)
   }
 
   copy (): DescriptorTable {
     const table = new Descriptors()
+    table.onClosed = this.onClosed
+    table.limit = this.limit
     for (const [fd, entry] of this.#entries) {
       retain(entry.file)
       table.#entries.set(fd, { ...entry })
@@ -131,6 +254,8 @@ export class Descriptors implements DescriptorTable {
 
   async closeForExec (): Promise<void> {
     await this.#closeWhere((entry) => entry.closeOnExec)
+    // The new program's library may be one that scans from 3.
+    this.#numberFolders(FIRST_FOLDER)
   }
 
   async #closeWhere (chosen: (entry: Descriptor) => boolean): Promise<void> {
@@ -138,7 +263,8 @@ export class Descriptors implements DescriptorTable {
     for (const [fd, entry] of [...this.#entries]) {
       if (!chosen(entry)) continue
       this.#vacate(fd)
-      released.push(drop(entry.file))
+      // The program's threads are gone, and a lock it holds covers what they were still writing.
+      released.push(afterCalls(entry.file, () => this.#gone(entry)))
     }
     await Promise.allSettled(released)
   }

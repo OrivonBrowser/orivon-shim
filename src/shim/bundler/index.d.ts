@@ -47,6 +47,11 @@ export declare function browserRule(info: PackageInfo, wanted: string): string |
  * or TypeScript with no `enum`, JSX or parameter property; the answer goes under the same loader.
  */
 export declare function carryContext(source: string, file: string): string;
+export declare function packagedPrograms(): readonly {
+    readonly name: string;
+    readonly path: string;
+}[];
+export declare function startsPrograms(file: string): boolean;
 export declare function carryMapped(source: string, options: {
     readonly carrier: string;
     readonly scripts?: 'require';

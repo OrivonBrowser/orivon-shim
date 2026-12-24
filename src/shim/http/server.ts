@@ -9,6 +9,7 @@
 import { invalidArgType, invalidOption, outOfRangeError } from '../arg-errors.js'
 import { Server as NetServer, kSecureAccept, kListenKind, kRejection, type NetListenFn, type SecureAcceptFn } from '../net/server.js'
 import { getOrivon } from '../orivon-global.js'
+import { retryLimitedListen } from '../limit-retry.js'
 import { HttpConnection, type HttpServerHost } from './server-connection.js'
 import { serveConnection, type ForeignServer } from './foreign-server.js'
 import { IncomingMessage } from './message.js'
@@ -21,7 +22,7 @@ import type { Socket } from '../net/socket.js'
 import { callable } from '../callable-class.js'
 
 const kAttach: unique symbol = Symbol('orivon-node-shim.attach')
-const plainListen: NetListenFn = Object.assign(async (opts: Parameters<NetListenFn>[0]) => await getOrivon().net.listen(opts), { [kListenKind]: 'tcp' })
+const plainListen: NetListenFn = Object.assign(async (opts: Parameters<NetListenFn>[0]) => await retryLimitedListen(async () => await getOrivon().net.listen(opts)), { [kListenKind]: 'tcp' })
 
 /** How a server listens. Absent, it is orivon.net.listen, looked up when listen() runs, never at construction. */
 export const kListen: unique symbol = Symbol('orivon-node-shim.listen')

@@ -15,9 +15,9 @@ const run = async (which: string): Promise<RunResult> =>
 
 describe('a signal in a sleep or a handler, and mapping a file', () => {
   // The C library turns any error of a sleep into ENOTSUP, so a handler runs and the sleep goes on, as in Wasmer.
-  it('sleeps on until its time after a handler that writes', async () => {
+  it('ends a sleep with EINTR after a handler that writes', async () => {
     const result = await run('sleep')
-    expect(result.stdout).toBe('handler\nresult=0 full=1\n')
+    expect(result.stdout).toBe('handler\nresult=-1 full=0\n')
   })
 
   it('goes on after a handler raises SIGABRT, and ends by the signal when a handler aborts', async () => {

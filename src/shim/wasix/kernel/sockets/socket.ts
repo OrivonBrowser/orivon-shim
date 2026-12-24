@@ -3,12 +3,16 @@
 
 import { writeInPieces } from '../pieces.js'
 import type { Filestat } from '../../../wasi/memory.js'
-import type { Call, OpenFile, Readiness } from '../types.js'
+import type { Call, Caller, OpenFile, Readiness, Waitable } from '../types.js'
+import type { Attached } from '../waiting/conduit.js'
+import type { UnixName } from './sockaddr.js'
+import type { IpAddress } from '../../../wasi-p2/addresses.js'
 import type { Endpoint, Family } from './address.js'
 import { anyAddress } from './address.js'
 import { fail } from './errnos.js'
 import type { FamilyNet } from './family.js'
-import { Option, SocketOptions } from './options.js'
+import { interfaceIoctl } from './ioctl.js'
+import { DEFAULT_TTL, Option, SocketOptions } from './options.js'
 
 /** preview1's filetypes of a socket. */
 export const SOCKET_DGRAM = 5
@@ -31,7 +35,22 @@ export interface Received {
   readonly from?: Endpoint | undefined
   readonly truncated?: boolean
   /** The datagram's own length, where `data` is only the front of it. */
-  readonly length?: number
+  readonly length?: number | undefined
+  /** What came with the bytes (../sockets/ancillary.ts). */
+  readonly attached?: Attached | undefined
+  /** Where a Unix datagram came from. */
+  readonly fromName?: UnixName | undefined
+  /** What the host knows of a datagram's packet. */
+  readonly packet?: PacketInfo | undefined
+}
+
+export interface PacketInfo {
+  /** The address it was sent to. */
+  readonly to?: IpAddress | undefined
+  readonly ttl?: number | undefined
+  readonly tos?: number | undefined
+  /** `Date.now()` as it arrived. */
+  readonly at: number
 }
 
 export interface SendFlags {
@@ -39,12 +58,25 @@ export interface SendFlags {
   readonly to?: Endpoint | undefined
   /** Takes all of it past the send buffer's bound, for bytes that cannot be given back; a stream only. */
   readonly whole?: boolean
+  /** The Unix socket a datagram is sent to. */
+  readonly toName?: UnixName | undefined
+  readonly attached?: Attached | undefined
+  readonly noSignal?: boolean
+  /** A datagram's own hop limit, where `sendmsg` names one. */
+  readonly ttl?: number | undefined
+  readonly tos?: number | undefined
+  /** UDP_SEGMENT: the data is a batch, sent as datagrams of this many bytes. */
+  readonly segment?: number | undefined
+  /** MSG_MORE: the datagram is not yet whole. */
+  readonly more?: boolean
 }
 
 /** What one wait is for: whether it may wait, how long, and what a wait that runs out reports. */
 export interface WaitFor {
   readonly dontWait?: boolean | undefined
   readonly timeoutMs?: number | undefined
+  /** What else a change of may answer the check: another socket whose state it reads. */
+  readonly also?: Waitable | undefined
 }
 
 export abstract class Socket implements OpenFile {
@@ -87,11 +119,11 @@ export abstract class Socket implements OpenFile {
   }
 
   /** Waits for `check` to answer, asking first; a signal, or a timeout, ends it. */
-  protected async waitFor<T> (call: Call, check: () => T | undefined, { dontWait, timeoutMs }: WaitFor = {}, timedOut: 'AGAIN' | 'TIMEDOUT' = 'AGAIN'): Promise<T> {
+  protected async waitFor<T> (call: Caller, check: () => T | undefined, { dontWait, timeoutMs, also }: WaitFor = {}, timedOut: 'AGAIN' | 'TIMEDOUT' = 'AGAIN'): Promise<T> {
     const first = check()
     if (first !== undefined) return first
     if (dontWait === true || (this.flags & NONBLOCK) !== 0) fail('AGAIN')
-    const found = await call.wait([this], () => {
+    const found = await call.wait(also === undefined ? [this] : [this, also], () => {
       if (this.released) fail('BADF')
       return check()
     }, timeoutMs === undefined ? {} : { until: performance.now() + timeoutMs })
@@ -114,6 +146,17 @@ export abstract class Socket implements OpenFile {
   peerEndpoint (): Endpoint { return fail('NOTCONN') }
   /** `__wasi_sock_status`: opening, opened, closed or failed. */
   abstract status (): number
+  /** Where `MSG_PEEK` starts reading, as SO_PEEK_OFF sets it; -1 is off. */
+  peekOffset = -1
+  /** Whether it holds a name already. */
+  isBound (): boolean { return false }
+  /** The most one packet of the connection carries, where there is one. */
+  pathMtu (): number | undefined { return undefined }
+  /** Bytes written that have not left yet. */
+  unsent (): number { return 0 }
+  async ioctl (call: Call, request: number, argument: number): Promise<number | undefined> {
+    return await interfaceIoctl(this.net, this, call, request, argument)
+  }
 
   async read (call: Call, max: number): Promise<Uint8Array> {
     return (await this.recv(call, max, {})).data
@@ -144,7 +187,7 @@ export abstract class Socket implements OpenFile {
     if (option === Option.LAST_ERROR) return BigInt(this.takeError())
     if (option === Option.TYPE) return BigInt(this.filetype === SOCKET_STREAM ? 1 : 2)
     if (option === Option.PROTO) return BigInt(this.filetype === SOCKET_STREAM ? 6 : 17)
-    return this.options.sizes.get(option) ?? fail('NOPROTOOPT')
+    return this.options.sizes.get(option) ?? (option === Option.TTL ? DEFAULT_TTL : fail('NOPROTOOPT'))
   }
 
   /** Hook for an option the live socket underneath takes: no-delay and keep-alive. */

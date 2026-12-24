@@ -30,8 +30,9 @@ describe('a program that loads libraries', () => {
     const result = await run('errors')
     expect(result.stdout).toBe([
       'missing: failed to load module: Failed to find shared library ./nothing.so: entry not found', 'one: constructed',
-      'symbol: failed to resolve symbol: Missing export', 'close bad: -1', 'dlerror after: Invalid dl handle',
-      'close main: -1', 'main: Invalid dl handle', ''
+      // Names the symbol, as Linux's dlerror does; Wasmer says "Missing export".
+      'symbol: failed to resolve symbol: undefined symbol: nothing', 'close bad: -1', 'dlerror after: Invalid dl handle',
+      'close main: 0', 'main: no error', ''
     ].join('\n'))
   })
 

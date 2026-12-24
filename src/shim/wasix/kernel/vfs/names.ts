@@ -2,21 +2,36 @@
 // times as it can, looking closer only after a failure.
 
 import { dirname } from 'path/posix'
+import { IN } from '../events/masks.js'
+import { needWrite } from '../meta/permission.js'
+import { keepCreated, newAt, recordFor } from '../meta/record.js'
 import { errnoOf, errnoIn, fail, isErrno } from './errno.js'
+import { Filetypes } from './filestat.js'
 import { ask, statIfPresent } from './host.js'
 import type { MemoryFs } from './memory.js'
 import { createHardLink, createLink, fileAt, linkAt, sameFile } from './links.js'
-import { expectedFolderAbove } from './places.js'
-import { inTurn, renameOverOpen } from '../../../fs/rename-over-open.js'
+import { eventPath, expectedFolderAbove, type Place } from './places.js'
+import { renameOverOpen, turns } from '../../../fs/rename-over-open.js'
 import { MAX_PATH } from './walk.js'
-import type { Found, Vfs } from './vfs.js'
+import { HIDDEN_PREFIX, type Found, type Vfs } from './vfs.js'
+import { isPickedPath, isPickRoot, pickOf } from '../picked/place.js'
+import { bytesOfText } from '../../../fs/name-bytes.js'
+
+/** A new name, told to whoever watches its folder. */
+function made (vfs: Vfs, place: Place, isDirectory: boolean): void {
+  vfs.events.created(eventPath(place) as string, isDirectory)
+}
+
+/** The folders the host shows that a program may write in; each becomes the site's when something is made in it. */
+const MADE_WRITABLE = /^(?:var(?:\/(?:tmp|log|run|lib|cache))?|run)$/
 
 /** A file made inside an expected folder the site does not have yet makes that folder first. */
 export async function intoExpected<T> (vfs: Vfs, path: string, run: () => Promise<T>): Promise<T> {
   try {
     return await run()
   } catch (error) {
-    const folder = expectedFolderAbove(path)
+    const parent = path.slice(1, path.lastIndexOf('/'))
+    const folder = MADE_WRITABLE.test(parent) ? parent : expectedFolderAbove(path)
     if (folder === undefined || !isErrno(error, 'ENOENT') || await statIfPresent(vfs.fs, folder) !== undefined) throw error
     await ask(async () => { await vfs.fs.mkdir(folder, { recursive: true }) })
     await vfs.rootNames.made(folder)
@@ -28,8 +43,15 @@ export async function intoExpected<T> (vfs: Vfs, path: string, run: () => Promis
 function changeable (found: Found, atRoot: 'EEXIST' | 'EBUSY'): string {
   if (found.place.kind === 'none') fail('ENOENT')
   if (found.place.kind !== 'files') fail(atRoot === 'EEXIST' ? 'EEXIST' : 'EACCES')
-  if (found.place.key === '.') fail(atRoot)
+  // What the person picked stays where it is, as a mounted disk does.
+  if (found.place.key === '.' || (atRoot === 'EBUSY' && isPickRoot(found.place.key))) fail(atRoot)
   return found.place.key
+}
+
+/** A rename between a pick and anywhere else is between two disks, which Linux says before it looks at the names. */
+export function needOneDisk (source: Found, target: Found): void {
+  const disk = (found: Found): string | undefined => found.place.kind === 'files' ? pickOf(found.place.key) : undefined
+  if (disk(source) !== disk(target)) fail('EXDEV')
 }
 
 /** Both ends of a rename or a link are in one memory file system, or neither is in any: else EXDEV. */
@@ -47,15 +69,25 @@ async function refuseDotted (vfs: Vfs, base: string, path: string): Promise<neve
   fail('EEXIST')
 }
 
-export async function makeDirectory (vfs: Vfs, base: string, path: string): Promise<void> {
+export async function makeDirectory (vfs: Vfs, base: string, path: string, mode = 0o755): Promise<void> {
   await vfs.at(base, path.replace(/(.)\/+$/, '$1'), false, async (found) => {
     if (dotted(found)) return await refuseDotted(vfs, base, path)
-    if (found.place.kind === 'memory') return vfs.memory(found.place).mkdir(found.place.key)
+    if (vfs.fifos.at(found.place) !== undefined) fail('EEXIST')
+    await needWrite((at) => vfs.memory(at), found.path)
+    if (found.place.kind === 'memory') {
+      const memory = vfs.memory(found.place)
+      memory.mkdir(found.place.key)
+      if (mode !== 0o755) memory.need(found.place.key).mode = mode
+      return made(vfs, found.place, true)
+    }
     const key = changeable(found, 'EEXIST')
     // `/tmp` is there whether or not the site has made it.
     if (found.place.kind === 'files' && found.place.expected === true) fail('EEXIST')
     await intoExpected(vfs, found.path, async () => { await ask(async () => { await vfs.fs.mkdir(key) }) })
     await vfs.rootNames.made(key)
+    newAt(key)
+    if (mode !== 0o755) await keepCreated(key, mode)
+    made(vfs, found.place, true)
   })
 }
 
@@ -63,26 +95,63 @@ export async function removeDirectory (vfs: Vfs, base: string, path: string): Pr
   await vfs.at(base, path, false, async (found) => {
     if (found.lastPart === '.') fail('EINVAL')
     if (found.lastPart === '..') fail('ENOTEMPTY')
+    if (vfs.fifos.at(found.place) !== undefined) fail('ENOTDIR')
+    if (vfs.fifos.namesIn(found.place).length > 0) fail('ENOTEMPTY')
+    await needWrite((at) => vfs.memory(at), found.path)
     if (found.place.kind === 'memory') {
       vfs.memory(found.place).rmdir(found.place.key)
+      vfs.events.removed(eventPath(found.place) as string, true)
       return vfs.removedDirectory(found.path)
     }
     const key = changeable(found, 'EBUSY')
     if (linkAt(key) !== undefined) fail('ENOTDIR')
     const stat = await statIfPresent(vfs.fs, key) ?? fail('ENOENT')
     if (!stat.isDirectory) fail('ENOTDIR')
-    if ((await ask(async () => await vfs.fs.readdir(key))).length > 0) fail('ENOTEMPTY')
+    let names = await ask(async () => await vfs.fs.readdir(key))
+    // What is remembered of a folder with names in it is not enough to remove any of them on.
+    if (names.length > 0) {
+      vfs.forget(key)
+      names = await ask(async () => await vfs.fs.readdir(key))
+    }
+    for (const name of names) {
+      if (!await removable(vfs, key, name)) fail('ENOTEMPTY')
+    }
+    await removeUnnamed(vfs, key, names)
     await removeEmpty(vfs, key)
     forget(vfs, key, found.path)
     await vfs.rootNames.gone(key)
+    vfs.events.removed(eventPath(found.place) as string, true)
   })
 }
 
+/** How long an unnamed file of the site's is left alone after its last write: a tab that still holds one may be open. */
+export const ABANDONED_MS = 24 * 60 * 60 * 1000
+
+/** A file with no name, which no listing shows: one this family holds open, or one long abandoned. */
+async function removable (vfs: Vfs, folder: string, name: string): Promise<boolean> {
+  if (!name.startsWith(HIDDEN_PREFIX)) return false
+  const key = `${folder}/${name}`
+  if (vfs.nodes.find(key)?.unnamed === true) return true
+  const stat = await statIfPresent(vfs.fs, key)
+  return stat === undefined || stat.mtimeMs < Date.now() - ABANDONED_MS
+}
+
+/** Such files do not keep their folder: an open one goes on until it is closed. */
+async function removeUnnamed (vfs: Vfs, folder: string, names: readonly string[]): Promise<void> {
+  for (const name of names) {
+    const key = `${folder}/${name}`
+    await vfs.handles.pin(key)
+    await ask(async () => { await vfs.fs.rm(key) }).catch((error: unknown) => { if (!isErrno(error, 'ENOENT')) throw error })
+    vfs.nodes.drop(key)
+  }
+}
+
 /**
- * orivon.fs.rm is Node's `rm`, which removes a folder only with all that is in it. So the folder is moved aside, where no
+ * Where the browser has no `rmdir`: orivon.fs.rm is Node's `rm`, which removes a folder only with all that is in it. So the folder is moved aside, where no
  * one can add to it by its name, looked at again and put back if a file arrived in the meantime.
  */
 async function removeEmpty (vfs: Vfs, key: string): Promise<void> {
+  if (await ask(async () => await vfs.removeFolder(key))) return
   const aside = `${key}.rmdir-${crypto.randomUUID()}`
   try {
     await ask(async () => { await vfs.fs.rename(key, aside) })
@@ -113,10 +182,21 @@ async function putBack (vfs: Vfs, aside: string, key: string, names: readonly st
 
 export async function unlinkFile (vfs: Vfs, base: string, path: string): Promise<void> {
   await vfs.at(base, path, false, async (found) => {
+    await needWrite((at) => vfs.memory(at), found.path)
+    if (vfs.fifos.at(found.place) !== undefined) {
+      if (found.trailingSlash) fail('ENOTDIR')
+      return vfs.fifos.remove(found.place)
+    }
+    if (found.place.kind === 'mqueue' && found.place.name !== '') {
+      if (vfs.queues?.remove(found.place.name) !== true) fail('ENOENT')
+      return
+    }
     if (found.place.kind === 'memory') {
       const memory = vfs.memory(found.place)
       if (found.trailingSlash) fail(memory.need(found.place.key).kind === 'directory' ? 'EISDIR' : 'ENOTDIR')
-      return memory.unlink(found.place.key)
+      const node = memory.need(found.place.key)
+      memory.unlink(found.place.key)
+      return vfs.events.removed(eventPath(found.place) as string, false, node.nlink > 0)
     }
     const key = changeable(found, 'EBUSY')
     if (found.trailingSlash) {
@@ -124,6 +204,10 @@ export async function unlinkFile (vfs: Vfs, base: string, path: string): Promise
       fail(stat.isDirectory ? 'EISDIR' : 'ENOTDIR')
     }
     await vfs.handles.pin(key)
+    // An open file keeps what the store knew of it.
+    const open = vfs.nodes.find(key)
+    const record = open === undefined ? undefined : await recordFor(key)
+    if (open !== undefined && record !== undefined) open.kept = record
     try {
       await ask(async () => { await vfs.fs.rm(key) })
     } catch (error) {
@@ -133,7 +217,22 @@ export async function unlinkFile (vfs: Vfs, base: string, path: string): Promise
     }
     vfs.nodes.drop(key)
     await vfs.rootNames.gone(key)
+    vfs.events.removed(eventPath(found.place) as string, false)
   })
+}
+
+/** A file a FIFO is renamed over goes away. */
+async function removeReplaced (vfs: Vfs, target: Found): Promise<void> {
+  if (target.place.kind === 'memory') {
+    if (vfs.memory(target.place).find(target.place.key) !== undefined) vfs.memory(target.place).unlink(target.place.key)
+    return
+  }
+  const key = changeable(target, 'EBUSY')
+  const stat = await statIfPresent(vfs.fs, key)
+  if (stat === undefined) return
+  if (stat.isDirectory) fail('EISDIR')
+  await ask(async () => { await vfs.fs.rm(key) })
+  vfs.nodes.drop(key)
 }
 
 /** A folder that no longer is: what had it open has no folder to resolve a path in. */
@@ -146,10 +245,29 @@ export async function renamePath (vfs: Vfs, fromBase: string, from: string, toBa
   await vfs.at(fromBase, from, false, async (source) => {
     await vfs.at(toBase, to, false, async (target) => {
       for (const found of [source, target]) if (found.lastPart === '.' || found.lastPart === '..') fail('EBUSY')
+      needOneDisk(source, target)
+      await needWrite((at) => vfs.memory(at), source.path)
+      await needWrite((at) => vfs.memory(at), target.path)
+      if (vfs.fifos.at(source.place) !== undefined) {
+        if (source.trailingSlash || target.trailingSlash) fail('ENOTDIR')
+        await removeReplaced(vfs, target)
+        return vfs.fifos.move(source.place, target.place)
+      }
+      // A folder replaces no FIFO, and no folder that holds one, which the store cannot see.
+      const onFifo = vfs.fifos.at(target.place) !== undefined
+      if (onFifo || vfs.fifos.namesIn(target.place).length > 0) {
+        if ((await vfs.stat('/', source.path, false)).filetype === Filetypes.DIRECTORY) fail(onFifo ? 'ENOTDIR' : 'ENOTEMPTY')
+      }
       const held = inMemory(vfs, source, target)
       if (held !== undefined) {
         if ((source.trailingSlash || target.trailingSlash) && held.memory.need(held.from).kind !== 'directory') fail('ENOTDIR')
-        if (held.memory.rename(held.from, held.to)) vfs.movedFolder(source.path, target.path)
+        const isDirectory = held.memory.need(held.from).kind === 'directory'
+        const replaced = held.memory.find(held.to) !== undefined
+        if (!held.memory.rename(held.from, held.to)) return
+        // What replaced a FIFO has taken its name from it.
+        vfs.fifos.remove(target.place)
+        vfs.movedFolder(source.path, target.path)
+        vfs.events.moved(eventPath(source.place) as string, eventPath(target.place) as string, isDirectory, replaced)
         return
       }
       const fromKey = changeable(source, 'EBUSY')
@@ -163,6 +281,9 @@ export async function renamePath (vfs: Vfs, fromBase: string, from: string, toBa
         return
       }
       if (toKey.startsWith(`${fromKey}/`)) fail('EINVAL')
+      const watched = vfs.events.watching
+      const isDirectory = watched && (await statIfPresent(vfs.fs, fromKey))?.isDirectory === true
+      const replaced = watched && await statIfPresent(vfs.fs, toKey) !== undefined
       await vfs.handles.pin(toKey)
       try {
         await intoExpected(vfs, target.path, async () => { await move(vfs, fromKey, toKey) })
@@ -171,15 +292,20 @@ export async function renamePath (vfs: Vfs, fromBase: string, from: string, toBa
       }
       // Two names of one file: both stay, as rename(2) leaves them.
       if (sameFile(fromKey, toKey)) return
+      vfs.fifos.remove(target.place)
       // The record of a file with several names is under none of them.
       if (fileAt(toKey) === toKey) vfs.nodes.move(fromKey, toKey)
       else vfs.nodes.drop(toKey)
       vfs.movedFolder(source.path, target.path)
       await vfs.rootNames.gone(fromKey)
       await vfs.rootNames.made(toKey)
+      vfs.events.moved(eventPath(source.place) as string, eventPath(target.place) as string, isDirectory, replaced)
     })
   })
 }
+
+/** A program's rename in a picked folder is made by the page's `fs`, which has a queue of its own to wait in. */
+const inTurn = turns()
 
 /** A rename past the files this program holds open, where the system will not move them (../../../fs/rename-over-open.ts). */
 async function move (vfs: Vfs, from: string, to: string): Promise<void> {
@@ -206,12 +332,22 @@ async function renameError (vfs: Vfs, from: string, to: string, error: unknown):
 
 export async function makeSymlink (vfs: Vfs, target: string, base: string, path: string): Promise<void> {
   if (target === '') fail('ENOENT')
-  if (new TextEncoder().encode(target).length > MAX_PATH) fail('ENAMETOOLONG')
-  await vfs.at(base, path.replace(/(.)\/+$/, '$1'), false, async (found) => {
+  if (bytesOfText(target).length > MAX_PATH) fail('ENAMETOOLONG')
+  // A link is not a folder, so a name that ends in a slash never gets one: what is there already is EEXIST, else ENOENT.
+  // The C library writes `name/` as `name/.`.
+  const name = path.replace(/([^/])\/+\.?$/, '$1')
+  if (name !== path) await vfs.stat(base, name, false).then(() => fail('EEXIST'))
+  await vfs.at(base, name, false, async (found) => {
     if (dotted(found)) return await refuseDotted(vfs, base, path)
-    if (found.place.kind === 'memory') return vfs.memory(found.place).symlink(target, found.place.key)
+    if (vfs.fifos.at(found.place) !== undefined) fail('EEXIST')
+    await needWrite((at) => vfs.memory(at), found.path)
+    if (found.place.kind === 'memory') {
+      vfs.memory(found.place).symlink(target, found.place.key)
+      return made(vfs, found.place, false)
+    }
     const key = changeable(found, 'EEXIST')
     if (await statIfPresent(vfs.fs, key) !== undefined) fail('EEXIST')
+    if (isPickedPath(key)) fail('EPERM')
     const folder = dirname(key)
     if (folder !== '.') {
       const parent = await statIfPresent(vfs.fs, folder)
@@ -220,17 +356,29 @@ export async function makeSymlink (vfs: Vfs, target: string, base: string, path:
     }
     await intoExpected(vfs, found.path, async () => { await createLink(key, target) })
     await vfs.rootNames.made(key)
+    made(vfs, found.place, false)
   })
 }
 
 /** In memory the names are of one node; on the site's files they are the shim's (fs/link-changes.ts), as `fs.link` makes them. */
 export async function makeHardLink (vfs: Vfs, fromBase: string, from: string, follow: boolean, toBase: string, to: string): Promise<void> {
   return await vfs.at(fromBase, from, follow, async (source) => {
+    // `file/` asks for a folder, and a folder has no hard link: either way there is none to make.
+    if (source.trailingSlash && (await vfs.stat(fromBase, from, true)).filetype !== Filetypes.DIRECTORY) fail('ENOTDIR')
     if (source.place.kind === 'memory') {
       return await vfs.at(toBase, to, false, async (target) => {
         const held = inMemory(vfs, source, target)
+        await needWrite((at) => vfs.memory(at), target.path)
         held?.memory.link(held.from, held.to)
+        // Linux tells the file of its new link count, then the folder of the name.
+        vfs.events.happened(eventPath(source.place) as string, false, IN.ATTRIB)
+        made(vfs, target.place, false)
       })
+    }
+    // What the kernel makes up, as /proc, is a file system of its own: no name of it can be in another.
+    if (source.place.kind === 'made') {
+      await vfs.stat(fromBase, from, follow)
+      return fail('EXDEV')
     }
     const key = changeable(source, 'EBUSY')
     const stat = await statIfPresent(vfs.fs, key) ?? fail('ENOENT')
@@ -238,11 +386,17 @@ export async function makeHardLink (vfs: Vfs, fromBase: string, from: string, fo
     if (stat.isDirectory) fail('EPERM')
     return await vfs.at(toBase, to, false, async (target) => {
       if (target.place.kind === 'memory') fail('EXDEV')
+      // Nothing can be made under /proc, which Linux says of the name; the devices' folder is another file system.
+      if (target.path.startsWith('/proc/')) fail('ENOENT')
+      if (target.path.startsWith('/dev/')) fail('EXDEV')
       const toKey = changeable(target, 'EEXIST')
+      if (pickOf(key) !== pickOf(toKey)) fail('EXDEV')
       if (await statIfPresent(vfs.fs, toKey) !== undefined) fail('EEXIST')
+      if (isPickedPath(toKey)) fail('EPERM')
       const folder = dirname(toKey)
-      if (folder !== '.' && await statIfPresent(vfs.fs, folder) === undefined && expectedFolderAbove(target.path) === undefined) fail('ENOENT')
+      if (folder !== '.' && !vfs.knownFolder(folder) && await statIfPresent(vfs.fs, folder) === undefined && expectedFolderAbove(target.path) === undefined) fail('ENOENT')
       if (target.trailingSlash) fail('ENOENT')
+      await needWrite((at) => vfs.memory(at), target.path)
       // An open file keeps its record, and its number, while its bytes go to where both names lead.
       vfs.nodes.of(key)
       await intoExpected(vfs, target.path, async () => { await createHardLink(key, toKey) })

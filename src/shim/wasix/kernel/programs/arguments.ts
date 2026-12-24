@@ -3,26 +3,18 @@
 
 import { PathError } from '../../../wasi/fds.js'
 import { type GuestMemory, unsigned } from '../../../wasi/memory.js'
+import { bytesOfText, textOfBytes } from '../../../fs/name-bytes.js'
 import { E } from '../errno.js'
 import { LIMITS } from '../limits.js'
+
+export { bytesOfText as argumentBytes }
 
 export const MAX_ARGUMENT_BYTES = LIMITS.argumentBytes
 const MAX_STRINGS = 1 << 16
 
-const utf8 = new TextDecoder('utf-8', { fatal: true })
-
-function decode (bytes: Uint8Array): string {
-  try {
-    // A copy: TextDecoder refuses a view of shared memory, which a program's is.
-    return utf8.decode(bytes.slice())
-  } catch {
-    throw new PathError(E.INVAL)
-  }
-}
-
 export function text (memory: GuestMemory, ptr: number, length: number): string {
   if (unsigned(length) > MAX_ARGUMENT_BYTES) throw new PathError(E['2BIG'])
-  return decode(memory.bytes(ptr, length))
+  return textOfBytes(memory.bytes(ptr, length))
 }
 
 /** A path or a program's name: too long a one is refused before a byte of it is read. */
@@ -34,8 +26,7 @@ export function pathText (memory: GuestMemory, ptr: number, length: number): str
 /** Refuses what a program may not be started with: its arguments and environment together, as `execve` does. */
 export function withinArgumentLimit (args: readonly string[], env: readonly string[]): void {
   const budget = new Budget()
-  const utf8Encoder = new TextEncoder()
-  for (const list of [args, env]) for (const entry of list) budget.take(utf8Encoder.encode(entry).length + 1)
+  for (const list of [args, env]) for (const entry of list) budget.take(bytesOfText(entry).length + 1)
 }
 
 /** What is left of the room one call's strings share. */
@@ -45,6 +36,12 @@ export class Budget {
   take (bytes: number): void {
     this.#left -= bytes
     if (this.#left < 0) throw new PathError(E['2BIG'])
+  }
+
+  /** One argument or variable of `length` bytes, which its ending zero is added to. */
+  takeString (length: number): void {
+    if (length + 1 > LIMITS.argumentStringBytes) throw new PathError(E['2BIG'])
+    this.take(length + 1)
   }
 
   get left (): number {
@@ -59,13 +56,13 @@ export function stringArray (memory: GuestMemory, ptr: number, count: number, bu
   const out: string[] = []
   for (let index = 0; index < many; index++) {
     const at = unsigned(memory.readU32(unsigned(ptr) + index * 4))
-    const room = memory.view.byteLength - at
+    const room = memory.room(at, budget.left + 1)
     if (room <= 0) throw new PathError(E.FAULT)
-    const look = memory.bytes(at, Math.min(room, budget.left + 1))
+    const look = memory.bytes(at, room)
     const length = look.indexOf(0)
     if (length < 0) throw new PathError(look.length > budget.left ? E['2BIG'] : E.FAULT)
-    budget.take(length + 1)
-    out.push(decode(look.subarray(0, length)))
+    budget.takeString(length)
+    out.push(textOfBytes(look.subarray(0, length)))
   }
   return out
 }

@@ -21,6 +21,7 @@ import { type RealmView, realmToken } from '../worker/realm-views.js'
 import { SYNCHRONOUS } from '../worker/sync-channel.js'
 import type { SyncOrivonFs } from './sync-orivon.js'
 import { holdWritten } from './held-writes.js'
+import { appFs, diskPath } from './disk-names.js'
 
 /** The browser's cap on one synchronous read or write of the page. */
 export const PAGE_CAP = 2 * 1024 * 1024
@@ -238,7 +239,7 @@ export function noteLarge (): void {
     return
   }
   void (async () => {
-    const fs = getOrivon().fs
+    const fs = appFs()
     await fs.mkdir(FOLDER, { recursive: true })
     await fs.writeFile(`${FOLDER}/large`, new Uint8Array(0))
   })().catch(() => { noted = false })
@@ -338,7 +339,7 @@ export function readLarge (twin: SyncOrivonFs, path: string, size: number): Uint
   let position = 0
   while (position < size) {
     const length = Math.min(PART, size - position)
-    const part = ask(twin, current, { op: 'read', path, position, length }, length)
+    const part = ask(twin, current, { op: 'read', path: diskPath(path), position, length }, length)
     out.set(part, position)
     position += part.length
     // Shorter than asked: the file shrank since its `stat`.
@@ -365,7 +366,7 @@ function postedWrite (twin: SyncOrivonFs, path: string, data: Uint8Array): void 
   const post = (): void => {
     posts += 1
     changed = performance.now()
-    void getOrivon().fs.writeFile(part, data).catch(() => {})
+    void appFs().writeFile(part, data).catch(() => {})
   }
   post()
   for (let gap = 2; size !== data.length; gap = Math.min(gap * 1.5, 20)) {
@@ -410,7 +411,7 @@ export function writeLarge (twin: SyncOrivonFs, path: string, data: Uint8Array):
   if (current === undefined) {
     postedWrite(twin, path, data)
     holdPosted(twin, path, data)
-  } else ask(twin, current, { op: 'write', path, data }, data.length)
+  } else ask(twin, current, { op: 'write', path: diskPath(path), data }, data.length)
 }
 
 /** Removes a tree the browser will not measure in one call; false where there is no helper to ask. */
@@ -418,7 +419,7 @@ export function removeLarge (twin: SyncOrivonFs, path: string): boolean {
   noteLarge()
   const current = usable()
   if (current === undefined) { startSyncAgent(); return false }
-  ask(twin, current, { op: 'rm', path }, 0)
+  ask(twin, current, { op: 'rm', path: diskPath(path) }, 0)
   return true
 }
 

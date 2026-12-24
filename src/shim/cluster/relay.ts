@@ -108,7 +108,8 @@ export class RelayHandle {
   /** Connections the relay holds open for `worker`. */
   openFor (worker: RelayWorker): number {
     let count = 0
-    for (const relayed of this.#relayed) if (relayed.worker.id === worker.id) count++
+    // One whose socket has closed may still be passing its last bytes on: it holds no place.
+    for (const relayed of this.#relayed) if (relayed.worker.id === worker.id && !relayed.socket.destroyed) count++
     return count
   }
 
@@ -150,7 +151,8 @@ export class RelayHandle {
     const relayed: Relayed = { socket, link, worker, sent: Promise.resolve() }
     this.#relayed.add(relayed)
     socket.once('close', (hadError: boolean) => {
-      const over = (): void => { this.#forget(relayed); link.close(hadError) }
+      // Held until the close has left the link, which waits for the client's last bytes: a worker taken out meanwhile resets it.
+      const over = (): void => { link.close(hadError, () => { this.#forget(relayed) }) }
       // A connection that ended well can still have its last bytes waiting for room on the link: those go first.
       if (hadError) over()
       else void relayed.sent.then(over)
@@ -188,7 +190,9 @@ export class RelayHandle {
     const { socket, link } = relayed
     socket.on('data', (chunk: Uint8Array) => {
       socket.pause()
-      relayed.sent = link.send(chunk).then(() => { socket.resume() }, () => { socket.destroy() })
+      // It rejects only where the link has closed, and what closed it says what becomes of the socket: destroying here would
+      // drop what the worker wrote before it closed and the socket has yet to send.
+      relayed.sent = link.send(chunk).then(() => { socket.resume() }, () => {})
     })
     // 'end' is read while the last chunk may still wait for room: the worker hears of it after that chunk.
     socket.on('end', () => { void relayed.sent.then(() => { link.end() }) })

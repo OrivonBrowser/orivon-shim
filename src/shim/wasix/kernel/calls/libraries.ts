@@ -5,12 +5,12 @@
 import { dirname } from 'path/posix'
 import { PathError } from '../../../wasi/fds.js'
 import { DATA_BYTES, Flag } from '../../channel.js'
-import { RTLD_NOLOAD, type LinkEntry, type LoadPlan, type Placed } from '../../guest/dynamic/log.js'
+import { MAIN_HANDLE, RTLD_GLOBAL, RTLD_NOLOAD, type LinkEntry, type LoadPlan, type Placed } from '../../guest/dynamic/log.js'
 import { E, fail } from '../errno.js'
 import { Gone, live } from '../call.js'
 import { LIMITS } from '../limits.js'
 import { NEVER, type Call, type CallFamily, type Process, type Program, type Thread } from '../types.js'
-import { LibraryFailure, plan, type Found, type Known } from './libraries-search.js'
+import { LibraryFailure, plan, SYSTEM_LIBRARIES, type Found, type Known, type Request } from './libraries-search.js'
 import { pathText, text } from '../programs/arguments.js'
 
 /** A wait for other threads looks again this often: a thread that parks on a futex tells nobody. */
@@ -26,12 +26,13 @@ const decoder = new TextDecoder()
 interface Library {
   readonly path: string
   readonly program: Program
+  preload?: boolean | undefined
   memoryBase: number
   tableBase: number
 }
 
 interface State {
-  readonly program: Program
+  program: Program
   owner: Thread | undefined
   depth: number
   readonly log: LinkEntry[]
@@ -43,6 +44,9 @@ interface State {
   readonly frees: Map<number, number>
   /** Found for the thread that holds the lock, not yet committed. */
   pending: Found[]
+  /** Whether those were asked for without RTLD_GLOBAL, and the handles that still are. */
+  pendingLocal: boolean
+  readonly local: Set<number>
   readonly applied: WeakMap<Thread, number>
 }
 
@@ -51,10 +55,39 @@ const states = new WeakMap<Process, State>()
 function stateOf (process: Process): State {
   let state = states.get(process)
   if (state === undefined || state.program !== process.program) {
-    state = { program: process.program, owner: undefined, depth: 0, log: [], libraries: new Map(), closures: new Map(), frees: new Map(), known: { names: new Map(), paths: new Map(), next: 2 }, pending: [], applied: new WeakMap() }
+    state = { program: process.program, owner: undefined, depth: 0, log: [], libraries: new Map(), closures: new Map(), frees: new Map(), known: { names: new Map(), paths: new Map(), next: 2 }, pending: [], pendingLocal: false, local: new Set(), applied: new WeakMap() }
     states.set(process, state)
   }
   return state
+}
+
+/** A forked child has its parent's libraries: the record it replays, and what it needs to add to it. */
+export function forkLibraries (parent: Process, child: Process): void {
+  const state = states.get(parent)
+  if (state === undefined) return
+  const known: Known = { names: new Map(state.known.names), paths: new Map(state.known.paths), next: state.known.next }
+  states.set(child, {
+    program: child.program,
+    owner: undefined,
+    depth: 0,
+    log: [...state.log],
+    libraries: new Map([...state.libraries].map(([handle, library]) => [handle, { ...library }])),
+    closures: new Map(state.closures),
+    frees: new Map(state.frees),
+    known,
+    pending: [],
+    pendingLocal: false,
+    local: new Set(state.local),
+    applied: new WeakMap()
+  })
+}
+
+/** The same program compiled again (with the arena): its record stands, and its libraries are compiled again too. */
+export function rebuiltLibraries (process: Process, program: Program): void {
+  const state = states.get(process)
+  if (state === undefined) return
+  state.program = program
+  process.libraries = []
 }
 
 const pause = async (): Promise<void> => await new Promise((resolve) => setTimeout(resolve, LOOK_MS))
@@ -95,7 +128,7 @@ function answer (call: Call, data: Uint8Array, errno = E.SUCCESS): typeof NEVER 
 const json = (value: unknown): Uint8Array => encoder.encode(JSON.stringify(value))
 
 function planned (root: number, found: readonly Found[]): LoadPlan {
-  return { root, libraries: found.map(({ handle, program }) => ({ handle, path: program.path })) }
+  return { root, libraries: found.map(({ handle, program, preload }) => ({ handle, path: program.path, preload })) }
 }
 
 /** Whether the plan, and the record it becomes, fit in one answer: a cut one is not read by the guest. */
@@ -116,7 +149,7 @@ function discard (state: State): void {
 
 function keep (state: State, found: Found[]): void {
   state.pending = found
-  for (const { handle, program } of found) state.libraries.set(handle, { path: program.path, program, memoryBase: 0, tableBase: 0 })
+  for (const { handle, program, preload } of found) state.libraries.set(handle, { path: program.path, program, preload, memoryBase: 0, tableBase: 0 })
 }
 
 async function needed (call: Call): Promise<typeof NEVER> {
@@ -126,6 +159,7 @@ async function needed (call: Call): Promise<typeof NEVER> {
   const found: Found[] = []
   const request = { cwd: call.process.cwd, libraryPath: libraryPathOf(call.process.env), runtimePath: dynamic.runtimePath, origin: dirname(program.path), call }
   try {
+    await preload(call, request, state.known, found)
     for (const name of dynamic.needed) await plan(call.kernel, name, request, state.known, found)
     if (!fits(planned(0, found))) throw new LibraryFailure('too many libraries for one program')
   } catch (error) {
@@ -137,6 +171,21 @@ async function needed (call: Call): Promise<typeof NEVER> {
   }
   keep(state, found)
   return answer(call, json(planned(0, found)))
+}
+
+/** What LD_PRELOAD names is placed first. One that cannot be is said and left out, as glibc does. */
+async function preload (call: Call, request: Request, known: Known, found: Found[]): Promise<void> {
+  const names = call.process.env.find((line) => line.startsWith('LD_PRELOAD='))?.slice('LD_PRELOAD='.length).split(/[ :]+/, LIMITS.searchFolders) ?? []
+  for (const name of names.filter((entry) => entry !== '')) {
+    const before = found.length
+    try {
+      await plan(call.kernel, name, request, known, found)
+      for (const added of found.slice(before)) added.preload = true
+    } catch (error) {
+      if (!(error instanceof LibraryFailure)) throw error
+      await complain(call, `ERROR: ld.so: object '${name}' from LD_PRELOAD cannot be preloaded: ignored.\n`)
+    }
+  }
 }
 
 function libraryPathOf (env: readonly string[]): string[] {
@@ -184,18 +233,23 @@ export const librariesCalls: CallFamily = {
     const found: Found[] = []
     let root: number
     try {
-      // A library opened while the program runs brings no runtime path of the program's: the reference gives none.
-      root = await plan(call.kernel, name, { cwd: call.process.cwd, libraryPath, runtimePath: [], origin: '/', call }, state.known, found)
+      // The program's run path and folder, as for a library the program itself opens on Linux.
+      const { program } = call.process
+      root = await plan(call.kernel, name, { cwd: call.process.cwd, libraryPath, runtimePath: program.info.dynamic?.runtimePath ?? [], origin: dirname(program.path), call }, state.known, found)
       if (!fits(planned(root, found))) throw new LibraryFailure(`too many libraries for one call at ${name}`)
     } catch (error) {
       if (!(error instanceof LibraryFailure)) throw error
+      // The C library and its parts are in the program: their names open it, unless the site has a file of that name.
+      if (SYSTEM_LIBRARIES.test(name)) return answer(call, json(planned(MAIN_HANDLE, [])))
       return answer(call, encoder.encode(`failed to load module: ${error.message}`), E.NOEXEC)
     }
     keep(state, found)
+    state.pendingLocal = (flags & RTLD_GLOBAL) === 0
     if ((flags & RTLD_NOLOAD) !== 0 && found.length > 0) {
       discard(state)
       return answer(call, encoder.encode(`failed to load module: ${name} is not loaded`), E.NOEXEC)
     }
+    if (!state.pendingLocal && state.local.delete(root)) await record(call, state, { op: 'global', handle: root })
     return answer(call, json(planned(root, found)))
   },
   $dl_bytes: (call, handle: number, offset: number) => {
@@ -216,9 +270,11 @@ export const librariesCalls: CallFamily = {
     state.pending = []
     const placed: Placed[] = found.map(({ handle }) => {
       const library = state.libraries.get(handle) as Library
-      return { handle, path: library.path, memoryBase: library.memoryBase, tableBase: library.tableBase }
+      if (state.pendingLocal) state.local.add(handle)
+      return { handle, path: library.path, memoryBase: library.memoryBase, tableBase: library.tableBase, preload: library.preload, local: state.pendingLocal }
     })
-    call.process.libraries = [...call.process.libraries, ...found.map(({ handle, program }, index) => ({ handle, path: program.path, module: program.module, info: program.info, memoryBase: (placed[index] as Placed).memoryBase, tableBase: (placed[index] as Placed).tableBase }))]
+    state.pendingLocal = false
+    call.process.libraries = [...call.process.libraries, ...found.map(({ handle, program, preload }, index) => ({ handle, preload, path: program.path, module: program.module, info: program.info, memoryBase: (placed[index] as Placed).memoryBase, tableBase: (placed[index] as Placed).tableBase }))]
     await record(call, state, { op: 'load', libraries: placed })
     return E.SUCCESS
   },
@@ -260,7 +316,7 @@ export const librariesCalls: CallFamily = {
   $dl_log: async (call, from: number): Promise<number | typeof NEVER> => {
     const state = stateOf(call.process)
     // A thread that starts before the program's own libraries are recorded waits for them.
-    if (from === 0 && call.thread.tid !== call.process.pid) await until(call, () => state.log.length > 0)
+    if (from === 0 && call.thread.tid !== call.process.pid && call.process.program.info.dynamic !== undefined) await until(call, () => state.log.length > 0)
     const entries: LinkEntry[] = []
     let size = 2
     for (let index = from >>> 0; index < state.log.length; index++) {

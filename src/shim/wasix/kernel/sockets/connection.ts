@@ -4,6 +4,7 @@
 // Closing answers at once: what was written goes on by itself (../../../wasi-p2/release.ts).
 
 import type { TcpSocket } from '../../../../contracts/handles.js'
+import { resetConnection } from '../browser-members.js'
 import { releaseBehindWrites, STALL_MS } from '../../../wasi-p2/release.js'
 import type { Budget } from '../budget.js'
 import { ByteQueue } from '../bytes.js'
@@ -41,6 +42,7 @@ export class Connection {
   #released = false
   /** The errno the next receive or send reports once, then the end. */
   error = 0
+  #broken = false
 
   constructor (readonly handle: TcpSocket, private readonly limits: ConnectionLimits) {
     this.#reader = handle.readable.getReader()
@@ -50,9 +52,13 @@ export class Connection {
   }
 
   get available (): number { return this.#input.length }
+  get unsent (): number { return this.#inFlight }
   get ended (): boolean { return this.#ended || this.#readShut }
   get readShut (): boolean { return this.#readShut }
-  get writeShut (): boolean { return this.#writeShut }
+  /** Nothing more goes out: the program shut its side, or the connection broke. */
+  get writeShut (): boolean { return this.#writeShut || this.#broken }
+  /** The peer reset it or it failed: no connection any more, whether or not the program has read of it. */
+  get broken (): boolean { return this.#broken }
   get room (): number { return Math.max(0, Math.min(this.limits.send() - this.#inFlight, this.limits.budget.room)) }
 
   get #full (): boolean {
@@ -80,7 +86,9 @@ export class Connection {
   }
 
   #failed (error: unknown): void {
-    if (this.#released || (this.#writeShut && this.#readShut)) return
+    // Its reader and its writer both hear of a reset, and the program is told once.
+    if (this.#released || this.#broken || (this.#writeShut && this.#readShut)) return
+    this.#broken = true
     const errno = socketErrno(error)
     this.error = errno === E.IO ? E.CONNRESET : errno
     this.limits.onInput()
@@ -163,14 +171,16 @@ export class Connection {
     this.limits.onRoom()
   }
 
-  #release (): void {
+  #release (after?: Promise<void>): void {
     if (this.#released) return
     this.#released = true
     this.#output.clear()
     this.limits.budget.give(this.#inFlight)
     this.#inFlight = 0
     this.#reader.cancel().catch(() => {})
-    this.handle.close().catch(() => {})
+    const close = (): void => { this.handle.close().catch(() => {}) }
+    if (after === undefined) close()
+    else void after.then(close)
   }
 
   /**
@@ -184,8 +194,7 @@ export class Connection {
     this.#readShut = true
     this.#wake()
     if (reset || unread) {
-      this.#writer.abort(Object.assign(new Error('reset'), { code: 'reset' })).catch(() => {})
-      this.#release()
+      this.#release(resetConnection(this.handle, this.#writer))
       return
     }
     if (!this.#wrote) {

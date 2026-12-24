@@ -131,7 +131,7 @@ computed path ships the WebAssembly build at that path, or its bridge rewrites t
 **A shell** ([`../shell/`](../shell/)) runs `exec`'s and `execSync`'s line, a `spawn` or `execFile` with `shell`, `sh -c`, and
 a utility spawned by name where the app ships no program of that name (`shell.ts` decides which).
 
-**Refused by name:** `'ipc'` in `spawn` of anything but `node`, a synchronous child's stdio entry past stderr, and a `fork` `execPath` that does not name Node. Of these, what Node would run is no throw at the call:
+**Refused by name:** `'ipc'` or a stdio entry past stderr for a WASI preview1 or 0.2 program or the built-in shell, a synchronous child's stdio entry past stderr, and a `fork` `execPath` that does not name Node. Of these, what Node would run is no throw at the call:
 `spawn`, `execFile` and `exec` return a child that fails with the refusal, as Node's does when its program or shell cannot
 start (`'error'`, then `'close'`, and the callback first). A `uid` or `gid` other than the program's own throws Node's `EPERM`
 at the call.
@@ -182,6 +182,12 @@ rows)` tells it of a new size. Every other program, a shell's included, has none
 A pipe past stderr (`stdio[3]` and up, for `fork` and a spawned `node`) is carried as messages between the two ends,
 with a window of 256K; the child reaches it through `fs` or `new net.Socket({ fd })`.
 
+**A WASIX program** has every entry of `stdio` (`start-program.ts`, [`../worker/wasix-descriptors.ts`](../worker/wasix-descriptors.ts)):
+a pipe past stderr is a socket pair inside the program's family, as Node makes it on Linux, and `'ipc'` is Node's JSON lines over
+the descriptor `NODE_CHANNEL_FD` names. `options.shell` and `sh -c` run the program the site serves at the shell's path
+(`/bin/sh`) where there is one, and the built-in shell where not. `tests/support/spawn-scenarios.mjs` records what Node on Linux
+does with each option and `tests/wasix-program.test.ts` holds this to it.
+
 `detached` starts a group that `process.kill(-pid)` reaches. A forked child that ends by itself or by `process.exit`
 with children still running leaves them running, unheard, and its Worker stays until the last has ended; a killed child
 takes its children with it, since terminating its Worker ends theirs.
@@ -195,14 +201,16 @@ WASI program has no working directory of its own; wasi-libc resolves a relative 
 Node's `flushStdio` does; without it an unread `stderr` would hold `close` forever.
 
 **A trap is reported as `exit` with `signalCode: 'SIGABRT'`** and the trap on `stderr`, as Node
-reports a crashed child; a revoked grant is `SIGKILL`. `kill()` terminates the Worker whatever the
+reports a crashed child; a revoked grant is `SIGKILL`. `kill()` ends the child whatever the
 signal named, unless the child takes it ([above](#stdio-and-signals)), and `signalCode` reports the name passed.
 
 **`fork`'s `execArgv` is accepted and only `--expose-gc` has an effect**: it is `process.execArgv` in the child, and the
 other flags have nothing to configure in a Worker.
 
 **`kill()` stops the Worker at once and emits `'exit'` a turn later**, as Node's arrives after the
-operating system reaps the child; code that calls `kill()` and then listens for `'exit'` sees it.
+operating system reaps the child; code that calls `kill()` and then listens for `'exit'` sees it. A WASIX
+program's `SIGKILL` goes through its kernel instead, which ends every process of its family; the Worker is
+terminated if it has not answered within a second.
 `kill(0)` answers whether the child still runs. A Worker the page cannot create (a CSP without
 `blob:` workers, no `window.orivon`) is a spawn failure: `'error'`, then `'close'`.
 

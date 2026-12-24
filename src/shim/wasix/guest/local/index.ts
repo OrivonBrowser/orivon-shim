@@ -8,11 +8,13 @@ import { stackFunctions } from './stack.js'
 import { contextsFunctions } from './contexts.js'
 import { closuresFunctions } from './closures.js'
 import { librariesFunctions } from './libraries.js'
+import { modulesFunctions } from './modules.js'
 import { signalsFunctions } from './signals.js'
+import { preemptFunctions } from './preempt.js'
 
 const FAMILIES: readonly LocalFamily[] = [
   clocksFunctions, identityFunctions, futexFunctions, stackFunctions, contextsFunctions, closuresFunctions,
-  librariesFunctions, signalsFunctions
+  librariesFunctions, modulesFunctions, signalsFunctions, preemptFunctions
 ]
 
 export function localFunctions (guest: Guest, families: readonly LocalFamily[] = FAMILIES): ReadonlyMap<string, ImportFunction | object> {

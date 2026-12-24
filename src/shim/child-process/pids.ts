@@ -9,6 +9,7 @@
 /** What a registered child is asked: `ChildProcess.kill`. */
 export interface PidTarget {
   kill (signal?: string | number): boolean
+  killGroup?: (signal?: string | number) => boolean
 }
 
 /** What `process` registers for a module that starts something the realm waits on (globals-types.ts's ProcessResources). */
@@ -61,7 +62,8 @@ export function leadsGroup (child: PidTarget): void { leaders.add(child) }
 
 function signalGroup (pid: number, signal: string | 0): boolean | undefined {
   const child = children.get(pid)
-  return child !== undefined && leaders.has(child) ? child.kill(signal) : undefined
+  if (child === undefined || !leaders.has(child)) return undefined
+  return child.killGroup === undefined ? child.kill(signal) : child.killGroup(signal)
 }
 
 /** What a child that outlives its parent loses: nobody is left to hear it, so its channel closes and its output is let go. */

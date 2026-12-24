@@ -1,29 +1,33 @@
 // The import object of a program: each function it imports is answered by a part of the guest, or else by a call to the
 // kernel, by its name whichever module it is imported from (the WASIX module also serves every function of preview 1).
 
-import { NO_RESULT, PREVIEW1, SIGNATURES, THREADS, WASIX, type CallName } from '../abi.js'
+import { ARENA_IMPORT } from '../arena/layout.js'
+import { NO_RESULT, ORIVON, PREVIEW1, SIGNATURES, THREADS, WASIX, WIDE_RESULT, type CallName } from '../abi.js'
 import { E } from '../errno.js'
+import type { FunctionType } from '../module-info.js'
 import { localFunctions } from './local/index.js'
 import { direct } from './direct.js'
+import { isInvoke, type Invokes } from './exceptions.js'
 import { unstable, UNSTABLE } from './local/unstable.js'
 import { reentrant } from './reentry.js'
 import type { Guest, ImportFunction } from './types.js'
 
-const MODULES: ReadonlySet<string> = new Set([PREVIEW1, WASIX, THREADS])
+const MODULES: ReadonlySet<string> = new Set([PREVIEW1, WASIX, THREADS, ORIVON])
 
 /** What a program's import named `module.name` is given. */
-export type Link = (module: string, name: string) => unknown
+export type Link = (module: string, name: string, type?: FunctionType) => unknown
 
-export function createLink (guest: Guest): Link {
+export function createLink (guest: Guest, invokes?: Invokes): Link {
   const local = localFunctions(guest)
 
   const kernelCall = (name: CallName): ImportFunction => {
     const signature = SIGNATURES[name]
     const quiet = NO_RESULT.has(name)
+    const wide = WIDE_RESULT.has(name)
     return (...given: never[]) => {
       const args = Array.from(signature, (type, index) => (given[index] as number | bigint | undefined) ?? (type === 'I' ? 0n : 0))
       const result = guest.call(name, ...args)
-      return quiet ? undefined : result
+      return quiet ? undefined : wide ? BigInt(result) : result
     }
   }
 
@@ -44,8 +48,9 @@ export function createLink (guest: Guest): Link {
   const unknown = (module: string, name: string): ImportFunction => () =>
     guest.abort(new Error(`the program called ${module}.${name}, which this host does not have`))
 
-  const link: Link = (module, name) => {
+  const link: Link = (module, name, type) => {
     if (module === UNSTABLE) return unstable(guest, name, link(PREVIEW1, name) as ImportFunction)
+    if (invokes !== undefined && isInvoke(module, name)) return invokes.importOf(name, type)
     if (!MODULES.has(module)) return unknown(module, name)
     const own = local.get(name)
     // Through reentrant: a stack rewound through a signal handler calls the handler again, not the import's work.
@@ -59,7 +64,7 @@ export function importObject (guest: Guest, link: Link): WebAssembly.Imports {
   const imports: Record<string, Record<string, unknown>> = {}
   for (const entry of guest.run.info.imports) {
     const module = imports[entry.module] ??= {}
-    if (entry.kind === 'memory') module[entry.name] = guest.run.memory
+    if (entry.kind === 'memory') module[entry.name] = entry.name === ARENA_IMPORT.name ? guest.run.arena : guest.run.memory
     else if (entry.kind === 'function') module[entry.name] = link(entry.module, entry.name)
   }
   return imports as WebAssembly.Imports

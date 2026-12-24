@@ -10,6 +10,7 @@ import type { Socket as ShimSocket } from '../../net/socket.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { listenViaRealSocket } from '../../tests/support/real-tcp-listen.js'
 import { hasJspi } from '../../wasi/tests/support/jspi.js'
+import { RELAY_WINDOW } from '../relay-link.js'
 import { createPrimary, type PrimaryCluster } from '../primary.js'
 import { installPage, primaryProcess, until, workerModule } from './support/realm.js'
 
@@ -73,17 +74,19 @@ async function exchange (port: number, line: string): Promise<string> {
   return client.received()
 }
 
-/** What `payload` comes back as when a client sends all of it, ends its side and reads until the connection closes. */
-async function echoed (port: number, payload: Buffer): Promise<{ size: number, sha256: string }> {
+/** What `payload` comes back as when a client sends all of it, ends its side and reads until the connection closes; `failed` where that was no clean end. */
+async function echoed (port: number, payload: Buffer): Promise<{ size: number, sha256: string, failed?: string }> {
   const client = connect({ port, host: '127.0.0.1', allowHalfOpen: true })
   clients.push(client)
   const hash = createHash('sha256')
   let size = 0
+  let failed: string | undefined
   client.on('data', (chunk: Buffer) => { hash.update(chunk); size += chunk.length })
+  client.on('error', (error: NodeJS.ErrnoException) => { failed = error.code ?? error.message })
   const done = new Promise<void>((resolve) => { client.once('close', () => { resolve() }) })
   client.end(payload)
   await done
-  return { size, sha256: hash.digest('hex') }
+  return { size, sha256: hash.digest('hex'), ...(failed === undefined ? {} : { failed }) }
 }
 
 /** Bytes whose every four hold their own position, so a piece lost or moved is told from one that is not. */
@@ -181,8 +184,7 @@ describe.skipIf(!hasJspi)('two workers on one port', () => {
     const { port } = await startCluster(2, primary)
     const payload = counted(3 * 1024 * 1024)
     const back = await echoed(port, payload)
-    expect(back.size).toBe(payload.length)
-    expect(back.sha256).toBe(createHash('sha256').update(payload).digest('hex'))
+    expect(back).toEqual({ size: payload.length, sha256: createHash('sha256').update(payload).digest('hex') })
   }, 60_000)
 
   it('give the client every byte a worker wrote before it closed, whatever the primary\'s socket still has to send', async () => {
@@ -192,8 +194,48 @@ describe.skipIf(!hasJspi)('two workers on one port', () => {
     const { port } = await startCluster(1, createPrimary(primaryProcess(['node', '/pipe.js'])))
     const payload = counted(1024 * 1024)
     const back = await echoed(port, payload)
-    expect(back.size).toBe(payload.length)
-    expect(back.sha256).toBe(createHash('sha256').update(payload).digest('hex'))
+    expect(back).toEqual({ size: payload.length, sha256: createHash('sha256').update(payload).digest('hex') })
+  }, 60_000)
+
+  it('give a worker every byte the client sent, where the worker ends its own side first and reads slowly', async () => {
+    let size = 0
+    let ended = false
+    workerModule('/server.js', ({ cluster, net, scope }) => {
+      const mine = cluster.createCluster(scope.process as never) as unknown as { _setupWorker (): void }
+      mine._setupWorker()
+      net.createServer({ allowHalfOpen: true }, (socket: ShimSocket) => {
+        socket.on('error', () => {})
+        socket.on('data', (chunk: Buffer) => { size += chunk.length })
+        // Nothing is read until the client has sent all it can: the last of it waits for room in the primary.
+        socket.pause()
+        setTimeout(() => { socket.resume() }, 300)
+        socket.on('end', () => { ended = true })
+        socket.end('hello')
+      }).listen(0)
+    })
+    const { port } = await startCluster(1)
+    const payload = counted(RELAY_WINDOW + 16 * 1024)
+    expect(await echoed(port, payload)).toEqual({ size: 5, sha256: createHash('sha256').update('hello').digest('hex') })
+    await until(() => ended, 30_000)
+    expect(size).toBe(payload.length)
+  }, 60_000)
+
+  // A socket let go with bytes unread resets the connection, which the client may see after the last byte. Windows drops what
+  // the client has not read then, under Node too.
+  it.skipIf(process.platform === 'win32')('give the client every byte of a reply the worker closed behind, while the client is still sending', async () => {
+    const reply = counted(384 * 1024)
+    workerModule('/server.js', ({ cluster, net, scope }) => {
+      const mine = cluster.createCluster(scope.process as never) as unknown as { _setupWorker (): void }
+      mine._setupWorker()
+      net.createServer((socket: ShimSocket) => {
+        socket.on('error', () => {})
+        socket.once('data', () => { socket.pause(); socket.end(reply, () => { socket.destroy() }) })
+      }).listen(0)
+    })
+    listenSlowly(200)
+    const { port } = await startCluster(1)
+    const back = await echoed(port, counted(2 * 1024 * 1024))
+    expect(back.size).toBe(reply.length)
   }, 60_000)
 
   it('see the client\'s address as the socket\'s remote address', async () => {

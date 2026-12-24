@@ -1,10 +1,13 @@
 // Functions made while the program runs, and calls whose types are known only then. A closure is a table slot holding a
-// function made for its type (trampoline.ts). Only a dynamically linked program has a table that can grow, so only there
-// can a program allocate one: the rest are told it is not supported, as by Wasmer.
+// function made for its type (trampoline.ts). It needs a table that can grow and the stack pointer: a program with
+// libraries has both, and one linked statically exports both when it asks for them (the C library's linker does, where
+// libffi is linked). The rest are told it is not supported, as by Wasmer.
 
+import { forgetCasts } from '../casts.js'
 import type { ClosureDescription, Guest, LocalFamily } from '../types.js'
 import { closureModule, instantiateClosure, signatureKey, type Signature } from '../trampoline.js'
 import type { ScalarKind } from '../wasm-writer.js'
+import { closureRecordOf, makesClosures } from './closure-record.js'
 import { closureSlotsOf } from './closure-slots.js'
 import { dynamicCallFunctions } from './dynamic-call.js'
 import { Errno } from './errnos.js'
@@ -29,13 +32,23 @@ export function applyClosure (guest: Guest, slot: number, description: ClosureDe
   let module = compiled.get(signatureKey(type))
   if (module === undefined) compiled.set(signatureKey(type), module = new guest.wasm.Module(closureModule(link, type) as unknown as ArrayBuffer))
   const fn = instantiateClosure(link, module, pointer, description)
+  // The slot may have held a function of another type, which the caches of its type would still say.
+  forgetCasts(table)
   table.set(slot, fn)
   signaturesOf(guest).note(fn, type)
   return Errno.SUCCESS
 }
 
 export const closuresFunctions: LocalFamily = (guest) => {
-  const linked = guest.run.info.dynamic !== undefined
+  const dynamic = guest.run.info.dynamic !== undefined
+  const exported = (name: string): boolean => guest.instance.exports[name] !== undefined
+  const linked = (): boolean => dynamic || (exported('__indirect_function_table') && exported('__stack_pointer'))
+  // A program with libraries has its own session for the threads to agree through (dynamic/index.ts).
+  if (!dynamic && makesClosures(guest)) {
+    guest.onLibraries = () => { closureRecordOf(guest).attend() }
+    guest.publishClosure = (...args) => closureRecordOf(guest).publish('$dl_closure', ...args)
+    guest.publishClosureFree = (slot) => closureRecordOf(guest).publish('$dl_closure_free', slot)
+  }
   // What another thread of the program prepared, put into this one's table.
   guest.onClosure = (slot, description) => {
     closureSlotsOf(guest).note(slot)
@@ -45,9 +58,9 @@ export const closuresFunctions: LocalFamily = (guest) => {
 
   const allocate = (at: number): number => {
     guest.attend()
-    if (!linked) return Errno.NOTSUP
+    if (!linked()) return Errno.NOTSUP
     const slot = closureSlotsOf(guest).allocate()
-    if (slot === undefined) return Errno.FAULT
+    if (slot === undefined) return dynamic ? Errno.FAULT : Errno.NOTSUP
     try {
       const bytes = guest.memory.bytes(at >>> 0, 4)
       new DataView(bytes.buffer, bytes.byteOffset, 4).setUint32(0, slot, true)
@@ -60,7 +73,7 @@ export const closuresFunctions: LocalFamily = (guest) => {
 
   const free = (slot: number): number => {
     guest.attend()
-    if (!linked) return Errno.NOTSUP
+    if (!linked()) return Errno.NOTSUP
     const slots = closureSlotsOf(guest)
     if (slots.owns(slot >>> 0)) {
       slots.free(slot >>> 0)
@@ -85,7 +98,7 @@ export const closuresFunctions: LocalFamily = (guest) => {
 
   const prepare = (backing: number, slot: number, argumentsAt: number, argumentCount: number, resultsAt: number, resultCount: number, environment: number): number => {
     guest.attend()
-    if (!linked) return Errno.NOTSUP
+    if (!linked()) return Errno.NOTSUP
     const parameters = kinds(argumentsAt >>> 0, argumentCount >>> 0)
     if (typeof parameters === 'number') return parameters
     const results = kinds(resultsAt >>> 0, resultCount >>> 0)

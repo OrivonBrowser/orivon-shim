@@ -1,18 +1,33 @@
 // `open`: which orivon.fs flags a program's flags become, chosen so that an ordinary open is one call. A file that was
 // only read is looked at through its handle, which answers the `fstat` that usually follows.
 
+import { openControlling, openMaster, openSlave } from '../pty/registry.js'
 import type { FileStat } from '../../../../contracts/handles.js'
 import { inodeFor } from '../../../wasi/fds.js'
 import { Oflags } from '../../../wasi/preview1/flags.js'
+import { IN } from '../events/masks.js'
+import { allows, MAY } from '../meta/access.js'
+import { takeMode } from '../meta/create.js'
+import { needWrite } from '../meta/permission.js'
+import { keepCreated, newAt, recordAt, recordFor } from '../meta/record.js'
 import type { Call, OpenFile } from '../types.js'
 import { DeviceFile } from './devices.js'
 import { DIRECTORY_RIGHTS } from './directory.js'
 import { fail, isErrno } from './errno.js'
+import { Filetypes } from './filestat.js'
+import { openFifo } from './fifo.js'
 import { BytesFile, RegularFile, type Seen } from './file.js'
+import { linkAt } from './links.js'
+import { findMade, hasFallback, openMade } from './made/index.js'
+import { noteOpenedAt } from './made/opened.js'
+import { MemoryFile } from './memory.js'
 import type { PooledHandle } from './handles.js'
 import { ask, statIfPresent } from './host.js'
+import { inOrder } from './mapped.js'
 import { intoExpected } from './names.js'
-import { Right } from './positioned.js'
+import { eventPath, DEVICE_LINKS } from './places.js'
+import { Positioned, Right } from './positioned.js'
+import { isSocketFile, mayBeSocket } from './socket-files.js'
 import type { Found, Vfs } from './vfs.js'
 
 /** What a file just made or emptied looks like, which a link's own file looks like too. */
@@ -32,15 +47,31 @@ export async function openPath (vfs: Vfs, call: Call | undefined, request: OpenR
   const exclusive = (request.oflags & Oflags.CREAT) !== 0 && (request.oflags & Oflags.EXCL) !== 0
   const follow = request.follow && !exclusive
   return await vfs.at(request.base, request.path, follow, async (found) => {
-    const file = await openFound(vfs, call, request, found, follow)
+    const made = { created: false }
+    const file = await openFound(vfs, call, request, found, follow, made)
     // A regular file told the others as it was opened; anything else that is there is news as well.
     if (file !== undefined && !(file instanceof RegularFile)) vfs.fresh.heard()
+    if (file !== undefined) {
+      noteOpened(vfs, file, found, request, made.created)
+      noteOpenedAt(file, found.path)
+    }
     return file ?? await openPath(vfs, call, request)
-  })
+  }, call)
+}
+
+/** Gives the file events what was opened, so its reads, writes and close are told. */
+function noteOpened (vfs: Vfs, file: OpenFile, { place }: Found, request: OpenRequest, created: boolean): void {
+  const path = eventPath(place)
+  if (path === undefined || (file.kind !== 'file' && file.kind !== 'directory')) return
+  const written = ((request.rights & DIRECTORY_RIGHTS & Right.FD_WRITE) !== 0n || (request.oflags & Oflags.TRUNC) !== 0) && file.kind === 'file'
+  vfs.events.opened(file, path, file.kind === 'directory', written)
+  if (file instanceof Positioned) file.onUse = (mask) => { vfs.events.used(file, mask) }
+  // Linux empties a file after it has opened it, and tells both in that order.
+  if ((request.oflags & Oflags.TRUNC) !== 0 && !created && file.kind === 'file') vfs.events.used(file, IN.MODIFY)
 }
 
 /** Undefined when the file turned out to be a link to follow. */
-async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest, found: Found, follow: boolean): Promise<OpenFile | undefined> {
+async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest, found: Found, follow: boolean, outcome: { created: boolean }): Promise<OpenFile | undefined> {
   const { oflags, fdflags } = request
   const { place, path, trailingSlash } = found
   const creat = (oflags & Oflags.CREAT) !== 0
@@ -51,28 +82,62 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
   const write = (rights & Right.FD_WRITE) !== 0n || trunc
   const read = (rights & Right.FD_READ) !== 0n || !write
 
-  const directory = (): OpenFile => {
+  const directory = async (): Promise<OpenFile> => {
     if (exclusive) fail('EEXIST')
-    if (write) fail('EISDIR')
+    // Linux opens no folder that was asked to be made, even to read it.
+    if (write || creat) fail('EISDIR')
+    // A folder opened to be listed: one that may not be read is refused.
+    if ((rights & Right.FD_READ) !== 0n) {
+      const at = await vfs.stat('/', path, true, call)
+      if (!allows(at, MAY.READ)) fail('EACCES')
+    }
     return vfs.openDirectory(path, fdflags)
   }
+  const asked = (): number => (read ? MAY.READ : 0) | (write ? MAY.WRITE : 0)
+  /** The mode of what this open makes; taken here so that it is never left for a later one. */
+  const mode = creat && call !== undefined ? takeMode(call, 0o666) : 0o644
   /** What is there is no folder. */
   const notDirectory = (): void => {
     if (wantsDirectory) fail('ENOTDIR')
     if (exclusive) fail('EEXIST')
   }
 
+  const fifo = vfs.fifos.at(place)
+  if (fifo !== undefined) {
+    notDirectory()
+    return await openFifo(fifo, call ?? fail('ENXIO'), read, write, fdflags)
+  }
+
+  const madeRequest = { path, flags: fdflags, rights, write, exclusive, follow: request.follow, wantsDirectory, directory: (at: string) => vfs.openDirectory(at, fdflags) }
+
+  // A link reached here was not to be followed.
+  if (DEVICE_LINKS.has(path)) {
+    if (exclusive) fail('EEXIST')
+    fail(wantsDirectory ? 'ENOTDIR' : 'ELOOP')
+  }
+
   switch (place.kind) {
-    case 'virtual': return directory()
+    case 'virtual': return await directory()
+    case 'made': {
+      if (call === undefined) return fail('ENXIO')
+      const node = await findMade(call, path)
+      if (node === undefined) return fail(creat ? 'EACCES' : 'ENOENT')
+      return openMade(call, node, madeRequest)
+    }
     case 'device': {
       notDirectory()
-      const fd = place.name === 'stdin' ? 0 : place.name === 'stdout' ? 1 : place.name === 'stderr' ? 2 : undefined
-      if (fd !== undefined) return call?.fds.need(fd).file ?? fail('ENXIO')
-      if (place.name === 'tty') return terminalOf(call)
+      if (place.name === 'tty') return terminalOf(call, fdflags)
       return new DeviceFile(place.name, fdflags, rights)
+    }
+    case 'pty': {
+      notDirectory()
+      if (call === undefined) return fail('ENXIO')
+      return place.number === undefined ? openMaster(call, fdflags) : openSlave(call, place.number, fdflags)
     }
     case 'descriptor': {
       const descriptor = call?.fds.get(place.fd) ?? fail('ENOENT')
+      // A memory file opened again this way has its own position and access.
+      if (descriptor.file instanceof MemoryFile) return descriptor.file.again(fdflags, rights)
       return descriptor.file
     }
     case 'exe': {
@@ -81,46 +146,73 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
       return new BytesFile(call?.process.program.bytes ?? fail('ENOENT'), inodeFor(path), fdflags, rights)
     }
     case 'none': return fail('ENOENT')
+    case 'mqueue': {
+      if (place.name === '') return directory()
+      notDirectory()
+      if (write) fail('EACCES')
+      return new BytesFile(vfs.queues?.status(place.name) ?? fail('ENOENT'), inodeFor(path), fdflags, rights)
+    }
     case 'memory': {
       const memory = vfs.memory(place)
       let node = memory.find(place.key)
       if (node === undefined) {
         if (!creat) memory.need(place.key)
         if (wantsDirectory) fail(creat ? 'EISDIR' : 'ENOENT')
+        await needWrite((at) => vfs.memory(at), path)
         node = memory.create(place.key)
+        if (mode !== 0o644) node.mode = mode
+        outcome.created = true
+        vfs.events.created(eventPath(place) as string, false)
       } else if (node.kind === 'directory') {
-        return directory()
+        return await directory()
       } else {
         notDirectory()
         // The last link is followed by the walk, so one found here is one that may not be.
         if (node.kind === 'link') fail('ELOOP')
-        if (trunc) memory.resize(node, 0)
+        if (node.kind === 'file' && node.socket === true) fail('ENXIO')
+        if (node.mode !== undefined && !allows({ mode: node.mode, filetype: Filetypes.REGULAR_FILE }, asked())) fail('EACCES')
+        if (trunc) {
+          const emptied = node
+          if (emptied.mapped === undefined) memory.resize(emptied, 0)
+          else await emptied.mapped.ordered(async () => { memory.resize(emptied, 0); emptied.mapped?.resized(0) })
+        }
       }
       return memory.open(node, fdflags, rights)
     }
   }
 
   const { key } = place
-  if (key === '.') return directory()
+  if (key === '.') return await directory()
   if (trailingSlash && creat) fail('EISDIR')
+  if (vfs.nodes.find(key)?.socket === true && await statIfPresent(vfs.fs, key) !== undefined) fail(exclusive ? 'EEXIST' : wantsDirectory ? 'ENOTDIR' : 'ENXIO')
 
-  if (!follow) {
+  // An exclusive create is refused by the store itself where anything, a link's own file too, has the name.
+  if (!follow && !exclusive) {
     const stat = await statIfPresent(vfs.fs, key)
     if (stat !== undefined && await vfs.links.targetOf(key, stat) !== undefined) {
-      if (exclusive) fail('EEXIST')
       fail(wantsDirectory ? 'ENOTDIR' : 'ELOOP')
     }
   }
 
   if (wantsDirectory) {
     const stat = await statIfPresent(vfs.fs, key)
-    if (stat === undefined) return place.expected === true ? directory() : fail('ENOENT')
+    if (stat === undefined) {
+      // A folder the host makes behind the site's files, which its listing names, opens like one of them.
+      const made = call !== undefined && hasFallback(path) ? await findMade(call, path) : undefined
+      return place.expected === true || made?.kind === 'dir' ? await directory() : fail('ENOENT')
+    }
     if (follow && await vfs.links.targetOf(key, stat) !== undefined) return undefined
     if (!stat.isDirectory) fail('ENOTDIR')
-    return directory()
+    return await directory()
   }
 
-  const served = await vfs.servedAt(path, key, call)
+  if (call !== undefined && hasFallback(path) && await statIfPresent(vfs.fs, key) === undefined) {
+    const node = await findMade(call, path)
+    if (node !== undefined) return openMade(call, node, madeRequest)
+  }
+
+  // A program that writes its own file at one of the packaged paths gets it, as before there were any.
+  const served = await vfs.servedAt(path, key, call, !creat)
   if (served !== undefined) {
     // The site's files are read and never changed through a program.
     if (exclusive) fail('EEXIST')
@@ -128,11 +220,26 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
     return new BytesFile(served, inodeFor(path), fdflags, rights)
   }
 
+  const kept = exclusive ? undefined : (await recordFor(key))?.mode
+  if (kept !== undefined && !allows({ mode: kept, filetype: Filetypes.REGULAR_FILE }, asked()) && await statIfPresent(vfs.fs, key) !== undefined) fail('EACCES')
+  // A mode other than the usual one is kept only of a file this open makes.
+  const keepMode = creat && mode !== 0o644 && (exclusive || await statIfPresent(vfs.fs, key) === undefined)
+
+  // Where nothing was, a `w` open makes a file of its own and empties no link.
+  const nothingThere = creat && trunc && vfs.absent(key)
   let existed = false
   const open = async (flags: string): Promise<PooledHandle> => await vfs.handles.open(key, flags)
   const create = async (flags: string): Promise<PooledHandle> => {
+    // `w` does not say whether it made the file, so that is looked at first, while something watches or is kept at the name.
+    const there = flags.startsWith('w') && !flags.includes('x') && (vfs.events.watching || recordAt(key)) && await statIfPresent(vfs.fs, key) !== undefined
+    await needWrite((at) => vfs.memory(at), path)
     const made = await intoExpected(vfs, path, async () => await open(flags))
     await vfs.rootNames.made(key)
+    if (!there) {
+      newAt(key)
+      outcome.created = true
+      vfs.events.created(eventPath(place) as string, false)
+    }
     return made
   }
   let handle: PooledHandle
@@ -146,7 +253,7 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
       handle = await open(write ? 'r+' : 'r')
     } catch (error) {
       if (!isErrno(error, 'ENOENT')) throw error
-      if (!creat) return place.expected === true ? directory() : fail('ENOENT')
+      if (!creat) return place.expected === true ? await directory() : fail('ENOENT')
       existed = false
       try {
         handle = await create(read ? 'wx+' : 'wx')
@@ -161,7 +268,7 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
   let seen: Seen | undefined
   try {
     // `w` emptied what may be a link another program made, which changes nothing there: its target is what was asked for.
-    if (creat && trunc && !exclusive && follow && await vfs.links.targetOf(key, EMPTIED) !== undefined) {
+    if (creat && trunc && !exclusive && follow && (!nothingThere || linkAt(key) !== undefined) && await vfs.links.targetOf(key, EMPTIED) !== undefined) {
       await handle.close()
       return undefined
     }
@@ -170,19 +277,29 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
       const stat = await ask(async () => await handle.stat())
       if (stat.isDirectory) {
         await handle.close()
-        return directory()
+        return await directory()
       }
       if (follow && await vfs.links.targetOf(key, stat) !== undefined) {
         await handle.close()
         return undefined
       }
+      if (mayBeSocket(stat) && await isSocketFile(vfs.fs, key, stat)) fail('ENXIO')
       if (!trunc) seen = { stat, stamp: vfs.fresh.arrived(left) }
     }
+    // Not where another made the file between the look and the create.
+    if (keepMode && !existed) await keepCreated(key, mode)
     handle.adopt(vfs.nodes.of(key))
-    if (trunc && !existed) vfs.nodes.of(key).changes++
+    if (trunc && !existed) {
+      // `w` empties what another program may have made meanwhile, which a mapping of it has to hear.
+      vfs.nodes.of(key).mapped?.resized(0)
+      vfs.nodes.of(key).changes++
+    }
     if (existed) {
       if (trunc) {
-        await ask(async () => { await handle.truncate(0) })
+        await inOrder(vfs.nodes.find(key)?.mapped, async () => {
+          await ask(async () => { await handle.truncate(0) })
+          vfs.nodes.find(key)?.mapped?.resized(0)
+        })
         vfs.nodes.of(key).changes++
         seen = undefined
       }
@@ -197,9 +314,7 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
   return new RegularFile(handle, vfs.nodes.of(key), fdflags, rights, vfs.fresh, seen)
 }
 
-/** `/dev/tty`: the terminal where the program has one, and otherwise its output, so what it writes there is seen. */
-function terminalOf (call: Call | undefined): OpenFile {
-  if (call === undefined) return fail('ENXIO')
-  const standard = [0, 1, 2].map((fd) => call.fds.get(fd)?.file)
-  return standard.find((file) => file?.kind === 'terminal') ?? call.fds.need(1).file
+/** `/dev/tty`: the controlling terminal. Without one every open is ENXIO, and the program takes its way without one. */
+function terminalOf (call: Call | undefined, fdflags: number): OpenFile {
+  return (call === undefined ? undefined : openControlling(call, fdflags)) ?? fail('ENXIO')
 }

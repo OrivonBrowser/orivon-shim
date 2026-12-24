@@ -19,6 +19,8 @@ const [FIRST, SECOND] = nodeTls.rootCertificates as unknown as [string, string]
 
 /** What Node answers before anything in this file has set a list: its own bundle, in its own array. */
 const NODE_UNTOUCHED_DEFAULT = NODE_HAS_THE_API ? nodeTls.getCACertificates('default') : []
+/** Whether Node's default list is the one it ships: NODE_EXTRA_CA_CERTS and `--use-openssl-ca` make it the computer's. */
+const NODE_HAS_ITS_OWN_STORE = process.env.NODE_EXTRA_CA_CERTS === undefined && !/--use-(openssl|system)-ca/.test(`${process.env.NODE_OPTIONS ?? ''} ${process.execArgv.join(' ')}`)
 
 let shim: TlsShim
 
@@ -99,8 +101,8 @@ describe.skipIf(!NODE_HAS_THE_API)('getCACertificates, beside Node', () => {
     const real = outcome(() => nodeTls.getCACertificates(type as 'default'))
     const shape = (value: unknown): unknown => {
       const seen = value as { returned?: readonly string[] }
-      // `system` is the machine's store in Node, and nothing a page can read.
-      return seen.returned === undefined ? value : { frozen: Object.isFrozen(seen.returned), length: type === 'system' ? 0 : seen.returned.length }
+      // `system` and `extra` are the machine's store and NODE_EXTRA_CA_CERTS in Node, and nothing a page can read.
+      return seen.returned === undefined ? value : { frozen: Object.isFrozen(seen.returned), length: type === 'system' || type === 'extra' ? 0 : seen.returned.length }
     }
     expect(shape(mine)).toEqual(shape(real))
   })
@@ -118,8 +120,8 @@ describe.skipIf(!NODE_HAS_THE_API)('getCACertificates, beside Node', () => {
       expect(Object.isFrozen(shim.getCACertificates(type))).toBe(true)
       expect(shim.getCACertificates(type)).toBe(shim.getCACertificates(type))
     }
-    expect(nodeTls.getCACertificates('extra')).toEqual([])
-    expect(shim.getCACertificates('default')).toEqual(NODE_UNTOUCHED_DEFAULT)
+    if (process.env.NODE_EXTRA_CA_CERTS === undefined) expect(nodeTls.getCACertificates('extra')).toEqual([])
+    if (NODE_HAS_ITS_OWN_STORE) expect(shim.getCACertificates('default')).toEqual(NODE_UNTOUCHED_DEFAULT)
     expect(shim.getCACertificates('default')).toBe(shim.getCACertificates())
     expect(shim.getCACertificates('default')).not.toBe(shim.getCACertificates('bundled'))
     expect(NODE_UNTOUCHED_DEFAULT).not.toBe(nodeTls.rootCertificates)

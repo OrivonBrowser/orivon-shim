@@ -1,4 +1,4 @@
-open("/dev/shm/a", O_CREAT | O_EXCL, 0600) -> EINVAL
+open("/dev/shm/a", O_CREAT | O_EXCL, 0600) -> EEXIST
 link("/dev/shm/a", "/dev/shm/b") -> ok
 /dev/shm/b nlink 2 size 5 file
 link("/dev/shm/a", "/dev/shm/b") -> EEXIST

@@ -24,11 +24,12 @@ import { loadProgram } from '../child-process/program.js'
 import { spawn } from '../child-process/spawn.js'
 import { runSpawnSync, type SpawnSyncRequest } from '../child-process/spawn-sync.js'
 import { setOrivon } from '../orivon-global.js'
+import { familyResources } from '../wasix/kernel/family-resources.js'
 import { childThreads } from './hosted-workers.js'
 import { createChildWorker } from './launch.js'
 import { serveOrivon } from './orivon-server.js'
 import { picksOfThePage } from './picked-link.js'
-import { toWireError } from './protocol.js'
+import { ENDED_WORKER_MS, toWireError } from './protocol.js'
 import { PipeWriter } from './stdin-pipe.js'
 import { hasSharedMemory } from './sync-channel.js'
 import type { FromWorker, SpawnStart, StreamName, ToWorker } from './protocol.js'
@@ -102,16 +103,9 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
       port.close()
       return
     }
-    base = {
-      type: 'spawn',
-      program,
-      args: start.args,
-      env: start.env,
-      preopens: start.preopens,
-      ...(start.pid === undefined ? {} : { pid: start.pid }),
-      ...(start.terminal === undefined ? {} : { terminal: start.terminal }),
-      ...(start.origin === undefined ? {} : { origin: start.origin })
-    }
+    const { command: _loaded, ...asked } = start
+    // What the site was granted, read here: this host's orivon answers it as the page's does.
+    base = { ...asked, program, ...(program.kind === 'threaded' ? { resources: await familyResources(orivon) } : {}) }
   } else {
     // A forked module must be on the host's own origin -- the page already
     // refuses this before ever reaching here (fork.ts's own moduleUrl()), but
@@ -161,13 +155,25 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
   // with the output itself simply going nowhere.
   const ackOutput = (stream: StreamName): void => { worker.postMessage({ type: 'ack', stream }) }
 
+  /** A WASIX program's Worker closes itself once the Workers of its threads are gone: ending it at once would leave them. */
+  let closesItself = false
+
   worker.onmessage = (event: MessageEvent<FromWorker>) => {
+    if (event.data.type === 'started') closesItself = event.data.takesSignals === true
     // A child that left children running is served until it says they are gone.
     const { type } = event.data
     const terminal = (type === 'exit' && event.data.orphans !== true) || type === 'crash' || type === 'gone'
-    if (terminal) disposeOnce()
+    if (terminal) {
+      disposeOnce()
+      // The port is closed below, so the page's own `terminate` would never arrive: without this the Worker, and the
+      // memory of the program it ran, stay for as long as the host does.
+      if (closesItself) setTimeout(() => { worker.terminate() }, ENDED_WORKER_MS)
+      else worker.terminate()
+      input?.close()
+    }
     if (orphaned) {
       if (event.data.type === 'output') ackOutput(event.data.stream)
+      if (event.data.type === 'kernel-pick') worker.postMessage({ type: 'kernel-picks-gone' })
       if (event.data.type === 'pipe' && event.data.data !== undefined) worker.postMessage({ type: 'pipe-ack', fd: event.data.fd, bytes: event.data.data.length })
       // Nobody reads this port any more, but it must still be freed --
       // shim finding 16: an orphaned child that never gets here otherwise
@@ -210,6 +216,8 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
     orphaned = true
     picks.end()
     endInput()
+    // What the page picked goes with the page.
+    if (start.type === 'spawn') worker.postMessage({ type: 'kernel-picks-gone' })
     // A program has no channel to close, but its end of the page's link does (origin-link.ts).
     if (start.type === 'fork' || start.origin !== undefined) worker.postMessage({ type: 'disconnect' })
     // Unblocks a write already waiting on an ack the page can no longer send.

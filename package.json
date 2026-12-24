@@ -1,6 +1,6 @@
 {
   "name": "@orivon/shim",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Node's net, fs, http, tls, dns and the core modules rebuilt on orivon.*, so ordinary Node libraries run unmodified in the Orivon browser",
   "license": "MIT",
   "engines": {
@@ -16,6 +16,9 @@
   "homepage": "https://github.com/OrivonBrowser/orivon-shim#readme",
   "publishConfig": {
     "access": "public"
+  },
+  "bin": {
+    "wasix-run": "scripts/wasix-run.mjs"
   },
   "exports": {
     ".": {
@@ -60,6 +63,7 @@
   "files": [
     "dist",
     "src",
+    "scripts/wasix-run.mjs",
     "!src/**/tests/**",
     "src/shim/**/tests/support/**",
     "src/shim/**/tests/fixtures/**",
@@ -81,7 +85,7 @@
     "check:electron-exports": "node scripts/electron-exports.mjs --check",
     "check:root-certificates": "node scripts/root-certificates.mjs --check",
     "smoke:pack": "node scripts/pack-smoke.mjs",
-    "prepack": "npm run build:dist"
+    "prepack": "npm run build:dist && node scripts/build-wasix-run.mjs"
   },
   "orivon": {
     "shimPackages": [

@@ -8,11 +8,17 @@ export interface Placed {
   readonly path: string
   readonly memoryBase: number
   readonly tableBase: number
+  /** Named by LD_PRELOAD: its names are taken before the program's. */
+  readonly preload?: boolean | undefined
+  /** Opened without RTLD_GLOBAL: `dlsym` on the program's handle does not look in it. */
+  readonly local?: boolean | undefined
 }
 
 export type LinkEntry =
   /** Libraries loaded together, needed ones first. The first entry of a program is what its main module needs. */
   | { readonly op: 'load', readonly libraries: readonly Placed[] }
+  /** A library opened before without RTLD_GLOBAL was opened again with it. */
+  | { readonly op: 'global', readonly handle: number }
   /** A function's address was taken by name (`dlsym`): it has a table slot. */
   | { readonly op: 'symbol', readonly handle: number, readonly name: string }
   /** Table slots were taken for something other than a library (a closure). */
@@ -28,6 +34,7 @@ export type LinkEntry =
 export interface Planned {
   readonly handle: number
   readonly path: string
+  readonly preload?: boolean | undefined
 }
 
 export interface LoadPlan {
@@ -35,6 +42,9 @@ export interface LoadPlan {
   readonly root: number
   readonly libraries: readonly Planned[]
 }
+
+/** `__WASI_DL_FLAGS_GLOBAL`. */
+export const RTLD_GLOBAL = 1 << 2
 
 /** `__WASI_DL_FLAGS_NOLOAD`. */
 export const RTLD_NOLOAD = 1 << 3

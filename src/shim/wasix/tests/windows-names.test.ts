@@ -61,7 +61,7 @@ function windowsDisk (fs: WasiFs): WasiFs {
 async function world (): Promise<{ vfs: Vfs, fs: WasiFs }> {
   disk = await createRealDiskFs()
   const fs = disk.orivon.fs
-  return { fs, vfs: new Vfs(withLinuxNames(windowsDisk(fs), true)) }
+  return { fs, vfs: new Vfs({ ...fs, ...withLinuxNames(windowsDisk(fs), true) }) }
 }
 
 const text = (bytes: Uint8Array): string => new TextDecoder().decode(bytes)

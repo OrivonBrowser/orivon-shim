@@ -1,10 +1,12 @@
 // What belongs to the machine rather than the program: its network card and a snapshot of the runtime. Nothing here
-// reads or changes anything of the computer's network. Each `port_*` checks its arguments as `wasmer run --net` does and
-// answers NOTSUP, which is what it answers on a computer with an ordinary network. (The clock a program sets is its own,
-// and is answered where clocks are read: guest/local/clocks.ts.)
+// changes anything of the computer's network. `port_addr_list` lists its addresses; each other `port_*` checks its
+// arguments as `wasmer run --net` does and answers NOTSUP, which is what it answers on a computer with an ordinary
+// network. (The clock a program sets is its own, and is answered where clocks are read: guest/local/clocks.ts.)
 
 import { E } from '../errno.js'
 import { pathText } from '../programs/arguments.js'
+import { familyNet } from '../sockets/family.js'
+import { CIDR_SIZE, localAddresses, writeCidr } from '../sockets/local-addresses.js'
 import type { Call, CallFamily } from '../types.js'
 
 /** The bits of `stream_security`: unencrypted, any, classic and double encryption. */
@@ -37,9 +39,14 @@ export const systemCalls: CallFamily = {
   port_addr_add: (call, cidr: number) => unsupported(isCidr(call, cidr)),
   port_addr_remove: (call, address: number) => unsupported(isAddress(call, address)),
   port_addr_clear: () => E.NOTSUP,
-  port_addr_list: (call, _list: number, countPtr: number) => {
-    call.memory.readU32(countPtr)
-    return E.NOTSUP
+  // As Wasmer: the count is written first, and a list with too little room is OVERFLOW.
+  port_addr_list: async (call, list: number, countPtr: number) => {
+    const room = call.memory.readU32(countPtr)
+    const found = await localAddresses(familyNet(call.kernel))
+    call.memory.u32(countPtr, found.length)
+    if (found.length > room) return E.OVERFLOW
+    found.forEach((address, i) => { writeCidr(call.memory, list + i * CIDR_SIZE, address) })
+    return E.SUCCESS
   },
   port_gateway_set: (call, address: number) => unsupported(isAddress(call, address)),
   // The reference does not refuse an odd tag of the two optional times.

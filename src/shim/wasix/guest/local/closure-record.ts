@@ -1,0 +1,115 @@
+// The closures of a program linked statically, kept level across its threads through the kernel's record that a
+// program with libraries keeps (dynamic/log.ts). Only table slots and closures are in it here.
+
+import { Flag } from '../../channel.js'
+import type { AnyCallName } from '../../abi.js'
+import type { LinkEntry } from '../dynamic/log.js'
+import type { Guest } from '../types.js'
+import type { ScalarKind } from '../wasm-writer.js'
+import { tableOf } from './functions.js'
+import { VALUE_TYPES } from './value-types.js'
+
+const decoder = new TextDecoder()
+
+export class ClosureRecord {
+  readonly #guest: Guest
+  #applied = 0
+  #busy = false
+
+  constructor (guest: Guest) {
+    this.#guest = guest
+  }
+
+  /** Applies what other threads did since this one last looked. */
+  attend (): void {
+    if (this.#busy) return
+    this.#busy = true
+    try {
+      while ((this.#guest.channel.flags & Flag.LINK) !== 0) {
+        this.#guest.channel.clearFlag(Flag.LINK)
+        this.#catchUp()
+      }
+    } finally { this.#busy = false }
+  }
+
+  /** What a thread that starts, or a copy of the program, has not seen. */
+  start (): void {
+    this.#busy = true
+    try { this.#catchUp() } finally { this.#busy = false }
+  }
+
+  #catchUp (): void {
+    for (;;) {
+      const errno = this.#guest.channel.call('$dl_log', [this.#applied])
+      const data = this.#guest.channel.answerData()
+      this.#guest.attend()
+      if (errno !== 0) return
+      const entries = JSON.parse(decoder.decode(data)) as LinkEntry[]
+      if (entries.length === 0) break
+      for (const entry of entries) {
+        if (entry.op === 'slots') tableOf(this.#guest)?.grow(entry.count)
+        else if (entry.op === 'closure') {
+          this.#guest.onClosure?.(entry.slot, {
+            backing: entry.backing,
+            environment: entry.environment,
+            parameters: entry.parameters.map((code) => VALUE_TYPES[code] as ScalarKind),
+            results: entry.results.map((code) => VALUE_TYPES[code] as ScalarKind)
+          })
+        } else if (entry.op === 'free') this.#guest.onClosureFree?.(entry.slot)
+        this.#applied++
+      }
+    }
+    this.#guest.call('$dl_applied', this.#applied)
+  }
+
+  /** `count` new slots at the end of every thread's table; undefined when the table cannot grow. */
+  reserve (count: number): number | undefined {
+    return this.#locked(() => {
+      let base: number | undefined
+      try {
+        base = tableOf(this.#guest)?.grow(count)
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error
+      }
+      if (base !== undefined) this.#entry('$dl_slots', count)
+      return base
+    })
+  }
+
+  publish (name: AnyCallName, ...args: number[]): number {
+    return this.#locked(() => this.#entry(name, ...args))
+  }
+
+  /** Records a change this thread already made, once every other thread that runs has repeated it. */
+  #entry (name: AnyCallName, ...args: number[]): number {
+    const errno = this.#guest.call(name, ...args)
+    if (errno === 0) this.#applied++
+    return errno
+  }
+
+  #locked<T> (work: () => T): T {
+    this.#guest.call('$dl_lock')
+    const busy = this.#busy
+    this.#busy = true
+    try {
+      if (!busy) this.#catchUp()
+      return work()
+    } finally {
+      this.#busy = busy
+      this.#guest.call('$dl_unlock')
+    }
+  }
+}
+
+const records = new WeakMap<Guest, ClosureRecord>()
+
+/** The record of a statically linked program that makes closures. */
+export function closureRecordOf (guest: Guest): ClosureRecord {
+  let record = records.get(guest)
+  if (record === undefined) records.set(guest, record = new ClosureRecord(guest))
+  return record
+}
+
+/** Whether the program's imports say it makes closures. */
+export const makesClosures = (guest: Guest): boolean =>
+  guest.run.info.imports.some((entry) => entry.name === 'closure_allocate')

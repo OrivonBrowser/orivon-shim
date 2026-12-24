@@ -3,12 +3,13 @@
 // fixtures/bundlers/context/scenarios.js. The dev server's modules are served, saved and run as they are served.
 
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { buildDist } from '../build-dist.js'
+import { packagedPrograms } from '../../src/shim/bundler/esbuild-plugin.js'
 
 // test:changed reads src/shim/async-context/ src/shim/bundler/
 
@@ -50,28 +51,34 @@ type Vite = { build: (config: object) => Promise<unknown>, createServer: (config
 const vite = async (module: string): Promise<Vite> => await import(pathToFileURL(join(ROOT, 'node_modules', module, 'dist', 'node', 'index.js')).href) as Vite
 const plugin = async (): Promise<unknown> => (await import(VITE_PLUGIN) as { orivonShim: () => unknown }).orivonShim()
 
-async function viteBuilt (module: string): Promise<unknown> {
-  const out = join(project, `out-${module}`)
+/** Builds `entry` with Vite, and answers the output folder. */
+async function viteOutput (module: string, entry: string): Promise<string> {
+  const out = join(project, `out-${module}-${entry}`)
   await (await vite(module)).build({
     root: project,
     configFile: false,
     logLevel: 'silent',
     plugins: [await plugin()],
     resolve: { alias: viteAliases() },
-    build: { outDir: out, minify: false, modulePreload: { polyfill: false }, rollupOptions: { input: join(project, 'page.js'), output: { entryFileNames: 'page.js' } } }
+    build: { outDir: out, minify: false, modulePreload: { polyfill: false }, rollupOptions: { input: join(project, entry), output: { entryFileNames: 'page.js' } } }
   })
+  return out
+}
+
+async function viteBuilt (module: string): Promise<unknown> {
+  const out = await viteOutput(module, 'page.js')
   writeFileSync(join(out, 'package.json'), '{ "type": "module" }\n')
   return answered(join(out, 'page.js'))
 }
 
-async function webpackBuilt (): Promise<unknown> {
+async function webpackOutput (entry: string): Promise<string> {
   const webpack = (await import('webpack')).default as unknown as ((config: object, done: (error: Error | null, stats: { hasErrors: () => boolean, toString: (options: string) => string, toJson: (options: object) => { warnings?: unknown[] } }) => void) => void) & { NormalModuleReplacementPlugin: new (pattern: RegExp, replace: (resource: { request: string }) => void) => object }
-  const out = join(project, 'out-webpack')
+  const out = join(project, `out-webpack-${entry}`)
   await new Promise<void>((resolve, reject) => {
     webpack({
       context: project,
       mode: 'production',
-      entry: join(project, 'page.js'),
+      entry: join(project, entry),
       output: { path: out, filename: 'page.cjs' },
       optimization: { minimize: false },
       performance: false,
@@ -86,6 +93,11 @@ async function webpackBuilt (): Promise<unknown> {
       else resolve()
     })
   })
+  return out
+}
+
+async function webpackBuilt (): Promise<unknown> {
+  const out = await webpackOutput('page.js')
   return JSON.parse(execFileSync(process.execPath, ['-e', `require(${JSON.stringify(join(out, 'page.cjs'))}); globalThis.contextLog.then((log) => process.stdout.write(JSON.stringify(log)))`], { encoding: 'utf8', timeout: 60_000 }))
 }
 
@@ -132,4 +144,25 @@ describe('a site\'s own bundler, with the aliases and the one line that carries 
   it('reads Node\'s stores, built by webpack', async () => { expect(await webpackBuilt()).toEqual(node) }, 120_000)
   it.each(['vite', 'vite-8'])('reads Node\'s stores, built by %s', async (module) => { expect(await viteBuilt(module)).toEqual(node) }, 120_000)
   it.each(['vite', 'vite-8'])('reads Node\'s stores, served by %s in development', async (module) => { expect(await viteServed(module)).toEqual(node) }, 120_000)
+})
+
+describe('the programs a site carries for a WASIX one that asks for a shell', () => {
+  const carried = (): Record<string, string> => Object.fromEntries(packagedPrograms().map(({ name, path }) => [name, readFileSync(path).toString('base64')]))
+  /** The files under `orivon-programs/` in `out`. */
+  const laid = (out: string): Record<string, string> => {
+    const folder = join(out, 'orivon-programs')
+    return existsSync(folder) ? Object.fromEntries(readdirSync(folder).map((name) => [`orivon-programs/${name}`, readFileSync(join(folder, name)).toString('base64')])) : {}
+  }
+
+  beforeAll(() => { writeFileSync(join(project, 'starts.js'), "import { spawn } from 'node:child_process'\nglobalThis.start = spawn\n") })
+
+  it.each([
+    ['webpack', webpackOutput],
+    ['vite', async (entry: string) => await viteOutput('vite', entry)],
+    ['vite-8', async (entry: string) => await viteOutput('vite-8', entry)]
+  ] as const)('are laid beside a build of %s that can start one, and beside no other', async (_name, build) => {
+    expect(Object.keys(carried()).length).toBeGreaterThan(3)
+    expect(laid(await build('starts.js'))).toEqual(carried())
+    expect(laid(await build('page.js'))).toEqual({})
+  }, 120_000)
 })

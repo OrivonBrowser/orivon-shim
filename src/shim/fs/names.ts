@@ -55,6 +55,22 @@ export function changeForSync (api: string, call: FsCall, order: Order): Outcome
   return allowed(outcome, call)
 }
 
+/**
+ * Puts right what a call did before this realm knew of the links. The call is made: a refusal here, thrown, would answer it
+ * as failed, and one asked again would say the file was never there.
+ */
+async function mend (call: FsCall, order: Order): Promise<void> {
+  await changeFor(call, order).catch(unmended)
+}
+
+function mendSync (api: string, call: FsCall, order: Order): void {
+  try { changeForSync(api, call, order) } catch (error) { unmended(error) }
+}
+
+function unmended (error: unknown): void {
+  console.error('orivon shim: what was done before a hard link was known of could not be put right', error)
+}
+
 /** Whether the hidden file at `confined` is no group's any more: its bytes went back under the last name. */
 export const isAbandoned = (confined: string): boolean => {
   const id = dataIdOf(confined)
@@ -72,7 +88,7 @@ export async function removeOne (confined: string, call: FsCall, plainly: () => 
   }
   const knew = isShared()
   await plainly()
-  if (didPlainly(key, 'removed') && !knew) await changeFor(call, ['mending', key, { did: 'removed' }, 0])
+  if (didPlainly(key, 'removed') && !knew) await mend(call, ['mending', key, { did: 'removed' }, 0])
 }
 
 export function removeOneSync (api: string, confined: string, call: FsCall, plainly: () => void): void {
@@ -83,7 +99,7 @@ export function removeOneSync (api: string, confined: string, call: FsCall, plai
   }
   const knew = isShared()
   plainly()
-  if (didPlainly(key, 'removed') && !knew) changeForSync(api, call, ['mending', key, { did: 'removed' }, 0])
+  if (didPlainly(key, 'removed') && !knew) mendSync(api, call, ['mending', key, { did: 'removed' }, 0])
 }
 
 /** Removes `confined` and everything in it: with a link in it, out of its place in one step and then for good. */
@@ -96,7 +112,7 @@ export async function removeTree (confined: string, call: FsCall, plainly: () =>
   }
   const knew = isShared()
   await plainly()
-  if (didPlainly(key, 'removed') && !knew) await changeFor(call, ['mending', key, { did: 'removed' }, 0])
+  if (didPlainly(key, 'removed') && !knew) await mend(call, ['mending', key, { did: 'removed' }, 0])
 }
 
 export function removeTreeSync (api: string, confined: string, call: FsCall, plainly: () => void): void {
@@ -110,7 +126,7 @@ export function removeTreeSync (api: string, confined: string, call: FsCall, pla
   }
   const knew = isShared()
   plainly()
-  if (didPlainly(key, 'removed') && !knew) changeForSync(api, call, ['mending', key, { did: 'removed' }, 0])
+  if (didPlainly(key, 'removed') && !knew) mendSync(api, call, ['mending', key, { did: 'removed' }, 0])
 }
 
 /** Renames `from` to `to`; `false` when both are names of one file, which Node leaves as they are. */
@@ -121,7 +137,7 @@ export async function renameOne (from: string, to: string, call: FsCall, plainly
   }
   const knew = isShared()
   await plainly()
-  if (didPlainly(source, 'moved', target) && !knew) await changeFor(call, ['mending', source, { did: 'moved', to: target }, 0])
+  if (didPlainly(source, 'moved', target) && !knew) await mend(call, ['mending', source, { did: 'moved', to: target }, 0])
   return true
 }
 
@@ -132,7 +148,7 @@ export function renameOneSync (api: string, from: string, to: string, call: FsCa
   }
   const knew = isShared()
   plainly()
-  if (didPlainly(source, 'moved', target) && !knew) changeForSync(api, call, ['mending', source, { did: 'moved', to: target }, 0])
+  if (didPlainly(source, 'moved', target) && !knew) mendSync(api, call, ['mending', source, { did: 'moved', to: target }, 0])
   return true
 }
 

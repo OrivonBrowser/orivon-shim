@@ -1,13 +1,13 @@
 // What a program asks about itself, and its end: arguments, environment, exit.
 
-import { encodeUtf8 } from '../../../wasi/memory.js'
 import type { Entry } from '../../messages.js'
 import { E } from '../errno.js'
+import { argumentBytes } from '../programs/arguments.js'
 import type { Call, CallFamily } from '../types.js'
 import { NEVER } from '../types.js'
 
 function sizes (call: Call, list: readonly string[], countPtr: number, bytesPtr: number): number {
-  const bytes = list.reduce((sum, text) => sum + encodeUtf8(text).length + 1, 0)
+  const bytes = list.reduce((sum, text) => sum + argumentBytes(text).length + 1, 0)
   call.memory.u32(countPtr, list.length)
   call.memory.u32(bytesPtr, bytes)
   return E.SUCCESS
@@ -17,7 +17,7 @@ function sizes (call: Call, list: readonly string[], countPtr: number, bytesPtr:
 function strings (call: Call, list: readonly string[], tablePtr: number, bufferPtr: number): number {
   let at = bufferPtr >>> 0
   list.forEach((text, index) => {
-    const bytes = encodeUtf8(text)
+    const bytes = argumentBytes(text)
     call.memory.u32((tablePtr >>> 0) + index * 4, at)
     const room = call.memory.bytes(at, bytes.length + 1)
     room.set(bytes)

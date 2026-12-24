@@ -1,0 +1,16 @@
+pipe 0 0
+type 0 0
+flags 0 0
+write 5 0
+read-short 3 0
+read-rest 2 0
+read-write-end -1 8
+write-read-end -1 8
+zero-write 0 0
+read-empty -1 6
+write-last 3 0
+read-after-close 3 0
+read-end 0 0
+write-no-reader -1 64
+sigpipe 1
+write-ignored -1 64

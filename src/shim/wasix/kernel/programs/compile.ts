@@ -25,35 +25,47 @@ export class Compiler {
   readonly #known = new WeakMap<Uint8Array, string>()
   readonly #wasm: typeof WebAssembly
 
-  constructor (wasm: typeof WebAssembly) {
+  readonly #casts: boolean
+
+  readonly #checks: boolean
+
+  readonly #preempt: boolean | undefined
+
+  constructor (wasm: typeof WebAssembly, casts = false, checks = false, preempt?: boolean) {
     this.#wasm = wasm
+    this.#casts = casts
+    this.#checks = checks
+    this.#preempt = preempt
   }
 
   /** Fails with NOEXEC for a module no engine here reads: cut off, written wrong, or using what it lacks. */
-  async compile (bytes: Uint8Array): Promise<Compiled> {
+  async compile (bytes: Uint8Array, shares = false): Promise<Compiled> {
     let key = this.#known.get(bytes)
     if (key === undefined) {
       key = await digestOf(bytes)
       this.#known.set(bytes, key)
     }
-    let compiled = this.#kept.get(key)
+    const kept = shares ? `${key} shares` : key
+    let compiled = this.#kept.get(kept)
     if (compiled === undefined) {
-      compiled = this.#compileNew(bytes)
-      this.#kept.set(key, compiled, bytes.length)
-      compiled.catch(() => { this.#kept.delete(key) })
+      compiled = this.#compileNew(bytes, shares)
+      this.#kept.set(kept, compiled, bytes.length)
+      compiled.catch(() => { this.#kept.delete(kept) })
     }
     return await compiled
   }
 
   /** Takes what was prepared for `bytes`, so that asking for them compiles nothing. */
-  adopt (bytes: Uint8Array, { key, module, info }: Prepared): void {
+  adopt (bytes: Uint8Array, { key, module, info, casts }: Prepared): void {
+    // What was prepared elsewhere was rewritten for casts and the timers it arms: a family asking otherwise compiles its own.
+    if (casts !== this.#casts || this.#checks || this.#preempt !== undefined) return
     this.#known.set(bytes, key)
     this.#kept.set(key, Promise.resolve({ module, info }), bytes.length)
   }
 
-  async #compileNew (bytes: Uint8Array): Promise<Compiled> {
+  async #compileNew (bytes: Uint8Array, shares: boolean): Promise<Compiled> {
     try {
-      return await compileRunnable(bytes, this.#wasm)
+      return await compileRunnable(bytes, this.#wasm, shares, this.#casts, this.#checks, this.#preempt)
     } catch (error) {
       if (error instanceof MalformedModule || error instanceof this.#wasm.CompileError) throw notAProgram(error.message)
       throw error

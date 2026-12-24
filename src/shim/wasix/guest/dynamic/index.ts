@@ -19,6 +19,9 @@ export async function instantiateDynamic (guest: Guest, link: Link): Promise<Web
   // Set before the session starts, which may replay closures of other threads.
   guest.table = session.linker.table
   guest.stackPointer = session.linker.stackPointer
+  guest.stackLow = session.linker.stackLow
+  guest.lookup = (name) => session.linker.anyExport(name)
+  guest.cppTag = session.linker.cppTag
   guest.publishClosure = (...closure) => session.publishClosure(...closure)
   guest.publishClosureFree = (slot) => session.publishClosureFree(slot)
   session.start()

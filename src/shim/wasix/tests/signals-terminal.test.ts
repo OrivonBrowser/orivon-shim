@@ -83,7 +83,8 @@ describe('a program in a terminal', () => {
       { after: 'got 1: 0d', type: '\x04' },
       { after: 'got 1: 04', type: 'q' }
     ])
-    expect(screen).toBe('tty 0 100 30 800 600 in1 out1 err1 echo0 line0\r\ngot 1: 61\r\ngot 1: 0d\r\ngot 1: 04\r\ngot 1: 71\r\n')
+    // cfmakeraw takes OPOST away too, so a line feed stays a line feed, as on Linux.
+    expect(screen).toBe('tty 0 100 30 800 600 in1 out1 err1 echo0 line0\ngot 1: 61\ngot 1: 0d\ngot 1: 04\ngot 1: 71\n')
   })
 
   it('tells a program of a new size with SIGWINCH', async () => {
@@ -91,8 +92,8 @@ describe('a program in a terminal', () => {
     expect(screen).toBe('ready\r\ntty 0 120 40 800 600 in1 out1 err1 echo1 line1\r\n')
   })
 
-  it('answers as Wasmer does without a terminal', async () => {
+  it('says without one that there is none, and Linux\'s ENOTTY for its size and modes', async () => {
     const result = await runProgram(program, { guestSource, args: ['signals.wasm', 'tty'] })
-    expect(result.stdout).toBe('isatty 1 1 1\ntty 0 80 25 800 600 in0 out0 err0 echo0 line0\nwinsize 0 80 25\nmodes 0 icanon0 echo0\n')
+    expect(result.stdout).toBe('isatty 0 0 0\ntty 0 80 25 800 600 in0 out0 err0 echo0 line0\nwinsize -1 0 0\nmodes -1 icanon0 echo0\n')
   })
 })

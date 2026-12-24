@@ -4,6 +4,7 @@
 
 import { parseAddress, type IpAddress } from '../../../wasi-p2/addresses.js'
 import { loopbackAddress } from './address.js'
+import { failWith, socketErrno } from './errnos.js'
 import type { FamilyNet } from './family.js'
 
 export async function resolveName (net: FamilyNet, name: string): Promise<IpAddress[]> {
@@ -11,7 +12,7 @@ export async function resolveName (net: FamilyNet, name: string): Promise<IpAddr
   if (literal !== undefined) return [literal]
   const lower = name.toLowerCase().replace(/\.$/, '')
   if (lower === 'localhost' || lower.endsWith('.localhost')) return [loopbackAddress(4), loopbackAddress(6)]
-  const found = await net.need().lookup({ hostname: name })
+  const found = await net.need().lookup({ hostname: name }).catch((error: unknown) => failWith(socketErrno(error)))
   return found.flatMap((entry) => {
     const address = parseAddress(entry.address)
     if (address === undefined) return []

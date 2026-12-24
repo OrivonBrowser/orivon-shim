@@ -79,8 +79,14 @@ function brokenPipe (): Error {
   return Object.assign(codedError(Error, 'EPIPE', 'write EPIPE'), { errno: -32, syscall: 'write' })
 }
 
+/** One end of a connection. */
+export interface LocalConnection extends TcpSocket {
+  /** Settles once the other end has closed or its realm is over: nobody reads what is written from then on. */
+  readonly left: Promise<void>
+}
+
 /** One end of a connection, as the `TcpSocket` a `net.Socket` reads and writes. `across`: the other end is in the other partition. */
-function endpoint (id: string, wire: OriginChannel<Message>, side: 'a' | 'b', release: () => void, across: boolean): TcpSocket {
+function endpoint (id: string, wire: OriginChannel<Message>, side: 'a' | 'b', release: () => void, across: boolean): LocalConnection {
   const queue: Uint8Array[] = []
   let wanted = false
   let peerEnded = false
@@ -93,6 +99,8 @@ function endpoint (id: string, wire: OriginChannel<Message>, side: 'a' | 'b', re
   let readDone = false
   let resolveClosed!: () => void
   const closedPromise = new Promise<void>((resolve) => { resolveClosed = resolve })
+  let resolveLeft!: () => void
+  const left = new Promise<void>((resolve) => { resolveLeft = resolve })
   const watch = new AbortController()
   // An open connection keeps a thread or a forked child running, as Node's handle does, until it is closed or unref'd.
   const reference = trackHandle(ownLiveness())
@@ -118,6 +126,7 @@ function endpoint (id: string, wire: OriginChannel<Message>, side: 'a' | 'b', re
   const peerLeft = (): void => {
     peerEnded = true
     peerGone = true
+    resolveLeft()
     for (const waiting of drain) waiting.reject(brokenPipe())
     drain = []
     serve()
@@ -188,6 +197,7 @@ function endpoint (id: string, wire: OriginChannel<Message>, side: 'a' | 'b', re
     [kHandleRef]: reference.set,
     id,
     closed: closedPromise,
+    left,
     close: async () => { finish() },
     readable,
     writable,
@@ -197,7 +207,7 @@ function endpoint (id: string, wire: OriginChannel<Message>, side: 'a' | 'b', re
     localPort: undefined as unknown as number,
     setNoDelay: async () => {},
     setKeepAlive: async () => {}
-  } as TcpSocket
+  } as LocalConnection
 }
 
 export interface LocalRegistration {
@@ -266,7 +276,7 @@ export async function register (key: string): Promise<LocalRegistration | null> 
 let counter = 0
 
 /** A connection to the server of `key`, or `null` when this app has none. */
-export async function connectTo (key: string, signal: AbortSignal): Promise<TcpSocket | null> {
+export async function connectTo (key: string, signal: AbortSignal): Promise<LocalConnection | null> {
   const isServed = async (): Promise<boolean> => owned.has(key) || await isHeld(serverLock(key)) || await servedAcross(key)
   if (!await isServed()) return null
   const id = `${Math.random().toString(36).slice(2)}-${String(counter++)}`

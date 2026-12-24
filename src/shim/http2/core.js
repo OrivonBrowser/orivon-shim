@@ -87,6 +87,7 @@ import { IncomingMessage } from '../http/message.js';
 import { ServerResponse } from '../http/server-response.js';
 import { MAX_HEADER_SIZE } from '../http/request-parser.js';
 import { STATUS_CODES } from '../http/status-codes.js';
+import { retryLimitedListen } from '../limit-retry.js';
 import { Buffer } from 'buffer';
 
 const {
@@ -3393,7 +3394,7 @@ function initServer(server, options, Base) {
 }
 
 function listenNet(options) {
-  return async (opts) => await getOrivon().net.listen(opts);
+  return async (opts) => await retryLimitedListen(async () => await getOrivon().net.listen(opts));
 }
 
 class Http2SecureServer extends TLSServer {

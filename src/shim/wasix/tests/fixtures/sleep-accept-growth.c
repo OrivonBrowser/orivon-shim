@@ -1,9 +1,10 @@
-// A sleep that handlers interrupt, an accept that asks not to wait, and memory one thread grows for another, one per
+// A sleep that handlers interrupt, what an accept makes and whether it waits, and memory one thread grows for another, one per
 // first argument.
 
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
@@ -41,6 +42,8 @@ static pthread_t disturbed(void) {
 }
 
 static int sleeps(void) {
+  // The handler writes at once, so each line must too, though standard output is a pipe.
+  setvbuf(stdout, 0, _IOLBF, 0);
   signal(SIGUSR1, count);
   first = pthread_self();
 
@@ -77,6 +80,14 @@ static int accepting(void) {
   struct sockaddr_in at = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
   bind(listener, (struct sockaddr *)&at, sizeof at);
   listen(listener, 4);
+  socklen_t length = sizeof at;
+  getsockname(listener, (struct sockaddr *)&at, &length);
+  int client = socket(AF_INET, SOCK_STREAM, 0);
+  connect(client, (struct sockaddr *)&at, sizeof at);
+  // SOCK_NONBLOCK is the new socket's: the listener, which waits, goes on waiting.
+  int taken = accept4(listener, 0, 0, SOCK_NONBLOCK);
+  printf("taken=%d nonblocking=%d\n", taken >= 0, (fcntl(taken, F_GETFL) & O_NONBLOCK) != 0);
+  fcntl(listener, F_SETFL, fcntl(listener, F_GETFL) | O_NONBLOCK);
   int result = accept4(listener, 0, 0, SOCK_NONBLOCK);
   printf("result=%d again=%d\n", result, errno == EAGAIN);
   return 0;

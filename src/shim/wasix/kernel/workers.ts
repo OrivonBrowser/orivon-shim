@@ -10,8 +10,11 @@ export class WorkerPool {
   readonly #all = new Set<GuestWorker>()
   #closed = false
 
-  constructor (create: () => GuestWorker) {
+  readonly #dropped: (worker: GuestWorker) => void
+
+  constructor (create: () => GuestWorker, dropped: (worker: GuestWorker) => void = () => {}) {
     this.#create = create
+    this.#dropped = dropped
     this.#warm()
   }
 
@@ -47,6 +50,7 @@ export class WorkerPool {
     worker.onmessage = null
     worker.onerror = null
     this.#all.delete(worker)
+    this.#dropped(worker)
     const at = this.#idle.indexOf(worker)
     if (at !== -1) this.#idle.splice(at, 1)
     worker.terminate()

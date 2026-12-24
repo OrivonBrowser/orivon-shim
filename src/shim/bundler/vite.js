@@ -6,7 +6,7 @@
 
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { carryMapped } from './index.js'
+import { carryMapped, packagedPrograms, startsPrograms } from './index.js'
 
 const CARRIER = fileURLToPath(new URL('./carrier.generated.js', import.meta.url))
 const SCRIPT = /\.(?:[cm]?[jt]s|[jt]sx|vue|svelte)$/
@@ -58,6 +58,22 @@ export function orivonShim () {
         ? { rolldownOptions: { plugins: [rolldownOptimizer] } }
         : { esbuildOptions: { plugins: [esbuildOptimizer] } }
       return { optimizeDeps: optimizer, worker: { plugins: () => [plugin] } }
+    },
+    // The shell, utilities and font a WASIX program asks for where the site ships none: served in development, and laid
+    // beside the build of a site that holds `child_process`.
+    configureServer (server) {
+      const files = new Map(packagedPrograms().map((file) => [`/${file.name}`, file.path]))
+      server.middlewares.use((request, response, next) => {
+        const path = files.get(fileOf(request.url ?? ''))
+        if (path === undefined) return next()
+        response.setHeader('Content-Type', path.endsWith('.gz') ? 'application/octet-stream' : 'text/plain; charset=utf-8')
+        response.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+        response.end(readFileSync(path))
+      })
+    },
+    generateBundle () {
+      if (![...this.getModuleIds()].some((id) => startsPrograms(fileOf(id)))) return
+      for (const file of packagedPrograms()) this.emitFile({ type: 'asset', fileName: file.name, source: readFileSync(file.path) })
     },
     transform (code, id) {
       const file = fileOf(id)

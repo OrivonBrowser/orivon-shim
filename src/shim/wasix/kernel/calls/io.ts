@@ -1,35 +1,56 @@
 // Reading and writing any open file, and the descriptors themselves: copies, flags, close-on-exec, closing.
 
+import { HIDDEN_FOLDERS } from '../descriptors.js'
+import { asyncChanged } from '../events/sigio.js'
 import { type Iovec, unsigned } from '../../../wasi/memory.js'
 import { E, fail } from '../errno.js'
 import { LIMITS } from '../limits.js'
 import { RIGHT_FD_READ, RIGHT_FD_WRITE } from '../stream.js'
 import type { Call, CallFamily, Descriptor } from '../types.js'
+import { MAX_READ, Positioned } from '../vfs/positioned.js'
 import { gatherAt } from '../pieces.js'
+import { ownedIovecs } from './files-args.js'
 
-const FDSTAT_FLAGS = 0x1f
+/** preview1's fdflags, and `O_ASYNC` (0x20 in the C library's headers), which `SIGIO` is sent for. */
+const FDSTAT_FLAGS = 0x3f
 const CLOEXEC = 1
 
 function rightsOf (descriptor: Descriptor): { readonly base: bigint, readonly inheriting: bigint } {
   return descriptor.rights ?? descriptor.file.rights
 }
 
+/** The most one call of Linux moves. */
+const MOST_MOVED = 0x7ffff000
+
+/** A regular file is read and written whole, as on Linux, a piece at a time so that no copy is large. Answers how much was moved. */
+async function inPieces (all: number, piece: number, move: (at: number, length: number) => Promise<number>): Promise<number> {
+  let done = 0
+  do {
+    const length = Math.min(all - done, piece)
+    const moved = await move(done, length).catch((error: unknown) => { if (done === 0) throw error; return -1 })
+    if (moved < 0) break
+    done += moved
+    if (moved < length) break
+  } while (done < all)
+  return done
+}
+
 /** The buffers a read or a write names, with their total, and the pointers checked before anything is done. */
-function buffers (call: Call, iovsPtr: number, count: number, sizePtr: number): { iovecs: Iovec[], total: number } {
+function buffers (call: Call, iovsPtr: number, count: number, sizePtr: number): { iovecs: Iovec[], total: number, all: number } {
   if (unsigned(count) > LIMITS.iovecs) throw fail(E.INVAL)
-  const iovecs = call.memory.iovecs(iovsPtr, count)
+  const iovecs = ownedIovecs(call.memory.iovecs(iovsPtr, count))
   let total = 0
   for (const iov of iovecs) {
     call.memory.bytes(iov.ptr, iov.len)
     total += iov.len
   }
   call.memory.bytes(sizePtr, 4)
-  return { iovecs, total: Math.min(total, LIMITS.transferBytes) }
+  return { iovecs, total: Math.min(total, LIMITS.transferBytes), all: Math.min(total, MOST_MOVED) }
 }
 
 async function duplicate (call: Call, fd: number, minimum: number, closeOnExec: boolean, resultPtr: number): Promise<number> {
   const source = call.fds.need(fd)
-  if (unsigned(minimum) >= LIMITS.descriptors) throw fail(E.INVAL)
+  if (unsigned(minimum) >= call.fds.limit) throw fail(E.INVAL)
   call.memory.bytes(resultPtr, 4)
   const copy = call.fds.add(source.file, { closeOnExec, minimum })
   if (source.rights !== undefined) call.fds.need(copy).rights = source.rights
@@ -37,25 +58,51 @@ async function duplicate (call: Call, fd: number, minimum: number, closeOnExec: 
   return E.SUCCESS
 }
 
+/** EBADF for a file that was not opened for it, as on Linux; EACCES where `fd_fdstat_set_rights` took the right. */
+function refused (descriptor: Descriptor, right: bigint): number {
+  return (descriptor.file.rights.base & right) === 0n ? E.BADF : E.ACCES
+}
+
 export const ioCalls: CallFamily = {
   fd_read: async (call, fd: number, iovsPtr: number, count: number, readPtr: number) => {
     const descriptor = call.fds.need(fd)
     if (descriptor.file.kind === 'directory') throw fail(E.ISDIR)
-    if ((rightsOf(descriptor).base & RIGHT_FD_READ) === 0n) throw fail(E.ACCES)
-    const { iovecs, total } = buffers(call, iovsPtr, count, readPtr)
-    const data = await descriptor.file.read(call, total)
+    if ((rightsOf(descriptor).base & RIGHT_FD_READ) === 0n) throw fail(refused(descriptor, RIGHT_FD_READ))
+    const { iovecs, total, all } = buffers(call, iovsPtr, count, readPtr)
+    const { file } = descriptor
+    if (file instanceof Positioned && all > total) {
+      let next = 0
+      let into = 0
+      const read = await inPieces(all, MAX_READ, async (_at, length) => {
+        let data = await file.read(call, length)
+        const came = data.length
+        while (data.length > 0) {
+          const iov = iovecs[next] as Iovec
+          const part = data.subarray(0, iov.len - into)
+          call.memory.bytes(iov.ptr + into, part.length).set(part)
+          data = data.subarray(part.length)
+          into += part.length
+          if (into === iov.len) { next++; into = 0 }
+        }
+        return came
+      })
+      call.memory.u32(readPtr, read)
+      return E.SUCCESS
+    }
+    const data = await file.read(call, total)
     call.memory.u32(readPtr, call.memory.scatter(iovecs, data))
     return E.SUCCESS
   },
   fd_write: async (call, fd: number, iovsPtr: number, count: number, writtenPtr: number) => {
     const descriptor = call.fds.need(fd)
-    if ((rightsOf(descriptor).base & RIGHT_FD_WRITE) === 0n) throw fail(E.ACCES)
-    const { iovecs, total } = buffers(call, iovsPtr, count, writtenPtr)
+    if ((rightsOf(descriptor).base & RIGHT_FD_WRITE) === 0n) throw fail(refused(descriptor, RIGHT_FD_WRITE))
+    const { iovecs, total, all } = buffers(call, iovsPtr, count, writtenPtr)
     const { file } = descriptor
     const slice = (from: number, to: number): Uint8Array => gatherAt(call, iovecs, from, to - from)
-    const written = file.writeFrom === undefined
-      ? await file.write(call, slice(0, total))
-      : await file.writeFrom(call, total, slice)
+    let written: number
+    if (file.writeFrom !== undefined) written = await file.writeFrom(call, total, slice)
+    else if (file instanceof Positioned) written = await inPieces(all, LIMITS.transferBytes, async (at, length) => await file.write(call, slice(at, at + length)))
+    else written = await file.write(call, slice(0, total))
     call.memory.u32(writtenPtr, written)
     return E.SUCCESS
   },
@@ -95,7 +142,9 @@ export const ioCalls: CallFamily = {
     return E.SUCCESS
   },
   fd_fdstat_set_flags: (call, fd: number, flags: number) => {
-    call.fds.need(fd).file.flags = flags & FDSTAT_FLAGS
+    const { file } = call.fds.need(fd)
+    file.flags = flags & FDSTAT_FLAGS
+    asyncChanged(call.kernel, file)
     return E.SUCCESS
   },
   // Rights only ever shrink.
@@ -108,6 +157,7 @@ export const ioCalls: CallFamily = {
     return E.SUCCESS
   },
   fd_prestat_get: (call, fd: number, statPtr: number) => {
+    if (unsigned(fd) === HIDDEN_FOLDERS) call.fds.hideFolders()
     const name = call.fds.preopens.get(fd)?.name
     if (name === undefined) throw fail(E.BADF)
     call.memory.bytes(statPtr, 8).fill(0)

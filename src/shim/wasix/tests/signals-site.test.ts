@@ -1,5 +1,6 @@
 // `child.kill` on a child that takes signals, against a stand-in for its Worker: the signal is sent as a message and the
-// child ends only when the program does; SIGKILL, and any signal to a child that takes none, end it now.
+// child ends only when the program does. SIGKILL goes to its kernel, and the Worker is terminated if it does not
+// answer; any signal to a child that takes none ends it now.
 
 import { describe, expect, it } from 'vitest'
 import { ChildProcess } from '../../child-process/child.js'
@@ -38,12 +39,25 @@ describe('kill on a child that takes signals', () => {
     expect(made.child.kill()).toBe(false)
   })
 
-  it('ends the child at once on SIGKILL', async () => {
+  it('sends SIGKILL to the kernel and ends when it answers', async () => {
     const made = child(true)
     const exit = exitOf(made.child)
     expect(made.child.kill('SIGKILL')).toBe(true)
-    expect(made.terminated()).toBe(true)
+    expect(made.sent).toEqual([{ type: 'signal', signal: 9 }])
+    expect(made.terminated()).toBe(false)
+    expect(made.child.kill()).toBe(false)
+    made.say({ type: 'exit', code: null, signal: 'SIGKILL' })
     expect(await exit).toEqual([null, 'SIGKILL'])
+  })
+
+  it('terminates a Worker that does not answer SIGKILL within a second', async () => {
+    const made = child(true)
+    const exit = exitOf(made.child)
+    const started = Date.now()
+    made.child.kill('SIGKILL')
+    expect(await exit).toEqual([null, 'SIGKILL'])
+    expect(made.terminated()).toBe(true)
+    expect(Date.now() - started).toBeGreaterThanOrEqual(900)
   })
 
   it('refuses a name or a number that is no signal', () => {

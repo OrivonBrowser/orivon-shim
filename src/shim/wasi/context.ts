@@ -3,6 +3,7 @@
 
 import type { OrivonFs } from '../../contracts/fs.js'
 import type { FileStat } from '../../contracts/handles.js'
+import { diskNames } from '../fs/disk-names.js'
 import { fileAt, keyOf, linkCount } from '../fs/links.js'
 import { hasStore } from '../fs/link-store.js'
 import { namedFs } from '../fs/named-fs.js'
@@ -48,7 +49,7 @@ export class HostContext {
   #waiting = 0
 
   constructor (fs: WasiFs, args: readonly string[], env: readonly string[], stdin: StdinSource, stdout: Sink, stderr: Sink) {
-    this.fs = namedFs(fs)
+    this.fs = namedFs(diskNames(fs))
     this.args = args
     this.env = env
     this.stdin = peekableStdin(stdin)

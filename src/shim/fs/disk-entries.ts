@@ -5,6 +5,7 @@
 
 import type { DirectoryEntry } from '../../contracts/handles.js'
 import { getOrivon } from '../orivon-global.js'
+import { appFs } from './disk-names.js'
 import { guarded } from './paths.js'
 import { fsError, pathText, type FsCall } from './errors.js'
 import { onWindows } from './host-system.js'
@@ -46,7 +47,7 @@ type ReaddirKinds = (path: string | undefined, opts: { kinds: true }) => Promise
 
 /** The listing of the folder at `at`, the app's own, with its kinds. */
 export async function listKinds (at: string, call: FsCall): Promise<Listed> {
-  return listedFrom(await guarded(async () => await (getOrivon().fs.readdir as unknown as ReaddirKinds)(at, { kinds: true }), call))
+  return listedFrom(await guarded(async () => await (appFs().readdir as unknown as ReaddirKinds)(at, { kinds: true }), call))
 }
 
 export function listKindsSync (at: string, call: FsCall, api: string): Listed {
@@ -64,7 +65,7 @@ function rootAnswer (answer: Answer): Listed | undefined {
 export async function listRootKinds (call: FsCall): Promise<Listed | undefined> {
   if (lacks('rootListing')) return undefined
   try {
-    const listed = rootAnswer(await guarded(async () => await (getOrivon().fs.readdir as unknown as ReaddirKinds)('.', { kinds: true }), call))
+    const listed = rootAnswer(await guarded(async () => await (appFs().readdir as unknown as ReaddirKinds)('.', { kinds: true }), call))
     if (listed === undefined) noteLacking('rootListing')
     return listed
   } catch (error) {
@@ -143,7 +144,7 @@ const notFolder = (call: FsCall): Error => fsError('ENOTDIR', 'not a directory',
 export async function throughFile (at: string, error: unknown, call: FsCall): Promise<void> {
   if (!onWindows() || !notFound(error)) return
   for (const parent of above(at)) {
-    const found = await guarded(async () => await getOrivon().fs.stat(parent), call).catch(() => undefined)
+    const found = await guarded(async () => await appFs().stat(parent), call).catch(() => undefined)
     if (found === undefined) continue
     if (found.isDirectory) return
     throw notFolder(call)
@@ -167,7 +168,7 @@ export function throughFileSync (at: string, error: unknown, call: FsCall, api: 
 /** A member of the app's own files to call, or `undefined` where there is none. */
 function member<K extends 'rmdir' | 'utimes' | 'chmod'> (name: K): ((...args: unknown[]) => Promise<void>) | undefined {
   if (lacks(name)) return undefined
-  const fs = getOrivon().fs as unknown as Record<string, unknown>
+  const fs = appFs() as unknown as Record<string, unknown>
   const found = fs[name]
   return typeof found === 'function' ? (...args) => (found as (...all: unknown[]) => Promise<void>).apply(fs, args) : undefined
 }

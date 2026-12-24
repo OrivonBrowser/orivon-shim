@@ -280,7 +280,10 @@ describe('os placeholders have the shapes Node answers', () => {
   })
 
   it('networkInterfaces() holds `lo`, entry for entry what Linux answers', () => {
-    expect(os.networkInterfaces()['lo']).toEqual(nodeOs.networkInterfaces()['lo'] ?? os.networkInterfaces()['lo'])
+    // A computer with IPv6 switched off has no `::1` to compare with.
+    const real = nodeOs.networkInterfaces()['lo']
+    const lo = os.networkInterfaces()['lo']
+    expect(lo?.filter((entry) => real?.some((other) => other.family === entry.family) ?? true)).toEqual(real ?? lo)
     expect(Object.keys(os.networkInterfaces())).toEqual(['lo'])
   })
 

@@ -6,9 +6,11 @@
 //   `abort` inside its delivery tells the kernel which signal it was. `abort` raises SIGABRT, goes on when the handler
 //   returns, raises it again and exits with 127; a program's own handler that raises SIGABRT once has done nothing of
 //   the kind and goes on.
-// - The kernel ends a waiting call with INTR for any signal. A read or a write goes on after the handler, as for one
-//   installed with `signal`. So does a wait for time alone (`thread_sleep`, a `poll_oneoff` of clocks), as under
-//   Wasmer: the C library turns any error of it into ENOTSUP. A wait that also watches a file answers INTR.
+// - The kernel ends a waiting call with INTR for any signal. A read or a write goes on after the handler, unless the C
+//   library says the handler has no SA_RESTART (`__orivon_interrupted`; a library that says nothing goes on always).
+// - A wait for time alone (`thread_sleep`, a `poll_oneoff` of clocks) goes on after every handler, as under Wasmer: the
+//   older C library turns any error of it into ENOTSUP, and one that can hear EINTR sleeps over the `syscall` import.
+//   A wait that also watches a file answers INTR when a handler ran, and goes on when none did.
 
 import { unsigned } from '../../../wasi/memory.js'
 import type { CallName } from '../../abi.js'
@@ -70,6 +72,12 @@ export const signalsFunctions: LocalFamily = (guest: Guest) => {
     return code === ABORTED && running !== undefined && running.aborts > 1 && FATAL.has(running.signal) ? running.signal : undefined
   }
 
+  /** Changes when a handler without SA_RESTART ran, or stays undefined where the C library does not say. */
+  const interrupting = (): unknown => exported('__orivon_interrupted')?.()
+  const cancelDue = (): boolean => exported('__orivon_cancel_due')?.() === 1
+  /** How many handlers have run, as the C library counts them; the signals taken where it does not say. */
+  const caught = (): unknown => exported('__orivon_caught')?.() ?? taken
+
   /** Makes a call, and again for as long as `goOn` says the INTR it answered is not the program's to see. */
   const insist = (name: CallName, args: ReadonlyArray<number | bigint>, goOn: () => boolean): number => {
     for (;;) {
@@ -81,7 +89,10 @@ export const signalsFunctions: LocalFamily = (guest: Guest) => {
   }
 
   const restarted = Object.fromEntries(RESTARTED.map((name): [CallName, ImportFunction] => [
-    name, (...args: number[]) => insist(name, args, () => true)
+    name, (...args: number[]) => {
+      const before = interrupting()
+      return insist(name, args, () => interrupting() === before && !cancelDue())
+    }
   ]))
 
   /** Sleeps on after every handler, telling `call` how long the sleep has lasted: a sleep cannot say INTR. */
@@ -129,7 +140,17 @@ export const signalsFunctions: LocalFamily = (guest: Guest) => {
     poll_oneoff: (subscriptionsPtr: number, eventsPtr: number, count: number, countPtr: number) => {
       const call = (): number => guest.call('poll_oneoff', subscriptionsPtr, eventsPtr, count, countPtr)
       const clocks = clocksAlone(unsigned(subscriptionsPtr), unsigned(count))
-      if (clocks === undefined) return call()
+      if (clocks === undefined) {
+        if (exported('__orivon_caught') === undefined) return call()
+        // Only a signal that ran a handler ends the wait; one that was ignored leaves it standing.
+        for (;;) {
+          const before = caught()
+          const seen = taken
+          const result = call()
+          const ends = caught() !== before || cancelDue()
+          if (result !== INTR || taken === seen || unwinding(guest) || ends) return result
+        }
+      }
       // A relative timeout is shortened in place while it sleeps out the rest, then put back.
       const relative = clocks.filter((view) => (view.getUint16(SUBSCRIPTION.FLAGS, true) & CLOCK_ABSOLUTE) === 0)
         .map((view) => ({ view, timeout: view.getBigUint64(SUBSCRIPTION.TIMEOUT, true) }))

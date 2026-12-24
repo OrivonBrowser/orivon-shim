@@ -16,6 +16,8 @@ export interface Stdio {
   readonly modes: [StdioMode, StdioMode, StdioMode]
   readonly redirects: [Redirect | undefined, Redirect | undefined, Redirect | undefined]
   readonly ipc: boolean
+  /** The number asked for the channel: what a WASIX program reads in `NODE_CHANNEL_FD`. */
+  readonly ipcFd?: number
   /** The entries past stderr: a pipe to the parent, or what one is wired to. */
   readonly extra: ReadonlyArray<{ readonly fd: number, readonly redirect?: Redirect }>
   /** How many entries `child.stdio` has, as Node's: one for each asked, three at least. */
@@ -59,6 +61,7 @@ export function readStdio (stdio: unknown, sync = false): Stdio {
   const modes: [StdioMode, StdioMode, StdioMode] = ['pipe', 'pipe', 'pipe']
   const redirects: Stdio['redirects'] = [undefined, undefined, undefined]
   let ipc = false
+  let ipcFd: number | undefined
   const extra: Array<{ fd: number, redirect?: Redirect }> = []
   let refusal: string | undefined
   for (let index = 0; index < Math.max(list.length, 3); index++) {
@@ -67,6 +70,7 @@ export function readStdio (stdio: unknown, sync = false): Stdio {
       if (sync) throw codedError(Error, 'ERR_IPC_SYNC_FORK', 'IPC cannot be used with synchronous forks')
       if (ipc) throw codedError(Error, 'ERR_IPC_ONE_PIPE', 'Child process can have only one IPC pipe')
       ipc = true
+      ipcFd = index
       if (index < 3) modes[index] = 'ignore'
       continue
     }
@@ -109,7 +113,7 @@ export function readStdio (stdio: unknown, sync = false): Stdio {
       if (redirect !== 'inherit') redirects[index] = redirect
     }
   }
-  return { modes, redirects, ipc, extra, length: Math.max(list.length, 3), ...(refusal === undefined ? {} : { refusal }) }
+  return { modes, redirects, ipc, extra, length: Math.max(list.length, 3), ...(ipcFd === undefined ? {} : { ipcFd }), ...(refusal === undefined ? {} : { refusal }) }
 }
 
 /** Node takes a stream that stands for something open: the parent's own, one with a descriptor, a socket, or a child's pipe. */

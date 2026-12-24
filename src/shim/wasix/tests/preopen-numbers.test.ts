@@ -10,7 +10,7 @@ import { runProgram, type RunResult } from './support/run-program.js'
 let guestSource = ''
 beforeAll(async () => { guestSource = await buildGuest(esbuild) })
 
-const program = fixture('preopen-numbers')
+const program = fixture('preopen-numbers', 'published')
 const run = async (what: string): Promise<RunResult> =>
   await runProgram(program, {
     guestSource,
@@ -18,7 +18,7 @@ const run = async (what: string): Promise<RunResult> =>
     files: { file: 'alpha\nbeta\n', 'preopen-numbers.wasm': program, 'cut.wasm': program.subarray(0, 100) }
   })
 
-describe('the numbers of the folders a program starts with', () => {
+describe('the numbers of the folders a program built with the published library starts with', () => {
   it('hold the file the program puts there, in it and in a child, and give the folder back when it is closed', async () => {
     const held = [3, 4, 5].flatMap((fd) => [`dup2 onto ${fd}: ok`, `read ${fd}: ok alpha`, 'held: absolute ok, relative ok'])
     const closed = [3, 4, 5].flatMap((fd) => [`close ${fd}: ok`, `read ${fd}: Is a directory `])

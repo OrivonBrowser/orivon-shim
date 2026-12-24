@@ -1,0 +1,4 @@
+{
+  "dash.wasm": ["sh", "dash"],
+  "toybox.wasm": ["awk","base64","basename","cal","cat","chgrp","chmod","chown","cksum","cmp","comm","cp","cut","date","dd","df","diff","dirname","du","echo","egrep","env","expand","expr","false","fgrep","file","find","fold","getconf","getopt","grep","gunzip","gzip","head","hostname","iconv","id","install","kill","link","ln","logger","logname","ls","md5sum","mkdir","mkfifo","mktemp","mv","nice","nl","nohup","od","paste","patch","printenv","printf","ps","pwd","readlink","realpath","renice","rm","rmdir","sed","seq","sha1sum","sha224sum","sha256sum","sha384sum","sha512sum","sleep","sort","split","stat","strings","tac","tail","tar","tee","[","test","time","timeout","touch","tr","true","truncate","tsort","tty","uname","uniq","unlink","uudecode","uuencode","wc","which","who","whoami","xargs","xxd","yes","zcat","toybox"]
+}

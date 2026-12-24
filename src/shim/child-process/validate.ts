@@ -39,6 +39,10 @@ interface Checked {
   readonly shell?: unknown
   readonly timeout?: unknown
   readonly killSignal?: unknown
+  readonly detached?: unknown
+  readonly windowsHide?: unknown
+  readonly windowsVerbatimArguments?: unknown
+  readonly serialization?: unknown
 }
 
 export function validateSpawnOptions (options: Checked): void {
@@ -66,6 +70,30 @@ export function validateSpawnOptions (options: Checked): void {
     throw codedError(RangeError, 'ERR_OUT_OF_RANGE', `The value of "timeout" is out of range. It must be an unsigned integer. ${receivedValue(timeout)}`)
   }
   if (killSignal !== undefined && killSignal !== null && killSignal !== 0) signalName(killSignal)
+  for (const name of ['detached', 'windowsHide', 'windowsVerbatimArguments'] as const) {
+    const value = options[name]
+    if (value !== undefined && value !== null && typeof value !== 'boolean') throw invalidOption(name, 'of type boolean', value)
+  }
+  const { serialization } = options
+  if (serialization !== undefined && serialization !== null && serialization !== 'json' && serialization !== 'advanced') {
+    throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The property 'options.serialization' must be one of: undefined, 'json', 'advanced'. Received ${inspectedString(String(serialization))}`)
+  }
+}
+
+/** Linux's `MAX_ARG_STRLEN`, one argument or variable with its NUL, and the room all of them have under an 8 MiB stack. */
+const LONGEST_STRING = 128 * 1024
+const ALL_STRINGS = 2 * 1024 * 1024
+
+/** `E2BIG` at the call, as Node's `spawn` throws it. */
+export function checkArgumentSize (argv: readonly string[], env: Readonly<Record<string, string>>): void {
+  const encoder = new TextEncoder()
+  let total = 0
+  for (const text of [...argv, ...Object.entries(env).map(([key, value]) => `${key}=${value}`)]) {
+    // UTF-8 takes at most three bytes for a UTF-16 unit, so a short string needs no encoding.
+    const bytes = 1 + (text.length * 3 < LONGEST_STRING ? text.length : encoder.encode(text).length)
+    total += bytes + 8
+    if (bytes > LONGEST_STRING || total > ALL_STRINGS) throw Object.assign(new Error('spawn E2BIG'), { code: 'E2BIG', errno: -7, syscall: 'spawn' })
+  }
 }
 
 /** `Received 'x'`, `Received -1`: what ERR_OUT_OF_RANGE says of a value. */

@@ -1,21 +1,26 @@
 // The calls that take a path, each from the folder a descriptor is, and the working folder.
 
+import type { KernelProcess } from '../process.js'
 import { unsigned } from '../../../wasi/memory.js'
 import { live } from '../call.js'
+import { allows, MAY } from '../meta/access.js'
+import { takeMode } from '../meta/create.js'
 import type { Call, CallFamily } from '../types.js'
 import { fail } from '../vfs/errno.js'
 import { Filetypes, writeFilestat } from '../vfs/filestat.js'
 import { vfsFor } from '../vfs/index.js'
 import { makeDirectory, makeHardLink, makeSymlink, removeDirectory, renamePath, unlinkFile } from '../vfs/names.js'
 import { openPath } from '../vfs/open.js'
+import { linkUnnamed } from '../vfs/anonymous.js'
+import { PathFile } from '../vfs/path-file.js'
 import { baseOf, readPath, writeText } from './files-args.js'
+import { bytesOfText } from '../../../fs/name-bytes.js'
 
 const SUCCESS = 0
 /** `LOOKUPFLAGS_SYMLINK_FOLLOW` and `FDFLAGSEXT_CLOEXEC`. */
 const FOLLOW = 1
 const CLOSE_ON_EXEC = 1
 
-const utf8 = new TextEncoder()
 
 async function open (call: Call, dirFd: number, lookup: number, pathPtr: number, pathLen: number, oflags: number,
   rights: bigint, fdflags: number, extended: number, fdPtr: number): Promise<number> {
@@ -49,7 +54,8 @@ export const filePathCalls: CallFamily = {
     return SUCCESS
   },
   async path_create_directory (call: Call, fd: number, path: number, pathLen: number) {
-    await makeDirectory(vfsFor(call.kernel), baseOf(call, fd), readPath(call.memory, path, pathLen))
+    const asked = readPath(call.memory, path, pathLen)
+    await makeDirectory(vfsFor(call.kernel), baseOf(call, fd), asked, takeMode(call, 0o777))
     return SUCCESS
   },
   async path_remove_directory (call: Call, fd: number, path: number, pathLen: number) {
@@ -68,9 +74,16 @@ export const filePathCalls: CallFamily = {
   },
   async path_link (call: Call, oldFd: number, lookup: number, oldPath: number, oldLen: number,
     newFd: number, newPath: number, newLen: number) {
-    await makeHardLink(vfsFor(call.kernel),
-      baseOf(call, oldFd), readPath(call.memory, oldPath, oldLen), (lookup & FOLLOW) !== 0,
-      baseOf(call, newFd), readPath(call.memory, newPath, newLen))
+    const vfs = vfsFor(call.kernel)
+    const follow = (lookup & FOLLOW) !== 0
+    const fromBase = baseOf(call, oldFd)
+    const from = readPath(call.memory, oldPath, oldLen)
+    const toBase = baseOf(call, newFd)
+    const to = readPath(call.memory, newPath, newLen)
+    const { place } = await vfs.resolve(fromBase, from, false)
+    // A file opened with no name is named through its descriptor.
+    if (follow && place.kind === 'descriptor') await linkUnnamed(vfs, call, call.fds.need(place.fd).file, toBase, to)
+    else await makeHardLink(vfs, fromBase, from, follow, toBase, to)
     return SUCCESS
   },
   async path_symlink (call: Call, target: number, targetLen: number, fd: number, path: number, pathLen: number) {
@@ -79,14 +92,19 @@ export const filePathCalls: CallFamily = {
   },
   async path_readlink (call: Call, fd: number, path: number, pathLen: number, buf: number, bufLen: number, usedPtr: number) {
     if (unsigned(bufLen) === 0) fail('EINVAL')
-    const target = await vfsFor(call.kernel).readlink(baseOf(call, fd), readPath(call.memory, path, pathLen), call)
+    const name = readPath(call.memory, path, pathLen)
+    // An empty name is the descriptor itself, which only a link's own has something to say for.
+    const own = name === '' ? call.fds.get(fd)?.file : undefined
+    if (name === '' && !(own instanceof PathFile && own.target !== undefined)) fail('ENOENT')
+    const target = own instanceof PathFile && own.target !== undefined ? await own.target(call) : await vfsFor(call.kernel).readlink(baseOf(call, fd), name, call)
     call.memory.u32(usedPtr, writeText(call.memory, buf, bufLen, target))
     return SUCCESS
   },
   /** The length it reports for a buffer too small counts the NUL, so what the C library then allocates holds it. */
   getcwd (call: Call, buf: number, lenPtr: number) {
+    if ((call.process as KernelProcess).cwdRemoved === call.process.cwd) fail('ENOENT')
     const room = call.memory.readU32(lenPtr)
-    const bytes = utf8.encode(call.process.cwd)
+    const bytes = bytesOfText(call.process.cwd)
     if (bytes.length >= room) {
       call.memory.u32(lenPtr, bytes.length + 1)
       fail('ERANGE')
@@ -101,9 +119,11 @@ export const filePathCalls: CallFamily = {
     const text = readPath(call.memory, path, pathLen)
     const stat = await vfs.stat(call.process.cwd, text, true, call)
     if (stat.filetype !== Filetypes.DIRECTORY) fail('ENOTDIR')
+    if (!allows(stat, MAY.EXEC)) fail('EACCES')
     const { path: resolved } = await vfs.resolve(call.process.cwd, text, true)
     live(call)
     call.process.cwd = resolved
+    ;(call.process as KernelProcess).cwdRemoved = undefined
     return SUCCESS
   }
 }

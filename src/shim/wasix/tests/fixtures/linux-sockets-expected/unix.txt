@@ -1,0 +1,73 @@
+stat("sock", &st): 0 
+is socket 1, is file 0
+open("sock", O_RDONLY): -1 ENXIO
+bind(other, (struct sockaddr *)&a, n): -1 EADDRINUSE
+connect(other, (struct sockaddr *)&a, n): -1 ECONNREFUSED
+listen(server, 4): 0 
+server name: path sock len 7
+unbound name: unnamed
+connect(other, (struct sockaddr *)&a, n): 0 
+connect(other, (struct sockaddr *)&a, n): -1 EISCONN
+poll(&p, 1, 1000): 1 
+accepted 1, from length 2
+accepted name: path sock len 7
+accepted peer: unnamed
+client peer: path sock len 7
+write(other, "hello", 5): 5 
+read(accepted, buffer, sizeof buffer): 5 
+write(accepted, "world!", 6): 6 
+recv(other, buffer, 3, MSG_PEEK): 3 
+recv(other, buffer, sizeof buffer, 0): 6 
+recv(other, buffer, sizeof buffer, MSG_DONTWAIT): -1 EAGAIN
+send(other, "x", 1, 0): 1 
+sendto(other, "x", 1, 0, (struct sockaddr *)&a, n): -1 EISCONN
+recv(other, buffer, sizeof buffer, 0): -1 ECONNRESET
+write(other, "late", 4): -1 EPIPE
+stat("sock", &st): 0 
+still a socket 1
+connect sock: ECONNREFUSED
+rename("sock", "sock2"): 0 
+connect sock: ENOENT
+unlink("sock2"): 0 
+connect sock2: ENOENT
+rename("r1", "r2"): 0 
+through the new name 1
+name taken again 1
+sendto(d2, "one", 3, 0, (struct sockaddr *)&a, n): 3 
+sendto(d2, "three", 5, 0, (struct sockaddr *)&a, n): 5 
+recvfrom(d1, buffer, 2, MSG_TRUNC, (struct sockaddr *)&from, &from_length): 3 
+unbound sender length 0
+recv(d1, buffer, sizeof buffer, 0): 5 
+send(d2, "x", 1, 0): -1 ENOTCONN
+connect(d2, (struct sockaddr *)&a, n): 0 
+send(d2, "named", 5, 0): 5 
+recvfrom(d1, buffer, sizeof buffer, 0, (struct sockaddr *)&from, &from_length): 5 
+from d2
+sendto(d1, "back", 4, 0, (struct sockaddr *)&from, from_length): 4 
+recv(d2, buffer, sizeof buffer, 0): 4 
+send(d2, "gone", 4, 0): -1 ECONNREFUSED
+socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair): 0 
+seqpacket 2 eor 0
+read(pair[1], buffer, 1): 1 
+recv(pair[1], buffer, sizeof buffer, MSG_DONTWAIT): -1 EAGAIN
+type is seqpacket 1
+write(pair[0], "x", 1): -1 EPIPE
+read(pair[0], buffer, 1): 0 
+connect sq: EPROTOTYPE
+read(accepted, buffer, sizeof buffer): 6 
+abstract server: abstract orivon-abstract len 18
+cloexec 1 nonblock 1
+read(accepted, buffer, sizeof buffer): 10 
+connect @orivon-abstract: ECONNREFUSED
+bind(auto1, (struct sockaddr *)&a, sizeof(sa_family_t)): 0 
+autobound abstract 1 length 8
+accept(server, 0, 0): -1 EAGAIN
+connect(socket(AF_UNIX, SOCK_STREAM, 0), (struct sockaddr *)&a, n): 0 
+connect(extra, (struct sockaddr *)&a, n): -1 EAGAIN
+listen(socket(AF_UNIX, SOCK_DGRAM, 0), 1): -1 EOPNOTSUPP
+socket(AF_UNIX, SOCK_STREAM, 6): -1 EPROTONOSUPPORT
+socket(AF_INET, SOCK_RAW, 1): -1 EPERM
+socket(AF_INET, SOCK_SEQPACKET, 0): -1 ESOCKTNOSUPPORT
+socket(AF_INET, SOCK_STREAM, 17): -1 EPROTONOSUPPORT
+socket(99, SOCK_STREAM, 0): -1 EAFNOSUPPORT
+exit 0

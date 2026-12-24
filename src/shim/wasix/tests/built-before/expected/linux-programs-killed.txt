@@ -1,0 +1,2 @@
+exec after the signal: killed by 2
+open after the signal: killed by 2

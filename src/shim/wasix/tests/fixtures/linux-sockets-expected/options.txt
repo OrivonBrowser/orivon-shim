@@ -1,0 +1,214 @@
+tcp SO_ACCEPTCONN: get 0/4 set ENOPROTOOPT get 0/4
+tcp SO_BROADCAST: get 0/4 set ok get 1/4
+tcp SO_BSDCOMPAT: get 0/4 set ok get 0/4
+tcp SO_DEBUG: get 0/4 set EACCES get 0/4
+tcp SO_DOMAIN: get 4/4 set ENOPROTOOPT get 4/4
+tcp SO_DONTROUTE: get 0/4 set ok get 1/4
+tcp SO_ERROR: get 0/4 set ENOPROTOOPT get 0/4
+tcp SO_KEEPALIVE: get 0/4 set ok get 1/4
+tcp SO_MARK: get 0/4 set EPERM get 0/4
+tcp SO_NO_CHECK: get 0/4 set ok get 1/4
+tcp SO_OOBINLINE: get 0/4 set ok get 1/4
+tcp SO_PASSCRED: get EOPNOTSUPP set EOPNOTSUPP get EOPNOTSUPP
+tcp SO_PASSSEC: get EOPNOTSUPP set EOPNOTSUPP get EOPNOTSUPP
+tcp SO_PEEK_OFF: get -1/4 set ok get 1/4
+tcp SO_PRIORITY: get 0/4 set ok get 1/4
+tcp SO_PROTOCOL: get 6/4 set ENOPROTOOPT get 6/4
+tcp SO_RCVLOWAT: get 1/4 set ok get 1/4
+tcp SO_REUSEADDR: get 0/4 set ok get 1/4
+tcp SO_REUSEPORT: get 0/4 set ok get 1/4
+tcp SO_RXQ_OVFL: get 0/4 set ok get 1/4
+tcp SO_SELECT_ERR_QUEUE: get 0/4 set ok get 1/4
+tcp SO_SNDLOWAT: get 1/4 set ENOPROTOOPT get 1/4
+tcp SO_TIMESTAMP: get 0/4 set ok get 1/4
+tcp SO_TIMESTAMPNS: get 0/4 set ok get 1/4
+tcp SO_TYPE: get 1/4 set ENOPROTOOPT get 1/4
+tcp SO_WIFI_STATUS: get 0/4 set ok get 1/4
+tcp SO_NOFCS: get 0/4 set ok get 1/4
+tcp SO_LOCK_FILTER: get 0/4 set ok get 1/4
+tcp SO_MAX_PACING_RATE: get -1/8 set ok get 1/8
+tcp SO_ZEROCOPY: get 0/4 set ok get 1/4
+tcp SO_BINDTOIFINDEX: get 0/4 set ok get 1/4
+tcp SO_TXTIME: get 0/8 set EINVAL get 0/8
+tcp SO_CNX_ADVICE: get ENOPROTOOPT set ok get ENOPROTOOPT
+tcp SO_BPF_EXTENSIONS: get 64/4 set ENOPROTOOPT get 64/4
+tcp IP_TOS: get 0/4 set ok get 0/4
+tcp IP_TTL: get 64/4 set ok get 1/4
+tcp IP_HDRINCL: get 0/4 set ENOPROTOOPT get 0/4
+tcp IP_RECVOPTS: get 0/4 set ok get 1/4
+tcp IP_RETOPTS: get 0/4 set ok get 1/4
+tcp IP_PKTINFO: get 0/4 set ok get 1/4
+tcp IP_MTU_DISCOVER: get 1/4 set ok get 1/4
+tcp IP_RECVERR: get 0/4 set ok get 1/4
+tcp IP_RECVTTL: get 0/4 set ok get 1/4
+tcp IP_RECVTOS: get 0/4 set ok get 1/4
+tcp IP_MTU: get ENOTCONN set ENOPROTOOPT get ENOTCONN
+tcp IP_FREEBIND: get 0/4 set ok get 1/4
+tcp IP_PASSSEC: get 0/4 set ok get 1/4
+tcp IP_TRANSPARENT: get 0/4 set EPERM get 0/4
+tcp IP_ORIGDSTADDR: get 0/4 set ok get 1/4
+tcp IP_MINTTL: get 0/4 set ok get 1/4
+tcp IP_NODEFRAG: get 0/4 set ENOPROTOOPT get 0/4
+tcp IP_CHECKSUM: get 0/4 set ok get 1/4
+tcp IP_BIND_ADDRESS_NO_PORT: get 0/4 set ok get 1/4
+tcp IP_RECVFRAGSIZE: get 0/4 set EINVAL get 0/4
+tcp IP_MULTICAST_TTL: get 1/4 set EINVAL get 1/4
+tcp IP_MULTICAST_LOOP: get 1/4 set ok get 1/4
+tcp IP_MULTICAST_ALL: get 1/4 set ok get 1/4
+tcp IP_UNICAST_IF: get 0/4 set EADDRNOTAVAIL get 0/4
+tcp IP_ROUTER_ALERT: get 0/4 set EINVAL get 0/4
+tcp TCP_NODELAY: get 0/4 set ok get 1/4
+tcp TCP_MAXSEG: get 536/4 set EINVAL get 536/4
+tcp TCP_CORK: get 0/4 set ok get 1/4
+tcp TCP_KEEPIDLE: get 7200/4 set ok get 1/4
+tcp TCP_KEEPINTVL: get 75/4 set ok get 1/4
+tcp TCP_KEEPCNT: get 9/4 set ok get 1/4
+tcp TCP_SYNCNT: get 6/4 set ok get 1/4
+tcp TCP_LINGER2: get 60/4 set ok get 1/4
+tcp TCP_DEFER_ACCEPT: get 0/4 set ok get 1/4
+tcp TCP_WINDOW_CLAMP: get 0/4 set ok get 1152/4
+tcp TCP_QUICKACK: get 1/4 set ok get 1/4
+tcp TCP_THIN_LINEAR_TIMEOUTS: get 0/4 set ok get 1/4
+tcp TCP_THIN_DUPACK: get 0/4 set ok get 0/4
+tcp TCP_USER_TIMEOUT: get 0/4 set ok get 1/4
+tcp TCP_FASTOPEN: get 0/4 set ok get 1/4
+tcp TCP_TIMESTAMP: get 1/4 set EPERM get 1/4
+tcp TCP_NOTSENT_LOWAT: get 0/4 set ok get 1/4
+tcp TCP_SAVE_SYN: get 0/4 set ok get 1/4
+tcp TCP_FASTOPEN_CONNECT: get 0/4 set ok get 1/4
+tcp TCP_FASTOPEN_NO_COOKIE: get 0/4 set ok get 1/4
+tcp TCP_INQ: get 0/4 set ok get 1/4
+tcp TCP_TX_DELAY: get 0/4 set ok get 1/4
+tcp TCP_REPAIR: get 0/4 set EPERM get 0/4
+tcp TCP_ULP: get 0/0 set ENOENT get 0/0
+udp SO_ACCEPTCONN: get 0/4 set ENOPROTOOPT get 0/4
+udp SO_BROADCAST: get 0/4 set ok get 1/4
+udp SO_BSDCOMPAT: get 0/4 set ok get 0/4
+udp SO_DEBUG: get 0/4 set EACCES get 0/4
+udp SO_DOMAIN: get 4/4 set ENOPROTOOPT get 4/4
+udp SO_DONTROUTE: get 0/4 set ok get 1/4
+udp SO_ERROR: get 0/4 set ENOPROTOOPT get 0/4
+udp SO_KEEPALIVE: get 0/4 set ok get 1/4
+udp SO_MARK: get 0/4 set EPERM get 0/4
+udp SO_NO_CHECK: get 0/4 set ok get 1/4
+udp SO_OOBINLINE: get 0/4 set ok get 1/4
+udp SO_PASSCRED: get EOPNOTSUPP set EOPNOTSUPP get EOPNOTSUPP
+udp SO_PASSSEC: get EOPNOTSUPP set EOPNOTSUPP get EOPNOTSUPP
+udp SO_PEEK_OFF: get -1/4 set ok get 1/4
+udp SO_PRIORITY: get 0/4 set ok get 1/4
+udp SO_PROTOCOL: get 17/4 set ENOPROTOOPT get 17/4
+udp SO_RCVLOWAT: get 1/4 set ok get 1/4
+udp SO_REUSEADDR: get 0/4 set ok get 1/4
+udp SO_REUSEPORT: get 0/4 set ok get 1/4
+udp SO_RXQ_OVFL: get 0/4 set ok get 1/4
+udp SO_SELECT_ERR_QUEUE: get 0/4 set ok get 1/4
+udp SO_SNDLOWAT: get 1/4 set ENOPROTOOPT get 1/4
+udp SO_TIMESTAMP: get 0/4 set ok get 1/4
+udp SO_TIMESTAMPNS: get 0/4 set ok get 1/4
+udp SO_TYPE: get 2/4 set ENOPROTOOPT get 2/4
+udp SO_WIFI_STATUS: get 0/4 set ok get 1/4
+udp SO_NOFCS: get 0/4 set ok get 1/4
+udp SO_LOCK_FILTER: get 0/4 set ok get 1/4
+udp SO_MAX_PACING_RATE: get -1/8 set ok get 1/8
+udp SO_ZEROCOPY: get 0/4 set ok get 1/4
+udp SO_BINDTOIFINDEX: get 0/4 set ok get 1/4
+udp SO_TXTIME: get 0/8 set EINVAL get 0/8
+udp SO_CNX_ADVICE: get ENOPROTOOPT set ok get ENOPROTOOPT
+udp SO_BPF_EXTENSIONS: get 64/4 set ENOPROTOOPT get 64/4
+udp IP_TOS: get 0/4 set ok get 1/4
+udp IP_TTL: get 64/4 set ok get 1/4
+udp IP_HDRINCL: get 0/4 set ENOPROTOOPT get 0/4
+udp IP_RECVOPTS: get 0/4 set ok get 1/4
+udp IP_RETOPTS: get 0/4 set ok get 1/4
+udp IP_PKTINFO: get 0/4 set ok get 1/4
+udp IP_MTU_DISCOVER: get 1/4 set ok get 1/4
+udp IP_RECVERR: get 0/4 set ok get 1/4
+udp IP_RECVTTL: get 0/4 set ok get 1/4
+udp IP_RECVTOS: get 0/4 set ok get 1/4
+udp IP_MTU: get ENOTCONN set ENOPROTOOPT get ENOTCONN
+udp IP_FREEBIND: get 0/4 set ok get 1/4
+udp IP_PASSSEC: get 0/4 set ok get 1/4
+udp IP_TRANSPARENT: get 0/4 set EPERM get 0/4
+udp IP_ORIGDSTADDR: get 0/4 set ok get 1/4
+udp IP_MINTTL: get 0/4 set ok get 1/4
+udp IP_NODEFRAG: get 0/4 set ENOPROTOOPT get 0/4
+udp IP_CHECKSUM: get 0/4 set ok get 1/4
+udp IP_BIND_ADDRESS_NO_PORT: get 0/4 set ok get 1/4
+udp IP_RECVFRAGSIZE: get 0/4 set ok get 1/4
+udp IP_MULTICAST_TTL: get 1/4 set ok get 1/4
+udp IP_MULTICAST_LOOP: get 1/4 set ok get 1/4
+udp IP_MULTICAST_ALL: get 1/4 set ok get 1/4
+udp IP_UNICAST_IF: get 0/4 set EADDRNOTAVAIL get 0/4
+udp IP_ROUTER_ALERT: get 0/4 set EINVAL get 0/4
+udp UDP_CORK: get 0/4 set ok get 1/4
+udp UDP_SEGMENT: get 0/4 set ok get 1/4
+udp UDP_GRO: get 0/4 set ok get 1/4
+udp UDP_NO_CHECK6_TX: get 0/4 set ok get 1/4
+udp UDP_NO_CHECK6_RX: get 0/4 set ok get 1/4
+unix SO_ACCEPTCONN: get 0/4 set ENOPROTOOPT get 0/4
+unix SO_BROADCAST: get 0/4 set ok get 1/4
+unix SO_BSDCOMPAT: get 0/4 set ok get 0/4
+unix SO_DEBUG: get 0/4 set EACCES get 0/4
+unix SO_DOMAIN: get 1/4 set ENOPROTOOPT get 1/4
+unix SO_DONTROUTE: get 0/4 set ok get 1/4
+unix SO_ERROR: get 0/4 set ENOPROTOOPT get 0/4
+unix SO_KEEPALIVE: get 0/4 set ok get 1/4
+unix SO_MARK: get 0/4 set EPERM get 0/4
+unix SO_NO_CHECK: get 0/4 set ok get 1/4
+unix SO_OOBINLINE: get 0/4 set ok get 1/4
+unix SO_PASSCRED: get 0/4 set ok get 1/4
+unix SO_PASSSEC: get 0/4 set ok get 1/4
+unix SO_PEEK_OFF: get -1/4 set ok get 1/4
+unix SO_PRIORITY: get 0/4 set ok get 1/4
+unix SO_PROTOCOL: get 0/4 set ENOPROTOOPT get 0/4
+unix SO_RCVLOWAT: get 1/4 set ok get 1/4
+unix SO_REUSEADDR: get 0/4 set ok get 1/4
+unix SO_REUSEPORT: get 0/4 set EOPNOTSUPP get 0/4
+unix SO_RXQ_OVFL: get 0/4 set ok get 1/4
+unix SO_SELECT_ERR_QUEUE: get 0/4 set ok get 1/4
+unix SO_SNDLOWAT: get 1/4 set ENOPROTOOPT get 1/4
+unix SO_TIMESTAMP: get 0/4 set ok get 1/4
+unix SO_TIMESTAMPNS: get 0/4 set ok get 1/4
+unix SO_TYPE: get 1/4 set ENOPROTOOPT get 1/4
+unix SO_WIFI_STATUS: get 0/4 set ok get 1/4
+unix SO_NOFCS: get 0/4 set ok get 1/4
+unix SO_LOCK_FILTER: get 0/4 set ok get 1/4
+unix SO_MAX_PACING_RATE: get -1/8 set ok get 1/8
+unix SO_ZEROCOPY: get 0/4 set EOPNOTSUPP get 0/4
+unix SO_BINDTOIFINDEX: get 0/4 set ok get 1/4
+unix SO_TXTIME: get 0/8 set EINVAL get 0/8
+unix SO_CNX_ADVICE: get ENOPROTOOPT set ok get ENOPROTOOPT
+unix SO_BPF_EXTENSIONS: get 64/4 set ENOPROTOOPT get 64/4
+unix IP_TOS: get EOPNOTSUPP set EOPNOTSUPP get EOPNOTSUPP
+unix IP_TTL: get EOPNOTSUPP set EOPNOTSUPP get EOPNOTSUPP
+unix TCP_NODELAY: get EOPNOTSUPP set EOPNOTSUPP get EOPNOTSUPP
+unix TCP_MAXSEG: get EOPNOTSUPP set EOPNOTSUPP get EOPNOTSUPP
+set 0 4096: ok get 8192/4
+set 1 100000: ok get 200000/4
+set 2 100: ok get 4608/4
+set 3 1000: ok get 1000/4
+set 4 0: EINVAL get 64/4
+set 5 300: EINVAL get 64/4
+set 6 16: ok get 16/4
+set 7 2: ok get 2/4
+set 8 60: ok get 60/4
+set 9 0: EINVAL get 60/4
+set 10 500: EINVAL get 9/4
+set 11 1000: ok get 1000/4
+set 12 10: ok get 10/4
+set 13 5: ok get 7/4
+set 14 5000: ok get 5000/4
+set 15 200: EINVAL get 6/4
+congestion get 0 16
+congestion set reno ok
+congestion set nothing ENOENT
+ulp ENOENT
+rcvtimeo set 0 get 2.500000 16
+linger set 0 get 1 3 8
+info unconnected 0 state 7
+unknown ENOPROTOOPT
+level ENOPROTOOPT
+udp on tcp ENOPROTOOPT
+badfd EBADF
+not socket ENOTSOCK
+exit 0

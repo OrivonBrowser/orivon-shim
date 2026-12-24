@@ -9,7 +9,7 @@ import { CAPACITY } from '../kernel/waiting/conduit.js'
 import { EPOLL, Epoll } from '../kernel/waiting/epoll.js'
 import { EventCounter } from '../kernel/waiting/event-counter.js'
 import { createPipe } from '../kernel/waiting/pipe.js'
-import { createSocketPair } from '../kernel/waiting/socket-pair.js'
+import { createSocketPair } from '../kernel/sockets/unix.js'
 
 function fakeCall (signals: number[] = []): Call {
   const thread = { ended: false, channel: { hasFlag: () => false }, waits: new Set<(reason: Error) => void>() }
@@ -145,6 +145,25 @@ describe('an epoll', () => {
     void writing.release()
     void gone.release()
     expect(events(epoll)).toEqual([EPOLL.HUP, EPOLL.OUT | EPOLL.ERR])
+  })
+
+  it('tells the descriptor of one file that was added last first of what arrives, and in the order they were added of what was there', async () => {
+    const call = fakeCall()
+    const [reading, writing] = createPipe()
+    const told = (epoll: Epoll, max = 8): number[] => epoll.take(max).map((report) => report.data.fd)
+    const watching = (): Epoll => {
+      const epoll = new Epoll()
+      for (const fd of [3, 4, 5]) epoll.add(fd, reading, EPOLL.IN, { ...data, fd }, () => true)
+      return epoll
+    }
+    const epoll = watching()
+    await writing.write(call, bytes(1))
+    expect([told(epoll), told(epoll), told(epoll, 1), told(epoll)]).toEqual([[5, 4, 3], [5, 4, 3], [5], [4, 3, 5]])
+    await reading.read(call, 1)
+    expect(told(epoll)).toEqual([])
+    await writing.write(call, bytes(1))
+    expect(told(epoll)).toEqual([5, 4, 3])
+    expect(told(watching())).toEqual([3, 4, 5])
   })
 
   it('takes the ready files in turn when there are more than the caller has room for', () => {

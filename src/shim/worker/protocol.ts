@@ -5,6 +5,7 @@
 
 import type { PickedAnswer, PickedAsk } from './picked-link.js'
 import type { OriginCarried, OriginStart } from './origin-link.js'
+import type { PickedCall, PickedReply } from './picked-protocol.js'
 import type { PageMail } from './page-wait.js'
 import type { PortMail } from './node-port.js'
 import type { RealmsKnown } from './realm-views.js'
@@ -31,10 +32,22 @@ export interface SpawnStart {
   readonly orivon: MessagePort
   /** The number the page knows the child by, which a WASIX program takes as its own. */
   readonly pid?: number
+  /** The number of whoever started it, which a WASIX program's `getppid` answers. */
+  readonly ppid?: number
   /** Set by a page in another partition than the child's (origin-link.ts). */
   readonly origin?: OriginStart
+  /** The folder of the site that holds the programs this package carries (../wasix/programs/). */
+  readonly programs?: string
+  /** What the site's `resources` grant lets a WASIX family hold, read by the page (../wasix/kernel/limits.ts). */
+  readonly resources?: { readonly programs: number, readonly threads: number, readonly sharedMemoryBytes: number }
   /** Set when the page shows the program in a terminal. */
   readonly terminal?: { readonly columns: number, readonly rows: number }
+  /** The descriptors past stderr that are pipes to the parent, for a WASIX program. */
+  readonly pipes?: readonly number[]
+  /** The descriptor of Node's IPC channel, which a WASIX program speaks as JSON lines. */
+  readonly ipc?: number
+  /** A WASIX program that leads a session of its own. */
+  readonly detached?: true
 }
 
 /** Imports an app module as a child with Node's `process` around it. */
@@ -141,10 +154,11 @@ export type ToWorker =
   | { readonly type: 'ipc', readonly message: unknown }
   | { readonly type: 'disconnect' }
   /** A signal for a WASIX program, and a new size of the terminal it is shown in. */
-  | { readonly type: 'signal', readonly signal: number }
+  | { readonly type: 'signal', readonly signal: number, readonly group?: true }
   | { readonly type: 'resize', readonly columns: number, readonly rows: number }
   | PipeMessage
   | OriginCarried
+  | PickedReply
   | PickedAnswer
 
 /** What an end of a pipe past stderr tells the other (../child-process/extra-pipe.ts). No `data` ends it. */
@@ -187,6 +201,7 @@ export type FromWorker =
   | { readonly type: 'disconnect' }
   | PipeMessage
   | OriginCarried
+  | PickedCall
 
 /**
  * What `ChildProcess` (../child-process/child.ts) needs from whatever is
@@ -230,3 +245,6 @@ export function toWireError (error: unknown): WireError {
     ...(Array.isArray(spawnargs) ? { spawnargs: spawnargs.map(String) } : {})
   }
 }
+
+/** How long an ended WASIX program's Worker has to close itself, its threads' Workers gone, before it is terminated. */
+export const ENDED_WORKER_MS = 1000

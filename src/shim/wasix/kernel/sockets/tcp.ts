@@ -4,17 +4,22 @@
 // itself listens on is joined inside the kernel and asks orivon.net for nothing.
 
 import type { TcpServer, TcpSocket as NetSocket } from '../../../../contracts/handles.js'
-import { addressGot, isLoopback, parseAddress } from '../../../wasi-p2/addresses.js'
+import { addressGot, isLoopback, isUnspecified, parseAddress, type SocketNet } from '../../../wasi-p2/addresses.js'
 import { openAtScope } from '../../../bind-scope.js'
-import { portReleased, releasingPort } from '../../../port-releases.js'
+import type { BindScope } from '../../../../contracts/index.js'
+import { bindPlace, fromPort, ipFamily, listenOn, noIPv6, takesFamily } from '../browser-members.js'
+import { portReleased } from '../../../port-releases.js'
 import type { Call, Readiness } from '../types.js'
 import { AcceptQueue } from './accept-queue.js'
-import { type Endpoint, anyAddress, bytesOfAddress, familyOf, isHere, loopbackAddress } from './address.js'
+import { type Endpoint, anyAddress, bytesOfAddress, familyOf, isHere, isStandIn, loopbackAddress, mapped, unmapped } from './address.js'
 import { Connection } from './connection.js'
+import { TcpOutside } from './outside.js'
+import { HeldOutput } from './held-output.js'
 import { E, fail, failWith, socketErrno } from './errnos.js'
 import type { FamilyNet, Target } from './family.js'
 import { loopbackPair } from './loopback.js'
 import { Option, SocketOptions } from './options.js'
+import { isOwn } from './local-addresses.js'
 import { type ReceiveFlags, type Received, type SendFlags, NONBLOCK, SOCKET_STREAM, STATUS, Socket } from './socket.js'
 
 function joined (parts: readonly Uint8Array[], length: number): Uint8Array {
@@ -28,10 +33,13 @@ function joined (parts: readonly Uint8Array[], length: number): Uint8Array {
   return out
 }
 
+/** The browser reports an IPv4 peer as plain IPv4; a socket of the IPv6 family names it `::ffff:a.b.c.d`, as Linux does. */
+const seenBy = (family: 4 | 6, address: Endpoint['address']): Endpoint['address'] => family === 6 ? mapped(address) : address
+
 type State = 'idle' | 'bound' | 'listening' | 'connecting' | 'connected'
 
-interface Listener extends Target {
-  readonly queue: AcceptQueue
+export interface Listener extends Target {
+  readonly queue: Pick<AcceptQueue, 'offer'>
 }
 
 export class TcpSocket extends Socket {
@@ -39,12 +47,16 @@ export class TcpSocket extends Socket {
   #state: State = 'idle'
   #local: Endpoint | undefined
   #remote: Endpoint | undefined
-  #server: TcpServer | undefined
+  /** The outside listener this socket holds the port with, which others of the family may share. */
+  #outside: TcpOutside | undefined
+  /** The port a bind named, or a listener outside picked: what a connect of this socket goes out from. */
+  #ownPort: number | undefined
   /** Why there is no outside listener under a bound socket: 0 where there is one, or none was asked yet. */
   #refused = 0
   /** Set while a bound socket has not asked for its outside listener: a bind to a named port asks at listen. */
   #asked = false
   #releaseHold: (() => void) | undefined
+  readonly #held = new HeldOutput((data) => { this.#connection?.write(data, true) })
   #withdraw: (() => void) | undefined
   #queue: AcceptQueue | undefined
   #connection: Connection | undefined
@@ -52,7 +64,12 @@ export class TcpSocket extends Socket {
   #binding: Promise<void> | undefined
   #stopBudget: (() => void) | undefined
   #dialing: AbortController | undefined
+  /** The last attempt failed and no connect has collected it: the next one reports it, or ECONNABORTED where it was read. */
   #failed = false
+  /** A failed attempt was collected: the socket polls as closed until another attempt. */
+  #spent = false
+  /** How long the connection took to make, which is the round trip the host measured. */
+  connectMs = 0
 
   constructor (net: FamilyNet, family: 4 | 6 | 'unix', options?: SocketOptions) {
     super(net, family, options)
@@ -100,11 +117,40 @@ export class TcpSocket extends Socket {
   }
 
   override peerEndpoint (): Endpoint {
-    return this.#state === 'connected' && this.#remote !== undefined ? this.#remote : fail('NOTCONN')
+    return this.#state === 'connected' && this.#remote !== undefined && this.#connection?.broken !== true ? this.#remote : fail('NOTCONN')
+  }
+
+  override isBound (): boolean { return this.#state !== 'idle' }
+
+  override pathMtu (): number | undefined {
+    const remote = this.#state === 'connected' ? this.#remote : undefined
+    return remote === undefined ? undefined : isLoopback(remote.address) ? 65_535 : 1500
+  }
+
+  override unsent (): number { return this.#connection?.unsent ?? 0 }
+
+  /** `SO_ERROR` reads and clears what broke the connection, as the next send or receive would. */
+  protected override takeError (): number {
+    const connection = this.#connection
+    if (connection === undefined || connection.error === 0) return super.takeError()
+    const errno = connection.error
+    connection.error = 0
+    return errno
+  }
+
+  /** `TCP_*` as `TCP_INFO` answers it. */
+  tcpState (): number {
+    if (this.#state === 'listening') return 10
+    if (this.#state === 'connecting') return 2
+    if (this.#state !== 'connected') return 7
+    const connection = this.#connection as Connection
+    if (connection.broken) return 7
+    if (connection.writeShut) return connection.ended ? 9 : 4
+    return connection.ended ? 8 : 1
   }
 
   status (): number {
-    if (this.#failed) return STATUS.FAILED
+    if (this.#failed || this.#spent) return STATUS.FAILED
     if (this.#state === 'idle' || this.#state === 'connecting') return STATUS.OPENING
     return STATUS.OPENED
   }
@@ -114,7 +160,7 @@ export class TcpSocket extends Socket {
     const family = this.#ip()
     if (this.#state !== 'idle' || this.#binding !== undefined) fail('INVAL')
     if (familyOf(at.address) !== family) fail('INVAL')
-    if (!isLoopback(at.address) && at.address.val.some((part) => part !== 0)) fail('ADDRNOTAVAIL')
+    if (!await isOwn(this.net, at.address)) fail('ADDRNOTAVAIL')
     await this.#exclusive(async () => { await this.#openPort(at) })
   }
 
@@ -138,11 +184,14 @@ export class TcpSocket extends Socket {
   async #openPort (at: Endpoint): Promise<void> {
     const reusePort = this.options.flag(Option.REUSE_PORT)
     let { port, address } = at
-    let release = port === 0 ? undefined : this.net.hold({ protocol: 'tcp', local: at, owner: this, reusePort })
+    const shares = (): boolean => this.options.flag(Option.REUSE_ADDR) && this.#state !== 'listening'
+    let release = port === 0 ? undefined : this.net.hold({ protocol: 'tcp', local: at, owner: this, reusePort, shares, onlyV6: this.options.flag(Option.ONLY_V6) })
+    this.#ownPort = port === 0 ? undefined : port
     if (port === 0) {
-      ({ port, address } = await this.#listenOutside(at, reusePort))
+      ({ port, address } = await this.#listenOutside(at))
       if (port === 0) port = this.net.virtualPort('tcp')
-      release = this.net.hold({ protocol: 'tcp', local: { address, port }, owner: this, reusePort })
+      else this.#ownPort = port
+      release = this.net.hold({ protocol: 'tcp', local: { address, port }, owner: this, reusePort, shares, onlyV6: this.options.flag(Option.ONLY_V6) })
     }
     this.#releaseHold = release
     this.#local = { address, port }
@@ -150,31 +199,55 @@ export class TcpSocket extends Socket {
   }
 
   /** The listener others reach, or why there is none; answers where it is, port 0 where there is none. */
-  async #listenOutside (at: Endpoint, reusePort: boolean): Promise<Endpoint> {
+  async #listenOutside (at: Endpoint): Promise<Endpoint> {
     this.#asked = true
     const net = this.net.net
     if (net === undefined) {
       this.#refused = E.NETUNREACH as number
       return at
     }
+    const scope: BindScope = isLoopback(unmapped(at.address)) ? 'local' : 'network'
+    const found = await this.net.outside.once(`tcp:${at.port}`, async () => await this.#openOutside(net, at, scope))
+    if (found === undefined) return at
+    if (this.released) {
+      found.leave(this)
+      fail('BADF')
+    }
+    this.#outside = found
+    this.net.tellOfWiderReach(at.address, found.server.localPort, found.server.localAddress)
+    return { address: addressGot(at.address, found.server.localAddress), port: found.server.localPort }
+  }
+
+  /** The family's listener on the port, joined, or a new one; undefined where the port may not be listened on outside. */
+  async #openOutside (net: SocketNet, at: Endpoint, scope: BindScope): Promise<TcpOutside | undefined> {
+    let ip = ipFamily(at.address, this.options.flag(Option.ONLY_V6))
+    // A browser without IPv6 opens IPv4 under any address, as before.
+    if (ip !== 'ipv4' && !await takesFamily(net, 'tcp')) ip = 'ipv4'
+    const ports = this.net.outside.tcp
+    const held = at.port === 0 ? undefined : ports.get(at.port, ip)
+    // Sharing was settled when the port was bound. One that only waits for its last connections is taken up again.
+    if (held !== undefined && (held.used || held.covers(scope))) {
+      held.join(this)
+      return held
+    }
     let server: TcpServer
     try {
       await portReleased('tcp', at.port)
-      server = await openAtScope((scope) => net.listen({ port: at.port, scope }), isLoopback(at.address) ? 'local' : 'network')
+      const place = isStandIn(at.address) || (at.address.tag === 'ipv6' && ip === 'ipv4') ? {} : bindPlace(unmapped(at.address))
+      // A site with the local grant alone is given the loopback, which names no other address.
+      server = await openAtScope((s) => listenOn(net, at.port, s, ip, s === 'local' && scope === 'network' ? {} : place), scope)
     } catch (error) {
+      const absent = noIPv6(error)
+      if (absent !== undefined) fail(absent)
       const errno = socketErrno(error)
-      // A port the family shares through SO_REUSEPORT is held by the first socket's listener already.
-      if (errno === E.ADDRINUSE && reusePort && this.net.find('tcp', { address: loopbackAddress(familyOf(at.address)), port: at.port }) !== undefined) return at
-      if (errno !== E.ACCES) throw error
+      if (errno !== E.ACCES) failWith(errno)
       this.#refused = errno
-      return at
+      return undefined
     }
-    if (this.released) {
-      releasingPort('tcp', server.localPort, server.close().catch(() => {}))
-      fail('BADF')
-    }
-    this.#server = server
-    return { address: addressGot(at.address, server.localAddress), port: server.localPort }
+    const found: TcpOutside = new TcpOutside(server, scope, () => { ports.delete(server.localPort, ip, found) })
+    ports.set(server.localPort, ip, found)
+    found.join(this)
+    return found
   }
 
   override async listen (_call: Call, backlog: number): Promise<void> {
@@ -187,10 +260,14 @@ export class TcpSocket extends Socket {
     if (this.#state === 'listening') { (this.#queue as AcceptQueue).backlog = backlog; return }
     if (this.#state === 'idle') await this.#openPort({ address: anyAddress(this.#ip()), port: 0 })
     if (this.#state !== 'bound') fail('INVAL')
-    if (!this.#asked) this.#local = await this.#listenOutside(this.#local as Endpoint, this.options.flag(Option.REUSE_PORT))
+    if (!this.#asked) this.#local = await this.#listenOutside(this.#local as Endpoint)
     const local = this.#local as Endpoint
+    // Two that share a port through SO_REUSEADDR may both be bound; one alone listens.
+    const other = this.net.find<Listener>('tcp', { address: local.address, port: local.port })
+    if (other !== undefined && other.fallback !== true && !(other.reusePort && this.options.flag(Option.REUSE_PORT))) fail('ADDRINUSE')
     // A listener only the family reaches stands for a loopback one; a server meant for others must be told no.
-    if (this.#server === undefined && this.#refused !== 0 && !isLoopback(local.address)) fail(this.#refused === E.ACCES ? 'ACCES' : 'NETUNREACH')
+    if (this.#outside === undefined && this.#refused !== 0 && !isLoopback(local.address)) fail(this.#refused === E.ACCES ? 'ACCES' : 'NETUNREACH')
+    if (this.#outside === undefined && this.#refused !== 0) this.net.tellOfOwnReach(local.port)
     const queue = new AcceptQueue(() => { this.newInput() })
     queue.backlog = backlog
     this.#queue = queue
@@ -199,7 +276,7 @@ export class TcpSocket extends Socket {
     }
     this.#withdraw = this.net.offer(listener)
     this.#state = 'listening'
-    if (this.#server !== undefined) void queue.pump(this.#server)
+    this.#outside?.listen(queue)
     this.notify()
   }
 
@@ -217,19 +294,21 @@ export class TcpSocket extends Socket {
     }, { dontWait, timeoutMs: this.options.milliseconds(Option.ACCEPT_TIMEOUT) ?? this.options.milliseconds(Option.RECV_TIMEOUT) })
     const family = this.#ip()
     const local = this.#local as Endpoint
-    const remote: Endpoint = { address: parseAddress(handle.remoteAddress) ?? anyAddress(family), port: handle.remotePort }
-    const at: Endpoint = { address: parseAddress(handle.localAddress) ?? local.address, port: handle.localPort }
+    const remote: Endpoint = { address: seenBy(family, parseAddress(handle.remoteAddress) ?? anyAddress(family)), port: handle.remotePort }
+    const at: Endpoint = { address: seenBy(family, parseAddress(handle.localAddress) ?? local.address), port: handle.localPort }
     const file = TcpSocket.connected(this.net, family, this.options.copy(), handle, at, remote)
     return { file, peer: remote }
   }
 
-  /** A socket that connects is no listener: the outside port a bind to port 0 opened is given back. */
+  /** Stops taking connections and lets the port go: the outside listener stays while another of the family holds it. */
   #dropListener (): void {
-    const server = this.#server
-    if (server === undefined) return
-    this.#server = undefined
+    const reset = this.#queue?.close() ?? []
+    const outside = this.#outside
+    if (outside === undefined) return
+    this.#outside = undefined
     this.#asked = false
-    releasingPort('tcp', server.localPort, server.close().catch(() => {}))
+    if (this.#queue !== undefined) outside.unlisten(this.#queue, reset)
+    outside.leave(this)
   }
 
   async connect (call: Call, to: Endpoint): Promise<void> {
@@ -243,16 +322,27 @@ export class TcpSocket extends Socket {
     if (familyOf(to.address) !== family) fail('AFNOSUPPORT')
     if (to.port === 0) fail('CONNREFUSED')
     // No stream reaches a broadcast or multicast address, which Linux says at once.
-    const first = bytesOfAddress(to.address)[0] as number
-    if (family === 4 ? first >= 224 : first === 0xff) fail('NETUNREACH')
-    this.#failed = false
+    const real = unmapped(to.address)
+    const first = bytesOfAddress(real)[0] as number
+    if (real.tag === 'ipv4' ? first >= 224 : first === 0xff) fail('NETUNREACH')
+    if (this.#failed) {
+      // As Linux: this call only reports the attempt before and resets the socket, and the next one dials.
+      this.#failed = false
+      this.#spent = true
+      const unread = this.takeError()
+      if (unread !== 0) failWith(unread)
+      fail('CONNABORTED')
+    }
+    this.#spent = false
     this.pending = 0
     const before = this.#state
     this.#dropListener()
     this.#state = 'connecting'
     const dialing = new AbortController()
     this.#dialing = dialing
+    const started = performance.now()
     this.#dial(to, dialing.signal).then((joined) => {
+      this.connectMs = performance.now() - started
       if (this.released || dialing.signal.aborted) { joined.handle.close().catch(() => {}); return }
       this.#local = joined.local
       this.#remote = joined.remote
@@ -273,7 +363,11 @@ export class TcpSocket extends Socket {
       throw error
     }
     const failure = this.takeError()
-    if (failure !== 0) failWith(failure)
+    if (failure !== 0) {
+      this.#failed = false
+      this.#spent = true
+      failWith(failure)
+    }
   }
 
   async #dial (to: Endpoint, signal: AbortSignal): Promise<{ handle: NetSocket, local: Endpoint, remote: Endpoint }> {
@@ -286,10 +380,30 @@ export class TcpSocket extends Socket {
       await own.queue.offer(server, signal)
       return { handle: client, local, remote }
     }
+    // Bound and not listening refuses, as on Linux, and so does a listener that only waits for its last connections: the
+    // outside listener behind either would accept.
+    if (this.net.holds('tcp', to) || (isHere(to.address) && this.net.outside.tcp.has(to.port))) fail('CONNREFUSED')
+    // Held here in the other family only, as by a server on ::1 alone: its listener outside has no family and would take this.
+    if (isHere(to.address) && this.net.holds('tcp', { address: loopbackAddress(family === 4 ? 6 : 4), port: to.port })) fail('CONNREFUSED')
     const address = isHere(to.address) ? loopbackAddress(family) : to.address
-    const handle = await this.net.need().connect({ host: this.net.names.hostFor(address), port: to.port, signal })
-    const local: Endpoint = { address: parseAddress(handle.localAddress) ?? anyAddress(family), port: this.#local?.port ?? handle.localPort }
-    const remote: Endpoint = { address: parseAddress(handle.remoteAddress) ?? to.address, port: handle.remotePort }
+    // Where the browser connects from the port asked for, the peer sees it; one without `localPort` picks its own.
+    const port = this.#ownPort
+    if (port !== undefined) await portReleased('tcp', port)
+    const host = this.net.names.hostFor(address)
+    const connect = async (from: { readonly localPort?: number }): Promise<NetSocket> => await this.net.need().connect({ host, port: to.port, signal, ...from })
+    // No browser connects from a port it listens on, which Linux does where the two sockets share it.
+    const from = port !== undefined && this.net.outside.tcp.has(port) ? {} : fromPort(port)
+    const handle = await connect(from).catch(async (error: unknown) => {
+      // Through a proxy or a tunnel no port is the program's to choose, and asking for one is refused.
+      if (from.localPort !== undefined && (error as { code?: unknown } | null)?.code === 'denied') return await connect({})
+      throw error
+    }).catch((error: unknown) => {
+      // A computer with no IPv6 outside still has the family's own ::1: nobody listening there refuses, as on Linux.
+      if (isHere(to.address) && socketErrno(error) === E.AFNOSUPPORT) fail('CONNREFUSED')
+      throw error
+    })
+    const local: Endpoint = { address: seenBy(family, parseAddress(handle.localAddress) ?? anyAddress(family)), port: this.#local?.port ?? handle.localPort }
+    const remote: Endpoint = { address: seenBy(family, parseAddress(handle.remoteAddress) ?? to.address), port: handle.remotePort }
     return { handle, local, remote }
   }
 
@@ -328,17 +442,18 @@ export class TcpSocket extends Socket {
     return { data: joined(parts, got) }
   }
 
-  async #established (call: Call, dontWait: boolean | undefined): Promise<Connection> {
+  async #established (call: Call, dontWait: boolean | undefined, without: 'NOTCONN' | 'PIPE' = 'NOTCONN'): Promise<Connection> {
     if (this.#state === 'connecting') await this.waitFor(call, () => this.#state === 'connecting' ? undefined : true, { dontWait })
     if (this.#connection !== undefined) return this.#connection
     const failure = this.takeError()
     if (failure !== 0) failWith(failure)
-    return fail('NOTCONN')
+    return fail(without)
   }
 
   async send (call: Call, data: Uint8Array, flags: SendFlags): Promise<number> {
     this.errorIfReleased()
-    const connection = await this.#established(call, flags.dontWait)
+    // Linux answers a send on a socket that never had a peer with EPIPE, and a receive with ENOTCONN.
+    const connection = await this.#established(call, flags.dontWait, 'PIPE')
     const timeoutMs = this.options.milliseconds(Option.SEND_TIMEOUT)
     const blocking = flags.dontWait !== true && (this.flags & NONBLOCK) === 0
     let sent = 0
@@ -352,6 +467,17 @@ export class TcpSocket extends Socket {
       }
       if (connection.writeShut) fail('PIPE')
       if (data.length === 0) return 0
+      if (sent === 0) {
+        const corked = flags.more === true || Number(this.options.kept.get('6:3') ?? 0) !== 0
+        if (this.#held.length > 0 || corked) {
+          if (connection.room >= this.#held.length + data.length) {
+            if (corked) this.#held.hold(data)
+            else connection.write(this.#held.take(data), true)
+            return data.length
+          }
+          this.#held.flush()
+        }
+      }
       if (flags.whole === true) return connection.write(data, true)
       try {
         // Written inside the check, so that of two that wait for room neither finds it gone and answers nothing.
@@ -368,6 +494,9 @@ export class TcpSocket extends Socket {
     return sent
   }
 
+  /** `TCP_CORK` taken out: what it held goes now. */
+  uncork (): void { this.#held.flush() }
+
   override async writableRoom (call: Call): Promise<number> {
     this.errorIfReleased()
     const connection = await this.#established(call, undefined)
@@ -379,14 +508,15 @@ export class TcpSocket extends Socket {
     this.errorIfReleased()
     if (this.#state === 'listening') {
       if (!read) return
-      this.#queue?.close()
+      const reset = this.#queue?.close() ?? []
+      if (this.#queue !== undefined) this.#outside?.unlisten(this.#queue, reset)
       this.#withdraw?.()
       this.#state = 'bound'
       this.newInput()
       return
     }
     const connection = this.#connection ?? fail('NOTCONN')
-    if (write) connection.shutWrite()
+    if (write) { this.#held.flush(); connection.shutWrite() }
     if (read) connection.shutRead()
     this.newRoom()
   }
@@ -408,7 +538,7 @@ export class TcpSocket extends Socket {
       return { ...edges, readable: ready, writable: false, hangup: false, error: 0, available: this.#queue?.length ?? 0 }
     }
     if (this.#state === 'connecting') return { ...edges, readable: false, writable: false, hangup: false, error: 0, available: 0 }
-    return { ...edges, readable: this.#failed, writable: true, hangup: this.#failed, error: this.pending, available: 0 }
+    return { ...edges, readable: this.#failed, writable: true, hangup: this.#failed || this.#spent, error: this.pending, available: 0 }
   }
 
   release (): void {
@@ -416,12 +546,12 @@ export class TcpSocket extends Socket {
     this.released = true
     this.#dialing?.abort()
     this.#withdraw?.()
-    this.#queue?.close()
     this.#dropListener()
     this.#releaseHold?.()
     this.#stopBudget?.()
     const linger = this.options.times.get(Option.LINGER)
     const connection = this.#connection
+    this.#held.flush()
     if (connection !== undefined) this.net.linger(connection.close(linger === 0n))
     this.notify()
   }

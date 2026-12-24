@@ -3,8 +3,14 @@
 import { PathError } from '../../../wasi/fds.js'
 import { unsigned } from '../../../wasi/memory.js'
 import { Budget, environment, execLines, listLines, merged, pathText, stringArray, text, withinArgumentLimit } from '../programs/arguments.js'
-import { live } from '../call.js'
+import { Gone, live } from '../call.js'
+import { inheritSignals } from './fork.js'
+import { ignoredNow, spawnedSignals } from '../jobs/stop.js'
+import { callerSignals } from '../signal-state.js'
+import { createMemory } from '../process.js'
 import { E } from '../errno.js'
+import { parentPidOf } from '../jobs/groups.js'
+import { applySpawn, takeSpawnAttributes } from '../jobs/spawn.js'
 import { applyActions, type FileAction, fileActions, ignoredSignals } from '../programs/spawn.js'
 import { DEFAULT_PATH } from '../programs/index.js'
 import type { Call, CallFamily, Process } from '../types.js'
@@ -31,10 +37,19 @@ async function replace (call: Call, start: Start): Promise<number | typeof NEVER
   const env = start.env ?? process.env
   const args = start.args.length === 0 ? [name] : start.args
   withinArgumentLimit(args, env)
-  const loaded = await kernel.loadProgram(name, { cwd: process.cwd, searchPath, args, call })
-  // Of two threads that exec, the one whose program is ready first stops the other here.
-  live(call)
-  await kernel.replaceProgram(process, loaded.program, loaded.args, env)
+  const child = thread.borrowed
+  try {
+    const loaded = await kernel.loadProgram(name, { cwd: process.cwd, searchPath, args, call })
+    // Of two threads that exec, the one whose program is ready first stops the other here.
+    live(call)
+    // The thread is named only where it has signals of its own to hand on.
+    const signals = callerSignals(thread)
+    const keeps = signals.blocked !== 0n || signals.queue.length > 0
+    await kernel.replaceProgram(process, loaded.program, loaded.args, env, ...(keeps ? [thread] : []))
+  } catch (error) {
+    // A signal ended the vfork child meanwhile: there is nothing left to replace, and its parent goes on.
+    if (!(error instanceof Gone) || thread.ended || child?.status === undefined) throw error
+  }
   if (thread.borrowed === undefined) return NEVER
   thread.borrowed = undefined
   return 0
@@ -86,17 +101,25 @@ async function spawn (call: Call, start: Spawn, resultPtr: number): Promise<numb
     const args = start.args
     const env = start.env ?? process.env
     withinArgumentLimit(args, env)
+    const attributes = takeSpawnAttributes(call)
     const loaded = await kernel.loadProgram(start.name, { cwd, searchPath: start.searchPath, args, call: scratch(call, fds, cwd).call })
     await fds.closeForExec()
+    const fresh = await kernel.withMemory(() => createMemory(loaded.program, kernel.options.wasm))
     live(call)
     const child = kernel.startProcess({
+      fresh,
       program: loaded.program,
       args: loaded.args,
       env,
       cwd,
       fds,
       parent: process,
-      ignoredSignals: start.ignored
+      ignoredSignals: start.ignored,
+      prepare: (made) => {
+        inheritSignals(call, made)
+        spawnedSignals(made, start.ignored)
+        if (attributes !== undefined) applySpawn(kernel, made, attributes)
+      }
     })
     call.memory.u32(resultPtr, child.pid)
     return 0
@@ -120,7 +143,7 @@ async function spawnFrom (
     env,
     searchPath: searchFrom(call, searchPath, pathPtr, pathLength),
     actions: fileActions(memory, actionsPtr, actions),
-    ignored: ignoredSignals(memory, signalsPtr, signals, process.signals.ignored)
+    ignored: ignoredSignals(memory, signalsPtr, signals, ignoredNow(process))
   }, resultPtr)
 }
 
@@ -157,7 +180,7 @@ async function join (call: Call, pidPtr: number, flags: number, statusPtr: numbe
   memory.bytes(pidPtr, OPTION_SIZE)
   const tag = memory.readU8(pidPtr)
   if (tag > 1) return E.INVAL
-  // Every child is in one process group here, so group 0 is any child.
+  // This call has no way to name a group: 0 is any child. The C library's waitpid uses wait4 (linux-jobs.ts).
   const wanted = tag === 1 ? memory.readU32(unsigned(pidPtr) + 4) || undefined : undefined
 
   const matching = (): Process[] => [...process.children].filter((child) => wanted === undefined || child.pid === wanted)
@@ -177,17 +200,12 @@ async function join (call: Call, pidPtr: number, flags: number, statusPtr: numbe
     return 0
   }
   if (found === undefined) {
-    // Read by kill(): as under Wasmer, a process in waitpid passes a signal to its children.
-    const waiter = process as Process & { joining?: number }
-    waiter.joining = (waiter.joining ?? 0) + 1
     try {
       found = await call.wait([process], ended)
     } catch (error) {
       // A child that ended as its SIGCHLD arrived is collected, as Linux does, not answered with EINTR.
       found = ended()
       if (found === undefined || !(error instanceof PathError) || error.errno !== E.INTR) throw error
-    } finally {
-      waiter.joining--
     }
   }
   // Nothing is written before the wait ends: after a signal the C library calls again with the same question.
@@ -248,9 +266,10 @@ export const processesCalls: CallFamily = {
       withinArgumentLimit(args, process.env)
       const loaded = await call.kernel.loadProgram(name, { cwd: stdio.cwd, args, call: scratch(call, stdio.fds, stdio.cwd).call })
       await stdio.fds.closeForExec()
+      const fresh = await call.kernel.withMemory(() => createMemory(loaded.program, call.kernel.options.wasm))
       live(call)
       const child = call.kernel.startProcess({
-        program: loaded.program, args: loaded.args, env: process.env, cwd: stdio.cwd, fds: stdio.fds, parent: process, ignoredSignals: process.signals.ignored
+        fresh, program: loaded.program, args: loaded.args, env: process.env, cwd: stdio.cwd, fds: stdio.fds, parent: process, ignoredSignals: ignoredNow(process)
       })
       memory.u32(resultPtr, child.pid)
       stdio.parentEnds.forEach((fd, index) => {
@@ -268,8 +287,7 @@ export const processesCalls: CallFamily = {
   proc_parent: (call, pid: number, resultPtr: number) => {
     const asked = unsigned(pid) === call.process.pid ? call.process : call.kernel.processes.get(unsigned(pid))
     if (asked === undefined) return E.BADF
-    // The program the site started has no parent in the family: 0, as Wasmer answers.
-    call.memory.u32(resultPtr, asked.parent?.pid ?? 0)
+    call.memory.u32(resultPtr, parentPidOf(call.kernel, asked))
     return 0
   }
 }

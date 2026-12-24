@@ -78,7 +78,7 @@ export const waitingCalls: CallFamily = {
     const reports = await call.wait([epoll], () => {
       const found = epoll.take(room)
       return found.length > 0 ? found : undefined
-    }, ns === 0n ? { once: true } : ns === FOREVER ? {} : { until: performance.now() + Number(ns) / 1e6 }) ?? []
+    }, { describe: () => epoll.describe(), ...(ns === 0n ? { once: true } : ns === FOREVER ? {} : { until: performance.now() + Number(ns) / 1e6 }) }) ?? []
     reports.forEach(({ events, data }, index) => {
       const at = unsigned(eventsPtr) + index * EVENT_SIZE
       call.memory.bytes(at, EVENT_SIZE).fill(0)

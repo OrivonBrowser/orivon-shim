@@ -11,7 +11,7 @@ import { IDLE, KernelFile, RIGHT } from './open-file.js'
 
 const SHARED = RIGHT.FD_SYNC | RIGHT.FD_DATASYNC | RIGHT.POLL | RIGHT.SOCK_SEND | RIGHT.FDSTAT_SET_FLAGS | RIGHT.FILESTAT_GET
 
-abstract class PipeEnd extends KernelFile {
+export abstract class PipeEnd extends KernelFile {
   readonly kind = 'pipe' as const
   readonly filetype = Filetype.UNKNOWN
   protected readonly conduit: Conduit
@@ -22,6 +22,15 @@ abstract class PipeEnd extends KernelFile {
     this.conduit = conduit
     this.#stop = conduit.onChange(() => this.changed())
   }
+
+  get capacity (): number { return this.conduit.capacity }
+
+  /** The bytes a write takes now without waiting. */
+  get room (): number { return this.conduit.room }
+
+  /** Whether `other` is an end of the same pipe. */
+  joins (other: PipeEnd): boolean { return other.conduit === this.conduit }
+  resize (capacity: number): void { this.conduit.resize(capacity) }
 
   protected detach (): void {
     this.#stop()
@@ -40,6 +49,11 @@ class PipeReader extends PipeEnd {
 
   async read (call: Call, max: number): Promise<Uint8Array> {
     return (await this.conduit.receive(call, max, { dontWait: this.nonBlocking })).data
+  }
+
+  /** What waits to be read, left where it is: `tee`. */
+  async peek (call: Call, max: number, dontWait: boolean): Promise<Uint8Array> {
+    return (await this.conduit.receive(call, max, { dontWait: dontWait || this.nonBlocking, peek: true })).data
   }
 
   async write (): Promise<number> {
@@ -62,7 +76,7 @@ class PipeWriter extends PipeEnd {
 
   readiness (): Readiness {
     const { conduit } = this
-    return { ...IDLE, writable: conduit.hasRoom, hangup: conduit.broken, error: conduit.broken ? E.PIPE : 0, outputEdge: conduit.outputEdge }
+    return { ...IDLE, writable: conduit.hasRoom, hangup: conduit.broken, error: conduit.broken ? E.PIPE : 0, outputEdge: conduit.outputEdge, available: conduit.bytes }
   }
 
   async read (): Promise<Uint8Array> {

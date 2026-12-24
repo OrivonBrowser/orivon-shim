@@ -59,6 +59,7 @@ describe('inodeFor', () => {
   it('is stable for one path and differs between paths', () => {
     expect(inodeFor('a/b')).toBe(inodeFor('a/b'))
     expect(inodeFor('a/b')).not.toBe(inodeFor('a/c'))
-    expect(inodeFor('a/b') < 1n << 64n).toBe(true)
+    // Positive as a signed 64-bit number, and exact as a JavaScript one.
+    for (const path of ['a/b', 'f/a', 'l/a', 'a/much/longer/path/to/a/file']) expect(inodeFor(path) < 1n << 53n).toBe(true)
   })
 })

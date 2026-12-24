@@ -118,7 +118,9 @@ export function resolveGuestPath (dir: Pick<DirectoryEntry, 'path' | 'staysAtRoo
 /**
  * orivon.fs has no inodes, so one is derived from the confined path: stable
  * for as long as the file keeps its name, which is what a program comparing
- * `stat` against `fstat` needs. FNV-1a, 64-bit.
+ * `stat` against `fstat` needs. FNV-1a, folded to 53 bits: a program that keeps
+ * it signed (libarchive takes a negative one for none) or as a JavaScript
+ * number gets it whole, as with the small numbers of a Linux file system.
  */
 export function inodeFor (path: string): bigint {
   let hash = 0xcbf29ce484222325n
@@ -126,5 +128,5 @@ export function inodeFor (path: string): bigint {
     hash ^= BigInt(path.charCodeAt(i))
     hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn
   }
-  return hash
+  return (hash ^ (hash >> 53n)) & ((1n << 53n) - 1n)
 }

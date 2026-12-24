@@ -2,35 +2,43 @@
 // a switch is a WebAssembly.Suspending import that wakes the other and waits to be woken. Every context but the first
 // has its own part of the program's memory for its stack, so one may not write over what another left.
 
+import { beginRewind, beginUnwind, endUnwind, stackRoom, State, type LinkedStack, type StackRoom } from '../asyncify.js'
 import { direct } from '../direct.js'
-import { reentrant, stackState, unwinding } from '../reentry.js'
+import { reentrant, stackState, switcher, unwinding } from '../reentry.js'
+import { LeftStack } from './preempt.js'
 import type { Guest, ImportFunction, LocalFamily } from '../types.js'
 import { guardedImport } from '../trampoline.js'
 import { trapValue } from '../trap.js'
 import { Errno } from './errnos.js'
 import { signaturesOf, stackPointerOf } from './functions.js'
 
-const MAIN = 0n
+export const MAIN = 0n
 const PAGE = 65536
 /** The first stacks are this large; past them, each is what a new thread gets by default, so thousands still fit. */
 const LARGE_STACK = 1 << 20
 const SMALL_STACK = 128 * 1024
 const LARGE_STACKS = 32
 const MOST_CONTEXTS = 1 << 16
+/** Past this many, a context whose own stack another takes over is dropped: nothing can come back to it. */
+const KEPT_ON_A_STACK = 256
 /** The guard's answer for a switch that must suspend (trampoline.ts). */
 const SWITCH = -1
+/** Wakes a suspended context only to take its stack off the machine and put it back, for a fork (context-fork.ts). */
+const FREEZE = -2
 /** What Wasmer exits with when a context's function returns. */
 const RETURNED_STATUS = 129
 
-interface Stack { readonly low: number, readonly high: number }
+export interface Stack { readonly low: number, readonly high: number }
 
 interface Wake {
   readonly resume: (value: number) => void
   readonly fail: (error: unknown) => void
 }
 
-interface Context {
+export interface Context {
   readonly id: bigint
+  /** Its function's place in the table, which a forked child finds it by; -1 for the first context. */
+  readonly slot: number
   /** Undefined for the first context, which the thread's own entry is. */
   readonly entry: (() => void) | undefined
   started: boolean
@@ -38,24 +46,32 @@ interface Context {
   /** The stack pointer it had when it last switched away. */
   pointer: number
   stack: Stack | undefined
+  /** The stack the program gave it, which takes no memory of ours. */
+  own: Stack | undefined
   /** Set while it waits in a switch. */
   wake: Wake | undefined
+  /** Its stack's frames, off the machine: in a forked child until it is first switched to. */
+  frames: Uint8Array | undefined
 }
 
-const context = (id: bigint, entry: (() => void) | undefined): Context =>
-  ({ id, entry, started: entry === undefined, destroyed: false, pointer: 0, stack: undefined, wake: undefined })
+export const context = (id: bigint, slot: number, entry: (() => void) | undefined): Context =>
+  ({ id, slot, entry, started: entry === undefined, destroyed: false, pointer: 0, stack: undefined, own: undefined, wake: undefined, frames: undefined })
 
-class Contexts {
+export class Contexts {
   readonly guest: Guest
   readonly all = new Map<bigint, Context>()
   current = MAIN
-  #next = MAIN + 1n
-  readonly #free: Stack[] = []
-  #allocated = 0
+  next = MAIN + 1n
+  readonly free: Stack[] = []
+  allocated = 0
+  /** Set while a context is being frozen: called when it is suspended again. */
+  refrozen: (() => void) | undefined
+  /** Where the frames of every context on a stack of the program's own are kept while asyncify moves them (stack.ts). */
+  scratch: Stack | undefined
 
   constructor (guest: Guest) {
     this.guest = guest
-    this.all.set(MAIN, context(MAIN, undefined))
+    this.all.set(MAIN, context(MAIN, -1, undefined))
   }
 
   get supported (): boolean {
@@ -65,11 +81,23 @@ class Contexts {
     return typeof wasm.Suspending === 'function' && typeof wasm.promising === 'function'
   }
 
-  create (entry: () => void): bigint | undefined {
+  create (slot: number, entry: () => void): bigint | undefined {
     if (this.all.size > MOST_CONTEXTS) return undefined
-    const id = this.#next++
-    this.all.set(id, context(id, entry))
+    const id = this.next++
+    this.all.set(id, context(id, slot, entry))
     return id
+  }
+
+  /**
+   * `target` runs on the program's memory [low, high). A runtime with fibers hands a finished one's stack to the next
+   * and never says so, so the contexts that had it are dropped, or their number would grow without end.
+   */
+  ownStack (target: Context, low: number, high: number): void {
+    target.own = { low, high }
+    if (this.all.size <= KEPT_ON_A_STACK) return
+    for (const other of [...this.all.values()]) {
+      if (other !== target && other.id !== this.current && other.own !== undefined && other.own.low < high && low < other.own.high) this.destroy(other)
+    }
   }
 
   destroy (target: Context): void {
@@ -85,40 +113,91 @@ class Contexts {
     const from = this.all.get(this.current) as Context
     const pointer = stackPointerOf(this.guest)
     if (!target.started && pointer !== undefined && target.stack === undefined) {
-      target.stack = this.#allocate()
-      if (target.stack === undefined) return Errno.NOMEM
-      target.pointer = target.stack.high
+      // One with a stack of its own starts at its top: nothing of ours is touched, and no code of the program's moves
+      // the pointer under the frames it has made.
+      if (target.own !== undefined) target.pointer = (target.own.high & ~15) >>> 0
+      else {
+        target.stack = this.#allocate()
+        if (target.stack === undefined) return Errno.NOMEM
+        target.pointer = target.stack.high
+      }
     }
     if (pointer !== undefined) {
       from.pointer = pointer.value as number
       pointer.value = target.pointer
     }
-    const woken = new Promise<number>((resolve, reject) => { from.wake = { resume: resolve, fail: reject } })
+    const woken = this.suspend(from)
     this.current = target.id
-    if (target.started) {
-      const wake = target.wake as Wake
+    const frozen = target.frames
+    if (frozen !== undefined) this.#thaw(target, frozen)
+    if (target.wake !== undefined) {
+      const wake = target.wake
       target.wake = undefined
       wake.resume(Errno.SUCCESS)
     } else {
       target.started = true
       // Not now: a chain of contexts that each start the next would otherwise nest JavaScript calls without end.
-      queueMicrotask(() => { void this.#run(target) })
+      queueMicrotask(() => { void this.run(target) })
     }
     return woken
   }
 
-  async #run (target: Context): Promise<void> {
+  /** What `from` waits on until it is switched back to. */
+  suspend (from: Context): Promise<number> {
+    return new Promise<number>((resume, reject) => { from.wake = { resume, fail: reject } }).then((value) => {
+      if (value !== FREEZE) return value
+      this.#freeze(from)
+      return Errno.SUCCESS
+    })
+  }
+
+  /** Wakes `target` to unwind its stack, keep the frames and rewind to the same place: `done` runs once it waits again. */
+  freeze (target: Context, done: (frames: Uint8Array) => void): void {
+    const wake = target.wake as Wake
+    target.wake = undefined
+    this.current = target.id
+    const pointer = stackPointerOf(this.guest)
+    if (pointer !== undefined) pointer.value = target.pointer
+    this.#taken = done
+    wake.resume(FREEZE)
+  }
+
+  #taken: ((frames: Uint8Array) => void) | undefined
+
+  #freeze (from: Context): void {
+    const asyncify = switcher(this.guest)
+    const room = stackRoomNow(this.guest)
+    if (asyncify === undefined || !beginUnwind(asyncify, this.guest.memory, room)) throw new Error('a context has no room to save its stack')
+    this.guest.onUnwound = () => {
+      const frames = endUnwind(asyncify, this.guest.memory, room)
+      beginRewind(asyncify, this.guest.memory, room.low, frames)
+      const taken = this.#taken as (frames: Uint8Array) => void
+      this.#taken = undefined
+      this.refrozen = () => { taken(frames) }
+    }
+  }
+
+  #thaw (target: Context, frames: Uint8Array): void {
+    const asyncify = switcher(this.guest)
+    if (asyncify === undefined) return
+    target.frames = undefined
+    beginRewind(asyncify, this.guest.memory, stackRoomNow(this.guest).low, frames)
+  }
+
+  async run (target: Context): Promise<void> {
     let failure: { readonly error: unknown } | undefined
     try {
       const { promising } = this.guest.wasm as unknown as { promising: (fn: () => void) => () => Promise<void> }
       const entry = promising(target.entry as () => void)
       for (;;) {
-        await entry()
+        // A handler that left a computing loop by a jump throws the JavaScript frames away (preempt.ts), not the context.
+        try { await entry() } catch (error) { if (!(error instanceof LeftStack)) throw error }
         // A stack that asyncify unwound (setjmp, longjmp) returns here to be called again.
         const unwound = this.guest.onUnwound
         if (unwound === undefined) break
         this.guest.onUnwound = undefined
-        unwound()
+        const rest = unwound()
+        if (rest !== undefined) await rest
       }
     } catch (error) {
       failure = { error }
@@ -146,14 +225,20 @@ class Contexts {
     }
   }
 
+  /** What `asyncify` may write in while `target` runs; nothing switches between an unwind and its rewind, so one serves all. */
+  framesFor (target: Context): Stack | undefined {
+    if (target.own === undefined) return target.stack
+    return this.scratch ??= this.#allocate()
+  }
+
   /** Pages of the program's own memory, grown here: its allocator asks for pages the same way and takes what it is given. */
   #allocate (): Stack | undefined {
-    const reused = this.#free.pop()
+    const reused = this.free.pop()
     if (reused !== undefined) return reused
-    const size = this.#allocated < LARGE_STACKS ? LARGE_STACK : SMALL_STACK
+    const size = this.allocated < LARGE_STACKS ? LARGE_STACK : SMALL_STACK
     try {
       const low = this.guest.run.memory.grow(size / PAGE) * PAGE
-      this.#allocated++
+      this.allocated++
       return { low, high: low + size }
     } catch {
       return undefined
@@ -161,28 +246,45 @@ class Contexts {
   }
 
   #release (target: Context): void {
-    if (target.stack !== undefined) this.#free.push(target.stack)
+    if (target.stack !== undefined) this.free.push(target.stack)
     target.stack = undefined
   }
 }
 
 const all = new WeakMap<Guest, Contexts>()
 
-function contextsOf (guest: Guest): Contexts {
+export function contextsOf (guest: Guest): Contexts {
   let contexts = all.get(guest)
   if (contexts === undefined) all.set(guest, contexts = new Contexts(guest))
   return contexts
 }
 
-/** A program may `fork` or `vfork` only from its first context. */
-export function inFirstContext (guest: Guest): boolean {
-  return (all.get(guest)?.current ?? MAIN) === MAIN
+/** The thread's contexts, when the program has made any. */
+export function madeContexts (guest: Guest): Contexts | undefined {
+  return all.get(guest)
 }
 
-/** The part of memory the running context keeps its stack in; undefined in the first context, which has the program's own. */
-export function contextStack (guest: Guest): { readonly low: number, readonly high: number } | undefined {
+/** The stack the host placed, of a program that loads libraries. */
+export function linkedStack (guest: Guest): LinkedStack | undefined {
+  const { stackPointer: pointer, stackLow: low } = guest
+  return pointer === undefined || low === undefined ? undefined : { pointer, low }
+}
+
+/** Where the frames of the running stack may go. */
+export function stackRoomNow (guest: Guest): StackRoom {
+  const found = stackRoom(guest.instance, guest.memory, guest.run.entry, linkedStack(guest))
+  // A context has its own stack, so the frames go in its free part and not the first one's. One that moved to a stack the
+  // program gave (makecontext) keeps nothing on the one made for it, which then holds the frames alone.
   const contexts = all.get(guest)
-  return contexts?.all.get(contexts.current)?.stack
+  const current = contexts?.all.get(contexts.current)
+  const own = current === undefined ? undefined : contexts?.framesFor(current)
+  // A handler on an alternate signal stack: the free part is that of the stack it left, which the C library names.
+  const left = guest.instance.exports.__orivon_left_stack
+  const behind = typeof left === 'function' ? (left as () => number)() >>> 0 : 0
+  const pointer = behind === 0 ? found.pointer : behind
+  if (own === undefined) return { low: found.low, pointer }
+  const onOwn = pointer > own.low && pointer <= own.high
+  return { low: own.low, pointer: onOwn ? pointer : own.high }
 }
 
 /** True while the running stack has a JavaScript frame on it, which no switch can suspend past. */
@@ -200,9 +302,9 @@ export const contextsFunctions: LocalFamily = (guest) => {
     const at = idPointer >>> 0
     // Asked of GuestMemory, which looks again when another thread may have grown the memory.
     try { guest.memory.bytes(at, 8) } catch { return Errno.MEMVIOLATION }
-    const id = contexts.create(found.fn as () => void)
+    const id = contexts.create(slot >>> 0, found.fn as () => void)
     if (id === undefined) return Errno.NOMEM
-    guest.memory.view.setBigUint64(at, id, true)
+    guest.memory.u64(at, id)
     return Errno.SUCCESS
   }
 
@@ -217,8 +319,16 @@ export const contextsFunctions: LocalFamily = (guest) => {
     return Errno.SUCCESS
   }
 
+  const own = (id: bigint, low: number, high: number): void => {
+    const contexts = contextsOf(guest)
+    const target = contexts.all.get(BigInt.asUintN(64, id))
+    if (target !== undefined && target.entry !== undefined && !target.started) contexts.ownStack(target, low >>> 0, high >>> 0)
+  }
+
   /** Answers what needs no switch, or -1: the guard then calls `wait`. */
   const ask = (id: bigint): number => {
+    // A stack put back after a fork arrives at the switch it was suspended in, with nothing to decide.
+    if (switcher(guest)?.state() === State.REWINDING) return SWITCH
     guest.attend()
     // A handler that unwound the stack left no switch to make; the rewind asks again.
     if (unwinding(guest)) return Errno.SUCCESS
@@ -232,6 +342,17 @@ export const contextsFunctions: LocalFamily = (guest) => {
 
   const wait = (id: bigint): number | Promise<number> => {
     const contexts = contextsOf(guest)
+    const asyncify = switcher(guest)
+    if (asyncify?.state() === State.REWINDING) {
+      asyncify.stopRewind()
+      const { refrozen } = contexts
+      // Switched to in a forked child: the switch is over.
+      if (refrozen === undefined) return Errno.SUCCESS
+      contexts.refrozen = undefined
+      const woken = contexts.suspend(contexts.all.get(contexts.current) as Context)
+      refrozen()
+      return woken
+    }
     return contexts.switchTo(contexts.all.get(BigInt.asUintN(64, id)) as Context)
   }
 
@@ -241,5 +362,5 @@ export const contextsFunctions: LocalFamily = (guest) => {
     change = guardedImport(guest.wasm, ['i64'], reentrant(guest, ask as ImportFunction), new Suspending(wait))
     direct.add(change)
   }
-  return { context_create: create, context_destroy: destroy, context_switch: change as ImportFunction }
+  return { context_create: create, context_destroy: destroy, context_switch: change as ImportFunction, context_own_stack: own as ImportFunction }
 }

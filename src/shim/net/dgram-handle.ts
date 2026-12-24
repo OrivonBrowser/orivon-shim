@@ -4,6 +4,7 @@
 
 import { Buffer } from 'buffer'
 import { getOrivon } from '../orivon-global.js'
+import { retryLimitedListen } from '../limit-retry.js'
 import { Socket } from './dgram-socket.js'
 import { isIP } from './isip.js'
 import { bindRefusal, handleBase, type HandleSpec } from './server-handle.js'
@@ -22,7 +23,7 @@ export function _createSocketHandle (address: string | null | undefined, port: n
   const own = (): Socket => {
     if (socket === undefined) {
       const six = addressType === 'udp6' || isIP(host ?? '') === 6
-      socket = new Socket((opts) => getOrivon().net.udpBind(opts), undefined, { type: six ? 'udp6' : 'udp4' })
+      socket = new Socket(async (opts) => await retryLimitedListen(async () => await getOrivon().net.udpBind(opts)), undefined, { type: six ? 'udp6' : 'udp4' })
       socket.on('error', () => {})
       socket.on('message', (message: unknown, rinfo: unknown) => {
         if (receiving) handle.onmessage?.((message as Uint8Array).length, handle, message, rinfo)

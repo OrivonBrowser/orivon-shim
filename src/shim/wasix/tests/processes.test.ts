@@ -1,6 +1,7 @@
 // The proc_* calls with a real program (fixtures/processes.c): exec, posix_spawn, waitpid, getppid, and how a program is
 // found. The answers are those of `wasmer run` for the same cases, except where it differs from POSIX.
 
+import { makeExecutable } from './support/executable.js'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -24,6 +25,8 @@ function folderOf (files: Readonly<Record<string, string | Uint8Array>>): string
   for (const [name, content] of Object.entries(files)) {
     mkdirSync(dirname(join(folder, name)), { recursive: true })
     writeFileSync(join(folder, name), content)
+    // What a test puts there is there to be run, `chmod +x` done: its format is what is refused.
+    makeExecutable(folder, name)
   }
   return folder
 }

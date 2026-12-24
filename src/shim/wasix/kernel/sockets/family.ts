@@ -2,12 +2,15 @@
 // reaches without leaving the kernel, and the names it resolved. Nothing outside the family can tell a joined
 // connection from a real one, since no other program sees either end, so talking to itself needs no permission.
 
-import { ResolvedNames, type SocketNet, isUnspecified } from '../../../wasi-p2/addresses.js'
+import { ResolvedNames, type SocketNet, isLoopback, isUnspecified, parseAddress } from '../../../wasi-p2/addresses.js'
 import type { IpAddress } from '../../../wasi-p2/addresses.js'
 import { Budget, budgetOf } from '../budget.js'
 import type { Kernel } from '../types.js'
-import { type Endpoint, familyOf, isHere, sameAddress } from './address.js'
+import { type Endpoint, familyOf, isHere, sameAddress, unmapped } from './address.js'
+import { serveNames } from '../dns/server.js'
 import { fail } from './errnos.js'
+import { OutsidePorts } from './outside.js'
+import { patientNet } from './patient-net.js'
 
 export type Protocol = 'tcp' | 'udp'
 
@@ -17,12 +20,18 @@ export interface Held {
   readonly local: Endpoint
   readonly owner: object
   readonly reusePort: boolean
+  /** An IPv6 socket that takes no IPv4: it holds no port against one. */
+  readonly onlyV6?: boolean
+  /** A TCP socket with SO_REUSEADDR that is not listening, which another such may share its port with. */
+  readonly shares?: () => boolean
 }
 
 /** A TCP listener, or a bound UDP socket, that the family's own programs can reach. */
 export interface Target extends Held {
   /** Whether it takes a connection or a datagram to this address. */
   readonly onlyV6: boolean
+  /** The kernel's own, reached only where no socket of the family takes the address. */
+  readonly fallback?: boolean
 }
 
 const EPHEMERAL_FIRST = 49_152
@@ -30,6 +39,7 @@ const EPHEMERAL_COUNT = 16_384
 
 export class FamilyNet {
   readonly names = new ResolvedNames()
+  readonly outside = new OutsidePorts()
   readonly #held = new Set<Held>()
   readonly #targets = new Set<Target>()
   #next = EPHEMERAL_FIRST + Math.floor(Math.random() * EPHEMERAL_COUNT)
@@ -37,7 +47,34 @@ export class FamilyNet {
   /** Bytes written to sockets that are closed and still going out. */
   readonly #lingering = new Set<Promise<void>>()
 
-  constructor (readonly net: SocketNet | undefined, readonly budget: Budget = new Budget()) {}
+  readonly net: SocketNet | undefined
+
+  constructor (net: SocketNet | undefined, readonly budget: Budget = new Budget()) {
+    this.net = net === undefined ? undefined : patientNet(net)
+  }
+
+  readonly #toldOfOwnReach = new Set<number>()
+
+  /** A server with no listener outside still listens to Linux's eye: the developer is told who reaches it, once for each port. */
+  tellOfOwnReach (port: number): void {
+    if (this.#toldOfOwnReach.has(port)) return
+    this.#toldOfOwnReach.add(port)
+    console.warn(`orivon WASIX host: the server on port ${port} may not listen outside (no grant, or a system proxy that may not be bypassed), so only the programs of this family reach it`)
+  }
+
+  readonly #toldOfWiderReach = new Set<number>()
+
+  /**
+   * A browser that cannot bind one address of the computer opens the loopback or every interface, so a server a program
+   * keeps off the other networks is reached over all of them: said once for each port, and only where that happened.
+   */
+  tellOfWiderReach (asked: IpAddress, port: number, got: string): void {
+    const given = parseAddress(got)
+    if (isLoopback(asked) || isUnspecified(asked) || this.#toldOfWiderReach.has(port)) return
+    if (given === undefined || isLoopback(given) || sameAddress(unmapped(given), unmapped(asked))) return
+    this.#toldOfWiderReach.add(port)
+    console.warn(`orivon WASIX host: port ${port} was bound to one address and is open on every address of this computer`)
+  }
 
   linger (sending: Promise<void>): void {
     this.#lingering.add(sending)
@@ -58,7 +95,7 @@ export class FamilyNet {
   hold (held: Held): () => void {
     for (const other of this.#held) {
       if (other.protocol !== held.protocol || other.local.port !== held.local.port || other.owner === held.owner) continue
-      if (!overlaps(other.local.address, held.local.address) || (other.reusePort && held.reusePort)) continue
+      if (!overlaps(other, held) || (other.reusePort && held.reusePort) || (other.shares?.() === true && held.shares?.() === true)) continue
       fail('ADDRINUSE')
     }
     this.#held.add(held)
@@ -73,6 +110,16 @@ export class FamilyNet {
       if (![...this.#held].some((held) => held.protocol === protocol && held.local.port === port)) return port
     }
     return fail('ADDRINUSE')
+  }
+
+  /** Whether a socket of the family, `except` aside, holds the port `to` names on this computer, listening there or not. */
+  holds (protocol: Protocol, to: Endpoint, except?: object): boolean {
+    return isHere(to.address) && [...this.#held].some((held) => held.owner !== except && held.protocol === protocol && held.local.port === to.port && overlaps(held, { ...held, local: to, onlyV6: false }))
+  }
+
+  /** Every socket of the family on the port, for what goes to a group or to everybody on a network. */
+  all<T extends Target> (protocol: Protocol, port: number): T[] {
+    return [...this.#targets].filter((target) => target.protocol === protocol && target.local.port === port && target.fallback !== true) as T[]
   }
 
   offer (target: Target): () => void {
@@ -90,8 +137,9 @@ export class FamilyNet {
       if (own === family) return isUnspecified(target.local.address) || isUnspecified(to.address) || sameAddress(target.local.address, to.address)
       return own === 6 && !target.onlyV6 && isUnspecified(target.local.address)
     }) as T[]
-    const first = matches[0]
-    if (first !== undefined && matches.length > 1) {
+    const own = matches.filter((target) => target.fallback !== true)
+    const first = own[0] ?? matches[0]
+    if (first !== undefined && own.length > 1) {
       this.#targets.delete(first)
       this.#targets.add(first)
     }
@@ -99,8 +147,12 @@ export class FamilyNet {
   }
 }
 
-function overlaps (a: IpAddress, b: IpAddress): boolean {
-  return a.tag !== b.tag || isUnspecified(a) || isUnspecified(b) || sameAddress(a, b)
+/** Addresses of one family meet where either is the unspecified one; across families only `::` without V6ONLY does. */
+function overlaps (a: Held, b: Held): boolean {
+  const [x, y] = [a.local.address, b.local.address]
+  if (x.tag === y.tag) return isUnspecified(x) || isUnspecified(y) || sameAddress(x, y)
+  const six = familyOf(x) === 6 ? a : b
+  return isUnspecified(six.local.address) && six.onlyV6 !== true
 }
 
 const families = new WeakMap<Kernel, FamilyNet>()
@@ -109,6 +161,7 @@ export function familyNet (kernel: Kernel): FamilyNet {
   let net = families.get(kernel)
   if (net === undefined) {
     net = new FamilyNet(kernel.options.net, budgetOf(kernel))
+    serveNames(net)
     families.set(kernel, net)
   }
   return net

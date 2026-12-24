@@ -11,12 +11,13 @@
 
 import type { Orivon } from '../../contracts/capability-api.js'
 import type { FileHandle } from '../../contracts/handles.js'
-import { getOrivon, hasOrivon } from '../orivon-global.js'
+import { hasOrivon } from '../orivon-global.js'
 import { retryLimited, storeQueue } from '../limit-retry.js'
 import { entryNameFor } from './link-entry-name.js'
 import { LINK_DIR } from './store-keys.js'
 import { toFsError } from './errors.js'
 import { retriedSync, type SyncFileHandleWire, type SyncOrivonFs } from './sync-orivon.js'
+import { appFs } from './disk-names.js'
 
 /** The store's folder. Nothing lists the root, so no listing shows it. */
 export { LINK_DIR }
@@ -33,10 +34,13 @@ export interface LinkEntry {
   readonly soft?: boolean
 }
 
-/** The orivon.fs a host names for the shim's own files, where the realm has no `orivon` of its own (a program's Worker). */
-let named: Orivon['fs'] | undefined
+/** What the store asks of orivon.fs, its lock and the root's index included. A host that names an fs of its own has all of it. */
+export type StoreFs = Pick<Orivon['fs'], 'open' | 'stat' | 'readdir' | 'readFile' | 'writeFile' | 'mkdir' | 'rm' | 'rename'>
 
-export function useLinkFs (fs: Orivon['fs']): void {
+/** The orivon.fs a host names for the shim's own files, where the realm has no `orivon` of its own (a program's Worker). */
+let named: StoreFs | undefined
+
+export function useLinkFs (fs: StoreFs): void {
   named = fs
 }
 
@@ -44,7 +48,7 @@ export function useLinkFs (fs: Orivon['fs']): void {
 export const hasStore = (): boolean => named !== undefined || hasOrivon()
 
 /** The `orivon.fs` the store asks. */
-export const storeFs = (): Orivon['fs'] => named ?? getOrivon().fs
+export const storeFs = (): StoreFs => named ?? appFs()
 
 const ENTRY_NAME = /^[0-9a-f]{16}(-[1-9][0-9]*)?$/
 const RECORD_NAME = /^m[0-9a-f]{16}$/
@@ -70,6 +74,8 @@ export interface FileRecord {
   readonly birthtimeMs?: number
   readonly ctimeMs?: number
   readonly times?: KeptTimes
+  /** Extended attributes by name, each value in base64. */
+  readonly xattrs?: Readonly<Record<string, string>>
   /** A local server's socket entry was made here (socket-entries.ts). */
   readonly socket?: boolean
 }
@@ -89,10 +95,13 @@ function timesIn (times: Record<string, any>): KeptTimes {
 
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 
+const isStrings = (value: unknown): value is Record<string, string> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) && Object.values(value).every((one) => typeof one === 'string')
+
 /** The record a file holds, or `undefined` for one that is not (yet) whole. */
 export function parseRecord (bytes: Uint8Array): { readonly path: string, readonly record: FileRecord } | undefined {
   try {
-    const { version, path, mode, birthtimeMs, ctimeMs, times, socket } = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, any>
+    const { version, path, mode, birthtimeMs, ctimeMs, times, xattrs, socket } = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, any>
     if (version !== 1 || typeof path !== 'string' || path === '') return undefined
     const set = typeof times === 'object' && times !== null && ['atimeMs', 'mtimeMs', 'size', 'hostMtimeMs'].every((field) => isNumber(times[field]))
     return {
@@ -102,6 +111,7 @@ export function parseRecord (bytes: Uint8Array): { readonly path: string, readon
         ...(isNumber(birthtimeMs) ? { birthtimeMs } : {}),
         ...(isNumber(ctimeMs) ? { ctimeMs } : {}),
         ...(set ? { times: timesIn(times) } : {}),
+        ...(isStrings(xattrs) ? { xattrs } : {}),
         ...(socket === true ? { socket } : {})
       }
     }

@@ -19,12 +19,20 @@ export function live (call: { readonly thread: { readonly ended: boolean } }): v
   if (call.thread.ended) throw new Gone()
 }
 
+/** A wait in progress, as a report of a stalled program reads it. */
+export interface Sleep {
+  readonly sources: readonly Waitable[]
+  readonly options: WaitOptions
+  readonly since: number
+}
+
 /** The state of one thread that a wait looks at. */
 export interface Waiter {
   readonly ended: boolean
   readonly channel: { hasFlag (flag: number): boolean }
   /** Waits in progress: what `interrupt` and the end of the thread call. */
   readonly waits: Set<(reason: Error) => void>
+  readonly sleeps?: Set<Sleep> | undefined
 }
 
 /** A timer's most; a longer wait is armed again. */
@@ -39,12 +47,14 @@ export async function waitFor<T> (thread: Waiter, sources: Iterable<Waitable>, c
     let over = false
     let checking = false
     let again = false
+    let sleep: Sleep | undefined
     const finish = (settle: () => void): void => {
       if (over) return
       over = true
       if (timer !== undefined) clearTimeout(timer)
       for (const off of unsubscribes) off()
       thread.waits.delete(abort)
+      if (sleep !== undefined) thread.sleeps?.delete(sleep)
       settle()
     }
     const abort = (reason: Error): void => finish(() => reject(reason))
@@ -72,8 +82,10 @@ export async function waitFor<T> (thread: Waiter, sources: Iterable<Waitable>, c
     }
 
     thread.waits.add(abort)
+    const held = [...sources]
+    if (thread.sleeps !== undefined) thread.sleeps.add(sleep = { sources: held, options, since: performance.now() })
     // Subscribe before the first check, so no change between the two is lost.
-    for (const source of sources) unsubscribes.push(source.onChange(attempt))
+    for (const source of held) unsubscribes.push(source.onChange(attempt))
     attempt()
     if (over) return
     // A signal that came before the wait began ends it now, as one that comes during it does.

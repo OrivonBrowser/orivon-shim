@@ -20,6 +20,7 @@ import { registerPart } from './process-slots.js'
 import { orivonIfAny } from '../orivon-global.js'
 import type { LookupAddress } from '../../contracts/handles.js'
 import { pinNames } from '../pin-names.js'
+import { USER } from '../user.js'
 
 export const EOL = browserOs.EOL
 export function arch (): 'x64' { return NODE_IDENTITY.arch }
@@ -127,7 +128,6 @@ export function machine (): 'x86_64' { return MACHINE[NODE_IDENTITY.arch] }
 export function version (): string { return KERNEL_VERSION }
 
 /** The user every app runs as: not root, with the virtual root as its home and the POSIX shell. */
-const USER = { uid: 1000, gid: 1000, username: 'user', shell: '/bin/sh' } as const
 
 /** The Buffer this package hands out, which is not the type of the platform's own. */
 type ShimBuffer = InstanceType<typeof Buffer>

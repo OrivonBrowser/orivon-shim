@@ -9,7 +9,7 @@
 // missing was removed, so its entry goes; the one exception is the file whose bytes were being moved to the hidden file.
 
 import { dirname } from 'path/posix'
-import { announceStore, onStore } from './notices.js'
+import { announceStore, madeElsewhere, onStore } from './notices.js'
 import { flushRecords, flushRecordsSync, loadRecords, setRecord } from './records.js'
 import { moveTimes } from './times.js'
 import { dataIdOf, dataKeyOf, LINK_DIR, under } from './store-keys.js'
@@ -128,9 +128,10 @@ function * making<T> (hold: Hold, changes: readonly Change[], doing: Doing, step
   const hard = changes.some((change) => change.target !== null && bytesOf(change as Link) !== undefined)
   const first = hard && !hold.state.hard
   yield * hold.plan(changes, hard, doing)
-  // A site's first hard link is announced before a byte moves: from here on its realms, and the Workers this one answers, ask before they trust their tables.
+  // Told before a byte moves, so that a realm asks the store's state again and finds the change under way. A site's first
+  // hard link names its paths here: from then on its realms, and the Workers this one answers, ask before they trust their tables.
   heardOf(hold.state)
-  if (first) told(hold, changes)
+  told(hold, first ? changes : [])
   let value: T
   try {
     value = yield * steps()
@@ -145,7 +146,10 @@ function * making<T> (hold: Hold, changes: readonly Change[], doing: Doing, step
   }
   follows(hold.state, changes)
   told(hold, changes)
-  yield * hold.forgetDoing()
+  // The change is made: the list it was made by only takes room.
+  try {
+    yield * hold.forgetDoing()
+  } catch {}
   return value
 }
 
@@ -608,7 +612,9 @@ adoptWith({ ask: async () => { await change(['adopting']) }, block: () => { chan
 
 export async function change (order: Order): Promise<Outcome> {
   const there = await changingThere(order)
-  if (there !== undefined && !arrived(there.state)) await refresh()
+  if (there !== undefined) madeElsewhere()
+  // The change is made: a table that cannot be read now is read at the next call.
+  if (there !== undefined && !arrived(there.state)) await refresh().catch(() => {})
   const outcome = there === undefined ? withPutBack(await changing(bodyOf(order))) : there.outcome as Outcome
   if ((outcome.moved?.length ?? 0) > 0) await loadRecords()
   if (followRecords(outcome)) await flushRecords().catch(() => {})
@@ -618,6 +624,7 @@ export async function change (order: Order): Promise<Outcome> {
 /** `change`, blocking. */
 export function changeSync (api: string, order: Order): Outcome {
   const there = changingThereSync(order)
+  if (there !== undefined) madeElsewhere()
   if (there !== undefined && !arrived(there.state)) refreshSync()
   const outcome = there === undefined ? withPutBack(changingSync(api, bodyOf(order))) : there.outcome as Outcome
   if (followRecords(outcome)) {

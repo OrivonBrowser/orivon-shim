@@ -1,0 +1,23 @@
+child received: 4 "take" flags, rights 2
+child reads the file from 4567
+read(pipes[0], buffer, sizeof buffer): 9 
+pipe says via child
+read(pipes[0], buffer, sizeof buffer): 0 
+shared offset 8
+with cloexec: 4 "sock" flags, rights 1
+cloexec 1
+read(inner[0], buffer, sizeof buffer): 7 
+through
+room for one: 5 "three" flags CTRUNC, rights 1
+no room: 4 "none" flags CTRUNC
+read(pair[1], buffer, sizeof buffer): 5 
+read(two[0], buffer, 1): 0 
+read(two[0], buffer, 1): 0 
+first: 4 "aabb" flags, rights 1
+second: 2 "cc" flags
+send_fds(pair[0], &bad, 1, "x"): -1 EBADF
+setsockopt(pair[1], SOL_SOCKET, SO_PASSCRED, &one, sizeof one): 0 
+with creds: 3 "who" flags, creds pid mine uid ours
+peer pid mine 1 uid ours 1 len 12
+from a child: 3 "kid" flags, creds pid child uid ours
+exit 0

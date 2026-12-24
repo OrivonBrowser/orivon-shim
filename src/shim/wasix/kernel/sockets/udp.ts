@@ -1,55 +1,83 @@
 // A UDP socket. Outside datagrams go through orivon.net.udpBind, which binds IPv4; a datagram for a socket of the
-// family goes straight to it. A site without the grant still gets a socket the family's own programs can reach, and a
+// family goes straight to it. An IPv6 socket bound to every address speaks IPv4 too, as on Linux, unless IPV6_V6ONLY
+// says otherwise: it reaches the outside over IPv4, whose addresses it names `::ffff:a.b.c.d`. A site without the grant still gets a socket the family's own programs can reach, and a
 // send it may not make is reported, as ACCES, by the next call that can report it.
 
 import type { Datagram, UdpSocket as NetUdp } from '../../../../contracts/handles.js'
-import { addressGot, isLoopback, isUnspecified, parseAddress } from '../../../wasi-p2/addresses.js'
+import { LIMITS } from '../../../../contracts/limits.js'
+import { addressGot, type IpAddress, isLoopback, isUnspecified, type SocketNet } from '../../../wasi-p2/addresses.js'
 import { openAtScope } from '../../../bind-scope.js'
-import { portReleased, releasingPort } from '../../../port-releases.js'
+import { appliesTtl, bindOn, bindPlace, ipFamily, type IpFamily, noIPv6, type Outgoing, sharedPort, speaksIPv6, takesFamily } from '../browser-members.js'
+import { createWarnOnce } from '../../../warn-once.js'
+import { portReleased } from '../../../port-releases.js'
 import type { Call, Readiness } from '../types.js'
-import { type Endpoint, anyAddress, familyOf, isHere, loopbackAddress, sameAddress } from './address.js'
+import { type Endpoint, anyAddress, familyOf, isHere, isStandIn, loopbackAddress, mapped, sameAddress, unmapped } from './address.js'
 import { E, fail, failWith, socketErrno } from './errnos.js'
 import type { FamilyNet, Target } from './family.js'
-import { Option, SocketOptions } from './options.js'
-import { type ReceiveFlags, type Received, type SendFlags, SOCKET_DGRAM, STATUS, Socket } from './socket.js'
+import { DEFAULT_TTL, Option, SocketOptions } from './options.js'
+import { isOwn, localAddresses } from './local-addresses.js'
+import { joinParts } from './held-output.js'
+import { type Change, broadcastsTo, changeGroups, joinedBeforeBind, sourceOf } from './udp-groups.js'
+import { Groups, isMulticast } from './groups.js'
+import { type ToMany, type UdpMember, UdpOutside } from './outside.js'
+import { type PacketInfo, type ReceiveFlags, type Received, type SendFlags, SOCKET_DGRAM, STATUS, Socket } from './socket.js'
+
+const warn = createWarnOnce('orivon WASIX host')
 
 /** The most one datagram carries over IPv4. */
 const MOST_DATAGRAM = 65_507
-/** Datagrams queued for receive; past this, or past the receive buffer in bytes, new ones are dropped. */
-const MOST_QUEUED = 1024
-/** Sends handed to orivon.net and not yet taken. */
-const SEND_WINDOW = 16
-/** Destinations the broker refused that are remembered, so a later send says so. */
-const MOST_REFUSED = 64
-/** How long the last datagram sent is given to leave before the handle is closed (../../../wasi-p2/release.ts). */
-const FENCE_MS = 250
+/**
+ * What a queued datagram counts for beside its bytes, against the receive buffer and the family's budget, so that empty
+ * ones are bounded too. As on Linux the limit is one of bytes and not of datagrams: a new one is dropped, silently,
+ * once the socket already holds its receive buffer (SO_RCVBUF, options.ts).
+ */
+const EACH = 128
+const cost = (data: Uint8Array): number => data.length + EACH
+/** Sends handed to orivon.net and not yet taken: as many as it takes, so that a burst sent in one call is not cut short. */
+const SEND_WINDOW = LIMITS.outboundDatagramWindow
+/** Linux's UDP_MAX_SEGMENTS: the most datagrams one batch is cut into. */
+const MOST_SEGMENTS = 64
 
-interface Queued { readonly data: Uint8Array, readonly from: Endpoint }
+interface Queued { readonly data: Uint8Array, readonly from: Endpoint, readonly packet: PacketInfo }
 
-interface Reachable extends Target {
-  /** The socket's outside writer, which another that shares its port sends through. */
-  readonly writer: () => WritableStreamDefaultWriter<Datagram> | undefined
-  readonly deliver: (data: Uint8Array, from: Endpoint) => void
+export interface Reachable extends Target {
+  readonly deliver: (data: Uint8Array, from: Endpoint, packet: PacketInfo) => void
+  readonly groups: Groups
+  /** `IP_MULTICAST_ALL`: hears a group any socket of the computer joined. */
+  readonly multicastAll: () => boolean
 }
 
 export class UdpSocket extends Socket {
   readonly filetype = SOCKET_DGRAM
   #local: Endpoint | undefined
   #peer: Endpoint | undefined
-  #handle: NetUdp | undefined
-  #writer: WritableStreamDefaultWriter<Datagram> | undefined
+  /** The outside socket behind this one, which others of the family on the port may share. */
+  #outside: UdpOutside | undefined
+  /** Whether the outside socket speaks IPv6, and whether it applies a datagram's TTL. */
+  #sixOutside = false
+  #takesTtl = false
+  readonly groups = new Groups()
+  readonly #member: UdpMember = {
+    connectedTo: () => this.#peer === undefined ? undefined : { address: unmapped(this.#peer.address), port: this.#peer.port },
+    joined: () => this.groups.size > 0,
+    heard: (data, address, port) => { if (this.groups.size === 0 || this.groups.hears(undefined, address)) this.#arrived(data, { address, port }, { at: Date.now() }) },
+    fault: (errno) => { if (!this.released) this.#fault(errno) }
+  }
+
   /** Why there is no outside socket under a bound one. */
   #refused = 0
   #queue: Queued[] = []
   #queuedBytes = 0
   #inFlight = 0
-  #refusals = new Set<string>()
   #releaseHold: (() => void) | undefined
   #withdraw: (() => void) | undefined
   #binding: Promise<void> | undefined
-  /** The last datagram handed to orivon.net. */
-  #sending: Promise<void> | undefined
+  /** The address its datagrams leave from, known once it is connected. */
+  #source: IpAddress | undefined
   #readShut = false
+  /** What UDP_CORK or MSG_MORE holds back, to go as one datagram. */
+  #held: { parts: Uint8Array[], length: number, to: Endpoint | undefined } | undefined
+  corked = false
 
   constructor (net: FamilyNet, family: 4 | 6 | 'unix', options?: SocketOptions) {
     super(net, family, options)
@@ -59,13 +87,46 @@ export class UdpSocket extends Socket {
     return this.family === 'unix' ? fail('INVAL') : this.family
   }
 
+  /** Whether a socket bound at `address` speaks IPv4. */
+  #speaksIPv4 (address: IpAddress): boolean {
+    return address.tag === 'ipv4' || (isUnspecified(address) && !this.options.flag(Option.ONLY_V6))
+  }
+
   override localEndpoint (): Endpoint {
-    return this.#local ?? super.localEndpoint()
+    const local = this.#local ?? super.localEndpoint()
+    return this.#source !== undefined && isUnspecified(local.address) ? { address: this.#source, port: local.port } : local
   }
 
   override peerEndpoint (): Endpoint {
     return this.#peer ?? fail('NOTCONN')
   }
+
+  override isBound (): boolean { return this.#local !== undefined }
+
+  async isOwn (address: IpAddress): Promise<boolean> { return await isOwn(this.net, address) }
+
+  /** `IP_ADD_MEMBERSHIP` and its kind. */
+  async membership (change: Change): Promise<void> {
+    this.errorIfReleased()
+    await this.#binding
+    await changeGroups(this.net, this.groups, change, { local: this.#local?.address, outside: this.#outside })
+  }
+
+  override pathMtu (): number | undefined {
+    return this.#peer === undefined ? undefined : isLoopback(this.#peer.address) ? 65_535 : 1500
+  }
+
+  /** `UDP_CORK`: what is sent while it is set goes as one datagram when it is taken off. */
+  async cork (call: Call, on: boolean): Promise<void> {
+    this.corked = on
+    if (on) return
+    const held = this.#held
+    this.#held = undefined
+    if (held !== undefined) await this.send(call, joinParts(held.parts), { to: held.to })
+  }
+
+  /** `connect` to no family: any sender is heard again. */
+  disconnect (): void { this.#peer = undefined; this.#source = undefined }
 
   status (): number {
     if (this.released) return STATUS.CLOSED
@@ -78,7 +139,8 @@ export class UdpSocket extends Socket {
     const family = this.#ip()
     if (this.#local !== undefined || this.#binding !== undefined) fail('INVAL')
     if (familyOf(at.address) !== family) fail('INVAL')
-    if (!isLoopback(at.address) && !isUnspecified(at.address)) fail('ADDRNOTAVAIL')
+    // Linux binds a datagram socket to a group or to a broadcast address too.
+    if (!isMulticast(at.address) && !await broadcastsTo(this.net, at.address) && !await isOwn(this.net, at.address)) fail('ADDRNOTAVAIL')
     await this.#open(at, false)
   }
 
@@ -101,75 +163,76 @@ export class UdpSocket extends Socket {
     const reusePort = this.options.flag(Option.REUSE_PORT) || this.options.flag(Option.REUSE_ADDR)
     let port = at.port
     let release: (() => void) | undefined
-    if (port !== 0) release = this.net.hold({ protocol: 'udp', local: at, owner: this, reusePort })
-    let handle: NetUdp | undefined
+    if (port !== 0) release = this.net.hold({ protocol: 'udp', local: at, owner: this, reusePort, onlyV6: this.options.flag(Option.ONLY_V6) })
+    let outside: UdpOutside | undefined
     let address = at.address
     const net = this.net.net
-    // orivon.net binds IPv4 only, so an IPv6 socket is one the family's own programs reach.
-    let refused = net === undefined || at.address.tag === 'ipv6' ? E.NETUNREACH : 0
-    if (net !== undefined && at.address.tag === 'ipv4') {
+    // A browser without IPv6 binds IPv4 only, so a socket that speaks IPv6 alone is one the family's own programs reach.
+    let ip = ipFamily(at.address, this.options.flag(Option.ONLY_V6))
+    const six = ip !== 'ipv4' && net !== undefined && await takesFamily(net, 'udp')
+    if (!six) ip = 'ipv4'
+    const speaks = six || this.#speaksIPv4(at.address)
+    let refused = net === undefined || !speaks ? E.NETUNREACH : 0
+    if (net !== undefined && speaks) {
+      // A group or a broadcast address is heard on every interface.
+      const many = isMulticast(at.address) || await broadcastsTo(this.net, at.address)
       try {
-        await portReleased('udp', port)
-        handle = await openAtScope((scope) => net.udpBind({ port, scope }), isLoopback(at.address) ? 'local' : 'network')
-        port = handle.localPort
-        address = addressGot(at.address, handle.localAddress)
+        outside = await this.net.outside.once(`udp:${port}`, async () => await this.#openOutside(net, at, ip, many, reusePort))
+        port = outside.handle.localPort
+        // A group or a broadcast address is asked to be wide.
+        if (!many) this.net.tellOfWiderReach(at.address, port, outside.handle.localAddress)
+        if (at.address.tag === 'ipv4' && !many) address = addressGot(at.address, outside.handle.localAddress)
       } catch (error) {
+        const absent = noIPv6(error)
+        if (absent !== undefined) { release?.(); fail(absent) }
         const errno = socketErrno(error)
-        // A port the family shares is held by the first socket's outside socket, which this one sends through.
-        const sharing = errno === E.ADDRINUSE && reusePort ? this.net.find<Reachable>('udp', { address: loopbackAddress(familyOf(at.address)), port }) : undefined
-        if (sharing !== undefined) {
-          this.#writer = sharing.writer()
-          refused = 0
-        } else
         // A port the program asked for and may not have is its error; one it did not ask for stays in the family.
-        if (errno !== E.ACCES || (!automatic && !isLoopback(at.address))) { release?.(); throw error } else refused = errno
+        if (errno !== E.ACCES || (!automatic && !isLoopback(at.address))) { release?.(); failWith(errno) } else refused = errno
       }
     }
+    if (port === 0) port = this.net.virtualPort('udp')
+    release ??= this.net.hold({ protocol: 'udp', local: { address, port }, owner: this, reusePort, onlyV6: this.options.flag(Option.ONLY_V6) })
+    outside?.join(this.#member)
     if (this.released) {
-      if (handle !== undefined) releasingPort('udp', handle.localPort, handle.close().catch(() => {}))
-      release?.()
+      void outside?.leave(this.#member)
+      release()
       fail('BADF')
     }
-    if (port === 0) port = this.net.virtualPort('udp')
-    release ??= this.net.hold({ protocol: 'udp', local: { address, port }, owner: this, reusePort })
+    this.#outside = outside
     this.#releaseHold = release
     this.#refused = refused
     this.#local = { address, port }
-    this.#handle = handle
     const reachable: Reachable = {
       protocol: 'udp', local: this.#local, owner: this, reusePort, onlyV6: this.options.flag(Option.ONLY_V6),
-      deliver: (data, from) => { this.#arrived(data, from) }, writer: () => this.#writer
+      deliver: (data, from, packet) => { this.#arrived(data, from, packet) },
+      groups: this.groups, multicastAll: () => Number(this.options.kept.get(this.family === 6 ? '41:29' : '0:49') ?? 1) !== 0
     }
     this.#withdraw = this.net.offer(reachable)
-    if (handle !== undefined) this.#attach(handle)
+    if (outside !== undefined) {
+      this.#sixOutside = speaksIPv6(outside.handle)
+      this.#takesTtl = appliesTtl(outside.handle)
+    }
+    await joinedBeforeBind(this.net, this.groups, outside)
   }
 
-  #attach (handle: NetUdp): void {
-    this.#writer = handle.writable.getWriter()
-    void (async () => {
-      const reader = handle.readable.getReader()
-      try {
-        for (;;) {
-          const { done, value } = await reader.read()
-          if (done) break
-          const address = parseAddress(value.address)
-          if (address !== undefined) this.#arrived(value.data, { address, port: value.port })
-        }
-      } catch (error) {
-        if (!this.released) this.#fault(socketErrno(error))
-      }
-    })()
-    void (async () => {
-      const reader = handle.refusals.getReader()
-      try {
-        for (;;) {
-          const { done, value } = await reader.read()
-          if (done) break
-          if (this.#refusals.size < MOST_REFUSED) this.#refusals.add(`${value.address}:${value.port}`)
-          this.#fault(E.ACCES)
-        }
-      } catch {}
-    })()
+  /** The family's outside socket on the port, where sockets share it, or a new one. */
+  async #openOutside (net: SocketNet, at: Endpoint, ip: IpFamily, many: boolean, reusePort: boolean): Promise<UdpOutside> {
+    const ports = this.net.outside.udp
+    const held = at.port === 0 || !reusePort ? undefined : ports.get(at.port, ip)
+    if (held !== undefined) return held
+    const scope = many || !isLoopback(unmapped(at.address)) ? 'network' : 'local'
+    const place = many || isStandIn(at.address) || (at.address.tag === 'ipv6' && ip === 'ipv4') ? {} : bindPlace(unmapped(at.address))
+    await portReleased('udp', at.port)
+    const bind = async (reuse: boolean): Promise<NetUdp> =>
+      await openAtScope(async (s) => await bindOn(net, at.port, s, ip, { ...(s === 'local' && scope === 'network' ? {} : place), ...sharedPort(reuse, at.port) }), scope)
+    // Few ports may be shared outside, on a site that may look for devices; elsewhere the socket is the only one that has it.
+    const handle = await bind(reusePort).catch(async (error: unknown) => {
+      if (!reusePort || at.port === 0 || socketErrno(error) === E.ADDRINUSE) throw error
+      return await bind(false)
+    })
+    const found: UdpOutside = new UdpOutside(handle, sameAddress, () => { ports.delete(handle.localPort, ip, found) }, this.net.outside.echoes)
+    ports.set(handle.localPort, ip, found)
+    return found
   }
 
   #fault (errno: number): void {
@@ -177,28 +240,41 @@ export class UdpSocket extends Socket {
     this.notify()
   }
 
-  #arrived (data: Uint8Array, from: Endpoint): void {
+  #arrived (data: Uint8Array, sender: Endpoint, packet: PacketInfo): void {
+    // The outside socket goes on hearing until it is closed, and what this one held was given back.
+    if (this.released) return
+    const from = this.#ip() === 6 ? { address: mapped(sender.address), port: sender.port } : sender
     if (this.#peer !== undefined && !(sameAddress(from.address, this.#peer.address) && from.port === this.#peer.port)) return
-    if (this.#queue.length >= MOST_QUEUED || this.#queuedBytes + data.length > this.options.buffer(Option.RECV_BUF_SIZE)) return
-    if (data.length > this.net.budget.room) return
-    this.net.budget.take(data.length)
-    this.#queue.push({ data: data.slice(), from })
-    this.#queuedBytes += data.length
+    if (this.#queuedBytes >= this.options.buffer(Option.RECV_BUF_SIZE) || cost(data) > this.net.budget.room) return
+    this.net.budget.take(cost(data))
+    this.#queue.push({ data: data.slice(), from, packet })
+    this.#queuedBytes += cost(data)
     this.newInput()
   }
 
   async connect (_call: Call, to: Endpoint): Promise<void> {
     this.errorIfReleased()
     if (familyOf(to.address) !== this.#ip()) fail('AFNOSUPPORT')
+    if (!this.options.flag(Option.BROADCAST) && await broadcastsTo(this.net, to.address)) fail('ACCES')
     await this.#autobind()
     this.#peer = isUnspecified(to.address) ? { address: loopbackAddress(familyOf(to.address)), port: to.port } : to
     // Datagrams from anyone else are no longer this socket's.
     const peer = this.#peer
+    this.#source = await this.#sourceFor(peer.address)
     this.#queue = this.#queue.filter(({ from }) => sameAddress(from.address, peer.address) && from.port === peer.port)
-    const kept = this.#queue.reduce((sum, { data }) => sum + data.length, 0)
+    const kept = this.#queue.reduce((sum, { data }) => sum + cost(data), 0)
     this.net.budget.give(this.#queuedBytes - kept)
     this.#queuedBytes = kept
     this.newRoom()
+  }
+
+  /** Which of this computer's addresses reaches `to`: loopback for itself, else its first address of that family, where the page may say it. */
+  async #sourceFor (to: IpAddress): Promise<IpAddress | undefined> {
+    const target = unmapped(to)
+    const from = isLoopback(target)
+      ? loopbackAddress(familyOf(target))
+      : (await localAddresses(this.net)).find(({ address }) => address.tag === target.tag && !isLoopback(address))?.address
+    return from !== undefined && this.#ip() === 6 ? mapped(from) : from
   }
 
   async recv (call: Call, max: number, flags: ReceiveFlags): Promise<Received> {
@@ -212,46 +288,124 @@ export class UdpSocket extends Socket {
     const next = this.#queue[0]
     if (next === undefined) {
       if (this.pending !== 0) return failWith(this.takeError())
-      return this.#readShut ? { data: new Uint8Array(0), from: this.#peer } : undefined
+      // As on Linux, the end of what is read came from nobody.
+      return this.#readShut ? { data: new Uint8Array(0) } : undefined
     }
     if (!peek) {
       this.#queue.shift()
-      this.#queuedBytes -= next.data.length
-      this.net.budget.give(next.data.length)
+      this.#queuedBytes -= cost(next.data)
+      this.net.budget.give(cost(next.data))
     }
-    return { data: next.data.subarray(0, max), from: next.from, truncated: next.data.length > max, length: next.data.length }
+    return { data: next.data.subarray(0, max), from: next.from, truncated: next.data.length > max, length: next.data.length, packet: next.packet }
   }
 
   async send (call: Call, data: Uint8Array, flags: SendFlags): Promise<number> {
     this.errorIfReleased()
-    const to = flags.to ?? this.#peer
-    if (to === undefined) return fail('DESTADDRREQ')
-    if (familyOf(to.address) !== this.#ip()) fail('AFNOSUPPORT')
+    // Read before any wait: UDX sets the TTL, sends one packet and sets it back at once.
+    const asked = flags.ttl ?? this.options.ttl()
+    // The usual limit is what a datagram that names none leaves with, and one that names any is refused in a tunnel or behind a proxy: UDX puts the usual one back after each low one.
+    const ttl = asked === Number(DEFAULT_TTL) ? undefined : asked
+    if (flags.more === true || this.corked) {
+      // As Linux: past one datagram's length the send fails, and what was held is thrown away.
+      if ((this.#held?.length ?? 0) + data.length > MOST_DATAGRAM) {
+        this.#held = undefined
+        fail('MSGSIZE')
+      }
+      this.#held ??= { parts: [], length: 0, to: flags.to }
+      if (data.length > 0) this.#held.parts.push(data.slice())
+      this.#held.length += data.length
+      return data.length
+    }
+    const held = this.#held
+    if (held !== undefined) {
+      this.#held = undefined
+      await this.send(call, joinParts([...held.parts, data]), { ...flags, to: held.to ?? flags.to })
+      return data.length
+    }
+    const named = flags.to ?? this.#peer
+    if (named === undefined) return fail('DESTADDRREQ')
+    if (familyOf(named.address) !== this.#ip()) fail('AFNOSUPPORT')
+    const to = { address: unmapped(named.address), port: named.port }
     if (to.port === 0) fail('INVAL')
     if (data.length > MOST_DATAGRAM) fail('MSGSIZE')
+    // A batch is checked whole and goes whole: all of its datagrams, or none.
+    const datagrams = segmented(data, flags.segment ?? Number(this.options.kept.get('17:103') ?? 0))
     if (this.pending !== 0 && this.#peer !== undefined) return failWith(this.takeError())
     await this.#autobind()
     const local = this.#local as Endpoint
+    if (to.address.tag === 'ipv4' && !this.#speaksIPv4(local.address)) fail('NETUNREACH')
+    if (isMulticast(to.address) || await broadcastsTo(this.net, to.address)) {
+      await this.#sendMany(call, datagrams, to, ttl, flags)
+      return data.length
+    }
     const own = this.net.find<Reachable>('udp', to)
     if (own !== undefined) {
       const from = isUnspecified(local.address) ? loopbackAddress(familyOf(to.address)) : local.address
-      own.deliver(data, { address: from, port: local.port })
+      const packet = {
+        at: Date.now(), to: isUnspecified(to.address) ? loopbackAddress(familyOf(to.address)) : to.address,
+        ttl: ttl ?? Number(DEFAULT_TTL), tos: flags.tos ?? Number(this.options.kept.get('0:1') ?? 0)
+      }
+      for (const datagram of datagrams) own.deliver(datagram, { address: from, port: local.port }, packet)
       return data.length
     }
-    if (this.#writer === undefined) return failWith(this.#refused !== 0 ? this.#refused : E.NETUNREACH)
+    // A datagram to ::1 where nobody of the family listens is lost, as on Linux, where nothing IPv6 goes outside.
+    if (to.address.tag === 'ipv6' && !this.#sixOutside && isHere(to.address)) return data.length
+    if (this.#ip() === 6 && to.address.tag === 'ipv6' && !this.#sixOutside) fail('NETUNREACH')
+    if (this.#outside === undefined) return failWith(this.#refused !== 0 ? this.#refused : E.NETUNREACH)
     const host = this.net.names.hostFor(isHere(to.address) ? loopbackAddress(familyOf(to.address)) : to.address)
-    if (this.#refusals.has(`${host}:${to.port}`)) fail('ACCES')
-    if (this.#inFlight >= SEND_WINDOW) {
-      await this.waitFor(call, () => this.#inFlight < SEND_WINDOW ? true : undefined, { dontWait: flags.dontWait, timeoutMs: this.options.milliseconds(Option.SEND_TIMEOUT) })
+    if (this.#outside?.refused.has(`${host}:${to.port}`) === true) fail('ACCES')
+    await this.#room(call, flags)
+    if (ttl !== undefined && !this.#takesTtl) warn('IP_TTL on a datagram', 'this browser sends it with the usual one')
+    for (const datagram of datagrams) this.#hand({ data: datagram.slice(), address: host, port: to.port, family: to.address.tag === 'ipv4' ? 'IPv4' : 'IPv6', ...(ttl === undefined ? {} : { ttl }) })
+    return data.length
+  }
+
+  async #room (call: Call, flags: SendFlags): Promise<void> {
+    if (this.#inFlight < SEND_WINDOW) return
+    await this.waitFor(call, () => this.#inFlight < SEND_WINDOW ? true : undefined, { dontWait: flags.dontWait, timeoutMs: this.options.milliseconds(Option.SEND_TIMEOUT) })
+  }
+
+  /**
+   * To a group or a broadcast address: every socket of the family that hears it gets it, and it goes outside too. A
+   * group needs no permission inside the family, so a send that nobody outside may take still succeeds if one heard it.
+   */
+  async #sendMany (call: Call, datagrams: readonly Uint8Array[], to: Endpoint, ttl: number | undefined, flags: SendFlags): Promise<void> {
+    const group = isMulticast(to.address)
+    if (!group && !this.options.flag(Option.BROADCAST)) fail('ACCES')
+    const local = this.#local as Endpoint
+    const hops = group ? flags.ttl ?? Number(this.options.sizes.get(Option.MULTICAST_TTL_V4) ?? 1n) : ttl
+    const sent = await sourceOf(this.net, this.options.kept.get('0:32'), local.address, to.address)
+    // The loopback card gives back what it is handed whatever IP_MULTICAST_LOOP says.
+    const loop = !group || sent.loopback || this.options.flag(to.address.tag === 'ipv4' ? Option.MULTICAST_LOOP_V4 : Option.MULTICAST_LOOP_V6)
+    const joined = this.net.all<Reachable>('udp', to.port).some((t) => t.groups.hears(to.address, sent.from))
+    const heard = loop
+      ? this.net.all<Reachable>('udp', to.port).filter((t) => hears(t, to.address, sent.from, group, joined))
+      : []
+    const packet = { at: Date.now(), to: to.address, ttl: hops ?? Number(DEFAULT_TTL), tos: flags.tos ?? Number(this.options.kept.get('0:1') ?? 0) }
+    for (const datagram of datagrams) for (const socket of heard) socket.deliver(datagram, { address: sent.from, port: local.port }, packet)
+    const outside = this.#outside
+    // A hop limit of zero stays on this computer, as does a send by the loopback card.
+    if (outside === undefined || hops === 0 || sent.loopback || (to.address.tag === 'ipv6' && !this.#sixOutside)) {
+      if (heard.length === 0 && !sent.loopback && hops !== 0) failWith(this.#refused !== 0 ? this.#refused : E.NETUNREACH)
+      return
     }
+    const host = this.net.names.hostFor(to.address)
+    if (this.#outside?.refused.has(`${host}:${to.port}`) === true) fail('ACCES')
+    await this.#room(call, flags)
+    for (const datagram of datagrams) {
+      this.#hand({ data: datagram.slice(), address: host, port: to.port, family: to.address.tag === 'ipv4' ? 'IPv4' : 'IPv6', ...(hops === undefined ? {} : { ttl: hops }) }, { own: sent.own, ...(group ? { group: { card: sent.card, loop } } : {}) })
+    }
+  }
+
+  #hand (datagram: Outgoing, many?: ToMany): void {
+    const outside = this.#outside as UdpOutside
     this.#inFlight++
-    this.#sending = this.#writer.write({ data: data.slice(), address: host, port: to.port, family: to.address.tag === 'ipv4' ? 'IPv4' : 'IPv6' })
+    void outside.write(datagram, many)
       .catch((error: unknown) => { this.#fault(socketErrno(error)) })
       .finally(() => {
         this.#inFlight--
         this.newRoom()
       })
-    return data.length
   }
 
   override shutdown (read: boolean, _write: boolean): void {
@@ -274,14 +428,6 @@ export class UdpSocket extends Socket {
     }
   }
 
-  async #closeBehindSends (handle: NetUdp): Promise<void> {
-    if (this.#sending !== undefined) {
-      await this.#sending
-      await new Promise<void>((resolve) => setTimeout(resolve, FENCE_MS))
-    }
-    await handle.close().catch(() => {})
-  }
-
   release (): void {
     if (this.released) return
     this.released = true
@@ -290,13 +436,33 @@ export class UdpSocket extends Socket {
     this.#queue = []
     this.net.budget.give(this.#queuedBytes)
     this.#queuedBytes = 0
-    const handle = this.#handle
-    if (handle !== undefined) {
-      const closed = this.#closeBehindSends(handle)
-      releasingPort('udp', handle.localPort, closed)
-      if (this.#sending !== undefined) this.net.linger(closed)
+    const outside = this.#outside
+    if (outside !== undefined) {
+      for (const membership of this.groups.list()) void outside.leaveGroup(membership)
+      const closed = outside.leave(this.#member)
+      if (closed !== undefined && outside.sending !== undefined) this.net.linger(closed)
     }
     this.notify()
   }
 
+}
+
+/**
+ * Linux hands what goes to a group to each socket on the port that joined it, and, unless IP_MULTICAST_ALL is off, to
+ * each that hears every address once any socket joined; what goes to a broadcast address, to each.
+ */
+function hears (socket: Reachable, to: IpAddress, from: IpAddress, group: boolean, joined: boolean): boolean {
+  const at = socket.local.address
+  if (!isUnspecified(at) && !sameAddress(at, to)) return false
+  if (!group) return true
+  if (socket.groups.list().some((m) => sameAddress(m.group, to))) return socket.groups.hears(to, from)
+  return joined && socket.multicastAll() && isUnspecified(at)
+}
+
+/** The datagrams UDP_SEGMENT cuts `data` into; itself alone where it asks for no cut. */
+function segmented (data: Uint8Array, size: number): Uint8Array[] {
+  if (size <= 0 || data.length <= size) return [data]
+  const count = Math.ceil(data.length / size)
+  if (count > MOST_SEGMENTS) fail('INVAL')
+  return Array.from({ length: count }, (_, i) => data.subarray(i * size, (i + 1) * size))
 }

@@ -51,6 +51,10 @@ const importComponent: LoadComponent = async (glue) => ((await import(/* @vite-i
 
 export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: typeof WebAssembly = WebAssembly, loadComponent: LoadComponent = importComponent): Promise<void> {
   if (start.program.kind === 'threaded') return await runThreaded(start, start.program, parent, wasm)
+  if ((start.pipes?.length ?? 0) > 0 || start.ipc !== undefined) {
+    parent.post({ type: 'failed', error: { name: 'Error', message: 'a WASI preview1 or 0.2 program has stdin, stdout and stderr only; build it with WASIX for more descriptors or an IPC channel', code: 'ENOSYS' } })
+    return
+  }
   const queued = new StdinQueue()
   const stdin: StdinSource = start.stdinPipe === undefined ? queued : new PipeReader(start.stdinPipe)
   const acks = new OutputAcks()

@@ -12,7 +12,9 @@ import type { Guest, ImportFunction } from './types.js'
 export interface HandlerFrame {
   readonly signals: readonly number[]
   /** Set once the import has returned. */
-  result: number | undefined
+  result: number | bigint | undefined
+  /** Set where the import had yet to do its work when its handlers unwound: it is made again after them. */
+  again?: boolean
   /** Set for a `call_dynamic`, which is made again and not a handler: the stack pointer it gives back after its call. */
   readonly through?: number
 }
@@ -34,6 +36,8 @@ export interface StackState {
   busy: boolean
   /** Above zero while signal handlers run: they were entered from JavaScript, so their stack cannot suspend. */
   inHandlers: number
+  /** Above zero while handlers run at a loop: a fork or setjmp there has no frames to come back to. */
+  preempted: number
   /** What the import that the rewind lands on answers. */
   answer: bigint
   snapshots: Snapshots
@@ -47,7 +51,7 @@ const states = new WeakMap<Guest, StackState>()
 export function stackState (guest: Guest): StackState {
   let state = states.get(guest)
   if (state === undefined) {
-    state = { handlers: [], deferred: [], busy: false, inHandlers: 0, answer: 0n, snapshots: new Snapshots(), borrowed: undefined, passing: undefined }
+    state = { handlers: [], deferred: [], busy: false, inHandlers: 0, preempted: 0, answer: 0n, snapshots: new Snapshots(), borrowed: undefined, passing: undefined }
     states.set(guest, state)
   }
   return state
@@ -56,6 +60,8 @@ export function stackState (guest: Guest): StackState {
 const switchers = new WeakMap<Guest, Asyncify | null>()
 
 export function switcher (guest: Guest): Asyncify | undefined {
+  // Before the program is instantiated there is no stack of its to unwind, and nothing to remember.
+  if (guest.instance === undefined) return undefined
   let found = switchers.get(guest)
   if (found === undefined) {
     found = asyncifyOf(guest.instance) ?? null
@@ -80,9 +86,13 @@ export function deliverSignals (guest: Guest, signals: readonly number[]): void 
   }
   for (let index = 0; index < signals.length; index++) {
     state.inHandlers++
+    let returned = false
     try {
       guest.onSignals([signals[index] as number])
+      returned = true
     } finally {
+      // A handler that left by an exception (siglongjmp) leaves the rest pending, for the next point.
+      if (!returned && index + 1 < signals.length) guest.channel.giveBack(signals.slice(index + 1))
       state.inHandlers--
     }
     if (unwinding(guest)) {
@@ -108,13 +118,13 @@ export function reentrant (guest: Guest, fn: ImportFunction): ImportFunction {
         result = call(...args)
       } else {
         deliverSignals(guest, frame.signals)
-        result = frame.result
+        result = frame.again === true && !unwinding(guest) ? call(...args) : frame.result
       }
     } else {
       result = call(...args)
     }
     const top = stackState(guest).handlers.at(-1)
-    if (top !== undefined && top.result === undefined && unwinding(guest)) top.result = result as number | undefined
+    if (top !== undefined && top.result === undefined && unwinding(guest)) top.result = result as number | bigint | undefined
     return result
   }
 }

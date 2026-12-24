@@ -2,15 +2,16 @@
 // imports, instantiates its module over the shared memory, and calls its entry. A function that needs nobody else (a
 // clock, a random number, a futex, a stack switch) is answered here; every other one is a call to the kernel.
 
+import type { CpuTimes } from '../cpu-time.js'
 import type { GuestMemory } from '../../wasi/memory.js'
-import type { AnyCallName } from '../abi.js'
+import type { AnyCallName, GuestOnlyName } from '../abi.js'
 import type { GuestChannel } from '../channel.js'
 import type { Entry, RunMessage } from '../messages.js'
 import type { ScalarKind } from './wasm-writer.js'
 
 export type ImportFunction = (...args: never[]) => unknown
 /** The functions one part answers without the kernel, by the name a program imports them under. */
-export type LocalFamily = (guest: Guest) => Readonly<Partial<Record<AnyCallName, ImportFunction | object>>>
+export type LocalFamily = (guest: Guest) => Readonly<Partial<Record<AnyCallName | GuestOnlyName, ImportFunction | object>>>
 
 /** A function made at run time: what it calls, with what, and its type. */
 export interface ClosureDescription {
@@ -23,6 +24,8 @@ export interface ClosureDescription {
 export interface Guest {
   readonly run: RunMessage
   readonly channel: GuestChannel
+  /** The program's processor time (cpu-time.ts); this thread's row is `run.cpuSlot`. */
+  readonly cpu: CpuTimes
   readonly memory: GuestMemory
   /** The namespace the program is instantiated with. */
   readonly wasm: typeof WebAssembly
@@ -51,6 +54,15 @@ export interface Guest {
    */
   table?: WebAssembly.Table
   stackPointer?: WebAssembly.Global
+  /** For a program that loads libraries: a symbol of it or of one of them, and the tag they all throw C++ exceptions with. */
+  lookup?: (name: string) => unknown
+  cppTag?: object
+  /** Called after each module of such a program is instantiated, before its constructors run. */
+  onPlaced?: () => void
+  /** With `stackPointer`: the lowest byte of the first thread's stack. */
+  stackLow?: number
+  /** Above zero while a library's constructors run, called by the host. */
+  constructing: number
   /** Puts a closure another thread prepared into this one's table. */
   onClosure?: (slot: number, closure: ClosureDescription) => void
   /** Another thread freed a closure slot: the thread that reserved it may hand it out again. */
@@ -63,9 +75,9 @@ export interface Guest {
    * Set by a function that unwound the program's stack (`fork`, `setjmp`, `longjmp`): what to do once the entry function has
    * returned with its frames saved. The entry is called once more after it, to rewind.
    */
-  onUnwound: (() => void) | undefined
+  onUnwound: (() => void | Promise<void>) | undefined
   /** Set by the part that unwinds stacks: puts a saved stack back before the entry of a copied program is called. */
-  onRewind: ((entry: Extract<Entry, { readonly kind: 'rewind' }>) => void) | undefined
+  onRewind: ((entry: Extract<Entry, { readonly kind: 'rewind' }>) => (() => Promise<unknown>) | undefined) | undefined
   /** Ends the program for something the host threw, which a program's `catch_all` would otherwise take. */
   abort (error: unknown): never
   /** What `abort` was given. */

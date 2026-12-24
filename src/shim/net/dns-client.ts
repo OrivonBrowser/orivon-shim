@@ -19,6 +19,7 @@ import type { Packet } from 'dns-packet'
 import { Buffer } from 'buffer'
 import type { SendRefusal } from '../../contracts/handles.js'
 import { getOrivon } from '../orivon-global.js'
+import { retryLimitedListen } from '../limit-retry.js'
 import { Socket, refusalsOf } from './dgram-socket.js'
 import type { UdpBindFn } from './dgram-socket.js'
 import { connect } from './net.js'
@@ -107,7 +108,7 @@ class UdpPort {
     return async (options) => {
       if (!this.loopback && options.scope === 'local') throw refusal
       try {
-        return await getOrivon().net.udpBind(options)
+        return await retryLimitedListen(async () => await getOrivon().net.udpBind(options))
       } catch (error) {
         refusal = error
         throw error

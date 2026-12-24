@@ -1,0 +1,70 @@
+// What the store keeps of a file of the site beside orivon.fs: mode, times and extended attributes. These are the records
+// the Node side of the shim keeps (fs/records.ts), so what one sets the other reads. A hard link's names share one record,
+// under the hidden file their bytes are in.
+
+import type { FileStat } from '../../../../contracts/handles.js'
+import type { FileRecord } from '../../../fs/link-store.js'
+import { fileAt } from '../../../fs/links.js'
+import { hasRecords, holdingWrites, loadRecord, mayHaveRecord, recordOf, setRecord } from '../../../fs/records.js'
+import { keyOf } from '../../../fs/store-keys.js'
+import { keepTimesNs, keptTimes } from '../../../fs/times.js'
+import { msToNs } from '../../../wasi/time.js'
+import { isPickedPath } from '../picked/place.js'
+import type { FullFilestat } from '../vfs/filestat.js'
+
+export type { FileRecord }
+export { hasRecords }
+
+const identity = (key: string): string => keyOf(fileAt(key))
+
+// Nothing is kept of what the person picked: the file's modes are not ours to make up, and a pick's id is new at each load
+// (dates are held for the family alone, on the node: picked/place.ts).
+
+export async function recordFor (key: string): Promise<FileRecord | undefined> {
+  if (!hasRecords() || isPickedPath(key)) return undefined
+  const at = identity(key)
+  await loadRecord(at)
+  return recordOf(at)
+}
+
+/** Changes the record of the file at `key`, which `stat` describes; its change time moves. */
+export async function changeRecord (key: string, stat: FileStat, patch: (record: FileRecord) => FileRecord): Promise<void> {
+  if (isPickedPath(key)) return
+  const record = await recordFor(key) ?? {}
+  holdingWrites(() => { setRecord(identity(key), { ...patch(record), birthtimeMs: record.birthtimeMs ?? stat.mtimeMs, ctimeMs: Date.now() }) })
+}
+
+/** Whether something is kept at the name `key`, of the file there or of one that was. */
+export const recordAt = (key: string): boolean => !isPickedPath(key) && mayHaveRecord(identity(key))
+
+/** A file or folder just made has nothing kept of an older one of its name. */
+export function newAt (key: string): void {
+  if (recordAt(key)) setRecord(identity(key), null)
+}
+
+/** The mode of a file or folder just made; it is born now. */
+export async function keepCreated (key: string, mode: number): Promise<void> {
+  if (isPickedPath(key)) return
+  holdingWrites(() => { setRecord(identity(key), { mode, birthtimeMs: Date.now() }) })
+}
+
+/** Sets a file's times; an undefined one stays what it is. */
+export async function keepSiteTimes (key: string, stat: FileStat, atimeNs: bigint | undefined, mtimeNs: bigint | undefined): Promise<void> {
+  await recordFor(key)
+  holdingWrites(() => { keepTimesNs(identity(key), stat, atimeNs, mtimeNs) })
+}
+
+/** The fields of a stat the record answers, for a file the host describes as `stat`. */
+export async function recordedFields (key: string, stat: FileStat): Promise<Partial<FullFilestat>> {
+  const record = await recordFor(key)
+  if (record === undefined) return {}
+  const times = keptTimes(identity(key), stat)
+  if (times === undefined) return {}
+  return {
+    ...(record.mode === undefined ? {} : { mode: record.mode }),
+    atimNs: times.atimeNs ?? msToNs(times.atimeMs),
+    mtimNs: times.mtimeNs ?? msToNs(times.mtimeMs),
+    ctimNs: msToNs(times.ctimeMs),
+    btimNs: msToNs(times.birthtimeMs)
+  }
+}

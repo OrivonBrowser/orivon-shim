@@ -21,7 +21,6 @@ import { helperMayBeWaitedFor, largeSeen, noteLarge, PAGE_CAP } from './sync-age
 import { Buffer } from 'buffer'
 import { EventEmitter } from 'events'
 import type { FileHandle, FileStat } from '../../contracts/handles.js'
-import { getOrivon } from '../orivon-global.js'
 import { inodeOf, statsFor, toNodeStats, wantsBigInt, type NodeBigIntStats, type NodeStats, type StatOptions } from './stats.js'
 import { decode, encode } from '../encoding.js'
 import { toBytesJoined } from '../stream-bytes.js'
@@ -64,6 +63,7 @@ import { pickedOpen, pickedReopen, pickedTarget, READ_CHUNK } from './picked.js'
 import { isPicked, openTarget } from './sync-target.js'
 import { systemHandle } from './system-bin.js'
 import { fromEventLoop, queueFromEventLoop, throwUncaught } from '../uncaught.js'
+import { appFs } from './disk-names.js'
 
 export type NodeCallback<T> = (error: Error | null, result?: T) => void
 
@@ -257,14 +257,14 @@ export class NodeFileHandle extends EventEmitter {
       return NodeFileHandle.register({ asynchronous: rootDirectoryHandle(), blocking, cursor: new LocalCursor(0), path: confined, flags, isRoot: true }).handle
     }
     const kept = canCreate(flags) ? creationMode(mode, false) : undefined
-    const existed = !(canCreate(flags) && (kept !== undefined || watchersExist())) || await getOrivon().fs.stat(confined).then(() => true, () => false)
+    const existed = !(canCreate(flags) && (kept !== undefined || watchersExist())) || await appFs().stat(confined).then(() => true, () => false)
     const { at, handle, cursor, blocking, refused } = await openSides(path, confined, flags)
     let file: OpenFile
     const beside = besidePageFile(handle, blocking)
     // Where an open file cannot be moved, one that a rename can give back and open again by its new name.
     const asynchronous = onWindows()
       ? movable(beside, async (to) => {
-        const again = await retryLimited(async () => await getOrivon().fs.open(to, reopenFlags(flags)))
+        const again = await retryLimited(async () => await appFs().open(to, reopenFlags(flags)))
         const side = openBlockingSide(to, flags)
         Object.assign(file, { blocking: side.blocking, refused: side.refused, blockingClosed: false })
         return besidePageFile(again, side.blocking)
@@ -623,7 +623,7 @@ async function openSides (path: PathLike, confined: string, flags: string): Prom
     let handle: FileHandle
     try {
       const [where, how] = [at, asked]
-      handle = await guarded(async () => await openFlagged(async (to, mode) => await getOrivon().fs.open(to, mode), where, how), { syscall: 'open', path })
+      handle = await guarded(async () => await openFlagged(async (to, mode) => await appFs().open(to, mode), where, how), { syscall: 'open', path })
     } catch (error) {
       const elsewhere = (error as { code?: string }).code === 'ENOENT' && round < ROUNDS ? await openedElsewhere(path, at, false, since) : undefined
       if (elsewhere === undefined) throw error
@@ -643,7 +643,7 @@ async function openSides (path: PathLike, confined: string, flags: string): Prom
           await closing()
           at = elsewhere
           asked = againFlags(flags)
-          if (flags.includes('x') && (await getOrivon().fs.stat(at)).size > 0) throw fsError('EEXIST', 'file already exists', 'open', pathText(path))
+          if (flags.includes('x') && (await appFs().stat(at)).size > 0) throw fsError('EEXIST', 'file already exists', 'open', pathText(path))
           continue
         }
       }
