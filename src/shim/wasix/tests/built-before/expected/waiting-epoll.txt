@@ -1,0 +1,23 @@
+add 0 0
+add-again 20 0
+mod-absent 44 0
+del-absent 44 0
+add-bad-fd 8 0
+empty 0 0
+level 1 0 [1 1]
+level-again 1 0 [1 1]
+mod-edge 0 0
+edge 1 0 [1 1]
+edge-again 0 0
+edge-new-data 1 0 [1 1]
+mod-oneshot 0 0
+oneshot 1 0 [1 1]
+oneshot-spent 0 0
+rearmed 1 0 [1 1]
+drained 0 0
+writer-gone 1 0 [1 10]
+del 0 0
+after-del 0 0
+writable 1 0 [2 4]
+no-reader 1 0 [2 c]
+closed-watched 0 0

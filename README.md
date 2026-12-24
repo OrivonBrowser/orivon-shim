@@ -159,6 +159,9 @@ table for WebAssembly programs: the 140 functions a WASIX program can import, 46
 starts run beside it ([`src/shim/wasix/`](src/shim/wasix/README.md)). Any other preview 1 program `spawn`
 starts has files and standard streams only ([`src/shim/wasi/`](src/shim/wasi/README.md)).
 
+The same host runs such a program on this computer, with Node 24 or later: `npx --package=@orivon/shim wasix-run
+[--dir <folder>] <program.wasm> [args]`, or `wasix-run` after `npm install --global @orivon/shim`.
+
 ## This repository and Orivon
 
 This repository is the shim's source of truth. Orivon pins a version of `@orivon/shim`, and an app

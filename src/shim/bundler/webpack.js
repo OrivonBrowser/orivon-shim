@@ -4,12 +4,15 @@
 // cannot read, which runs as written, and a function that carrying the store would change.
 
 import { fileURLToPath } from 'node:url'
-import { carryMapped } from './index.js'
+import { readFileSync } from 'node:fs'
+import { carryMapped, packagedPrograms, startsPrograms } from './index.js'
 
 const CARRIER = fileURLToPath(new URL('./carrier.generated.js', import.meta.url))
 
 export default function orivonShimLoader (source, inputMap) {
   const file = this.resourcePath
+  // A site that holds `child_process` gets the programs a WASIX one may ask for beside its output.
+  if (startsPrograms(file)) for (const each of packagedPrograms()) this.emitFile(each.name, readFileSync(each.path))
   const map = typeof inputMap === 'string' ? JSON.parse(inputMap) : inputMap
   let done
   try {

@@ -2,8 +2,8 @@
 // path or at that path with `.wasm`, then, for a bare name, what `child_process.spawn` finds at the root of the site.
 // Errors are execve's.
 //
-// A program may run a file it wrote or downloaded: the page's own JavaScript can compile any bytes already, so this is
-// no new power, and compilers and package managers need it.
+// A program may run a file it wrote or downloaded, once that has the execute bit: the page's own JavaScript can compile any
+// bytes already, so this is no new power, and compilers and package managers need it.
 
 import { resolve } from 'path/posix'
 import { PathError } from '../../../wasi/fds.js'
@@ -15,8 +15,10 @@ import { LIMITS } from '../limits.js'
 import { live } from '../call.js'
 import { type ProgramFiles, programFiles } from './files.js'
 import { isScript, isWasm, parseShebang } from './format.js'
+import { packagedName, packagedProgramFile } from './packaged.js'
 import { DEFAULT_PATH, folders, type Served } from './served.js'
 import { vfsFor } from '../vfs/index.js'
+import { bytesOfText } from '../../../fs/name-bytes.js'
 
 export { DEFAULT_PATH, searchPathOf } from './served.js'
 /** Linux runs a chain of five scripts and answers ELOOP at the sixth. */
@@ -35,7 +37,7 @@ function finderOf (kernel: Kernel): Finder {
   let finder = finders.get(kernel)
   if (finder === undefined) {
     const served = vfsFor(kernel).served as Served
-    finder = { files: programFiles(kernel), served, compiler: new Compiler(kernel.options.wasm) }
+    finder = { files: programFiles(kernel), served, compiler: new Compiler(kernel.options.wasm, kernel.options.casts, kernel.options.nullChecks, kernel.options.preempt) }
     finders.set(kernel, finder)
   }
   return finder
@@ -47,12 +49,12 @@ interface Found {
 }
 
 function refuseLongNames (path: string): void {
-  if (path.length > LIMITS.pathBytes || path.split('/').some((name) => new TextEncoder().encode(name).length > MAX_NAME)) {
+  if (path.length > LIMITS.pathBytes || path.split('/').some((name) => bytesOfText(name).length > MAX_NAME)) {
     throw new PathError(E.NAMETOOLONG)
   }
 }
 
-async function find (finder: Finder, name: string, cwd: string, searchPath: string | undefined, call: Call | undefined): Promise<Found> {
+async function find (finder: Finder, name: string, cwd: string, searchPath: string | undefined, call: Call | undefined, library: boolean): Promise<Found> {
   if (name === '') throw new PathError(E.NOENT)
   refuseLongNames(name)
   const bare = !name.includes('/')
@@ -72,6 +74,11 @@ async function find (finder: Finder, name: string, cwd: string, searchPath: stri
     }
     if (found?.kind === 'file') {
       if (name.endsWith('/')) throw new PathError(E.NOTDIR)
+      // As on Linux, a file a program wrote runs once it has been made executable.
+      if (!found.executable && !library) {
+        denied = true
+        continue
+      }
       return { path, bytes: await finder.files.read(path, call) }
     }
     if (found !== undefined) denied = true
@@ -82,6 +89,13 @@ async function find (finder: Finder, name: string, cwd: string, searchPath: stri
     const served = await finder.served.find(`/${name}`)
     if (served !== undefined) return served
   }
+  // Last, and never over a file that is there but may not be run: what the package carries (packaged.ts).
+  if (!denied && !library) {
+    for (const path of candidates) {
+      const packaged = await finder.served.packaged(path)
+      if (packaged !== undefined) return packaged
+    }
+  }
   throw new PathError(denied ? E.ACCES : E.NOENT)
 }
 
@@ -90,16 +104,26 @@ export interface LoadOptions {
   /** Set to search a bare name in these folders, as `execvp` and `posix_spawnp` do. */
   readonly searchPath?: string | undefined
   readonly args: readonly string[]
+  /** A library is read, not run: it needs no execute bit, as on Linux. */
+  readonly library?: boolean | undefined
+  /** Compiled with the arena: a library of a program that has it. */
+  readonly shares?: boolean | undefined
   /** Whose descriptors `/dev/fd/N` names; without it those paths are not there. */
   readonly call?: Call | undefined
 }
 
 /** A program from bytes already in hand, `prepared` where whoever has them compiled them before. */
-export async function programOf (kernel: Kernel, path: string, bytes: Uint8Array, prepared?: Prepared): Promise<Program> {
+export async function programOf (kernel: Kernel, path: string, bytes: Uint8Array, prepared?: Prepared, shares = false): Promise<Program> {
   const { compiler } = finderOf(kernel)
   if (prepared !== undefined) compiler.adopt(bytes, prepared)
-  const { module, info } = await compiler.compile(bytes)
+  const { module, info } = await compiler.compile(bytes, shares)
   return { path, module, info, bytes }
+}
+
+/** The same program compiled with the arena. */
+export async function programToShare (kernel: Kernel, program: Program): Promise<Program> {
+  const { module, info } = await finderOf(kernel).compiler.compile(program.bytes, true)
+  return { ...program, module, info }
 }
 
 /** The program `name` runs and the arguments it gets: a script's are those of its interpreter. */
@@ -110,14 +134,22 @@ export async function findProgram (kernel: Kernel, name: string, options: LoadOp
   // A script is handed to its interpreter under the name it was started by, or under the path PATH found it at.
   let spelled: string | undefined = name.includes('/') || searchPath === undefined ? name : undefined
   let wanted = name
+  let script: string | undefined
   for (let scripts = 0; ; scripts++) {
-    const found = await find(finder, wanted, cwd, searchPath, options.call)
+    const found = await find(finder, wanted, cwd, searchPath, options.call, options.library === true)
     if (isWasm(found.bytes)) {
-      return { program: await programOf(kernel, found.path, found.bytes), args }
+      // toybox is every utility in one file, and takes the name it is started by for which of them to be.
+      const utility = packagedName(found.path)
+      if (utility !== undefined && packagedProgramFile(utility) === 'toybox.wasm' && args[0]?.slice(args[0].lastIndexOf('/') + 1) !== utility) {
+        args = [found.path, ...args.slice(1)]
+      }
+      const program = await programOf(kernel, found.path, found.bytes, undefined, options.shares === true)
+      return { program: script === undefined ? program : { ...program, script }, args }
     }
     const line = isScript(found.bytes) ? parseShebang(found.bytes) : undefined
     if (line === undefined) throw new PathError(E.NOEXEC)
     if (scripts === MAX_SCRIPTS) throw new PathError(E.LOOP)
+    script ??= spelled ?? found.path
     args = [line.interpreter, ...line.argument === undefined ? [] : [line.argument], spelled ?? found.path, ...args.slice(1)]
     wanted = spelled = line.interpreter
     searchPath ??= DEFAULT_PATH

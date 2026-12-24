@@ -1,8 +1,8 @@
 // Node's ChildProcess, over a Worker (../worker/). Output a program writes
 // reaches `stdout`/`stderr` as Buffers; the Worker sends its next chunk only
 // once the page has taken this one, so an unread stream pauses the program.
-// `kill()` terminates the Worker, which is a real kill, and closes every
-// handle it held.
+// `kill()` ends the child: a WASIX program by SIGKILL through its own kernel,
+// any other by terminating its Worker. Every handle it held is closed.
 
 import { Buffer } from 'buffer'
 import { EventEmitter } from 'events'
@@ -21,10 +21,14 @@ import { CHILD_PIPE, readFrom, writeTo, type Redirect, type Stdio } from './stdi
 import { isSignalReport, signalMessage } from '../child-signals.js'
 import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
 import { handleFrame, type HandleFrame } from '../async-context/handle-frame.js'
+import { createPickedServer, type PickedServer } from './picked-serve.js'
 import type { OrivonServer } from '../worker/orivon-server.js'
-import { isInternalMessage, type FromWorker, type StreamName, type ToWorker, type WorkerLike } from '../worker/protocol.js'
+import { ENDED_WORKER_MS, isInternalMessage, type FromWorker, type StreamName, type ToWorker, type WorkerLike } from '../worker/protocol.js'
 
 export type StdioMode = 'pipe' | 'ignore' | 'inherit'
+
+/** `Symbol.dispose` where the realm has it, else the symbol Node's polyfills use. */
+const DISPOSE: typeof Symbol.dispose = (Symbol.dispose ?? Symbol.for('nodejs.dispose')) as typeof Symbol.dispose
 
 export interface ChildOptions {
   readonly spawnfile: string
@@ -81,6 +85,9 @@ class OutputStream extends Readable {
   }
 }
 
+/** How long a killed WASIX program has to say it ended before its Worker is terminated. */
+const KILL_GRACE_MS = 1000
+
 export class ChildProcess extends EventEmitter {
   pid: number | undefined
   readonly spawnfile: string
@@ -101,11 +108,16 @@ export class ChildProcess extends EventEmitter {
   /** What the child reads on descriptor 0: the launch says how it gets there (spawn.ts). */
   readonly input: ChildInput
   #server: OrivonServer | undefined
+  /** What the child asked of the person's picks (picked-serve.ts). */
+  #picks: PickedServer | undefined
   #queued: ToWorker[] = []
   #ended = false
   readonly #pipes = new Map<number, PipeEnd>()
+  /** Output streams and pipes that have closed: one that did before the end must not be waited for. */
+  readonly #shut = new WeakSet<Readable>()
   readonly #passing = new HandleChannel((message) => { if (this.connected) this.#post({ type: 'ipc', message }) })
   #killing = false
+  #killTimer: ReturnType<typeof setTimeout> | undefined
   /** The ended child's Worker stays for the children it left running. */
   #lingering = false
   #started = false
@@ -136,6 +148,7 @@ export class ChildProcess extends EventEmitter {
     this.stdio = [this.stdin, this.stdout, this.stderr]
     while (this.stdio.length < (options.stdioLength ?? 3)) this.stdio.push(null)
     for (const { fd, redirect } of options.extra ?? []) this.#openPipe(fd, redirect)
+    for (const stream of this.#outputStreams()) stream.once('close', () => { this.#shut.add(stream) })
     this.#inherit = { stdout: lineSink((line) => console.log(line)), stderr: lineSink((line) => console.error(line)) }
     // Node's own spawn/fork assign `pid` synchronously, before either ever
     // returns (measured; shim finding 9) -- `attach()` used to be where this
@@ -175,6 +188,11 @@ export class ChildProcess extends EventEmitter {
         await written
       }
     })()
+  }
+
+  /** What 'close' waits for: the streams the child writes, its pipes past stderr included. */
+  #outputStreams (): Readable[] {
+    return [this.stdout, this.stderr, ...this.stdio.slice(3)].filter((stream): stream is Readable => stream != null)
   }
 
   /** The Worker is running the child: flush what was written before it existed. */
@@ -229,16 +247,36 @@ export class ChildProcess extends EventEmitter {
     }
     this.#killing = true
     this.killed = true
+    // A WASIX program's kernel ends its processes and lets every thread's Worker go, which a Worker ended from outside
+    // does late. One that computes on the kernel's own thread cannot answer, so it is terminated.
+    if (this.#takesSignals) {
+      this.#post({ type: 'signal', signal: signalNumber(name) })
+      this.#killTimer = setTimeout(() => { this.#terminate(name) }, KILL_GRACE_MS)
+    } else this.#terminate(name)
+    return true
+  }
+
+  #terminate (signal: string): void {
     this.#worker?.terminate()
     queueFromEventLoop(() => {
       this.#frame.run(() => {
         // Node tells of the spawn before the exit, also of a child killed before it ran anything.
         if (!this.#started && !this.#ended && this.#options.thread !== true) this.emit('spawn')
-        this.#finish(null, name)
+        this.#finish(null, signal)
       })
     })
+  }
+
+  /** `process.kill(-pid)` of a child that leads a group: every process of it hears the signal. */
+  killGroup (signal?: string | number): boolean {
+    const name = signal === 0 ? undefined : signalName(signal)
+    if (name === undefined || name === 'SIGKILL' || !this.#takesSignals || this.#ended || this.#killing) return this.kill(signal)
+    this.#post({ type: 'signal', signal: signalNumber(name), group: true })
     return true
   }
+
+  /** `using child = spawn(...)`: ends it as `kill()` does. */
+  [DISPOSE] (): void { this.kill() }
 
   /** Not Node's: the terminal of a program spawned with `terminal` has a new size, which it hears as SIGWINCH. */
   resize (columns: number, rows: number): void {
@@ -257,6 +295,12 @@ export class ChildProcess extends EventEmitter {
       return false
     }
     const sent = sendArguments(message, handle, options, done)
+    if (this.#takesSignals && typeof handle === 'object' && handle !== null) {
+      // A WASIX program reads JSON lines: there is no descriptor to hand it.
+      const error = Object.assign(new Error('a handle cannot be sent to a WASIX program'), { code: 'ENOSYS' })
+      queueFromEventLoop(() => { if (callback === undefined) this.emit('error', error); else callback(error) })
+      return false
+    }
     const payload = this.#options.serialization === 'json' ? JSON.parse(JSON.stringify(message) ?? 'null') as unknown : message
     return this.#passing.send(payload, sent)
   }
@@ -297,8 +341,20 @@ export class ChildProcess extends EventEmitter {
   }
 
   #receive (message: FromWorker): void {
+    // Served to the end: a daemon the program left goes on using what was picked.
+    if (message.type === 'kernel-pick') {
+      this.#picks ??= createPickedServer((reply) => { this.#post(reply) })
+      this.#picks.receive(message)
+      return
+    }
     if (message.type === 'gone') { this.#lingering = false; this.#release(); return }
-    if (this.#ended) return
+    if (this.#ended) {
+      // A daemon of a WASIX program waits for what it writes to be taken, as any program does.
+      if (!this.#lingering || !this.#takesSignals) return
+      if (message.type === 'output') this.#output(message.stream, message.data)
+      else if (message.type === 'pipe' && message.data !== undefined) this.#post({ type: 'pipe-ack', fd: message.fd, bytes: message.data.length })
+      return
+    }
     if (message.type === 'exit' && message.orphans === true) this.#lingering = true
     if (message.type === 'started') { this.#started = true; this.#takesSignals = message.takesSignals === true; this.emit('spawn') }
     else if (message.type === 'output') this.#output(message.stream, message.data)
@@ -349,21 +405,27 @@ export class ChildProcess extends EventEmitter {
       this.#writing = Promise.all([this.#writing, written])
       return
     }
-    if (target instanceof OutputStream) { target.deliver(data, ack); return }
+    if (target instanceof OutputStream && !this.#ended) { target.deliver(data, ack); return }
     if (mode === 'inherit') void this.#inherit[stream].sink(data)
     ack()
   }
 
   /** Ends the Worker and what served it. */
   #release (): void {
-    this.#worker?.terminate()
+    const worker = this.#worker
+    // A WASIX program's Worker closes itself once the Workers of its threads are gone (worker/runtime-wasix.ts); ending
+    // it here at once would leave them running.
+    if (this.#takesSignals && this.#options.thread !== true) setTimeout(() => { worker?.terminate() }, ENDED_WORKER_MS)
+    else worker?.terminate()
     void this.#server?.dispose()
+    this.#picks?.dispose()
   }
 
   /** Records the end once: 'exit', then 'close' when every stdio stream has closed. */
   #finish (code: number | null, signal: string | null, emitExit = true): void {
     if (this.#ended) return
     this.#ended = true
+    clearTimeout(this.#killTimer)
     releaseChild(this.pid)
     this.input.close()
     this.#passing.peerGone()
@@ -389,7 +451,7 @@ export class ChildProcess extends EventEmitter {
     this.#handles?.process.release()
     if (emitExit) this.emit('exit', code, signal)
     // As Node's, 'close' waits for every pipe past stderr too.
-    const outputs = [this.stdout, this.stderr, ...this.stdio.slice(3)].filter((stream): stream is Readable => stream != null)
+    const outputs = this.#outputStreams().filter((stream) => !this.#shut.has(stream))
     let open = outputs.length
     const close = (enter: 'call' | 'run'): void => {
       this.#frame[enter](() => { this.emit('close', code, signal) })

@@ -14,18 +14,19 @@ const run = async (which: string): Promise<RunResult> =>
   await runProgram(fixture('sleep-accept-growth'), { guestSource, args: ['sleep-accept-growth.wasm', which] })
 
 describe('sleeps, accepts and growing memory', () => {
-  it('sleeps on until its time through handlers, and ends a poll on a file', async () => {
+  it('ends a sleep and a poll on a file with EINTR when a handler runs', async () => {
     const result = await run('sleeps')
     expect(result.stdout).toBe([
-      'handler', 'handler', 'until result=0 whole=1',
-      'handler', 'handler', 'for result=0 whole=1',
-      'handler', 'poll result=-1 interrupted=1 early=1', 'handler', ''
+      // Each sleep ends at its first signal, with EINTR (27 here) from clock_nanosleep and -1 from nanosleep.
+      'handler', 'until result=27 whole=0',
+      'handler', 'handler', 'for result=-1 whole=0',
+      'handler', 'handler', 'poll result=-1 interrupted=1 early=1', 'handler', ''
     ].join('\n'))
   })
 
-  it('answers EAGAIN to an accept that asks for a socket that does not wait', async () => {
+  it('gives accept4\'s SOCK_NONBLOCK to the new socket, and answers EAGAIN only on a listener that does not wait', async () => {
     const result = await run('accept')
-    expect(result.stdout).toBe('result=-1 again=1\n')
+    expect(result.stdout).toBe('taken=1 nonblocking=1\nresult=-1 again=1\n')
   })
 
   it('lets a thread use memory another thread has just grown', async () => {

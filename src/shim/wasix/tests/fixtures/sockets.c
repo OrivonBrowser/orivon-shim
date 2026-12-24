@@ -8,6 +8,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -387,6 +388,8 @@ static void server(void) {
 
 int main(int argc, char **argv) {
   setvbuf(stdout, 0, _IOLBF, 0);
+  // A send that may not go on is asked for its errno, as servers do.
+  signal(SIGPIPE, SIG_IGN);
   const char *which = argc > 1 ? argv[1] : "";
   if (!strcmp(which, "stream")) stream();
   else if (!strcmp(which, "big")) big();

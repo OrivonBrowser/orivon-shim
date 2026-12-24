@@ -2,6 +2,7 @@
 // net/dgram-socket.ts -- the transport bittorrent-dht actually binds to.
 
 import { getOrivon } from '../orivon-global.js'
+import { retryLimitedListen } from '../limit-retry.js'
 import { nodeModule } from '../polyfills/module-proxy.js'
 import { callable } from '../callable-class.js'
 import { Socket as BoundSocket, type SocketOptions } from './dgram-socket.js'
@@ -14,7 +15,7 @@ export const Socket = callable(BoundSocket, 'Socket', 2, ([type, listener]) => [
 export type Socket = BoundSocket
 export { _createSocketHandle } from './dgram-handle.js'
 
-const udpBind = async (opts: Parameters<ReturnType<typeof getOrivon>['net']['udpBind']>[0]): ReturnType<ReturnType<typeof getOrivon>['net']['udpBind']> => await getOrivon().net.udpBind(opts)
+const udpBind = async (opts: Parameters<ReturnType<typeof getOrivon>['net']['udpBind']>[0]): ReturnType<ReturnType<typeof getOrivon>['net']['udpBind']> => await retryLimitedListen(async () => await getOrivon().net.udpBind(opts))
 
 /** The options of `createSocket`'s first argument, a type or an object, with the type Node requires. */
 function settingsOf (typeOrOptions: unknown): Partial<SocketOptions> {

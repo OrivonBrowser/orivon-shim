@@ -8,6 +8,12 @@ const REALTIME = 0
 const MONOTONIC = 1
 const PROCESS_CPUTIME = 2
 const THREAD_CPUTIME = 3
+/** Linux's numbers for the clocks WASI has none for; each reads as one of the two above. */
+const MONOTONIC_LIKE: ReadonlySet<number> = new Set([4, 6, 7, 9])
+const REALTIME_LIKE: ReadonlySet<number> = new Set([5, 8, 11])
+/** The coarse clocks tick 250 times a second, as on a common Linux. */
+const COARSE: ReadonlySet<number> = new Set([5, 6])
+const COARSE_NS = 4_000_000n
 /** The most `crypto.getRandomValues` fills at once. */
 const RANDOM_CHUNK = 65536
 
@@ -17,40 +23,48 @@ function nanoseconds (milliseconds: number): bigint {
   return BigInt(whole) * 1_000_000n + BigInt(Math.floor((milliseconds - whole) * 1e6))
 }
 
+/** A negative id as `clock_getcpuclockid` (low bits 2) and `pthread_getcpuclockid` (6) make one. */
+const processor = (id: number): boolean => id < 0 && id > -0x2000000 && ((id & 7) === 2 || (id & 7) === 6)
+
 export const clocksFunctions: LocalFamily = (guest) => {
-  const threadStarted = performance.timeOrigin + performance.now()
   // Every Worker shares this: its own origin plus its own time since. It never goes back.
   const now = (): number => performance.timeOrigin + performance.now()
 
   // What `clock_time_set` added, in nanoseconds: an offset for this process, not the machine's clock (the reference's way).
   const offsets = new BigInt64Array(guest.run.clockOffsets)
   const read = (id: number): bigint | undefined => {
-    // The processor time of a program cannot be read here: the time it has existed stands for it.
     if (id === REALTIME || id === MONOTONIC) return nanoseconds(now())
-    if (id === PROCESS_CPUTIME) return nanoseconds(now() - guest.run.startedAt)
-    if (id === THREAD_CPUTIME) return nanoseconds(now() - threadStarted)
+    // Time on the engine less time blocked (cpu-time.ts).
+    if (id === PROCESS_CPUTIME) return nanoseconds(guest.cpu.total())
+    if (id === THREAD_CPUTIME) return nanoseconds(guest.cpu.thread(guest.run.cpuSlot))
+    // Another thread's or process's processor time cannot be read: the program's stands for it.
+    if (processor(id)) return nanoseconds(guest.cpu.total())
     return undefined
   }
+  const offsetOf = (id: number): bigint => id >= 0 && id <= THREAD_CPUTIME ? Atomics.load(offsets, id) : 0n
+  const known = (id: number): number | undefined => MONOTONIC_LIKE.has(id) ? MONOTONIC : REALTIME_LIKE.has(id) ? REALTIME : undefined
 
   return {
     clock_time_get: (id: number, _precision: bigint, resultPtr: number) => {
       // A loop that reads the clock may make no other call: its signals and new libraries are taken here.
       guest.attend()
       guest.memory.bytes(resultPtr, 8)
-      const time = read(id)
+      const as = known(id) ?? id
+      const time = read(as)
       if (time === undefined) return E.INVAL
-      guest.memory.u64(resultPtr, BigInt.asUintN(64, time + Atomics.load(offsets, id)))
+      const value = BigInt.asUintN(64, time + offsetOf(as))
+      guest.memory.u64(resultPtr, COARSE.has(id) ? value - value % COARSE_NS : value)
       return Errno.SUCCESS
     },
     clock_time_set: (id: number, time: bigint) => {
-      const at = read(id)
+      const at = id >= REALTIME && id <= THREAD_CPUTIME ? read(id) : undefined
       if (at === undefined) return E.INVAL
       Atomics.store(offsets, id, BigInt.asIntN(64, time - at))
       return Errno.SUCCESS
     },
     clock_res_get: (id: number, resultPtr: number) => {
-      if (id < REALTIME || id > THREAD_CPUTIME) return E.INVAL
-      guest.memory.u64(resultPtr, 1n)
+      if (id < 0 ? !processor(id) : id > THREAD_CPUTIME && known(id) === undefined) return E.INVAL
+      guest.memory.u64(resultPtr, COARSE.has(id) ? COARSE_NS : 1n)
       return Errno.SUCCESS
     },
     random_get: (ptr: number, length: number) => {

@@ -3,22 +3,21 @@
 // at the link's path with an entry of its own, a hard link is several such names of one hidden file (fs/named-fs.ts leads
 // each call there).
 
-import type { OrivonFs } from '../../../../contracts/fs.js'
 import type { FileStat } from '../../../../contracts/handles.js'
 import { change, type Order } from '../../../fs/link-changes.js'
-import { useLinkFs } from '../../../fs/link-store.js'
-import { fileAt, forgetPlain, linkAt, linkCount, loadTable, relookLink, sameFile } from '../../../fs/links.js'
+import { type StoreFs, useLinkFs } from '../../../fs/link-store.js'
+import { fileAt, forgetPlain, linkAt, linkCount, loadTable, relookLink, sameFile, symbolicNames } from '../../../fs/links.js'
 import { linkThrough } from '../../../fs/named-fs.js'
 import type { WasiFs } from '../../../wasi/context.js'
 import { fail } from './errno.js'
 import type { Freshness, Stamp } from './fresh.js'
 import { statIfPresent } from './host.js'
 
-export { fileAt, linkAt, linkCount, sameFile }
+export { fileAt, linkAt, linkCount, sameFile, symbolicNames }
 
 /** The entry files are read and written with the same fs the kernel reaches the site's files through. */
-export function linksOver (fs: WasiFs): void {
-  useLinkFs(fs as OrivonFs)
+export function linksOver (fs: StoreFs): void {
+  useLinkFs(fs)
 }
 
 export async function loadLinks (): Promise<void> {

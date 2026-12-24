@@ -1,12 +1,22 @@
 // Runs one thread from its entry to its end: instantiates the module over the shared memory, calls the entry, calls it
 // again after a stack was unwound, and tells the kernel when it returns.
 
+import { castHint } from '../call-casts.js'
 import type { Entry, FromGuest } from '../messages.js'
 import type { RunMessage } from '../messages.js'
+import { armCasts } from './casts.js'
+import { crashed } from './crash.js'
 import { instantiateDynamic } from './dynamic/index.js'
+import { invokesOf, uncaught } from './exceptions.js'
 import { createGuest } from './guest.js'
 import { createLink, importObject } from './link.js'
+import { closureRecordOf, makesClosures } from './local/closure-record.js'
+import { tableOf } from './local/functions.js'
+import { armPreemption, LeftStack } from './local/preempt.js'
 import type { Guest } from './types.js'
+import { stamp } from '../stamp.js'
+
+const SIGSEGV = 11
 
 type EntryFunction = (...args: number[]) => unknown
 
@@ -24,30 +34,69 @@ function usesContexts (run: RunMessage): boolean {
   return run.info.imports.some((entry) => entry.kind === 'function' && entry.name.startsWith('context_'))
 }
 
+/** A trap of the program's own, with the signal it ends by once its handler has had its turn. */
+class Crash {
+  constructor (readonly trapped: unknown, readonly signal: number) {}
+}
+
+/** A failure of the host's own is not a crash of the program's. */
+const ownFault = (guest: Guest, error: unknown): boolean =>
+  guest.left !== true && guest.failure === undefined && (error instanceof guest.wasm.RuntimeError || error instanceof RangeError)
+
 async function runToEnd (guest: Guest): Promise<void> {
   const { run, wasm } = guest
-  const link = createLink(guest)
+  stamp(`thread ${String(run.tid)} has a Worker`)
+  const invokes = invokesOf(guest)
+  guest.onPlaced = invokes.bind
+  const link = createLink(guest, invokes)
   guest.instance = run.info.dynamic === undefined
     ? new wasm.Instance(run.module, importObject(guest, link))
     : await instantiateDynamic(guest, link)
-  if (run.entry.kind === 'rewind') guest.onRewind?.(run.entry)
+  if (run.info.dynamic === undefined && makesClosures(guest)) closureRecordOf(guest).start()
+  invokes.bind()
+  if (run.info.dynamic === undefined) armCasts(wasm, run.module, guest.instance, tableOf(guest))
+  stamp(`thread ${String(run.tid)} starts`)
+  const elsewhere = run.entry.kind === 'rewind' ? guest.onRewind?.(run.entry) : undefined
 
   const { fn, args } = entryCall(guest, run.entry)
   // Without stack switching the contexts calls say so (NOTSUP); the program still runs.
   const { promising } = wasm as unknown as { promising?: (fn: EntryFunction) => EntryFunction }
-  const enter = usesContexts(run) && promising !== undefined ? promising(fn) : fn
+  const suspendable = (entry: EntryFunction): EntryFunction => usesContexts(run) && promising !== undefined ? promising(entry) : entry
+  let next = { enter: suspendable(fn), args }
+  // A child forked in another context goes on there, and calls the thread's entry once that context switches to it.
+  await elsewhere?.()
   for (;;) {
-    await enter(...args)
+    armPreemption(guest)
+    try {
+      await next.enter(...next.args)
+    } catch (error) {
+      const nobody = uncaught(guest, error)
+      if (nobody !== undefined) {
+        // Entered like the program's own function: what it unwinds (a handler of SIGABRT) comes back here.
+        next = { enter: suspendable(nobody.fn), args: nobody.args }
+        continue
+      }
+      if (!(error instanceof LeftStack)) {
+        if (!ownFault(guest, error)) throw error
+        const signal = crashed(guest, error)
+        // With no signal the handler jumped, and the stack it left is being unwound.
+        if (signal !== undefined) throw new Crash(error, signal)
+      }
+    }
     const unwound = guest.onUnwound
     if (unwound === undefined) break
     guest.onUnwound = undefined
-    unwound()
+    const rest = unwound()
+    if (rest !== undefined) await rest
   }
   guest.call('$ended', 0, 0)
 }
 
+/** Read again after a handler ran, which may have ended the program. */
+const hasLeft = (guest: Guest | undefined): boolean => guest?.left === true
+
 export async function runGuest (run: RunMessage, post: (message: FromGuest) => void, wasm: typeof WebAssembly): Promise<void> {
-  let trap: { message: string, stack: string } | undefined
+  let trap: { message: string, stack: string, signal?: number } | undefined
   let guest: Guest | undefined
   try {
     // Inside: a guest that cannot be made (no memory) still has to say so, or its thread never ends.
@@ -55,8 +104,18 @@ export async function runGuest (run: RunMessage, post: (message: FromGuest) => v
     await runToEnd(guest)
   } catch (error) {
     if (guest?.left !== true) {
-      const failure = (guest?.failure ?? error) as Partial<Error>
-      trap = { message: String(failure?.message ?? error), stack: String(failure?.stack ?? '') }
+      let crash = error instanceof Crash ? error : undefined
+      const thrown = crash?.trapped ?? error
+      const failure = (guest?.failure ?? thrown) as Partial<Error>
+      trap = { message: String(failure?.message ?? thrown), stack: String(failure?.stack ?? '') }
+      // A trap before the program was entered (a library's constructor) has had no handler's turn yet.
+      if (crash === undefined && guest !== undefined && ownFault(guest, error)) crash = new Crash(error, crashed(guest, error) ?? SIGSEGV)
+      if (crash !== undefined) {
+        trap.signal = crash.signal
+        trap.stack += castHint(trap.message, run.info)
+      }
+      // The handler ended the program: that end stands.
+      if (hasLeft(guest)) trap = undefined
     }
   }
   post(trap === undefined ? { type: 'idle' } : { type: 'idle', trap })

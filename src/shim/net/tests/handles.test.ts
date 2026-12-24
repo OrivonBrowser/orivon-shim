@@ -26,10 +26,13 @@ function install (): ReturnType<typeof createFakePortBroker> {
 
 describe('net._createServerHandle', () => {
   // libuv numbers an error by the host system.
-  it.runIf(HOST_IS_LINUX).each([['192.0.2.1', 0, 4], [null, 80, 4]])('answers Node\'s error number for %s port %i', async (address, port, type) => {
+  const asNode = async (address: string | null, port: number, type: number): Promise<void> => {
     const { _createServerHandle } = await import('../net.js')
     expect(_createServerHandle(address, port, type)).toBe(nodeMake(address, port, type))
-  })
+  }
+  it.runIf(HOST_IS_LINUX)('answers Node\'s error number for an address the computer has not', async () => { await asNode('192.0.2.1', 0, 4) })
+  // Root binds port 80, so there Node has no error number to answer.
+  it.runIf(HOST_IS_LINUX && process.getuid?.() !== 0)('answers Node\'s error number for a port an ordinary user may not bind', async () => { await asNode(null, 80, 4) })
 
   it('answers a handle that server.listen takes, directly or as { handle }', async () => {
     const broker = install()

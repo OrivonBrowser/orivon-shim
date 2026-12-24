@@ -1,0 +1,18 @@
+forkpty 1 name 1
+seen
+seen
+seen
+seen
+seen
+seen
+seen
+secret echoed 0
+seen
+status 1 3
+after exit EIO
+-- ctrl-c ends a child that does not catch it
+signalled 1 1
+-- closing the master hangs up
+hung up 1 9
+-- login_tty and exec
+seen

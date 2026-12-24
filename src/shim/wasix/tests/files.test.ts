@@ -1,5 +1,6 @@
 // Files and folders: each case of fixtures/files.c in a folder of its own. The expected text is what `wasmer run` prints
-// for the same case over a real folder, except on the lines marked here, where Wasmer is wrong and Linux's answer is kept.
+// for the same case over a real folder, except on the lines marked here, where Wasmer is wrong and Linux's answer is kept:
+// a descriptor not opened for what is asked of it answers EBADF, and a pointer outside the memory EFAULT.
 
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -54,7 +55,7 @@ describe('WASIX files of this host alone', () => {
       guestSource, dir, cwd: '/', args: ['files.wasm', name], net: false
     })).stdout
     await at('made')
-    expect(await at('root')).toBe('ls .: ..:3 .:3 bin:3 dev:3 etc:3 kept-dir:3 kept.txt:4 new-name:4 orivon:3 tmp:3\n')
+    expect(await at('root')).toBe('ls .: ..:4 .:4 bin:4 dev:4 etc:4 kept-dir:4 kept.txt:8 new-name:8 proc:4 run:4 sys:4 tmp:4 usr:4 var:4\n')
   })
 
   it('keeps a hostile program inside the site\'s files', async () => {

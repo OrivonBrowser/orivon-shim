@@ -36,6 +36,8 @@ interface Interest {
   /** Nothing has been reported since it was added or changed. */
   fresh: boolean
   disabled: boolean
+  /** It was ready when last looked at, and keeps its place until it is found not ready. */
+  listed: boolean
   reported: { input: number, output: number, state: number }
 }
 
@@ -50,7 +52,7 @@ export class Epoll extends KernelFile {
   readonly #interests = new Set<Interest>()
   #edge = 0
   /** One subscription for each file, however many descriptors of it are watched: a change is told once. */
-  readonly #watched = new Map<OpenFile, { stop: () => void, count: number }>()
+  readonly #watched = new Map<OpenFile, { stop: () => void, interests: Interest[] }>()
 
   constructor () {
     super(RIGHT.POLL | RIGHT.FDSTAT_SET_FLAGS)
@@ -78,10 +80,13 @@ export class Epoll extends KernelFile {
     if (file instanceof Epoll && (file.#reaches(this) || file.#depth() >= DEEPEST)) throw fail(E.LOOP)
     this.#forgetClosed()
     if (this.#find(fd, file) !== undefined) throw fail(E.EXIST)
-    const interest: Interest = { fd, file, held, events, data, fresh: true, disabled: false, reported: NOTHING_REPORTED }
+    const interest: Interest = { fd, file, held, events, data, fresh: true, disabled: false, listed: false, reported: NOTHING_REPORTED }
     const watched = this.#watched.get(file)
-    if (watched === undefined) this.#watched.set(file, { stop: file.onChange(() => this.#stir()), count: 1 })
-    else watched.count++
+    if (watched === undefined) this.#watched.set(file, { stop: file.onChange(() => this.#heard(file)), interests: [interest] })
+    else {
+      watched.interests.push(interest)
+      for (const each of watched.interests) each.listed ||= bitsOf(each, file.readiness()) !== 0
+    }
     this.#interests.add(interest)
     this.#stir()
   }
@@ -97,6 +102,13 @@ export class Epoll extends KernelFile {
     this.#stir()
   }
 
+  /** Each file watched and whether a wait would hear of it now, taking nothing: for a report of a stalled program. */
+  describe (): string[] {
+    const due = new Set(this.#look(Number.MAX_SAFE_INTEGER, false).map((report) => report.data))
+    return [...this.#interests].map(({ fd, file, events, data, disabled }) =>
+      `epoll: fd ${fd} ${file.constructor.name} for 0x${events.toString(16)}${disabled ? ', spent' : ''}, has 0x${bitsOf({ events, file }, file.readiness()).toString(16)}${due.has(data) ? ': COULD GO ON' : ''}`)
+  }
+
   /** At most `max` events, taken: an edge or a one-shot interest does not report them again. */
   take (max: number): EpollReport[] {
     return this.#look(max, true)
@@ -104,6 +116,24 @@ export class Epoll extends KernelFile {
 
   override release (): void {
     for (const interest of [...this.#interests]) this.#drop(interest)
+  }
+
+  /**
+   * Several descriptors of one file, as a socket handed over by SCM_RIGHTS and its first copy: what arrives wakes them all, the one watched last
+   * first, as Linux does, and whoever is told first reads it.
+   */
+  #heard (file: OpenFile): void {
+    const interests = this.#watched.get(file)?.interests ?? []
+    if (interests.length > 1) {
+      const now = file.readiness()
+      for (const interest of [...interests].reverse()) {
+        if (interest.listed || bitsOf(interest, now) === 0) continue
+        interest.listed = true
+        this.#interests.delete(interest)
+        this.#interests.add(interest)
+      }
+    }
+    this.#stir()
   }
 
   #stir (): void {
@@ -126,7 +156,9 @@ export class Epoll extends KernelFile {
   #drop (interest: Interest): void {
     if (!this.#interests.delete(interest)) return
     const watched = this.#watched.get(interest.file)
-    if (watched === undefined || --watched.count > 0) return
+    if (watched === undefined) return
+    watched.interests.splice(watched.interests.indexOf(interest), 1)
+    if (watched.interests.length > 0) return
     watched.stop()
     this.#watched.delete(interest.file)
   }
@@ -154,7 +186,8 @@ export class Epoll extends KernelFile {
     this.#forgetClosed()
     const reports: EpollReport[] = []
     for (const interest of [...this.#interests]) {
-      if (reports.length >= max) break
+      // Past the most asked for, a wait still looks for the edges that are no longer true.
+      if (reports.length >= max && !(consume && (interest.events & EPOLL.ET) !== 0)) continue
       if (interest.disabled) continue
       const { file } = interest
       let now = seen.get(file)
@@ -163,7 +196,16 @@ export class Epoll extends KernelFile {
         seen.set(file, now)
       }
       const events = bitsOf(interest, now)
-      if (events === 0) continue
+      if (events === 0) {
+        // As Linux, which forgets a file it finds not ready: only what arrives after this is told.
+        if (consume) {
+          interest.fresh = false
+          interest.listed = false
+          interest.reported = { input: now.inputEdge, output: now.outputEdge, state: 0 }
+        }
+        continue
+      }
+      if (reports.length >= max) continue
       const state = events & STATE
       if ((interest.events & EPOLL.ET) !== 0 && !interest.fresh && !isNew(interest, now, state)) continue
       reports.push({ events, data: interest.data })
@@ -179,7 +221,7 @@ export class Epoll extends KernelFile {
 }
 
 /** What Linux would report of a file now: errors and hang-ups whether asked for or not. */
-function bitsOf ({ events, file }: Interest, now: Readiness): number {
+export function bitsOf ({ events, file }: { readonly events: number, readonly file: OpenFile }, now: Readiness): number {
   // A pipe with no reader is an error to its writer and no hang-up; one with no writer and nothing left in it is a
   // hang-up and no input.
   const brokenPipe = file.kind === 'pipe' && now.error === E.PIPE
@@ -188,6 +230,7 @@ function bitsOf ({ events, file }: Interest, now: Readiness): number {
   if (now.readable && !hollow) bits |= events & EPOLL.IN
   if (now.writable) bits |= events & EPOLL.OUT
   if (now.readClosed === true) bits |= events & EPOLL.RDHUP
+  if (now.priority === true) bits |= events & EPOLL.PRI
   if (now.hangup && !brokenPipe) bits |= EPOLL.HUP
   if (now.error !== 0) bits |= EPOLL.ERR
   return bits

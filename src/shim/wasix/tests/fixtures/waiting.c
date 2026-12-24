@@ -261,7 +261,17 @@ static void epoll_events(const char* label, int ep, int timeout) {
   errno = 0;
   int n = epoll_wait(ep, ev, 8, timeout);
   printf("%s %d %d", label, n, n < 0 ? errno : 0);
-  for (int i = 0; i < n; i++) printf(" [%u %x]", ev[i].data.u32, ev[i].events);
+  // By name: <poll.h> and so <sys/epoll.h> number these bits their own way here.
+  static const struct { uint32_t bit; const char *name; } names[] = {
+      {EPOLLIN, "in"}, {EPOLLOUT, "out"}, {EPOLLERR, "err"}, {EPOLLHUP, "hup"}, {EPOLLRDHUP, "rdhup"}};
+  for (int i = 0; i < n; i++) {
+    uint32_t left = ev[i].events;
+    printf(" [%u", ev[i].data.u32);
+    for (size_t b = 0; b < sizeof names / sizeof *names; b++)
+      if (left & names[b].bit) { printf(" %s", names[b].name); left &= ~names[b].bit; }
+    if (left) printf(" %x", left);
+    printf("]");
+  }
   printf("\n");
 }
 

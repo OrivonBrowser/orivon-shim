@@ -14,6 +14,8 @@ import { syncFs, trySyncFs, type SyncOrivonFs } from './sync-orivon.js'
 
 export type { FileRecord }
 
+export const isHeld = (key: string): boolean => heldBack.has(key)
+
 /** The record files in the folder, as the listing and the notices say. */
 const listed = new Set<string>()
 /** What this realm has read or set: `null` for a path whose record is gone. */
@@ -23,6 +25,37 @@ const pending = new Map<string, FileRecord | null>()
 let writing: Promise<unknown> = Promise.resolve()
 
 const persisted = (key: string): boolean => key !== '' && !key.startsWith('/')
+
+/** Record names whose file has not been written yet: one that goes again before it is costs no call. */
+const unwritten = new Set<string>()
+/** How long a change held back waits for others of the same file before it is written. */
+const HELD_MS = 100
+let holding = false
+/** The keys whose pending change is held back. */
+const heldBack = new Set<string>()
+let timer: ReturnType<typeof setTimeout> | undefined
+
+/**
+ * Runs `set` with what it sets written a moment later instead of at the end of the turn, so that the several changes a
+ * program makes to one file (its mode, its times) are one write. Whoever ends before that writes with flushRecords.
+ */
+export function holdingWrites<T> (set: () => T): T {
+  holding = true
+  try {
+    return set()
+  } finally {
+    holding = false
+  }
+}
+
+function writeLater (): void {
+  if (holding) {
+    timer ??= setTimeout(() => {
+      timer = undefined
+      flushRecords().catch((error: unknown) => { console.error('orivon shim: what was set of a file was not kept', error) })
+    }, HELD_MS)
+  } else if (pending.size === heldBack.size) queueMicrotask(() => { flushDueRecords().catch(() => {}) })
+}
 
 /** The names of a listing of the folder. */
 export function noteListed (names: readonly string[]): void {
@@ -70,8 +103,37 @@ function unreadFiles (): string[] {
   return [...listed].filter((name) => !read.has(name))
 }
 
+/** Reads every record not read yet and answers those refused, by record file name. */
+async function readRest (): Promise<Map<string, unknown>> {
+  const refused = new Map<string, unknown>()
+  await Promise.all(unreadFiles().map(async (name) => {
+    try {
+      take(await readRecordFile(name))
+    } catch (error) {
+      refused.set(name, error)
+    }
+  }))
+  return refused
+}
+
+/**
+ * Every record not read yet, before or after a removal or a rename. It does not fail: after the change is made a refusal
+ * here would have the change answered as failed, and asked again. A record that stays unread is read when next needed.
+ */
 export async function loadRecords (): Promise<void> {
-  await Promise.all(unreadFiles().map(async (name) => { take(await readRecordFile(name)) }))
+  for (const error of (await readRest()).values()) console.error('orivon shim: what was set of a file could not be read', error)
+}
+
+/**
+ * `loadRecords` before a rename of `from`, which moves what is kept of it: refused for that record, or for any where `from`
+ * is a folder that may hold it, it fails while nothing is moved and the rename may be asked again.
+ */
+export async function loadRecordsToMove (from: string, isFolder: () => Promise<boolean>): Promise<void> {
+  const refused = await readRest()
+  if (refused.size === 0) return
+  const own = recordNameFor(from)
+  if (refused.has(own)) throw refused.get(own)
+  if (await isFolder()) throw refused.values().next().value
 }
 
 export function loadRecordsSync (): void {
@@ -91,9 +153,17 @@ export function setRecord (key: string, record: FileRecord | null): void {
   if (record === null && !onDisk && (had === undefined || had === null)) return
   cache.set(key, record)
   if (!persisted(key)) return
-  if (record === null) listed.delete(name)
-  else listed.add(name)
-  if (pending.size === 0) queueMicrotask(() => { flushRecords().catch(() => {}) })
+  if (record === null) {
+    listed.delete(name)
+    if (unwritten.delete(name)) { pending.delete(key); return }
+  } else {
+    // A removal not written yet has left the file in the store.
+    if (!onDisk && pending.get(key) !== null) unwritten.add(name)
+    listed.add(name)
+  }
+  writeLater()
+  if (holding) heldBack.add(key)
+  else heldBack.delete(key)
   pending.set(key, record)
 }
 
@@ -116,13 +186,29 @@ export function recordKeysUnder (folder: string): string[] {
 
 export const hasRecords = (): boolean => listed.size > 0 || cache.size > 0
 
+/** Whether something may be kept for `key`, without reading it. */
+export function mayHaveRecord (key: string): boolean {
+  const held = cache.get(key)
+  return held === undefined ? listed.size > 0 && listed.has(recordNameFor(key)) : held !== null
+}
+
 function restore (batch: ReadonlyArray<readonly [string, FileRecord | null]>, from: number): void {
   for (const [key, record] of batch.slice(from)) if (!pending.has(key)) pending.set(key, record)
 }
 
-async function writePending (): Promise<void> {
-  const batch = [...pending]
-  pending.clear()
+/** Takes what is to be written now: everything, or (`due`) all but what is held back. */
+function taken (due: boolean): Array<[string, FileRecord | null]> {
+  const batch = [...pending].filter(([key]) => !due || !heldBack.has(key))
+  for (const [key] of batch) {
+    pending.delete(key)
+    heldBack.delete(key)
+    unwritten.delete(recordNameFor(key))
+  }
+  return batch
+}
+
+async function writePending (due: boolean): Promise<void> {
+  const batch = taken(due)
   for (const [index, [key, record]] of batch.entries()) {
     try {
       if (record === null) await removeRecordFile(recordNameFor(key))
@@ -135,19 +221,28 @@ async function writePending (): Promise<void> {
   }
 }
 
-/** Writes this realm's pending records, after the writes queued before. */
-export async function flushRecords (): Promise<void> {
-  const result = writing.then(writePending, writePending)
+async function queued (due: boolean): Promise<void> {
+  const write = async (): Promise<void> => { await writePending(due) }
+  const result = writing.then(write, write)
   writing = result.catch(() => {})
   await result
+}
+
+/** Writes this realm's pending records, after the writes queued before. */
+export async function flushRecords (): Promise<void> {
+  await queued(false)
+}
+
+/** flushRecords without what is held back, whose time has not come. */
+export async function flushDueRecords (): Promise<void> {
+  await queued(true)
 }
 
 /** flushRecords' synchronous twin. */
 export function flushRecordsSync (api: string): void {
   if (pending.size === 0) return
   const twin: SyncOrivonFs = syncFs(api)
-  const batch = [...pending]
-  pending.clear()
+  const batch = taken(false)
   for (const [index, [key, record]] of batch.entries()) {
     try {
       if (record === null) removeRecordFileSync(twin, recordNameFor(key))

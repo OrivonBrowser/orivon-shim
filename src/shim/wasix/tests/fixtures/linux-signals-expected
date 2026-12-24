@@ -1,0 +1,15 @@
+nanosleep -1 1 left 1
+pause -1 1
+read -1 1
+pending 1
+queued 1 2 3
+sigaltstack 0
+left the handler 0
+timer 0 0
+expired 7
+storm 200 0
+vfork handled 1 exit 3
+cleanup
+cancel 0 0 1
+cleanup
+cancel 0 0 1

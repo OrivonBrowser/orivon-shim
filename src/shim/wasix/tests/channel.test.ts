@@ -146,15 +146,26 @@ describe('signals and flags', () => {
 
   it('takes every pending signal once, lowest first, and leaves the other flags', () => {
     const { guest, kernel } = ends()
-    for (const signal of [63, 32, 2, 31, 1, 33, 2]) kernel.addSignal(signal)
+    for (const signal of [64, 32, 2, 31, 1, 33, 2]) kernel.addSignal(signal)
     kernel.raiseFlag(Flag.END)
     expect(guest.flags).toBe(Flag.SIGNAL | Flag.END)
-    expect(guest.takeSignals()).toEqual([1, 2, 31, 32, 33, 63])
+    expect(guest.takeSignals()).toEqual([1, 2, 31, 32, 33, 64])
     expect(guest.flags).toBe(Flag.END)
     expect(guest.takeSignals()).toEqual([])
     guest.clearFlag(Flag.END)
     expect(guest.flags).toBe(0)
     expect(kernel.hasFlag(Flag.END)).toBe(false)
+  })
+
+  // The kernel marks a signal and raises the flag in two steps: a thread may take it in between, and the flag that
+  // follows stands for nothing. A call that waits must not end with EINTR for it.
+  it('counts a signal as pending only while it is not taken', () => {
+    const { guest, kernel } = ends()
+    kernel.addSignal(10)
+    expect(kernel.hasFlag(Flag.SIGNAL)).toBe(true)
+    expect(guest.takeSignals()).toEqual([10])
+    kernel.raiseFlag(Flag.SIGNAL)
+    expect(kernel.hasFlag(Flag.SIGNAL)).toBe(false)
   })
 
   it('says which futex the thread waits on, at any 32-bit address', () => {
@@ -180,9 +191,10 @@ describe('signals and flags', () => {
     await new Promise((resolve, reject) => { worker.once('message', resolve); worker.once('error', reject) })
 
     const rounds = 100_000
-    const deadline = Date.now() + 10_000
     let lost: number | undefined
     for (let round = 1; round <= rounds && lost === undefined; round++) {
+      // Each round has its own: a signal left pending stands still for ever, a busy computer only makes rounds slow.
+      const deadline = Date.now() + 10_000
       kernel.addSignal(2)
       // A pause of changing length moves the second signal across the taking of the first.
       for (let spin = round % 64; spin > 0; spin--) Atomics.load(counts, 0)
@@ -194,5 +206,5 @@ describe('signals and flags', () => {
     Atomics.store(counts, 0, 1)
     expect(lost).toBeUndefined()
     expect([counts[2], counts[40]]).toEqual([rounds, rounds])
-  })
+  }, 600_000)
 })

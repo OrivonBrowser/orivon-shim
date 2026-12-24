@@ -49,6 +49,12 @@ function mapError (error: unknown): never {
   throw Object.assign(new Error(message), { name: 'OrivonError', code, platformCode: errno })
 }
 
+/** The names the broker refuses on every system (`src/broker/policy/paths.ts`). */
+function refusedName (path: string): boolean {
+  if (path.trim() === '' || path.includes('\\') || /^[a-zA-Z]:/.test(path)) return true
+  return path.split('/').some((segment) => /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test((segment.split('.')[0] as string).replace(/[ .]+$/, '').toUpperCase()))
+}
+
 /**
  * The real broker's own `confineForOrigin` denial, verbatim
  * (`src/broker/capabilities/fs.ts`: `fail(CONFINEMENT_ERROR_CODE, "the path
@@ -60,7 +66,7 @@ function mapError (error: unknown): never {
  * would still be caught here, exactly as it would be by a real broker.
  */
 function denyIfRoot (path: string): void {
-  if (isRootPath(path)) {
+  if (isRootPath(path) || refusedName(path)) {
     throw Object.assign(new Error("the path is outside this app's files directory"), {
       name: 'OrivonError',
       code: 'denied'
@@ -161,6 +167,26 @@ export async function createRealDiskFs (existing?: string): Promise<RealDiskFs> 
     userSelected: (async () => { throw new Error('not used by nedb-storage.test.ts') }) as Orivon['fs']['userSelected']
   } satisfies Omit<Orivon['fs'], 'rmdir' | 'utimes' | 'chmod'> as Orivon['fs']
 
+  // What the store is still writing when a test ends (the shim's own records follow a call) is waited for before the
+  // folder goes: a file made while it is being removed leaves it "not empty".
+  const inFlight = new Set<Promise<unknown>>()
+  for (const [name, method] of Object.entries(fs) as Array<[keyof typeof fs, (...args: unknown[]) => unknown]>) {
+    if (name === 'readFileSync' || name === 'userSelected') continue
+    Object.assign(fs, {
+      [name]: async (...args: unknown[]): Promise<unknown> => {
+        const running = Promise.resolve(method(...args))
+        inFlight.add(running)
+        try { return await running } finally { inFlight.delete(running) }
+      }
+    })
+  }
+  const settled = async (): Promise<void> => {
+    do {
+      await Promise.allSettled(inFlight)
+      await new Promise((resolve) => { setImmediate(resolve) })
+    } while (inFlight.size > 0)
+  }
+
   return {
     orivon: { version: 0, fs, app: undefined, net: undefined, id: undefined } as unknown as Orivon,
     syncFs: syncFsOver(resolve),
@@ -174,7 +200,7 @@ export async function createRealDiskFs (existing?: string): Promise<RealDiskFs> 
         return false
       }
     },
-    cleanup: async () => { if (existing === undefined) await rm(root, { recursive: true, force: true }) }
+    cleanup: async () => { await settled(); if (existing === undefined) await rm(root, { recursive: true, force: true }) }
   }
 }
 

@@ -1,15 +1,22 @@
 // An open file that has bytes at positions: what `lseek`, `pread` and `ftruncate` mean something on. Every copy of a
 // descriptor, in this process or a child, shares the one position, and reads and writes on it are done in turn.
 
+import { fileRoom } from '../jobs/limits.js'
 import { Fdflags } from '../../../wasi/preview1/flags.js'
+import { IN } from '../events/masks.js'
 import type { Call, OpenFile, Readiness } from '../types.js'
 import { fail } from './errno.js'
 import type { FullFilestat } from './filestat.js'
+import type { Mappable, Mapped } from './mapped.js'
 
 export const Right = { FD_READ: 2n, FD_SEEK: 4n, FD_TELL: 32n, FD_WRITE: 64n } as const
 
-/** The most one read takes: a program's buffer may be larger than what one orivon.fs answer should carry. */
+/** The most one fetch takes: a program's buffer may be larger than what one orivon.fs answer should carry. A larger read is
+ * made of several, for Linux answers a read of a file whole. */
 export const MAX_READ = 1 << 23
+
+/** How long a file that is being closed waits for the calls under way on it: past a store that asks a caller to wait, not for one that never answers. */
+const LAST_CALLS_MS = 5000
 
 const ALWAYS_READY: Readiness = { readable: true, writable: true, hangup: false, error: 0, available: 0, inputEdge: 0, outputEdge: 0 }
 
@@ -19,7 +26,14 @@ export abstract class Positioned implements OpenFile {
   flags: number
   readonly rights: { readonly base: bigint, readonly inheriting: bigint }
   protected position = 0
+  /** What a mapping of the file hangs on, for a file that can be mapped shared. */
+  declare readonly node?: Mappable
+  /** Told what is read and written (inotify), once the file system has seen the file opened. */
+  onUse?: ((mask: number) => void) | undefined
   #turn: Promise<unknown> = Promise.resolve()
+  /** How many calls on this file are not done, those that wait their turn included. */
+  #underWay = 0
+  readonly #settling = new Set<() => void>()
 
   constructor (flags: number, rightsBase: bigint) {
     this.flags = flags
@@ -33,10 +47,33 @@ export abstract class Positioned implements OpenFile {
   onChange (): () => void { return () => {} }
 
   /** Runs `task` after the reads, writes and seeks already asked of this open file. */
-  async #inTurn<T> (task: () => Promise<T>): Promise<T> {
+  protected async inTurn<T> (task: () => Promise<T>): Promise<T> {
     const result = this.#turn.then(task, task)
     this.#turn = result.catch(() => {})
-    return await result
+    return await this.calling(result)
+  }
+
+  /** Counts a call under way until `call` is done. */
+  protected async calling<T> (call: Promise<T>): Promise<T> {
+    this.#underWay++
+    try {
+      return await call
+    } finally {
+      if (--this.#underWay === 0) for (const settled of [...this.#settling]) settled()
+    }
+  }
+
+  settled (): Promise<void> | undefined {
+    if (this.#underWay === 0) return undefined
+    return new Promise<void>((resolve) => {
+      const done = (): void => {
+        clearTimeout(timer)
+        this.#settling.delete(done)
+        resolve()
+      }
+      const timer = setTimeout(done, LAST_CALLS_MS)
+      this.#settling.add(done)
+    })
   }
 
   protected abstract fetch (offset: number, max: number): Promise<Uint8Array>
@@ -49,24 +86,84 @@ export abstract class Positioned implements OpenFile {
   abstract release (): void | Promise<void>
 
   async read (_call: Call | undefined, max: number): Promise<Uint8Array> {
-    return await this.#inTurn(async () => {
+    return await this.inTurn(async () => {
       const data = await this.readAt(this.position, max)
       this.position += data.length
       return data
     })
   }
 
-  async readAt (offset: number, max: number): Promise<Uint8Array> {
-    if (!this.readable) fail('EBADF')
-    return max === 0 ? new Uint8Array() : await this.fetch(offset, Math.min(max, MAX_READ))
+  /** The bytes between the position and the end of the file: `FIONREAD`. */
+  async unread (): Promise<number> {
+    return await this.inTurn(async () => Math.max(0, await this.size() - this.position))
   }
 
-  async write (_call: Call | undefined, data: Uint8Array): Promise<number> {
-    return await this.#inTurn(async () => {
+  async readAt (offset: number, max: number): Promise<Uint8Array> {
+    if (!this.readable) fail('EBADF')
+    if (max === 0) return new Uint8Array()
+    const data = await this.#wholeAt(offset, max)
+    if (data.length > 0) this.onUse?.(IN.ACCESS)
+    return data
+  }
+
+  async #wholeAt (offset: number, max: number): Promise<Uint8Array> {
+    const first = await this.#bytesAt(offset, Math.min(max, MAX_READ))
+    if (max <= MAX_READ || first.length < MAX_READ) return first
+    const pieces = [first]
+    let length = first.length
+    while (length < max) {
+      const wanted = Math.min(max - length, MAX_READ)
+      const piece = await this.#bytesAt(offset + length, wanted)
+      pieces.push(piece)
+      length += piece.length
+      if (piece.length < wanted) break
+    }
+    const whole = new Uint8Array(length)
+    let at = 0
+    for (const piece of pieces) {
+      whole.set(piece, at)
+      at += piece.length
+    }
+    return whole
+  }
+
+  async #bytesAt (offset: number, most: number): Promise<Uint8Array> {
+    if (this.#mapped !== undefined) {
+      const size = await this.size()
+      // Asked for again: the last mapping may have gone meanwhile, its bytes in the file and its pages given back.
+      const held = this.#mapped?.read(offset, most, size)
+      if (held !== undefined) return held
+    }
+    return await this.calling(this.fetch(offset, most))
+  }
+
+  get #mapped (): Mapped | undefined { return this.node?.mapped }
+
+  /** Stores, and tells a mapping of the file what is there now. */
+  async #stored (offset: number, data: Uint8Array, append: boolean): Promise<{ readonly written: number, readonly end: number }> {
+    const mapped = this.#mapped
+    const told = <T extends { readonly written: number, readonly end: number }>(stored: T): T => {
+      this.#mapped?.wrote(stored.end - stored.written, data.subarray(0, stored.written))
+      return stored
+    }
+    if (mapped === undefined || (!append && offset >= mapped.end)) return told(await this.calling(this.store(offset, data, append)))
+    return await this.calling(mapped.ordered(async () => told(await this.store(offset, data, append))))
+  }
+
+  /** Writes what a mapping of the file holds back to it. */
+  async writeBack (offset: number, data: Uint8Array): Promise<void> {
+    await this.calling(this.store(offset, data, false))
+  }
+
+  async write (call: Call | undefined, data: Uint8Array): Promise<number> {
+    return await this.inTurn(async () => {
       if (!this.writable) fail('EBADF')
       if (data.length === 0) return 0
-      const { written, end } = await this.store(this.position, data, (this.flags & Fdflags.APPEND) !== 0)
+      const append = (this.flags & Fdflags.APPEND) !== 0
+      const room = call === undefined ? data.length : fileRoom(call, append ? await this.size() : this.position, data.length)
+      const { written, end } = await this.#stored(this.position, data.subarray(0, room), append)
       this.position = end
+      if (written > 0) this.onUse?.(IN.MODIFY)
       return written
     })
   }
@@ -75,14 +172,25 @@ export abstract class Positioned implements OpenFile {
   async writeAt (offset: number, data: Uint8Array): Promise<number> {
     if (!this.writable) fail('EBADF')
     if (data.length === 0) return 0
-    return (await this.store(offset, data, (this.flags & Fdflags.APPEND) !== 0)).written
+    const { written } = await this.#stored(offset, data, (this.flags & Fdflags.APPEND) !== 0)
+    if (written > 0) this.onUse?.(IN.MODIFY)
+    return written
+  }
+
+  /** Writes at `offset` even on an appending file, whose position stays: what punching a hole does. */
+  async overwrite (offset: number, data: Uint8Array): Promise<{ readonly written: number }> {
+    return await this.inTurn(async () => {
+      const stored = await this.#stored(offset, data, false)
+      this.onUse?.(IN.MODIFY)
+      return stored
+    })
   }
 
   tell (): number { return this.position }
 
   /** `whence` as preview1 numbers it: set, current, end. */
   async seek (offset: bigint, whence: number): Promise<number> {
-    return await this.#inTurn(async () => {
+    return await this.inTurn(async () => {
       if (whence < 0 || whence > 2) fail('EINVAL')
       const from = whence === 0 ? 0 : whence === 1 ? this.position : await this.size()
       const next = BigInt(from) + offset

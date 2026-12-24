@@ -3,6 +3,7 @@
 
 import esbuild from 'esbuild'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { GuestMemory } from '../../wasi/memory.js'
 import { createChannel } from '../channel.js'
 import { runGuest } from '../guest/enter.js'
 import { forkCalls } from '../kernel/calls/fork.js'
@@ -79,14 +80,16 @@ describe('a fork', () => {
         rawMemory: { get buffer () { return looks++ === 0 ? small : grown } },
         signals: { ignored: new Set() }
       },
-      kernel: { options: { wasm: WebAssembly }, startProcess: () => ({ pid: 2 }) }
+      kernel: { options: { wasm: WebAssembly }, startProcess: () => ({ pid: 2 }), withMemory: async (make: () => unknown) => make() }
     } as unknown as Call
     expect(await forkCalls.$fork_copy?.(call, 0 as never, 0 as never, 4 as never)).toBe(0)
   })
 })
 
 describe('the stacks setjmp saved', () => {
-  const take = (snapshots: Snapshots, memory: WebAssembly.Memory, count: number, bytes: number): void => {
+  const take = (snapshots: Snapshots, own: WebAssembly.Memory, count: number, bytes: number): void => {
+    const memory = new GuestMemory()
+    memory.bind(own)
     for (let i = 0; i < count; i++) snapshots.take(memory, 64, 0, { frames: new Uint8Array(bytes), globals: {}, handlers: [] })
   }
 

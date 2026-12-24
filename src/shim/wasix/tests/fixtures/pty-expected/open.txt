@@ -1,0 +1,37 @@
+posix_openpt ok isatty 1
+ptsname_r 0 pts 1 same 1
+ptsname_r short 1
+open locked: EIO
+grantpt ok unlockpt ok
+open ok isatty 1
+ttyname ok 1
+ttyname_r short 1
+chr 1 1 same node 1
+lseek refused
+tcgetattr ok
+iflag icrnl 1 ixon 1
+oflag opost 1 onlcr 1
+lflag isig 1 icanon 1 echo 1 echoe 1 echok 1 echoctl 1 echoke 1 iexten 1 echonl 0
+cc 3 28 127 21 4 0 1 17 19 26 0 18 23 22
+master sees speed 1
+swinsz ok
+winsz 33 101
+master winsz 33 101
+flush ok flow ok drain ok break ok
+TIOCSTI refused
+TIOCMGET ENOTTY
+TIOCOUTQ ok
+FIONREAD ok 0
+pipe tcgetattr: ENOTTY
+pipe winsz: ENOTTY
+file tcsetattr: ENOTTY isatty 0 ENOTTY
+closed: EBADF
+ttyname pipe: 1
+ptsname of a slave: 1
+ctermid /dev/tty
+ttyslot 0
+openpty ok
+openpty name 1 winsz 33 101 speed 1 second 1
+TIOCGPTPEER 1 isatty 1 same 1
+TCGETA ok erase 127
+gone after master: 1

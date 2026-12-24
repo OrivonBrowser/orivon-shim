@@ -1,25 +1,30 @@
 #!/usr/bin/env node
 // Runs a WASIX program on this host in plain Node:
-//   node scripts/wasix-run.mjs [--dir <folder>] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] [--argv0 <name>] <program.wasm> [args]
+//   node scripts/wasix-run.mjs [--dir <folder>] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] [--host-process] [--argv0 <name>] [--path <p>] <program.wasm> [args]
 // The folder is the program's `/` (a new empty one without --dir). ORIVON_WASIX_TRACE=1 prints each call with its
-// arguments and what it answered on stderr.
+// arguments and what it answered on stderr; ORIVON_WASIX_COUNT=1 says at the end how many of each there were, as `calls: {..}`.
+// ORIVON_WASIX_STALL=<seconds> writes what every thread waits for there once nothing has moved for that long, and at each
+// SIGUSR2.
 // It ends its programs when it is told to end (SIGTERM, SIGINT, SIGHUP) or the process that started it goes, so nothing
 // is left behind holding a port. Windows tells neither.
 
-import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createHash } from 'node:crypto'
 import { Worker } from 'node:worker_threads'
-import esbuild from 'esbuild'
-import { buildGuest } from '../src/shim/wasix/tests/support/guest-bundle.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
+// An installed package carries the kernel and the guest built (dist/wasix-run/) and no tsconfig.json; a checkout builds
+// them from the sources, so that a change needs no build step.
+const installed = !existsSync(join(root, 'tsconfig.json'))
 const harness = join(root, 'src/shim/wasix/tests/support/run-program.ts')
+// The harness is bundled into a temporary folder, so it is told where this checkout's packaged programs are.
+process.env.ORIVON_WASIX_PACKAGED = join(root, 'src/shim/wasix/programs')
 
 function usage () {
-  process.stderr.write('usage: wasix-run.mjs [--dir <folder>] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] [--argv0 <name>] <program.wasm> [args]\n')
+  process.stderr.write('usage: wasix-run.mjs [--dir <folder>] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] [--members] [--host-process] [--argv0 <name>] [--path <p>] <program.wasm> [args]\n')
   process.exit(64)
 }
 
@@ -29,6 +34,8 @@ let at = 0
 for (; at < argv.length && argv[at].startsWith('--'); at++) {
   const flag = argv[at]
   if (flag === '--') { at++; break }
+  if (flag === '--members') { options.members = true; continue }
+  if (flag === '--host-process') { options.hostProcess = true; continue }
   if (flag === '--tty') { options.terminal = { columns: process.stdout.columns ?? 80, rows: process.stdout.rows ?? 24 }; continue }
   const value = argv[++at]
   if (value === undefined) usage()
@@ -37,10 +44,15 @@ for (; at < argv.length && argv[at].startsWith('--'); at++) {
   else if (flag === '--cwd') options.cwd = value
   else if (flag === '--serve') options.serve = value
   else if (flag === '--argv0') options.argv0 = value
+  else if (flag === '--path') options.path = value
   else usage()
 }
 const file = argv[at]
 if (file === undefined) usage()
+if (process.env.ORIVON_WASIX_STALL !== undefined) {
+  options.env.push(`ORIVON_WASIX_STALL=${process.env.ORIVON_WASIX_STALL}`)
+  process.on('SIGUSR2', () => { if (kernel !== undefined) process.stderr.write(kernel.report()) })
+}
 options.args = [options.argv0 ?? file, ...argv.slice(at + 1)]
 
 /** A line for each source file under `folder` and when it last changed: what a built bundle is named after. */
@@ -57,10 +69,15 @@ function sources (folder) {
  * builds in a folder of its own and renames it into place, so none ever reads a half-written file.
  */
 async function bundledHarness () {
+  if (installed) return load(join(root, 'dist/wasix-run'))
+  const { default: esbuild } = await import('esbuild')
+  const { buildGuest } = await import('../src/shim/wasix/tests/support/guest-bundle.mjs')
   const key = createHash('sha256').update([root, ...sources(join(root, 'src'))].join('\n')).digest('hex').slice(0, 16)
   const folder = join(tmpdir(), `orivon-wasix-run-${key}`)
   if (!existsSync(folder)) {
     const building = mkdtempSync(`${folder}-`)
+    // Another user of this computer may run the same checkout, and a temporary folder is its maker's alone.
+    chmodSync(building, 0o755)
     await esbuild.build({ entryPoints: [harness], bundle: true, platform: 'node', format: 'esm', target: 'es2022', outfile: join(building, 'harness.mjs'), logLevel: 'error', absWorkingDir: root })
     writeFileSync(join(building, 'guest.js'), await buildGuest(esbuild))
     try {
@@ -70,6 +87,10 @@ async function bundledHarness () {
       rmSync(building, { recursive: true, force: true })
     }
   }
+  return load(folder)
+}
+
+async function load (folder) {
   return { module: await import(pathToFileURL(join(folder, 'harness.mjs')).href), guestSource: readFileSync(join(folder, 'guest.js'), 'utf8') }
 }
 
@@ -100,7 +121,19 @@ function end (status) {
   // Output nobody takes must not keep this process.
   setTimeout(() => process.exit(status), 2000).unref()
 }
-for (const [signal, status] of [['SIGHUP', 129], ['SIGINT', 130], ['SIGTERM', 143]]) process.once(signal, () => end(status))
+// --host-process: the first program has this process's number, and what is signalled here is delivered to it, so that a test
+// harness that starts, signals and waits for a server does so as it does a native one.
+if (options.hostProcess) {
+  for (const [signal, number] of [['SIGHUP', 1], ['SIGINT', 2], ['SIGQUIT', 3], ['SIGUSR1', 10], ['SIGUSR2', 12], ['SIGTERM', 15], ['SIGCONT', 18]]) {
+    process.on(signal, () => {
+      const first = kernel?.processes.get(process.pid)
+      if (first === undefined || first.status !== undefined) end(128 + number)
+      else kernel.sendSignal(first, number)
+    })
+  }
+} else {
+  for (const [signal, status] of [['SIGHUP', 129], ['SIGINT', 130], ['SIGTERM', 143]]) process.once(signal, () => end(status))
+}
 
 /** Looks for the parent from a thread of its own, which still ends the process when the first one is too busy to. */
 function watchParent () {
@@ -118,12 +151,19 @@ function watchParent () {
 }
 watchParent()
 
+const counts = process.env.ORIVON_WASIX_COUNT === '1' ? {} : undefined
 const { module, guestSource } = await bundledHarness()
 // In a terminal the program's own line editing and Ctrl-C are what run, so this one passes each key as it is typed.
 if (options.terminal !== undefined && process.stdin.isTTY) process.stdin.setRawMode(true)
+if (options.terminal !== undefined) process.stdout.on('resize', () => {
+  if (kernel !== undefined) module.terminalOf(kernel)?.resize({ columns: process.stdout.columns, rows: process.stdout.rows })
+})
 let result
 try {
   result = await module.runProgram(new Uint8Array(readFileSync(file)), {
+    // As a site numbers its programs: 1 is init's, and kill(-1) would be its group.
+    pid: options.hostProcess ? process.pid : 2,
+    parentPid: options.hostProcess ? process.ppid : process.pid,
     ...options,
     guestSource,
     onStart: (running) => {
@@ -133,7 +173,8 @@ try {
     stdin: standardInput(module.InputQueue),
     stdout: write(process.stdout),
     stderr: write(process.stderr),
-    ...(process.env.ORIVON_WASIX_TRACE === '1' ? { trace: (line) => process.stderr.write(`${line}\n`) } : {})
+    ...(process.env.ORIVON_WASIX_TRACE === '1' ? { trace: (line) => process.stderr.write(`${line}\n`) } : {}),
+    ...(counts === undefined ? {} : { counted: (name) => { counts[name] = (counts[name] ?? 0) + 1 } })
   })
 } catch (error) {
   // The number is NOEXEC: bytes that no engine here runs, as a shell reports them.
@@ -141,14 +182,17 @@ try {
   process.stderr.write(`wasix-run: ${file}: cannot execute: ${error.message}\n`)
   process.exitCode = 126
 }
+if (counts !== undefined) process.stderr.write(`calls: ${JSON.stringify(counts)}\n`)
 // The kernel reports the end without waiting for its output to be taken, and replacing this process below would drop it.
 await Promise.all([process.stdout, process.stderr].map((stream) => new Promise((resolve) => { stream.write('', () => resolve()) })))
-process.stdin.destroy()
+// Replacing this process needs the three standard descriptors, and destroying a stdin that is a file closes its one.
+const replaces = typeof process.execve === 'function' && process.platform !== 'win32'
+if (!replaces || process.stdin.isTTY) process.stdin.destroy()
 if (result !== undefined) process.exitCode = result.signal === null ? result.code : 128 + result.signal
 if (toldToEnd !== undefined) process.exitCode = toldToEnd
 // Node joins its compiler threads before it ends, and the engine may still be optimising a large program that has
 // already ended: seconds of nothing. Replacing this process drops them.
-if (typeof process.execve === 'function' && process.platform !== 'win32') {
+if (replaces) {
   process.removeAllListeners('warning')
   process.execve('/bin/sh', ['sh', '-c', `exit ${(process.exitCode ?? 0) & 255}`], {})
 }

@@ -1,5 +1,6 @@
 // The calls that belong to the machine, run as a program on this host; the expected text is what
-// `wasmer run --net` prints for the same module.
+// `wasmer run --net` prints for the same module, except `port_addr_list`, which lists the addresses
+// (addresses.test.ts) where Wasmer on an ordinary network answers NOTSUP.
 
 import esbuild from 'esbuild'
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -30,8 +31,8 @@ addr_add_tag 28
 addr_remove 58
 addr_remove_tag 28
 addr_clear 58
-addr_list 58
-addr_list_untouched 1
+addr_list 0
+addr_list_untouched 0
 gateway_set 58
 route_add 58
 route_add_time 58
@@ -72,6 +73,8 @@ describe('what belongs to the machine', () => {
     const call = { memory, kernel: forbidden, process: forbidden } as unknown as Call
     const before = view.slice()
     for (const [name, answer] of Object.entries(systemCalls)) {
+      // Reading the addresses is what it is for (addresses.test.ts).
+      if (name === 'port_addr_list') continue
       const args = name === 'port_bridge' ? [0, 1, 2, 1, 1] : name.endsWith('_list') ? [256, 1024] : [0, 512]
       const errno = (answer as (call: Call, ...args: number[]) => number)(call, ...args)
       expect(errno, name).toBe(name === 'proc_snapshot' ? E.SUCCESS : E.NOTSUP)

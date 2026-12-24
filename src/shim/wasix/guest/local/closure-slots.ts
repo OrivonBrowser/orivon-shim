@@ -4,6 +4,7 @@
 
 import { reserveTableSlots, sessionOf } from '../dynamic/index.js'
 import type { Guest } from '../types.js'
+import { closureRecordOf } from './closure-record.js'
 import { tableOf } from './functions.js'
 
 /** Slots reserved at once: a table grows in one step for many closures. */
@@ -26,7 +27,8 @@ class ClosureSlots {
     let slot = this.#free.pop()
     if (slot === undefined) {
       try {
-        slot = sessionOf(this.#guest) === undefined ? tableOf(this.#guest)?.grow(BATCH) : reserveTableSlots(this.#guest, BATCH)
+        if (this.#guest.run.info.dynamic === undefined) slot = closureRecordOf(this.#guest).reserve(BATCH)
+        else slot = sessionOf(this.#guest) === undefined ? tableOf(this.#guest)?.grow(BATCH) : reserveTableSlots(this.#guest, BATCH)
       } catch (error) {
         if (!(error instanceof RangeError)) throw error
       }

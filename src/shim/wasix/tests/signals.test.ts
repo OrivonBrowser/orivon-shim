@@ -39,7 +39,8 @@ describe('a signal a program sends itself', () => {
     for (const [name, signal] of [['raise', 15], ['default-after-handler', 15], ['default-after-handler', 2]] as const) {
       const result = await run([name, String(signal)])
       expect(result, `${name} ${signal}`).toMatchObject({ code: null, signal })
-      expect(result.stderr).toMatch(/signal: (Terminated|Interrupt)/)
+      // The line a shell prints about a program a signal ended is the shell's: the program says nothing.
+      expect(result.stderr).toBe('')
     }
   })
 
@@ -56,8 +57,8 @@ describe('a signal a program sends itself', () => {
     expect(await run(['handled'])).toMatchObject({ code: 4, stdout: 'heard 15\ngot 1\n' })
   })
 
-  it('answers kill as Wasmer does: a group is nothing, a stranger is ESRCH', async () => {
-    expect((await run(['kill'])).stdout).toBe('heard 10\nkill self 0 0\nkill 0 0 0\nkill -1 0 0\nkill 999999 71 0\nzero 0\ngot 1\n')
+  it('answers kill as Linux does: a group reaches the caller, -1 with nobody else and a stranger are ESRCH', async () => {
+    expect((await run(['kill'])).stdout).toBe('heard 10\nkill self 0 0\nheard 10\nkill 0 0 0\nkill -1 -1 71\nkill 999999 -1 71\nzero 0\ngot 2\n')
   })
 
   it('holds a blocked signal until it is unblocked', async () => {

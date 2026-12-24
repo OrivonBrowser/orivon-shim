@@ -91,7 +91,9 @@ export async function poll (call: Call, inPtr: number, outPtr: number, count: nu
     const events = subscriptions.flatMap((sub) => eventOf(sub, now) ?? [])
     return events.length > 0 ? events : undefined
   }
-  const events = await call.wait(files, () => look(performance.now()), { until }) ??
+  const describe = (): string[] => subscriptions.flatMap((sub) => sub.type === CLOCK ? [] :
+    [`a descriptor ${sub.type === FD_READ ? 'to read' : 'to write'}${eventOf(sub, performance.now()) === undefined ? '' : ': COULD GO ON'}`])
+  const events = await call.wait(files, () => look(performance.now()), { until, describe }) ??
     look(Math.max(until, performance.now())) ?? []
 
   await countFiles(subscriptions, events)

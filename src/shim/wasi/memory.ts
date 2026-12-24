@@ -1,9 +1,9 @@
 // The program's linear memory, and the preview1 structs the host reads from
 // and writes into it (field offsets from wasi_snapshot_preview1.witx).
 //
-// Every accessor builds a fresh view over `memory.buffer`. Never hold a view
-// across an `await`: while a program is suspended another export may grow
-// its memory, which detaches the old buffer.
+// Every accessor asks for the view of the memory as it is now, which is kept
+// until the memory grows. Never hold a view across an `await`: while a program
+// is suspended another export may grow its memory, which detaches the old buffer.
 
 export interface Iovec {
   readonly ptr: number
@@ -53,34 +53,76 @@ export function unsigned (value: number): number {
   return value >>> 0
 }
 
+/** A C program handed the host a null pointer, where Linux has nothing mapped. */
+export class NullPointer extends RangeError {}
+
 export class GuestMemory {
   #memory: WebAssembly.Memory | undefined
+  #view: DataView | undefined
+  /** A second memory the program sees from the address `#from` up, and nothing below it. */
+  #upper: WebAssembly.Memory | undefined
+  #from = Infinity
+
+  /** Set for a C program on an emulated Linux, where nothing lives at address 0. A plain WASI program may use it. */
+  nullFaults = false
 
   bind (memory: WebAssembly.Memory): void {
     this.#memory = memory
   }
 
+  bindUpper (memory: WebAssembly.Memory, from: number): void {
+    this.#upper = memory
+    this.#from = from
+  }
+
+  /** The second memory, where one was bound. */
+  get upper (): WebAssembly.Memory | undefined { return this.#upper }
+
   get view (): DataView {
     if (this.#memory === undefined) throw new Error('WASI host used before bindMemory(): pass the instance to start() or initialize() first')
-    return new DataView(this.#memory.buffer)
+    // The memory keeps one buffer until it grows, and a view costs more to make than what is read through it.
+    const { buffer } = this.#memory
+    if (this.#view?.buffer !== buffer) this.#view = new DataView(buffer)
+    return this.#view as DataView
   }
 
   /**
-   * The view, for bytes up to `end`. Past what this thread knows of a shared memory, another thread may have grown it:
-   * the engine says so only when it gets to it, and `grow(0)` brings the length up to date at once.
+   * The view and the offset in it for `length` bytes at `ptr`. Past what this thread knows of a shared memory, another
+   * thread may have grown it: the engine says so only when it gets to it, and `grow(0)` brings the length up to date.
    */
-  #viewTo (end: number): DataView {
-    const view = this.view
-    if (end <= view.byteLength || Object.prototype.toString.call(view.buffer) !== '[object SharedArrayBuffer]') return view
-    this.#memory?.grow(0)
-    return this.view
+  #at (ptr: number, length: number): [DataView, number] {
+    const start = unsigned(ptr)
+    if (this.nullFaults && start === 0 && length > 0) throw new NullPointer('null guest pointer')
+    const upper = start >= this.#from ? this.#upper : undefined
+    const offset = upper === undefined ? start : start - this.#from
+    const memory = upper ?? this.#memory
+    let view = upper === undefined ? this.view : new DataView(upper.buffer)
+    if (offset + length > view.byteLength && Object.prototype.toString.call(view.buffer) === '[object SharedArrayBuffer]') {
+      memory?.grow(0)
+      view = new DataView((memory as WebAssembly.Memory).buffer)
+    }
+    return [view, offset]
+  }
+
+  /** The bytes from `ptr` to the end of the memory it is in, `most` at the most; none or fewer past the end. */
+  room (ptr: number, most: number): number {
+    const [view, at] = this.#at(ptr, most)
+    return Math.min(view.byteLength - at, most)
+  }
+
+  /** Every memory the program sees, whole and as large as it is now. */
+  whole (): ArrayBufferLike[] {
+    return [this.#memory, this.#upper].flatMap((memory) => {
+      if (memory === undefined) return []
+      if (Object.prototype.toString.call(memory.buffer) === '[object SharedArrayBuffer]') memory.grow(0)
+      return [memory.buffer]
+    })
   }
 
   /** A fresh window onto guest memory; RangeError when out of bounds, which the host reports as FAULT. */
   bytes (ptr: number, len: number): Uint8Array {
-    const start = unsigned(ptr)
     const length = unsigned(len)
-    const { buffer } = this.#viewTo(start + length)
+    const [{ buffer }, start] = this.#at(ptr, length)
     if (start + length > buffer.byteLength) throw new RangeError('guest pointer out of bounds')
     return new Uint8Array(buffer, start, length)
   }
@@ -95,20 +137,20 @@ export class GuestMemory {
     }
   }
 
-  u8 (ptr: number, value: number): void { this.#viewTo(unsigned(ptr) + 1).setUint8(unsigned(ptr), value) }
-  u16 (ptr: number, value: number): void { this.#viewTo(unsigned(ptr) + 2).setUint16(unsigned(ptr), value, true) }
-  u32 (ptr: number, value: number): void { this.#viewTo(unsigned(ptr) + 4).setUint32(unsigned(ptr), value, true) }
-  u64 (ptr: number, value: bigint): void { this.#viewTo(unsigned(ptr) + 8).setBigUint64(unsigned(ptr), value, true) }
-  readU32 (ptr: number): number { return this.#viewTo(unsigned(ptr) + 4).getUint32(unsigned(ptr), true) }
-  readU64 (ptr: number): bigint { return this.#viewTo(unsigned(ptr) + 8).getBigUint64(unsigned(ptr), true) }
-  readU16 (ptr: number): number { return this.#viewTo(unsigned(ptr) + 2).getUint16(unsigned(ptr), true) }
-  readU8 (ptr: number): number { return this.#viewTo(unsigned(ptr) + 1).getUint8(unsigned(ptr)) }
+  u8 (ptr: number, value: number): void { const [view, at] = this.#at(ptr, 1); view.setUint8(at, value) }
+  u16 (ptr: number, value: number): void { const [view, at] = this.#at(ptr, 2); view.setUint16(at, value, true) }
+  u32 (ptr: number, value: number): void { const [view, at] = this.#at(ptr, 4); view.setUint32(at, value, true) }
+  u64 (ptr: number, value: bigint): void { const [view, at] = this.#at(ptr, 8); view.setBigUint64(at, value, true) }
+  readU32 (ptr: number): number { const [view, at] = this.#at(ptr, 4); return view.getUint32(at, true) }
+  readU64 (ptr: number): bigint { const [view, at] = this.#at(ptr, 8); return view.getBigUint64(at, true) }
+  readU16 (ptr: number): number { const [view, at] = this.#at(ptr, 2); return view.getUint16(at, true) }
+  readU8 (ptr: number): number { const [view, at] = this.#at(ptr, 1); return view.getUint8(at) }
 
   iovecs (ptr: number, count: number): Iovec[] {
-    const view = this.#viewTo(unsigned(ptr) + unsigned(count) * IOVEC_SIZE)
+    const [view, start] = this.#at(ptr, unsigned(count) * IOVEC_SIZE)
     const out: Iovec[] = []
     for (let i = 0; i < unsigned(count); i++) {
-      const at = unsigned(ptr) + i * IOVEC_SIZE
+      const at = start + i * IOVEC_SIZE
       out.push({ ptr: view.getUint32(at, true), len: view.getUint32(at + 4, true) })
     }
     return out

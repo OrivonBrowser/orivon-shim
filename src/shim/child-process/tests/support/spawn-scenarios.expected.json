@@ -1,0 +1,149 @@
+{
+  "argv0": [
+    "by another name\n",
+    [
+      "x",
+      "argv0"
+    ]
+  ],
+  "pipes": {
+    "events": [
+      "spawn",
+      "exit 0 null",
+      "close 0 null"
+    ],
+    "stdout": "copied=12 end=0\n",
+    "stderr": "",
+    "three": "HELLO\n",
+    "five": "through four",
+    "length": 6
+  },
+  "flood": {
+    "events": [
+      "spawn",
+      "exit 0 null",
+      "close 0 null"
+    ],
+    "stdout": "",
+    "stderr": "",
+    "length": 1048576
+  },
+  "unread": [
+    "spawn",
+    "exit 0 null",
+    "close 0 null"
+  ],
+  "closed": "3:closed 4:closed 5:socket 6:closed \n",
+  "ipc": {
+    "events": [
+      "spawn",
+      "disconnect",
+      "exit 7 null",
+      "close 7 null"
+    ],
+    "stdout": "fd=3 mode=json type=socket\ngot={\"n\":1}\ngot=\"bye\"\n",
+    "stderr": "",
+    "messages": [
+      {
+        "ready": true
+      },
+      {
+        "echo": {
+          "n": 1
+        }
+      },
+      {
+        "echo": "bye"
+      }
+    ],
+    "connected": true,
+    "after": false
+  },
+  "ipcDisconnect": {
+    "events": [
+      "spawn",
+      "disconnect",
+      "exit 0 null"
+    ],
+    "stdout": "fd=3 mode=json type=socket\ngot={\"last\":true}\nchannel closed\n",
+    "connected": false
+  },
+  "group": {
+    "events": [
+      "spawn",
+      "exit 0 null",
+      "close 0 null"
+    ],
+    "stdout": "leader=1 session=1\nready\ngrandchild terminated\nchild terminated\n",
+    "stderr": ""
+  },
+  "noGroup": {
+    "events": [
+      "spawn",
+      "exit null SIGKILL",
+      "close null SIGKILL"
+    ],
+    "stdout": "ready\n",
+    "stderr": "",
+    "group": "Error ESRCH -3"
+  },
+  "stopped": {
+    "sent": [
+      true,
+      true
+    ],
+    "whileStopped": [
+      "spawn",
+      "exit null SIGTERM",
+      "close null SIGTERM"
+    ],
+    "events": [
+      "spawn",
+      "exit null SIGTERM",
+      "close null SIGTERM"
+    ],
+    "stdout": "ready\n",
+    "stderr": ""
+  },
+  "stoppedKill": {
+    "events": [
+      "spawn",
+      "exit null SIGKILL",
+      "close null SIGKILL"
+    ],
+    "stdout": "ready\n",
+    "stderr": ""
+  },
+  "files": {
+    "events": [
+      "spawn",
+      "exit 0 null",
+      "close 0 null"
+    ],
+    "text": "from a file\nout\nerr\non three\n"
+  },
+  "streams": "out\n",
+  "dispose": [
+    "spawn",
+    "exit null SIGTERM",
+    "close null SIGTERM"
+  ],
+  "options": {
+    "own": "uid=1 gid=1\n",
+    "windows": "uid=1 gid=1\n",
+    "root": "Error EPERM -1",
+    "rootGroup": "Error EPERM -1",
+    "detached": "TypeError ERR_INVALID_ARG_TYPE",
+    "hide": "TypeError ERR_INVALID_ARG_TYPE",
+    "verbatim": "TypeError ERR_INVALID_ARG_TYPE",
+    "serialization": "TypeError ERR_INVALID_ARG_VALUE"
+  },
+  "errors": {
+    "missing": [
+      "error ENOENT -2 spawn <program>-absent",
+      "close -2 null"
+    ],
+    "tooBig": "Error E2BIG -7",
+    "tooBigEnv": "Error E2BIG -7"
+  }
+}

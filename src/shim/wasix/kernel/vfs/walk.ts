@@ -16,6 +16,8 @@ export interface Walked {
   readonly path: string
   /** What a `..` was taken after, which has to be a folder for the path to mean anything. */
   readonly folders: readonly string[]
+  /** The links followed, whose folders have to be searched as much as the ones of `path`. */
+  readonly links: readonly string[]
   /** Written with a trailing slash or as `.` or `..`: only a folder fits. */
   readonly trailingSlash: boolean
   /** The last part as written, before any link: `.` and `..` cannot be removed. */
@@ -27,7 +29,7 @@ function partsOf (text: string): string[] {
 }
 
 /** `base` is the absolute folder a relative `path` starts from. `linkAt` answers the target of the link at a place. */
-export function walk (base: string, path: string, followLast: boolean, linkAt: (place: Place) => string | undefined): Walked {
+export function walk (base: string, path: string, followLast: boolean, linkAt: (place: Place, path: string) => string | undefined): Walked {
   if (path === '') fail('ENOENT')
   if (path.includes('\0')) fail('EINVAL')
   if (path.length > MAX_PATH) fail('ENAMETOOLONG')
@@ -40,6 +42,7 @@ export function walk (base: string, path: string, followLast: boolean, linkAt: (
   const done: Array<{ readonly name: string, readonly ours: boolean }> = []
   const at = (): string => `/${done.map((part) => part.name).join('/')}`
   const folders = new Set<string>()
+  const links: string[] = []
   let followed = 0
   let parts = 0
   while (queue.length > 0) {
@@ -52,12 +55,13 @@ export function walk (base: string, path: string, followLast: boolean, linkAt: (
     }
     done.push(part)
     if (queue.length === 0 && !followLast && !trailingSlash) break
-    const target = linkAt(placeOf(at()))
+    const target = linkAt(placeOf(at()), at())
     if (target === undefined) continue
     if ((followed += 1) > MAX_FOLLOWED) fail('ELOOP')
+    links.push(at())
     done.pop()
     if (target.startsWith('/')) done.length = 0
     queue.unshift(...queued(target, part.ours))
   }
-  return { path: at(), folders: [...folders], trailingSlash, lastPart }
+  return { path: at(), folders: [...folders], links, trailingSlash, lastPart }
 }

@@ -1,3 +1,4 @@
+// builds: published
 // What a program does with the numbers of the folders it started with, and with a program that cannot be run.
 
 #include <errno.h>

@@ -10,6 +10,7 @@ import { entryNameFor } from '../../fs/link-entry-name.js'
 import { rootMarksWritten } from '../../fs/root-index.js'
 import { Oflags } from '../../wasi/preview1/flags.js'
 import type { Call } from '../kernel/types.js'
+import { makeSymlink } from '../kernel/vfs/names.js'
 import { openPath } from '../kernel/vfs/open.js'
 import { Vfs } from '../kernel/vfs/vfs.js'
 
@@ -77,6 +78,18 @@ describe('the calls a file costs', () => {
     // The second and third keep the name for a listing of the root, which orivon.fs does not give. The last looks for a
     // link another program made at the name that was just emptied.
     expect(calls.filter((name) => !name.startsWith('handle.'))).toEqual(['open', 'mkdir', 'writeFile', 'readdir'])
+  })
+})
+
+describe('an exclusive create', () => {
+  it('is one call where the name is new, and is refused where a link has it', async () => {
+    const { vfs, calls } = await counted()
+    await open(vfs, 'warm', Oflags.CREAT | Oflags.EXCL, 64n).then(async (file) => { await file.release() })
+    await makeSymlink(vfs, 'nowhere', '/', 'link')
+    calls.length = 0
+    await (await open(vfs, 'fresh', Oflags.CREAT | Oflags.EXCL, 64n)).release()
+    expect(calls.filter((name) => name === 'stat')).toEqual([])
+    await expect(open(vfs, 'link', Oflags.CREAT | Oflags.EXCL, 64n)).rejects.toMatchObject({ code: 'exists' })
   })
 })
 

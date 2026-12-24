@@ -4,7 +4,7 @@
 
 import esbuild from 'esbuild'
 import { connect, createServer, type AddressInfo } from 'node:net'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { SocketNet } from '../../wasi-p2/addresses.js'
 import { fixture } from './support/fixture.js'
 import { buildGuest } from './support/guest-bundle.mjs'
@@ -45,11 +45,14 @@ describe('a stream within one program', () => {
     ])
   })
 
-  it('needs no grant, and asks orivon.net for nothing but the listener', async () => {
+  it('needs no grant, and asks orivon.net for nothing but the listener; the developer is told who reaches it', async () => {
     const asked: string[] = []
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const result = await lines(['stream'], { socketNet: refusing(asked) })
     expect(result).toContain('recv: 11 hello world')
     expect(asked).toEqual(['listen'])
+    expect(warned.mock.calls.filter(([line]) => String(line).includes('only the programs of this family reach it'))).toHaveLength(1)
+    warned.mockRestore()
   })
 
   it('waits for all it asked, loses one write to a peer that left, shares a UDP port and refuses a broadcast connect', async () => {
@@ -67,7 +70,7 @@ describe('a stream within one program', () => {
 describe('what a program is told', () => {
   it('refused: the errno at connect, and once from SO_ERROR', async () => {
     expect(await lines(['refused'])).toEqual([
-      'blocking: Connection refused', 'nonblocking: Operation in progress', 'events: out=0 err=1',
+      'blocking: Connection refused', 'nonblocking: Operation in progress', 'events: out=1 err=1',
       'so_error: Connection refused', 'so_error again: 0'
     ])
   })
@@ -80,8 +83,8 @@ describe('what a program is told', () => {
   it('a socket used before it is connected or listening', async () => {
     expect(await lines(['errors'])).toEqual([
       'accept without listen: Invalid argument', 'getpeername: Socket not connected', 'recv unconnected: Socket not connected',
-      'send unconnected: Socket not connected', 'shutdown unconnected: Socket not connected', 'not a socket: Not a socket',
-      'listen udp: Not supported', 'join: 43', 'unix socket: 1', 'unix bind: Invalid argument'
+      'send unconnected: Broken pipe', 'shutdown unconnected: Socket not connected', 'not a socket: Not a socket',
+      'listen udp: Not supported', 'join: 43', 'unix socket: 1', 'unix bind: 0'
     ])
   })
 
@@ -91,7 +94,8 @@ describe('what a program is told', () => {
 
   it('options are kept and read back', async () => {
     const out = await lines(['options'])
-    expect(out).toContain('  value 100000')
+    // Linux keeps twice the buffer asked for, and reads it back so.
+    expect(out).toContain('  value 200000')
     expect(out).toContain('  value 1 500000')
     expect(out.slice(0, 4)).toEqual(['reuseaddr: 0', '  get: 0', '  value 1', 'reuseport: 0'])
   })
@@ -102,6 +106,16 @@ describe('what a program is told', () => {
 })
 
 describe('datagrams', () => {
+  it('hold unread what fits the receive buffer in bytes, however many they are (fixtures/udp-queue.c)', async () => {
+    const result = await runProgram(fixture('udp-queue'), { guestSource })
+    expect(result.stdout.trimEnd().split('\n')).toEqual([
+      'small ones: 1041 of 1041', 'a larger buffer: 500 of 500', 'empty ones are bounded: 1',
+      // The ceiling of SO_RCVBUF (4 MiB), filled by datagrams of 1000 bytes and 128 counted beside each.
+      'a buffer past the ceiling: 3719 of 5000'
+    ])
+    expect(result.code).toBe(0)
+  })
+
   it('peeks, cuts, filters by the connected peer and refuses one too long', async () => {
     expect(await lines(['udp'])).toEqual([
       'bind: 0', 'sendto: 12', 'sendto: 6', 'readable: 1', 'peek: 12', 'cut: 4 truncated=1', 'next: 6 second from 127.0.0.1=1',

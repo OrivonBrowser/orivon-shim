@@ -18,6 +18,7 @@ import childProcess, { type ChildProcess, exec, execFile, execFileSync, fork, sp
 import type { SpawnOptions } from '../spawn.js'
 import { type SpawnFn, runSpawnSync } from '../spawn-sync.js'
 import { failNext, forkModules, workers } from './support/in-process-worker.js'
+import { asOrdinaryUser } from './support/ordinary-user.js'
 
 vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker }))
 
@@ -54,6 +55,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   forkModules.clear()
   await disk.cleanup()
@@ -196,6 +198,8 @@ describe.skipIf(!hasJspi)('spawn', () => {
   })
 
   it('refuses another user as it is called, with the EPERM Node throws there, and takes its own', () => {
+    // Root is uid 0 itself, so the tests answer as an ordinary user whoever runs them.
+    asOrdinaryUser()
     expect(() => spawn('/bin/echo', [], { uid: 0 })).toThrow(expect.objectContaining({ code: 'EPERM', errno: -1, syscall: 'spawn', message: 'spawn EPERM' }))
     expect(() => spawn('/bin/echo', [], { uid: 'a' as unknown as number })).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }))
     spawn('/bin/echo', [], { uid: process.getuid?.() as number, gid: process.getgid?.() as number }).kill()

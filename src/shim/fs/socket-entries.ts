@@ -5,8 +5,8 @@
 // fail `ENXIO`, as Node's does.
 
 import type { FileStat } from '../../contracts/handles.js'
-import { getOrivon } from '../orivon-global.js'
 import { fsQueue, retryLimited } from '../limit-retry.js'
+import { appFs } from './disk-names.js'
 import { flushRecords, recordOf, setRecord } from './records.js'
 import { keyOf } from './store-keys.js'
 
@@ -27,7 +27,7 @@ export function isMark (bytes: Uint8Array): boolean {
 export async function isSocketEntry (confined: string, stat: FileStat): Promise<boolean> {
   if (!mayBeSocket(stat)) return false
   try {
-    return isMark(await asked(async () => await getOrivon().fs.readFile(confined)))
+    return isMark(await asked(async () => await appFs().readFile(confined)))
   } catch {
     return false
   }
@@ -36,7 +36,7 @@ export async function isSocketEntry (confined: string, stat: FileStat): Promise<
 export function isSocketEntrySync (confined: string, stat: FileStat): boolean {
   if (!mayBeSocket(stat)) return false
   try {
-    return isMark(getOrivon().fs.readFileSync(confined))
+    return isMark(appFs().readFileSync(confined))
   } catch {
     return false
   }
@@ -44,9 +44,9 @@ export function isSocketEntrySync (confined: string, stat: FileStat): boolean {
 
 /** Makes the entry, exclusively: rejects with the browser's own error when the path is taken or its folder is missing. */
 export async function createSocketEntry (confined: string): Promise<void> {
-  const handle = await asked(async () => await getOrivon().fs.open(confined, 'wx'))
+  const handle = await asked(async () => await appFs().open(confined, 'wx'))
   await handle.close()
-  await asked(async () => { await getOrivon().fs.writeFile(confined, SOCKET_MARK) })
+  await asked(async () => { await appFs().writeFile(confined, SOCKET_MARK) })
   // A listing that says kinds says no size: this is how it knows which file to look at.
   setRecord(keyOf(confined), { ...recordOf(keyOf(confined)), socket: true })
   await flushRecords()
@@ -54,6 +54,6 @@ export async function createSocketEntry (confined: string): Promise<void> {
 
 /** Removes the entry, unless the app has put something else at the path meanwhile. */
 export async function removeSocketEntry (confined: string): Promise<void> {
-  const stat = await asked(async () => await getOrivon().fs.stat(confined))
-  if (await isSocketEntry(confined, stat)) await asked(async () => { await getOrivon().fs.rm(confined) })
+  const stat = await asked(async () => await appFs().stat(confined))
+  if (await isSocketEntry(confined, stat)) await asked(async () => { await appFs().rm(confined) })
 }

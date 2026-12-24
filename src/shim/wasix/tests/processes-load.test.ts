@@ -1,5 +1,8 @@
 // Finding a program, and what the proc_* calls read from a program's memory: without an engine run, over a real folder.
 
+import { useLinkFs } from '../../fs/link-store.js'
+import { refresh } from '../../fs/links.js'
+import { makeExecutable } from './support/executable.js'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -28,8 +31,11 @@ async function family (own: Record<string, string | Uint8Array>, served: Record<
   for (const [name, content] of Object.entries(own)) {
     mkdirSync(dirname(join(folder, name)), { recursive: true })
     writeFileSync(join(folder, name), content)
+    makeExecutable(folder, name)
   }
   const disk = await createRealDiskFs(folder)
+  useLinkFs(disk.orivon.fs)
+  await refresh()
   const fetchFile = vi.fn(async (path: string) => {
     const content = served[path]
     return content === undefined ? undefined : typeof content === 'string' ? new TextEncoder().encode(content) : content
@@ -188,7 +194,7 @@ describe('the file actions of posix_spawn', () => {
     table.add(input, { minimum: 5, closeOnExec: true })
     const cwd = await applyActions({} as Call, [action(1, 7, 5), action(1, 5, 5), action(0, 3), action(0, 0), action(0, 99), action(4, 4)], table, '/')
     expect(cwd).toBe('/elsewhere')
-    expect([...table.entries()].map(([fd, entry]) => [fd, entry.closeOnExec])).toEqual([[3, false], [4, false], [5, false], [7, false]])
+    expect([...table.entries()].map(([fd, entry]) => [fd, entry.closeOnExec])).toEqual([[3, true], [4, false], [5, false], [7, false]])
     await expect(applyActions({} as Call, [action(1, 8, 40)], table, '/')).rejects.toMatchObject({ errno: E.BADF })
     await expect(applyActions({} as Call, [action(4, 5)], table, '/')).rejects.toMatchObject({ errno: E.NOTDIR })
   })

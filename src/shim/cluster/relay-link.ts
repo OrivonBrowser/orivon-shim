@@ -50,6 +50,8 @@ export class RelayLink {
   readonly #waiting: Array<() => void> = []
   #credit = RELAY_WINDOW
   #closed = false
+  /** Settles once every `send` so far has posted its bytes or given up; undefined while none is under way. */
+  #sending: Promise<void> | undefined
 
   constructor (name: string, events: LinkEvents) {
     this.#events = events
@@ -69,6 +71,14 @@ export class RelayLink {
 
   /** Sends `bytes` as the other end makes room; rejects once the link is closed. */
   async send (bytes: Uint8Array): Promise<void> {
+    const before = this.#sending
+    const sent = before === undefined ? this.#pieces(bytes) : before.then(async () => { await this.#pieces(bytes) })
+    const settled: Promise<void> = sent.catch(() => {}).then(() => { if (this.#sending === settled) this.#sending = undefined })
+    this.#sending = settled
+    await sent
+  }
+
+  async #pieces (bytes: Uint8Array): Promise<void> {
     for (let at = 0; at < bytes.length;) {
       while (this.#credit <= 0) {
         if (this.#closed) throw new Error('relay link closed')
@@ -90,13 +100,25 @@ export class RelayLink {
   /** Tells the other end this one took `count` bytes. */
   ack (count: number): void { this.#post({ t: 'a', n: count }) }
 
-  /** This end will send no more. */
-  end (): void { this.#post({ t: 'e' }) }
+  /** This end will send no more: said behind the bytes still waiting for room, as a FIN goes behind what was written. */
+  end (): void { this.#behindSent(() => { this.#post({ t: 'e' }) }) }
 
-  close (reset: boolean): void {
-    if (this.#closed) return
-    this.#post({ t: 'x', r: reset })
-    this.#dispose()
+  /** A reset leaves at once and gives up what waits; a close without one goes behind it. `done` runs once it has left. */
+  close (reset: boolean, done: () => void = () => {}): void {
+    const leave = (): void => {
+      if (!this.#closed) {
+        this.#post({ t: 'x', r: reset })
+        this.#dispose()
+      }
+      done()
+    }
+    if (reset) leave()
+    else this.#behindSent(leave)
+  }
+
+  #behindSent (what: () => void): void {
+    if (this.#sending === undefined) what()
+    else void this.#sending.then(what)
   }
 
   #post (frame: Frame): void {

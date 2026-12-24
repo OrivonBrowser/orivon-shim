@@ -5,6 +5,7 @@
 // (nodes.ts).
 
 import type { Call } from '../types.js'
+import { heardOutside } from './seen.js'
 
 export const MAX_AGE_MS = 20
 
@@ -50,10 +51,42 @@ const QUIET: ReadonlySet<string> = new Set([
   'fd_seek', 'fd_tell', 'fd_fdstat_get', 'fd_filestat_get', 'fd_write', 'fd_pwrite', 'fd_close'
 ])
 
+/**
+ * Calls after which what was seen of the site's files still holds (seen.ts): they name a path or an open file, or tell of
+ * the family's own processes. Any other may be how something outside reaches a program.
+ */
+const LOCAL: ReadonlySet<string> = new Set([
+  'path_open', 'path_open2', 'path_filestat_get', 'path_filestat_set_times', 'path_create_directory', 'path_remove_directory',
+  'path_unlink_file', 'path_rename', 'path_link', 'path_symlink', 'path_readlink', 'getcwd', 'chdir',
+  'fd_seek', 'fd_tell', 'fd_close', 'fd_write', 'fd_pwrite', 'fd_readdir', 'fd_fdstat_get', 'fd_fdstat_set_flags',
+  'fd_fdflags_get', 'fd_fdflags_set', 'fd_filestat_get', 'fd_filestat_set_size', 'fd_filestat_set_times', 'fd_prestat_get',
+  'fd_prestat_dir_name', 'fd_advise', 'fd_allocate', 'fd_datasync', 'fd_sync', 'fd_dup', 'fd_dup2', 'fd_renumber', 'fd_pipe',
+  'environ_get', 'environ_sizes_get', 'args_get', 'args_sizes_get', 'clock_time_get', 'clock_res_get', 'random_get',
+  'proc_id', 'proc_parent', 'proc_exit', 'proc_exit2', 'proc_fork', 'proc_exec', 'proc_exec2', 'proc_exec3', 'proc_spawn',
+  'proc_spawn2', 'proc_join', 'thread_id', 'thread_exit', 'callback_signal', 'proc_signals_get', 'proc_signals_sizes_get',
+  'proc_exec4', 'proc_spawn3', '$fork_copy', '$fork_borrow'
+])
+
+/** The Linux numbers of the same (core/include/bits/syscall.h): attributes, names, metadata, ids and signal masks. */
+const LOCAL_NUMBERS: ReadonlySet<number> = new Set([
+  5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23, 24, 25, 32, 33, 34, 35, 36, 37, 38, 43, 44, 45, 46, 47, 48, 49, 50,
+  52, 53, 54, 55, 56, 57, 62, 78, 79, 80, 81, 82, 83, 88, 134, 135, 160, 166, 172, 173, 174, 175, 176, 177, 178, 276, 291,
+  157, 260, 285, 436, 437, 439, 452, 10002, 10005, 10006, 10160
+])
+
 /** Called as each call is answered. A read of a regular file is quiet; one of a pipe, a socket or the terminal is not. */
 export function answered (fresh: Freshness, call: Call, name: string, args: readonly unknown[], errno: number): void {
+  if (!keepsSeen(call, name, args)) heardOutside()
   // An open that succeeds tells the others itself (open.ts), and keeps what it saw; one that fails is news too.
   if (QUIET.has(name) || (errno === 0 && (name === 'path_open' || name === 'path_open2'))) return
   if ((name === 'fd_read' || name === 'fd_pread') && call.fds.get(args[0] as number)?.file.kind === 'file') return
   fresh.heard()
+}
+
+function keepsSeen (call: Call, name: string, args: readonly unknown[]): boolean {
+  if (LOCAL.has(name)) return true
+  if (name === 'syscall') return LOCAL_NUMBERS.has(Number(args[0]))
+  if (name !== 'fd_read' && name !== 'fd_pread') return false
+  const kind = call.fds.get(args[0] as number)?.file.kind
+  return kind === 'file' || kind === 'directory' || kind === 'pipe'
 }

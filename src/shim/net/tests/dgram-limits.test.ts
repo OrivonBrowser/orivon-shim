@@ -100,3 +100,21 @@ describe('a send the browser refuses', () => {
     socket.close()
   })
 })
+
+describe('a port asked for while the browser\'s limiter is busy', () => {
+  it('is bound once the limiter lets it in, as after a burst of file calls at a start', async () => {
+    installBroker()
+    const broker = (globalThis as GlobalWithOrivon).orivon as unknown as { net: { udpBind: (opts: Record<string, unknown>) => Promise<unknown> } }
+    const bind = broker.net.udpBind
+    let asked = 0
+    broker.net.udpBind = async (opts) => {
+      if (++asked < 4) throw Object.assign(new Error('called too frequently'), { name: 'OrivonError', code: 'limit' })
+      return await bind(opts)
+    }
+    const dgram = await import('../dgram.js')
+    const socket = dgram.createSocket('udp4')
+    await new Promise<void>((resolve, reject) => { socket.once('error', reject); socket.bind(6881, resolve) })
+    expect(asked).toBe(4)
+    socket.close()
+  })
+})

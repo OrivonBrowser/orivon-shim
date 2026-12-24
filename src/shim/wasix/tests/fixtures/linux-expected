@@ -1,0 +1,76 @@
+write 0-100: ok
+the whole: write 0 100 by a description
+unlock 20-30: ok
+split, before: write 0 20 by a description
+split, the hole: free
+split, after: write 30 70 by a description
+write 20-30: ok
+joined: write 0 100 by a description
+read 40-50: ok
+downgraded, a reader: free
+downgraded, a writer: read 40 10 by a description
+another writes there: EAGAIN
+another reads there: ok
+unlock all: ok
+write to the end: ok
+far past the end: write 1000 0 by a description
+a length backwards: ok
+backwards: write 20 10 by a description
+from the position: ok
+position: write 8 4 by a description
+from the end: ok
+end: write 7 0 by a description
+before the start: EINVAL
+an unknown whence: EINVAL
+write through a reader: EBADF
+no such descriptor: EBADF
+process write: ok
+the same process again: ok
+its own description: EAGAIN
+after any close of the file: ok
+the description lives on in a copy: EAGAIN
+and goes with the last: ok
+flock exclusive: ok
+flock again: ok
+another flock: EAGAIN
+fcntl does not see it: ok
+downgrade: ok
+two readers: ok
+upgrade past a reader: EAGAIN
+the old lock is gone: ok
+unlock: ok
+free: ok
+held by a copy: EAGAIN
+gone with the last: ok
+no such operation: EINVAL
+parent process lock: ok
+parent description lock: ok
+child sees the process lock: write 0 10 by the other process
+child does not own it: EAGAIN
+child shares the description: ok
+child: exit 0
+unlocked by the child: free
+holder: ok
+without waiting: EAGAIN
+the second waits: 1
+holder: signal 9
+record lock after the kill: exit 0
+holder: ok
+without waiting: EAGAIN
+the second waits: 1
+holder: signal 9
+flock after the kill: exit 0
+held: ok
+it waits: 1
+a signal ends the wait: EINTR
+waiter: exit 0
+first byte: ok
+second byte: ok
+it waits: 1
+parent asks for the second: EDEADLK
+unlock the first: ok
+child, once the first byte is free: exit 0
+locks before exec: ok
+kept across exec: write 0 1 by the other process
+closed by exec: free
+replaced: signal 9

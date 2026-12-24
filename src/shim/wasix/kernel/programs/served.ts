@@ -3,7 +3,8 @@
 // native program (refused by name) count.
 
 import { resolve } from 'path/posix'
-import type { Process } from '../types.js'
+import type { KernelOptions, Process } from '../types.js'
+import { packagedBytes, packagedName, packagedNames, packagedProgramFile } from './packaged.js'
 import { isNative, isScript, isWasm } from './format.js'
 import { confined } from './files.js'
 import { Recent } from './lru.js'
@@ -45,8 +46,24 @@ export class Served {
   /** `null` where the site serves no program. */
   readonly #answers = new Recent<Promise<Uint8Array | null>>(MOST_REMEMBERED)
 
-  constructor (fetch: (path: string) => Promise<Uint8Array | undefined>) {
+  readonly #options: KernelOptions | undefined
+
+  constructor (fetch: (path: string) => Promise<Uint8Array | undefined>, options?: KernelOptions) {
     this.#fetch = fetch
+    this.#options = options
+  }
+
+  /**
+   * The program this package carries for `path` (/bin and /usr/bin), asked only after the site's own were not there. A
+   * program the site serves at its root under that name stands for it.
+   */
+  async packaged (path: string): Promise<ServedProgram | undefined> {
+    const name = packagedName(path)
+    if (name === undefined || this.#options === undefined) return undefined
+    const own = await this.find(`/${name}`)
+    if (own !== undefined) return { path, bytes: own.bytes }
+    const bytes = await packagedBytes(this.#options, packagedProgramFile(name))
+    return bytes === undefined ? undefined : { path, bytes }
   }
 
   /** What is served at `path`, or at `path` with `.wasm`. */
@@ -63,7 +80,8 @@ export class Served {
 
   /** The names found so far in `folder`. */
   names (folder: string): string[] {
-    return [...this.#seen].filter((path) => resolve(path, '..') === folder).map((path) => path.slice(path.lastIndexOf('/') + 1))
+    const seen = [...this.#seen].filter((path) => resolve(path, '..') === folder).map((path) => path.slice(path.lastIndexOf('/') + 1))
+    return [...new Set([...seen, ...this.#options?.packagedFile === undefined ? [] : packagedNames(folder)])]
   }
 
   async #at (path: string): Promise<Uint8Array | null> {

@@ -14,10 +14,11 @@ import { signalsCalls } from './signals.js'
 import { terminalCalls } from './terminal.js'
 import { librariesCalls } from './libraries.js'
 import { systemCalls } from './system.js'
+import { linuxCalls } from './linux.js'
 
 const FAMILIES: readonly CallFamily[] = [
   programCalls, ioCalls, filesCalls, pipesCalls, waitingCalls, socketsCalls, threadsCalls, processesCalls, forkCalls,
-  signalsCalls, terminalCalls, librariesCalls, systemCalls
+  signalsCalls, terminalCalls, librariesCalls, systemCalls, linuxCalls
 ]
 
 export function callTable (families: readonly CallFamily[] = FAMILIES): ReadonlyMap<string, CallFunction> {

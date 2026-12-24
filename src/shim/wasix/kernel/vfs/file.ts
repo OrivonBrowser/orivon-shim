@@ -4,6 +4,9 @@
 import type { FileHandle, FileStat } from '../../../../contracts/handles.js'
 import { Fdflags, SYNC_FDFLAGS } from '../../../wasi/preview1/flags.js'
 import { msToNs } from '../../../wasi/time.js'
+import { IN } from '../events/masks.js'
+import { recordedFields } from '../meta/record.js'
+import { onItsDevice } from '../picked/place.js'
 import type { Call } from '../types.js'
 import { fail } from './errno.js'
 import { FILES_DEVICE, Filetypes, type FullFilestat } from './filestat.js'
@@ -11,13 +14,15 @@ import type { Freshness, Stamp } from './fresh.js'
 import type { PooledHandle } from './handles.js'
 import { ask } from './host.js'
 import { linkCount } from './links.js'
+import { inOrder } from './mapped.js'
 import { type Node, timesOf } from './nodes.js'
 import { Positioned } from './positioned.js'
 import { appendingAlone, appendsWhereTold } from './system.js'
 
-export function fileStatOf (node: Node | undefined, ino: bigint, stat: FileStat, nlink = 1n): FullFilestat {
+export function fileStatOf (node: Node | undefined, ino: bigint, stat: FileStat, nlink = 1n, recorded: Partial<FullFilestat> = {}): FullFilestat {
   const times = timesOf(node, stat)
-  return { dev: FILES_DEVICE, ino, filetype: Filetypes.REGULAR_FILE, nlink, size: BigInt(stat.size), ...times, mtimNs: times.mtimNs }
+  const socket = node?.socket === true
+  return { dev: FILES_DEVICE, ino, filetype: socket ? Filetypes.SOCKET : Filetypes.REGULAR_FILE, nlink, size: socket ? 0n : BigInt(stat.size), ...times, ...recorded }
 }
 
 /**
@@ -47,7 +52,7 @@ export interface Seen {
 export class RegularFile extends Positioned {
   readonly kind = 'file'
   readonly filetype = Filetypes.REGULAR_FILE
-  readonly node: Node
+  override readonly node: Node
   readonly #handle: OpenHandle
   readonly #fresh: Freshness
   #ahead: Ahead | undefined
@@ -117,6 +122,21 @@ export class RegularFile extends Positioned {
 
   async #put (offset: number, data: Uint8Array): Promise<{ written: number, end: number }> {
     if (offset + data.length > Number.MAX_SAFE_INTEGER) fail('EFBIG')
+    const { writes } = this.node
+    while (writes.held !== undefined) await writes.held
+    writes.begin()
+    let written: number
+    try {
+      written = await this.#send(offset, data)
+    } finally {
+      writes.end()
+    }
+    if (written === 0) fail('EIO')
+    if ((this.flags & (SYNC_FDFLAGS | Fdflags.DSYNC)) !== 0) await this.sync()
+    return { written, end: offset + written }
+  }
+
+  async #send (offset: number, data: Uint8Array): Promise<number> {
     this.node.changes++
     let written = 0
     while (written < data.length) {
@@ -126,9 +146,40 @@ export class RegularFile extends Positioned {
     }
     // Again, for a read that was on its way while this wrote.
     this.node.changes++
-    if (written === 0) fail('EIO')
-    if ((this.flags & (SYNC_FDFLAGS | Fdflags.DSYNC)) !== 0) await this.sync()
-    return { written, end: offset + written }
+    return written
+  }
+
+  /**
+   * Makes the file at least `end` long by writing its last byte where the store says it is shorter, never by setting its
+   * length, which would cut what another wrote past `end`. No write of this family is lost under that byte: it is written
+   * only where none came or was under way since the size was asked.
+   */
+  async grow (end: number): Promise<void> {
+    await this.inTurn(async () => { await this.#grow(end) })
+  }
+
+  async #grow (end: number): Promise<void> {
+    const { node } = this
+    let free: (() => void) | undefined
+    try {
+      for (;;) {
+        await node.writes.drained()
+        const before = node.changes
+        if ((await this.current()).size >= end) return
+        if (node.changes === before && !node.writes.busy) break
+        // Somebody wrote meanwhile: the next look is made with new writes held off.
+        free ??= await node.writes.hold()
+      }
+      free ??= await node.writes.hold()
+      await this.#handle.appending?.(false)
+      const last = new Uint8Array(1)
+      if (await this.#send(end - 1, last) === 0) fail('EIO')
+      if ((this.flags & (SYNC_FDFLAGS | Fdflags.DSYNC)) !== 0) await this.sync()
+      node.mapped?.wrote(end - 1, last)
+      this.onUse?.(IN.MODIFY)
+    } finally {
+      free?.()
+    }
   }
 
   async #hostStat (): Promise<FileStat> {
@@ -145,17 +196,25 @@ export class RegularFile extends Positioned {
   }
 
   async stat (_call?: Call): Promise<FullFilestat> {
-    return fileStatOf(this.node, this.node.ino, await this.#hostStat(), this.node.key === undefined ? 0n : BigInt(linkCount(this.node.key)))
+    const stat = await this.#hostStat()
+    const { key, kept } = this.node
+    // Once the name is gone the node holds what the store kept.
+    const recorded = key === undefined ? (kept?.mode === undefined ? {} : { mode: kept.mode }) : await recordedFields(key, stat)
+    return onItsDevice(key, fileStatOf(this.node, this.node.ino, stat, key === undefined || this.node.unnamed === true ? 0n : BigInt(linkCount(key)), recorded))
   }
 
   async setSize (length: number): Promise<void> {
-    this.node.changes++
-    await ask(async () => { await this.#handle.truncate(length) })
-    this.node.changes++
+    await this.calling(inOrder(this.node.mapped, async () => {
+      this.node.changes++
+      await ask(async () => { await this.#handle.truncate(length) })
+      this.node.changes++
+      this.node.mapped?.resized(length)
+    }))
+    this.onUse?.(IN.MODIFY)
   }
 
   async sync (): Promise<void> {
-    await ask(async () => { await this.#handle.sync() })
+    await this.calling(ask(async () => { await this.#handle.sync() }))
   }
 
   async release (): Promise<void> {

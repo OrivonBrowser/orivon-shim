@@ -7,7 +7,6 @@
 
 import { EventEmitter } from 'events'
 import { Buffer } from 'buffer'
-import { getOrivon } from '../orivon-global.js'
 import { FORK_LIVENESS_SYMBOL } from '../worker/symbols.js'
 import { existsSyncCore } from './core-sync.js'
 import { confineSync, fsError, pathText, type PathLike } from './paths.js'
@@ -17,6 +16,7 @@ import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import { pickedPresenceSync, pickedTarget, type PickedTarget } from './picked.js'
 import { watchPicked } from './watch-heard.js'
 import { handleFrame } from '../async-context/handle-frame.js'
+import { appFs } from './disk-names.js'
 
 export interface WatchOptions {
   persistent?: boolean
@@ -123,7 +123,7 @@ Object.defineProperty(FSWatcher, 'name', { value: 'FSWatcher', configurable: tru
 function watchedPath (path: PathLike): string {
   // A hard link's name is watched as itself: a write through any name of its file is told under each (notices.ts).
   const confined = normalizeNoticePath(confineSync(path, 'watch', 'fs.watch', 'names'))
-  if (!existsSyncCore(path, (target) => getOrivon().fs.readFileSync(target))) {
+  if (!existsSyncCore(path, (target) => appFs().readFileSync(target))) {
     throw fsError('ENOENT', 'no such file or directory', 'watch', pathText(path))
   }
   return confined

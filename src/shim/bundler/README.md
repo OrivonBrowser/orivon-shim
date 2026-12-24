@@ -13,6 +13,15 @@ plugin is tied to no Electron API: it runs in the build tool's Node, never in a 
 puts in a page: `page-electron.ts`, `shared-runtime.ts` and [`frame-globals.ts`](frame-globals.ts), its first module, and the stand-in
 modules `empty.cjs` and `remote-main.cjs`.
 
+## The programs a WASIX program may ask for
+
+A program that calls `system`, `popen`, `wordexp` or runs a `#!` script needs `/bin/sh` and the utilities. The package
+carries them (`../wasix/programs/`), and a build of a site that holds `child_process` lays them in `orivon-programs/`
+beside its pages: the esbuild plugin copies them into the output folder, `@orivon/shim/vite` emits them and serves
+them in development, and `@orivon/shim/webpack` emits them. A site fetches one only when a program first asks for it.
+Where the output folder is not the site's root, or with no plugin, copy the folder to the site and name it:
+`spawn(program, args, { programs: '/assets/orivon-programs/' })`.
+
 ## Using it from a port
 
 ```js

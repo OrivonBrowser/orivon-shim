@@ -101,7 +101,8 @@ const scenarios = {
     forked.send('server', server)
     const told = (await got).message
     const both = new Set()
-    for (let at = 0; at < 8; at++) both.add(await read(client, port))
+    // Which of the two the system hands a connection is its own affair: asked until each has answered one.
+    for (let at = 0; both.size < 2 && at < 500; at++) both.add(await read(client, port))
     await new Promise((resolve) => server.close(resolve))
     const after = [await read(client, port), await read(client, port)]
     const closed = next(forked, (m) => m === 'server-closed')
@@ -111,7 +112,9 @@ const scenarios = {
   },
 
   async socket (forked, { net }, client) {
-    let seen
+    let tell
+    // What the parent finds of the socket it sent may come after the child's answer has, so both are waited for.
+    const seen = new Promise((resolve) => { tell = resolve })
     const server = net.createServer({ pauseOnConnect: true }, (socket) => {
       const events = []
       for (const event of ['close', 'end', 'data', 'error']) socket.on(event, () => events.push(event))
@@ -119,7 +122,7 @@ const scenarios = {
       const returned = forked.send('socket', socket, () => { called = true })
       setTimeout(() => {
         socket.write('x', (error) => {
-          seen = { returned, called, destroyed: socket.destroyed, address: socket.remoteAddress ?? null, write: error?.code, events: events.filter((e) => e !== 'error') }
+          tell({ returned, called, destroyed: socket.destroyed, address: socket.remoteAddress ?? null, write: error?.code, events: events.filter((e) => e !== 'error') })
         })
       }, 20)
     })
@@ -128,7 +131,7 @@ const scenarios = {
     const reply = await read(client, port, 'early')
     const childSide = (await told).message
     await new Promise((resolve) => server.close(resolve))
-    return { reply, childSide, ...seen }
+    return { reply, childSide, ...await seen }
   },
 
   async keepOpen (forked, { net }, client) {

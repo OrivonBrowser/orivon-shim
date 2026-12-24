@@ -1,0 +1,26 @@
+min0 time0 empty: 0 [] at once
+min0 time0 has: 2 [ab] at once
+min0 time2 nothing: 0 [] waited long
+min0 time2 one comes: 1 [x] waited
+min3 time0: 3 [abc] waited
+min3 asks 2: 2 [wx] at once
+min3 rest short: 2 [yz] at once
+min5 time1 one byte: 1 [q] waited
+raw bytes 4: 3 4 13 127
+echo in raw 0
+slave idle in 0 out 1
+slave has in 1 count 1
+select master 1
+master has 3
+-- packet mode
+data 3 type 0 [pk]
+after flush 1
+-- the other end closes
+drain 4
+then EIO
+master hup 1
+reopened 1
+read 5
+slave after master closed: read 0
+write EIO
+slave hup 1 in 1

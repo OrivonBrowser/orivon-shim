@@ -3,6 +3,9 @@
 import { Changes } from './changes.js'
 import type { InputSource } from './types.js'
 
+/** How much may wait before whoever pushes should hold back; a take that makes room again is told as a change. */
+export const INPUT_ROOM = 1 << 20
+
 export class InputQueue extends Changes implements InputSource {
   readonly #chunks: Uint8Array[] = []
   #available = 0
@@ -37,6 +40,8 @@ export class InputQueue extends Changes implements InputSource {
       taken += part.length
     }
     this.#available -= taken
+    // Whoever stopped feeding a full queue hears of the room here.
+    if (taken > 0) this.changed()
     const out = new Uint8Array(taken)
     let at = 0
     for (const part of parts) { out.set(part, at); at += part.length }

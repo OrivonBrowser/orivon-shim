@@ -5,17 +5,21 @@ import { basename, dirname, resolve } from 'path/posix'
 import { PathError } from '../../../wasi/fds.js'
 import { E } from '../errno.js'
 import { live } from '../call.js'
+import { usesArena } from '../shared/program.js'
 import type { Call, Kernel, Program } from '../types.js'
 
 /** Where a name with no slash in it is looked for after `LD_LIBRARY_PATH` and the asking module's runtime path. */
 const SYSTEM_PATH = ['/lib', '/usr/lib', '/usr/local/lib']
 const MOST_LIBRARIES = 256
+/** The parts of glibc a program may name: all of them are in the program itself. */
+export const SYSTEM_LIBRARIES = /^(ld-linux[\w.-]*|lib(anl|c|crypt|dl|m|nsl|pthread|resolv|rt|util))\.so(\.\d+)?$/
 
 export class LibraryFailure extends Error {}
 
 export interface Found {
   readonly handle: number
   readonly program: Program
+  preload?: boolean | undefined
 }
 
 /** What is already known: names and paths of libraries loaded or about to be. */
@@ -38,7 +42,9 @@ export interface Request {
 async function read (kernel: Kernel, path: string, request: Request): Promise<Program | undefined> {
   const { cwd, call } = request
   try {
-    return (await kernel.loadProgram(path, { cwd, args: [], call })).program
+    // A thread started later gets the module compiled here, so it has to be rewritten as the loading thread's own is.
+    const shares = call !== undefined && usesArena(call.process.program)
+    return (await kernel.loadProgram(path, { cwd, args: [], call, library: true, shares })).program
   } catch (error) {
     if (error instanceof PathError && (error.errno === E.NOENT || error.errno === E.NOTDIR)) return undefined
     // Found, and no engine here reads it: the reason is what the program or its person is told.

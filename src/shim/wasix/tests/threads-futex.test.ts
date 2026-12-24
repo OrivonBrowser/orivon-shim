@@ -2,8 +2,10 @@
 
 import { Worker } from 'node:worker_threads'
 import { describe, expect, it } from 'vitest'
+import { GuestMemory } from '../../wasi/memory.js'
 import { E } from '../errno.js'
 import { createChannel, Flag, GuestChannel, KernelChannel } from '../channel.js'
+import { CpuTimes, createCpuTimes } from '../cpu-time.js'
 import { futexFunctions } from '../guest/local/futex.js'
 import type { Guest } from '../guest/types.js'
 
@@ -32,8 +34,12 @@ function fake (): Fake {
   const attended: number[] = []
   // As a guest's: it takes what is flagged. `arrives` is a signal that lands just after the first look.
   let arrives: number | undefined
+  const view = new GuestMemory()
+  view.bind(memory)
   const guest = {
-    run: { memory },
+    run: { memory, cpuSlot: 0 },
+    cpu: new CpuTimes(createCpuTimes()),
+    memory: view,
     channel,
     attend: () => {
       if (channel.flags !== 0) attended.push(channel.takeSignals().length)

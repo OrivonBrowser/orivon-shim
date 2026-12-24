@@ -1,0 +1,124 @@
+// What call-casts.ts writes for each type a module calls through a pointer: at the call site, a look into a cache of which
+// table slot holds a function of which type, and the plain `call_indirect` when it says this one; in a function appended
+// to the module, one a type, what asks the table entry what it is and calls it as that.
+
+import type { FunctionType, ValueKind } from './module-info.js'
+import { constant, joined, leb } from './wasm-code.js'
+
+const CALL = 0x10
+const CALL_INDIRECT = 0x11
+const RETURN = 0x0f
+const END = 0x0b
+const IF = 0x04
+const ELSE = 0x05
+const VOID = 0x40
+const GET = 0x20
+const SET = 0x21
+const TEE = 0x22
+const GLOBAL_GET = 0x23
+const TABLE_GET = 0x25
+const CONST = 0x41
+const GC = 0xfb
+const ARRAY_GET = 0x0b
+const ARRAY_SET = 0x0e
+const REF_TEST = 0x14
+const FUNCREF = 0x70
+/** A cache entry is the table slot above the number of the type, which has this many bits. */
+export const TYPE_BITS = 12
+
+/** Where the module's cache is, and what of it the stubs write. */
+export interface Cache {
+  readonly array: number
+  readonly global: number
+  /** Its entries, a power of two; the flags of the lines already printed follow. */
+  readonly size: number
+  /** The table the guest puts its function in, and that function's type. */
+  readonly hookTable: number
+  readonly hookType: number
+}
+
+export interface Known {
+  readonly index: number
+  readonly type: FunctionType
+}
+
+export const integer = (kind: ValueKind): boolean => kind === 'i32' || kind === 'i64'
+/** Whether a value of `from` given as `to` is another number altogether: Linux reads another register. */
+export const unlike = (from: ValueKind, to: ValueKind): boolean => from !== to && !(integer(from) && integer(to))
+
+const CONVERSIONS: Readonly<Record<string, readonly number[]>> = {
+  'i32>i64': [0xad], 'i64>i32': [0xa7], 'f32>f64': [0xbb], 'f64>f32': [0xb6], 'i32>f32': [0xb2], 'i64>f32': [0xb4],
+  'i32>f64': [0xb7], 'i64>f64': [0xb9], 'f32>i32': [0xfc, 0], 'f64>i32': [0xfc, 2], 'f32>i64': [0xfc, 4], 'f64>i64': [0xfc, 6]
+}
+const convert = (from: ValueKind, to: ValueKind): readonly number[] => from === to ? [] : CONVERSIONS[`${from}>${to}`] as readonly number[]
+
+function zero (kind: ValueKind): number[] {
+  if (kind === 'i32') return [CONST, 0]
+  if (kind === 'i64') return [0x42, 0]
+  if (kind === 'v128') return [0xfd, 0x0c, ...new Array<number>(16).fill(0)]
+  return kind === 'f32' ? [0x43, 0, 0, 0, 0] : [0x44, 0, 0, 0, 0, 0, 0, 0, 0]
+}
+
+const arguments_ = (count: number): number[] => Array.from({ length: count }, (_, at) => [GET, ...leb(at)]).flat()
+const body = (code: readonly number[]): Uint8Array => joined([leb(code.length), code])
+const entry = (cache: Cache, index: number): number[] => [GLOBAL_GET, ...leb(cache.global), GET, ...leb(index), CONST, ...constant(cache.size - 1), 0x71]
+/** What the cache holds for this slot and this type: never 0, which an empty entry holds. */
+const key = (index: number, ordinal: number): number[] => [GET, ...leb(index), CONST, TYPE_BITS, 0x74, CONST, ...constant(ordinal + 1), 0x72]
+
+export const BYTES: Partial<Record<ValueKind, number>> = { i32: 0x7f, i64: 0x7e, f32: 0x7d, f64: 0x7c, v128: 0x7b }
+
+/**
+ * What stands where `call_indirect` of `wanted` stood, the table index on the stack: the plain call where the cache says
+ * the slot holds this type, else the stub `slow`. It is at the site and not in a function, so that the engine still sees
+ * which functions this one place calls, and may inline them. `local` is an i32 the body gains, `ordinal` numbers the
+ * types that have stubs.
+ */
+export function site (cache: Cache, wanted: Known, ordinal: number, slow: number, local: number): number[] {
+  const given = [GET, ...leb(local)]
+  if (ordinal + 1 >= 1 << TYPE_BITS) return [CALL, ...leb(slow)]
+  return [SET, ...leb(local),
+    ...entry(cache, local), GC, ARRAY_GET, ...leb(cache.array), ...key(local, ordinal), 0x46,
+    // A block of the type's own: it takes the arguments already on the stack.
+    IF, ...constant(wanted.index), ...given, CALL_INDIRECT, ...leb(wanted.index), 0,
+    ELSE, ...given, CALL, ...leb(slow), END]
+}
+
+/** Prints the line numbered `said`, the first time this thread makes such a call. */
+function say (cache: Cache, said: number): number[] {
+  const flag = [GLOBAL_GET, ...leb(cache.global), CONST, ...constant(cache.size + said)]
+  return [...flag, GC, ARRAY_GET, ...leb(cache.array), 0x45, IF, VOID,
+    CONST, 0, TABLE_GET, ...leb(cache.hookTable), 0xd1, 0x45, IF, VOID,
+    ...flag, CONST, 1, GC, ARRAY_SET, ...leb(cache.array),
+    CONST, ...constant(said), CONST, 0, CALL_INDIRECT, ...leb(cache.hookType), ...leb(cache.hookTable),
+    END, END]
+}
+
+/** `said` gives the number of the line to print for a callee whose values are not the caller's kind of number. */
+export function slowStub (cache: Cache, wanted: Known, ordinal: number, others: ReadonlyArray<Known & { readonly said: number | undefined }>): Uint8Array {
+  const index = wanted.type.parameters.length
+  const found = index + 1
+  const result = wanted.type.results[0]
+  const given = arguments_(index)
+  const call = (type: number): number[] => [GET, ...leb(index), CALL_INDIRECT, ...leb(type), 0]
+  const is = (type: number): number[] => [GET, ...leb(found), GC, REF_TEST, ...constant(type)]
+  const code: number[] = [1, 1, FUNCREF, GET, ...leb(index), TABLE_GET, 0, TEE, ...leb(found), 0x1a]
+  code.push(...is(wanted.index), IF, VOID)
+  if (ordinal + 1 < 1 << TYPE_BITS) code.push(...entry(cache, index), ...key(index, ordinal), GC, ARRAY_SET, ...leb(cache.array))
+  code.push(...given, ...call(wanted.index), RETURN, END)
+  for (const other of others) {
+    code.push(...is(other.index), IF, VOID)
+    if (other.said !== undefined) code.push(...say(cache, other.said))
+    other.type.parameters.forEach((kind, at) => {
+      const from = wanted.type.parameters[at]
+      code.push(...from === undefined ? zero(kind) : [GET, ...leb(at), ...convert(from, kind)])
+    })
+    code.push(...call(other.index))
+    const answer = other.type.results[0]
+    if (result === undefined) code.push(...answer === undefined ? [] : [0x1a])
+    else code.push(...answer === undefined ? zero(result) : convert(answer, result))
+    code.push(RETURN, END)
+  }
+  // Nothing fits: the call as it was, for the engine's own trap.
+  code.push(...given, ...call(wanted.index), END)
+  return body(code)
+}

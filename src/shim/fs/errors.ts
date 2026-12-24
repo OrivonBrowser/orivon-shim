@@ -7,6 +7,7 @@
 
 import { receivedText } from '../arg-errors.js'
 import { codedError, isOrivonError, toNodeError, type NodeShapedError } from '../node-errors.js'
+import { textOfBytes } from './name-bytes.js'
 
 export type PathLike = string | Uint8Array | URL
 
@@ -71,7 +72,7 @@ function invalidPath (path: unknown): TypeError & { code: string } {
 /** A path as Node quotes it: a string as written, a Buffer's text, a `file:` URL's path. */
 export function pathText (path: PathLike): string {
   if (typeof path === 'string') return path
-  if (path instanceof Uint8Array) return new TextDecoder().decode(path)
+  if (path instanceof Uint8Array) return textOfBytes(path)
   if (path instanceof URL) {
     if (path.protocol !== 'file:') throw codedError(TypeError, 'ERR_INVALID_URL_SCHEME', 'The URL must be of scheme file')
     return decodeURIComponent(path.pathname)

@@ -19,6 +19,7 @@ export type SpawnFn = (command: string, args: readonly string[], options: SpawnO
 export interface SpawnSyncRequest {
   readonly command: string
   readonly args: readonly string[]
+  readonly argv0?: string
   readonly cwd?: string
   readonly ppid?: number
   readonly env: Readonly<Record<string, string>>
@@ -100,6 +101,7 @@ export async function runSpawnSync (
     ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
     env: request.env,
     stdio,
+    ...(request.argv0 === undefined ? {} : { argv0: request.argv0 }),
     ...(request.ppid === undefined ? {} : { [PARENT_PID]: request.ppid }),
     ...(request.killSignal === undefined ? {} : { killSignal: request.killSignal })
   }

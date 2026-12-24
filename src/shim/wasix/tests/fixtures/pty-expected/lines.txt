@@ -1,0 +1,108 @@
+-- plain
+echo 7:hello\x0d\x0a
+read 6:hello\x0a
+-- erase
+echo 8:ab\x08 \x08c\x0d\x0a
+read 3:ac\x0a
+-- erase control
+echo 11:a^A\x08 \x08\x08 \x08\x0d\x0a
+read 2:a\x0a
+-- erase empty
+echo 3:z\x0d\x0a
+read 2:z\x0a
+-- kill
+echo 16:abc\x08 \x08\x08 \x08\x08 \x08xy\x0d\x0a
+read 3:xy\x0a
+-- werase
+echo 31:one two-three\x08 \x08\x08 \x08\x08 \x08\x08 \x08\x08 \x08x\x0d\x0a
+read 10:one two-x\x0a
+-- werase spaces
+echo 21:ab cd  \x08 \x08\x08 \x08\x08 \x08\x08 \x08\x0d\x0a
+read 4:ab \x0a
+-- tab erase
+echo 19:a\x09b\x08 \x08\x08\x08\x08\x08\x08\x08\x08\x08 \x08!\x0d\x0a
+read 2:!\x0a
+-- control echo
+echo 7:a^B\x09b\x0d\x0a
+read 5:a\x02\x09b\x0a
+-- eof with text
+echo 3:abc
+read 3:abc
+-- eof empty
+read 0:
+-- lnext
+echo 8:a^\x08^Cb\x0d\x0a
+read 4:a\x03b\x0a
+-- lnext eof
+echo 6:^\x08^D\x0d\x0a
+read 2:\x04\x0a
+-- reprint
+echo 12:abc^R\x0d\x0aabc\x0d\x0a
+read 4:abc\x0a
+-- crlf
+echo 8:a\x0d\x0a\x0d\x0ab\x0d\x0a
+read 2:a\x0a
+read 1:\x0a
+read 2:b\x0a
+-- no icrnl
+echo 5:a^M\x0d\x0a
+read 3:a\x0d\x0a
+-- igncr
+echo 4:ab\x0d\x0a
+read 3:ab\x0a
+-- inlcr
+echo 3:a^M
+read 2:a\x0d
+-- istrip
+echo 3:A\x0d\x0a
+read 2:A\x0a
+-- iutf8 erase
+echo 8:a\xc3\xa9\x08 \x08\x0d\x0a
+read 2:a\x0a
+-- bytes erase
+echo 8:a\xc3\xa9\x08 \x08\x0d\x0a
+read 3:a\xc3\x0a
+-- no echo
+read 6:secre\x0a
+-- echonl
+echo 2:\x0d\x0a
+read 6:quiet\x0a
+-- no echoe
+echo 6:ab^?\x0d\x0a
+read 2:a\x0a
+-- no echoke
+echo 8:ab^U\x0d\x0a\x0d\x0a
+read 1:\x0a
+-- no echok
+echo 6:ab^U\x0d\x0a
+read 1:\x0a
+-- no echoctl
+echo 4:a\x02\x0d\x0a
+read 2:a\x0a
+-- no iexten
+echo 9:ab ^W^V\x0d\x0a
+read 6:ab \x17\x16\x0a
+-- own chars
+echo 23:ab\x08 \x08c\x08 \x08\x08 \x08de;fg|h^D\x0d\x0a
+read 3:de;
+read 3:fg|
+read 3:h\x04\x0a
+-- output
+out 9:a\x0d\x0ab\x0d\x09c\x0d\x0a
+raw out 3:a\x0ab
+ocrnl 4:a\x0ab\x0a
+xtabs 9:ab    c\x0d\x0a
+onocr 3:ab\x0d
+-- stop and start
+write while stopped: EAGAIN
+write after start: 5
+out 6:gone\x0d\x0a
+nothing typed: EAGAIN
+-- flush
+echo 13:typed\x0d\x0amore\x0d\x0a
+readable after flush 0
+echo 4:half
+half a line readable 0
+read 4:half
+-- long line
+read 4096 ends newline 1

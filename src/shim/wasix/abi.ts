@@ -5,6 +5,8 @@
 export const PREVIEW1 = 'wasi_snapshot_preview1'
 export const WASIX = 'wasix_32v1'
 export const THREADS = 'wasi'
+/** Linux calls WASIX has no function for, by number (kernel/calls/linux.ts). */
+export const ORIVON = 'orivon_32v1'
 
 export const SIGNATURES = {
   // wasi_snapshot_preview1
@@ -41,7 +43,9 @@ export const SIGNATURES = {
   // wasi
   'thread-spawn': 'i',
   // An older name of thread_spawn_v2 that Wasmer still answers to.
-  thread_spawn: 'ii'
+  thread_spawn: 'ii',
+  // orivon_32v1: (number, a, b, c, d, e, f), answered with an i64.
+  syscall: 'iIIIIII'
 } as const satisfies Readonly<Record<string, string>>
 
 /**
@@ -55,6 +59,8 @@ export const PRIVATE_SIGNATURES = {
   $fork_copy: 'iii',
   /** vfork: (where the child's number goes); the thread is the child until it leaves. */
   $fork_borrow: 'i',
+  /** A first shared mapping: (the saved stack's address, its length). The thread goes on in a module with the arena. */
+  $share_memory: 'ii',
   /** A signal's default action ran and the program ends by it: (signal). */
   $signal_exit: 'i',
   // Libraries (kernel/calls/libraries.ts): the record of what every thread has to hold, and the files behind it.
@@ -77,6 +83,8 @@ export const PRIVATE_SIGNATURES = {
 export type CallName = keyof typeof SIGNATURES
 export type PrivateCallName = keyof typeof PRIVATE_SIGNATURES
 export type AnyCallName = CallName | PrivateCallName
+/** What a program imports from `orivon_32v1` that a guest answers itself, so it has no number on the channel. */
+export type GuestOnlyName = 'dl_modules' | 'dl_address' | 'dl_next' | 'preempt' | 'context_own_stack'
 
 export const CALL_NAMES: readonly AnyCallName[] = [...Object.keys(SIGNATURES), ...Object.keys(PRIVATE_SIGNATURES)] as AnyCallName[]
 const NUMBERS: ReadonlyMap<string, number> = new Map(CALL_NAMES.map((name, index) => [name, index]))
@@ -88,6 +96,9 @@ export function callNumber (name: AnyCallName): number {
 export function signatureOf (name: AnyCallName): string {
   return name in SIGNATURES ? SIGNATURES[name as CallName] : PRIVATE_SIGNATURES[name as PrivateCallName]
 }
+
+/** The calls whose result is an i64. The channel carries 32 bits of it, which every answer here fits. */
+export const WIDE_RESULT: ReadonlySet<string> = new Set<CallName>(['syscall'])
 
 /** The calls that never answer an errno: the program declares them with no result. */
 export const NO_RESULT: ReadonlySet<string> = new Set<CallName>([

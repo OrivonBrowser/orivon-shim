@@ -78,7 +78,7 @@ describe('the notices of the third-party code the package ships', () => {
 
   it('reproduces the text of every LICENSE, COPYING and NOTICE file below src/', () => {
     const licenceFiles = sources.filter((path) => /^(LICEN[CS]E|COPYING|NOTICE)([-.]|$)/i.test(path.split('/').pop()!))
-    expect(licenceFiles).toEqual(['src/shim/brotli/LICENSE-brotli.txt', 'src/shim/crypto-engine/LICENSE.openssl', 'src/shim/http2/LICENSE.nghttp2', 'src/shim/llhttp/LICENSE-llhttp.txt', 'src/shim/tls-engine/LICENSE.openssl', 'src/shim/zlib/LICENSE.zlib', 'src/shim/zstd/LICENSE.zstd'])
+    expect(licenceFiles).toEqual(['src/shim/brotli/LICENSE-brotli.txt', 'src/shim/crypto-engine/LICENSE.openssl', 'src/shim/http2/LICENSE.nghttp2', 'src/shim/llhttp/LICENSE-llhttp.txt', 'src/shim/tls-engine/LICENSE.openssl', 'src/shim/wasix/programs/LICENSE.dash.txt', 'src/shim/wasix/programs/LICENSE.dejavu.txt', 'src/shim/wasix/programs/LICENSE.toybox.txt', 'src/shim/zlib/LICENSE.zlib', 'src/shim/zstd/LICENSE.zstd'])
     for (const path of licenceFiles) {
       const text = squash(readFileSync(join(ROOT, path), 'utf8'))
       expect(squash(notice), `${path} is not reproduced in NOTICE`).toContain(text)
@@ -114,7 +114,7 @@ describe('the notices of the third-party code the package ships', () => {
       // Mozilla's root store states no copyright line: the notice its licence asks for is the whole text.
       if (/^This Source Code Form is subject to the terms of the Mozilla Public\s+License, v\. 2\.0\./m.test(section.body)) continue
       expect(section.body, section.title).toMatch(/Copyright/)
-      expect(section.body, section.title).toMatch(/Permission is hereby granted|Redistribution and use|Copying and\s+distribution of this file|Apache License\s+Version 2\.0/)
+      expect(section.body, section.title).toMatch(/Permission is hereby granted|Permission to use, copy, modify|Redistribution and use|Copying and\s+distribution of this file|Apache License\s+Version 2\.0/)
     }
   })
 

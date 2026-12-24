@@ -3,10 +3,10 @@
 // folder: a file's time cannot be moved without writing its bytes, which another tab may be writing, so a file's time is
 // kept beside it (times.ts) and the disk's stays.
 
-import { getOrivon } from '../orivon-global.js'
 import { guarded } from './paths.js'
 import { guardedSync, type SyncOrivonFs } from './sync-orivon.js'
 import { isRootPath } from './root.js'
+import { appFs } from './disk-names.js'
 
 /** Times set further than this from now are a copy of another time, and the disk's own time stays. */
 const NOW_MS = 2000
@@ -19,7 +19,7 @@ const probeIn = (folder: string): string => `${folder}/.orivon-shim-touch-${Math
 
 /** Whether the folder's time was moved. */
 export async function touch (folder: string): Promise<boolean> {
-  const fs = getOrivon().fs
+  const fs = appFs()
   const probe = probeIn(folder)
   try {
     await guarded(async () => { await (await fs.open(probe, 'wx')).close() })

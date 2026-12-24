@@ -2,6 +2,7 @@
 // frames asyncify writes, the exported globals that move with a stack, and the free part of the stack the frames go to.
 // The frames and the program's own stack share one region, from its lowest byte up to the stack pointer.
 
+import type { GuestMemory } from '../../wasi/memory.js'
 import type { Entry } from '../messages.js'
 import type { ModuleInfo } from '../module-info.js'
 
@@ -51,49 +52,59 @@ function globalValue (instance: WebAssembly.Instance, name: string): number | un
   return value instanceof WebAssembly.Global ? Number(value.value) >>> 0 : undefined
 }
 
+/** The stack of a program that loads libraries, which the host placed: every module imports its pointer. */
+export interface LinkedStack {
+  readonly pointer: WebAssembly.Global
+  readonly low: number
+}
+
+/**
+ * What is left alone below a stack that begins at address 0: C library code reads through a null pointer where the
+ * pointer is optional, and finds nothing only while nothing was written there.
+ */
+export const NULL_PAGE = 1024
+
 /**
  * Where the frames of a thread's stack may go. A thread's start struct names its stack; the first stack lies between the
  * data and the stack pointer's first value, and below the data when the program puts its stack first.
  */
-export function stackRoom (instance: WebAssembly.Instance, memory: WebAssembly.Memory, entry: Entry): StackRoom {
-  const pointer = globalValue(instance, '__stack_pointer') ?? 0
+export function stackRoom (instance: WebAssembly.Instance, memory: GuestMemory, entry: Entry, linked?: LinkedStack): StackRoom {
+  const pointer = linked === undefined ? globalValue(instance, '__stack_pointer') ?? 0 : Number(linked.pointer.value) >>> 0
   let started = entry
   while (started.kind === 'rewind') started = started.entry
   if (started.kind === 'thread') {
-    const view = new DataView(memory.buffer)
-    const top = view.getUint32(started.start, true)
-    const size = view.getUint32(started.start + THREAD_STACK_SIZE_AT, true)
+    const top = memory.readU32(started.start)
+    const size = memory.readU32(started.start + THREAD_STACK_SIZE_AT)
     return { low: Math.max(0, top - size), pointer }
   }
+  if (linked !== undefined) return { low: linked.low, pointer }
   const low = globalValue(instance, '__stack_low')
-  if (low !== undefined) return { low, pointer }
+  if (low !== undefined) return { low: Math.max(low, NULL_PAGE), pointer }
   const dataEnd = globalValue(instance, '__data_end') ?? 0
-  return { low: dataEnd < pointer ? dataEnd : 0, pointer }
+  return { low: dataEnd < pointer ? dataEnd : NULL_PAGE, pointer }
 }
 
 /** Starts an unwind into the free part of the stack; false when not even the header fits. */
-export function beginUnwind (asyncify: Asyncify, memory: WebAssembly.Memory, room: StackRoom): boolean {
+export function beginUnwind (asyncify: Asyncify, memory: GuestMemory, room: StackRoom): boolean {
   if (room.pointer - room.low < HEADER) return false
-  const view = new DataView(memory.buffer)
-  view.setUint32(room.low, room.low + HEADER, true)
-  view.setUint32(room.low + 4, room.pointer, true)
+  memory.u32(room.low, room.low + HEADER)
+  memory.u32(room.low + 4, room.pointer)
   asyncify.startUnwind(room.low)
   return true
 }
 
 /** Ends an unwind: the frames it wrote, copied out of memory. asyncify has trapped by now if they did not fit. */
-export function endUnwind (asyncify: Asyncify, memory: WebAssembly.Memory, room: StackRoom): Uint8Array {
-  const end = new DataView(memory.buffer).getUint32(room.low, true)
+export function endUnwind (asyncify: Asyncify, memory: GuestMemory, room: StackRoom): Uint8Array {
+  const end = memory.readU32(room.low)
   asyncify.stopUnwind()
-  return new Uint8Array(memory.buffer).slice(room.low + HEADER, end)
+  return memory.bytes(room.low + HEADER, end - room.low - HEADER).slice()
 }
 
 /** Puts saved frames back and starts the rewind: the next call of the entry goes to where the stack was saved. */
-export function beginRewind (asyncify: Asyncify, memory: WebAssembly.Memory, low: number, frames: Uint8Array): void {
-  new Uint8Array(memory.buffer).set(frames, low + HEADER)
-  const view = new DataView(memory.buffer)
-  view.setUint32(low, low + HEADER + frames.length, true)
-  view.setUint32(low + 4, low + HEADER + frames.length, true)
+export function beginRewind (asyncify: Asyncify, memory: GuestMemory, low: number, frames: Uint8Array): void {
+  memory.bytes(low + HEADER, frames.length).set(frames)
+  memory.u32(low, low + HEADER + frames.length)
+  memory.u32(low + 4, low + HEADER + frames.length)
   asyncify.startRewind(low)
 }
 
@@ -104,20 +115,40 @@ export function framesEnd (room: StackRoom, frames: Uint8Array): number {
 
 export type Globals = Record<string, number | bigint>
 
-function movingGlobals (info: ModuleInfo): string[] {
-  return info.exports.filter((entry) => entry.kind === 'global' && info.globals[entry.index]?.mutable === true).map((entry) => entry.name)
+const STACK_POINTER = '__stack_pointer'
+
+type Moving = ReadonlyArray<readonly [string, WebAssembly.Global]>
+
+// Looked up once: every setjmp asks.
+const movers = new WeakMap<WebAssembly.Instance, Moving>()
+
+function movingGlobals (instance: WebAssembly.Instance, info: ModuleInfo): Moving {
+  let found = movers.get(instance)
+  if (found === undefined) {
+    const exported = instance.exports as Record<string, WebAssembly.Global>
+    // asyncify's own two, which a program with libraries exports, hold nothing between stacks.
+    found = info.exports.filter((entry) => entry.kind === 'global' && info.globals[entry.index]?.mutable === true && !entry.name.startsWith('__asyncify_'))
+      .map((entry) => [entry.name, exported[entry.name] as WebAssembly.Global] as const)
+    movers.set(instance, found)
+  }
+  return found
 }
 
 /**
  * The exported globals a program changes (the stack pointer, the base of thread-local storage). asyncify's own two are not
  * exported and hold nothing between stacks.
  */
-export function saveGlobals (instance: WebAssembly.Instance, info: ModuleInfo): Globals {
-  const exported = instance.exports as Record<string, WebAssembly.Global>
-  return Object.fromEntries(movingGlobals(info).map((name) => [name, (exported[name] as WebAssembly.Global).value as number | bigint]))
+export function saveGlobals (instance: WebAssembly.Instance, info: ModuleInfo, linked?: LinkedStack): Globals {
+  const saved: Globals = {}
+  for (const [name, global] of movingGlobals(instance, info)) saved[name] = global.value as number | bigint
+  if (linked !== undefined) saved[STACK_POINTER] = linked.pointer.value as number
+  return saved
 }
 
-export function restoreGlobals (instance: WebAssembly.Instance, globals: Globals): void {
+export function restoreGlobals (instance: WebAssembly.Instance, globals: Globals, linked?: LinkedStack): void {
   const exported = instance.exports as Record<string, WebAssembly.Global>
-  for (const [name, value] of Object.entries(globals)) (exported[name] as WebAssembly.Global).value = value
+  for (const [name, value] of Object.entries(globals)) {
+    if (name === STACK_POINTER && linked !== undefined) linked.pointer.value = value
+    else (exported[name] as WebAssembly.Global).value = value
+  }
 }

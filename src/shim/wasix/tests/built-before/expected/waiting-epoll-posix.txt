@@ -1,0 +1,7 @@
+dup-kept 1 0 [1 1]
+outer-add 0 0
+nested 1 0 [3 1]
+loop 32 0
+self 28 0
+last-closed 0 0
+add-file 63 0

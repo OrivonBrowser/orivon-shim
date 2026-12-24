@@ -24,8 +24,8 @@ const PAGE = 1 << 16
 
 export function scratch (call: Call, fds: DescriptorTable, cwd: string): Scratch {
   const memory = new GuestMemory()
-  const raw = new WebAssembly.Memory({ initial: 1 })
-  memory.bind(raw)
+  // Not a `WebAssembly.Memory`: each reserves addresses a browser runs out of at some 120 programs.
+  memory.bind({ buffer: new ArrayBuffer(PAGE) } as WebAssembly.Memory)
   let next = 8
   const place = (bytes = 8): number => {
     const at = next

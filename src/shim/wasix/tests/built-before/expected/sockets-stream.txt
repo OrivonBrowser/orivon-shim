@@ -1,0 +1,19 @@
+connect: Operation in progress
+writable: 1
+so_error: 0
+readable listener: 1
+accepted: 1
+peer is the client's port: 1
+getpeername port matches: 1
+early recv: Resource temporarily unavailable
+writev: 11
+peek: 5
+recv: 11 hello world
+send: 4
+waitall: 4
+shutdown write: 0
+send after shutdown: Broken pipe
+recv at end: 0
+still sends: 5
+half closed reads: 5 after
+recv after close: 0

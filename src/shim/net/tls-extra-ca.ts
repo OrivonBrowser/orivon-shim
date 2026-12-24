@@ -4,8 +4,8 @@
 // holds no certificate (or is a folder) is passed over without a word.
 
 import { toConfinedPath } from '../fs/paths.js'
-import { getOrivon } from '../orivon-global.js'
 import { certificatesIn, pemOf } from './tls-pem.js'
+import { appFs } from '../fs/disk-names.js'
 
 type ReadFileSync = (path: string) => Uint8Array | string
 
@@ -24,7 +24,7 @@ function warn (path: string, reason: string): void {
 /** The app's own `fs.readFileSync` when its bundle has one (../fs/fs.ts), else the browser's. */
 function read (path: string): Uint8Array | string {
   const fs = (globalThis as Record<symbol, unknown>)[Symbol.for('orivon.process.fs')] as { readFileSync: ReadFileSync } | undefined
-  return fs !== undefined ? fs.readFileSync(path) : getOrivon().fs.readFileSync(toConfinedPath(path, 'open'))
+  return fs !== undefined ? fs.readFileSync(path) : appFs().readFileSync(toConfinedPath(path, 'open'))
 }
 
 function load (): readonly string[] {

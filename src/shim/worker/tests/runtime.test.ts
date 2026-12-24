@@ -557,10 +557,11 @@ describe('runFork', () => {
     await runFork(forkStart(await orivonPort()), parent, scope, async () => {
       const proc = scope.process as unknown as { kill: (pid: number, signal?: string) => true, pid: number, on: (event: string, listener: (...args: unknown[]) => void) => void }
       proc.on('exit', () => seen.push('exit'))
-      proc.on('SIGUSR2', (...args) => { seen.push(args) })
+      // The listener is called later, so it is waited for, not a time it may take.
+      const heard = new Promise<void>((resolve) => { proc.on('SIGUSR2', (...args) => { seen.push(args); resolve() }) })
       proc.kill(proc.pid, 'SIGUSR2')
       seen.push('sent')
-      await new Promise((resolve) => setTimeout(resolve, 20))
+      await heard
       proc.kill(proc.pid, 'SIGTERM')
     })
     expect(parent.posts.filter((post) => post.type === 'exit')).toEqual([{ type: 'exit', code: null, signal: 'SIGTERM' }])

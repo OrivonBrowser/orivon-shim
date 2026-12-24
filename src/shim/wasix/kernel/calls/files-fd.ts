@@ -1,6 +1,10 @@
 // The calls on an open file that have a position, a size, times or names to list. Reading and writing at the position,
 // and the descriptors themselves, are io.ts.
 
+import { IN } from '../events/masks.js'
+import { keepSiteTimes } from '../meta/record.js'
+import { flushRecords } from '../../../fs/records.js'
+import { fileRoom } from '../jobs/limits.js'
 import { inodeFor } from '../../../wasi/fds.js'
 import { Filetype, encodeDirent, unsigned } from '../../../wasi/memory.js'
 import type { Call, CallFamily } from '../types.js'
@@ -9,27 +13,30 @@ import { fail, isErrno } from '../vfs/errno.js'
 import { RegularFile } from '../vfs/file.js'
 import { writeFilestat } from '../vfs/filestat.js'
 import { vfsFor } from '../vfs/index.js'
+import { PathDirectory } from '../vfs/path-file.js'
 import { MemoryFile } from '../vfs/memory.js'
 import { timesOf } from '../vfs/nodes.js'
 import { Positioned, Right } from '../vfs/positioned.js'
 import { timesAsked, type Vfs } from '../vfs/vfs.js'
 import { fileOf, iovecsOf, offsetOf } from './files-args.js'
+import { bytesOfText } from '../../../fs/name-bytes.js'
 
 const SUCCESS = 0
 const MAX_ADVICE = 5
 const DIRENT_BYTES = 24
-const utf8 = new TextEncoder()
 
 /** A file with a position and a size: a pipe, a socket or the terminal has neither. */
 function positioned (call: Call, fd: number): Positioned {
   const file = fileOf(call, fd)
   if (file instanceof Positioned) return file
+  if (file.pathOnly === true) fail('EBADF')
   return fail(file instanceof DirectoryFile ? 'EISDIR' : 'ESPIPE')
 }
 
 async function seek (call: Call, fd: number, offset: bigint, whence: number): Promise<number> {
   const file = fileOf(call, fd)
   if (file instanceof Positioned) return await file.seek(offset, whence)
+  if (file.pathOnly === true) fail('EBADF')
   if (!(file instanceof DirectoryFile)) fail('ESPIPE')
   // A folder has a position and no end.
   if (whence !== 0 && whence !== 1) fail('EINVAL')
@@ -39,6 +46,7 @@ async function seek (call: Call, fd: number, offset: bigint, whence: number): Pr
 
 async function sync (call: Call, fd: number): Promise<number> {
   const file = fileOf(call, fd)
+  await flushRecords()
   if (file instanceof Positioned) await file.sync()
   else if (!(file instanceof DirectoryFile)) fail('EINVAL')
   return SUCCESS
@@ -46,6 +54,7 @@ async function sync (call: Call, fd: number): Promise<number> {
 
 /** An entry's number and kind, or undefined when it has gone since the folder was listed. */
 async function describe (vfs: Vfs, call: Call, entry: ListingEntry): Promise<{ ino: bigint, filetype: number } | undefined> {
+  if (entry.stored !== undefined && entry.filetype !== undefined) return { ino: vfs.nodes.inoOf(entry.stored), filetype: entry.filetype }
   try {
     const { ino, filetype } = await vfs.stat('/', entry.path, false, call)
     return { ino, filetype: entry.filetype ?? filetype }
@@ -53,15 +62,26 @@ async function describe (vfs: Vfs, call: Call, entry: ListingEntry): Promise<{ i
     if (isErrno(error, 'ENOENT')) return undefined
     // What the broker will not describe (a link of the host system that leads out) is listed without its kind.
     if (!isErrno(error, 'EACCES') && !isErrno(error, 'EPERM') && !isErrno(error, 'ELOOP')) throw error
-    return { ino: inodeFor(entry.path), filetype: entry.filetype ?? Filetype.UNKNOWN }
+    // A folder that may be read and not searched still tells what kind each name is, as Linux does.
+    return { ino: inodeFor(entry.path), filetype: entry.filetype ?? (isErrno(error, 'EACCES') ? await vfs.listedKind(entry.path) : Filetype.UNKNOWN) }
   }
 }
+
+/** The sysroot's `DT_FIFO`, which preview1 numbers as a stream socket; a socket is listed as a datagram one. */
+const DT_FIFO = 6
+const LISTED_SOCKET = 5
+
+const listedType = (filetype: number): number => filetype === 0 ? DT_FIFO : filetype === DT_FIFO ? LISTED_SOCKET : filetype
 
 async function readDirectory (call: Call, fd: number, bufPtr: number, bufLen: number, cookie: bigint, usedPtr: number): Promise<number> {
   const directory = fileOf(call, fd)
   if (!(directory instanceof DirectoryFile)) fail('ENOTDIR')
+  if (directory instanceof PathDirectory) fail('EBADF')
   const vfs = vfsFor(call.kernel)
-  if (cookie === 0n || directory.listing === undefined) directory.listing = await vfs.list(directory.base(), call)
+  if (cookie === 0n || directory.listing === undefined) {
+    directory.listing = await vfs.list(directory.base(), call)
+    vfs.events.used(directory, IN.ACCESS)
+  }
   const listing = directory.listing
   const room = unsigned(bufLen)
   call.memory.bytes(bufPtr, room)
@@ -73,13 +93,14 @@ async function readDirectory (call: Call, fd: number, bufPtr: number, bufLen: nu
     for (let size = 0; index + batch.length < listing.length && size < room - used;) {
       const entry = listing[index + batch.length] as ListingEntry
       batch.push(entry)
-      size += DIRENT_BYTES + utf8.encode(entry.name).length
+      size += DIRENT_BYTES + bytesOfText(entry.name).length
     }
     const found = await Promise.all(batch.map(async (entry) => await describe(vfs, call, entry)))
     for (const [at, entry] of batch.entries()) {
       const info = found[at]
       if (info === undefined) continue
-      const bytes = encodeDirent(BigInt(index + at + 1), info.ino, utf8.encode(entry.name), info.filetype)
+      // A FIFO has no type in preview1, and `stat` reads the unknown one as a FIFO; `d_type` has a number for it.
+      const bytes = encodeDirent(BigInt(index + at + 1), info.ino, bytesOfText(entry.name), listedType(info.filetype))
       // The last entry is cut at the end of the buffer: a full buffer is how the program knows to ask again.
       const part = bytes.subarray(0, room - used)
       call.memory.bytes(unsigned(bufPtr) + used, part.length).set(part)
@@ -98,6 +119,11 @@ function refuseDropped (call: Call, fd: number, right: bigint): void {
   if (rights !== undefined && (rights.base & right) === 0n) fail('EACCES')
 }
 
+/** A size past RLIMIT_FSIZE is refused whole, not cut short. */
+function wholeSize (call: Call, size: number): void {
+  if (fileRoom(call, 0, size) < size) fileRoom(call, size, 1)
+}
+
 export const fileDescriptorCalls: CallFamily = {
   async fd_filestat_get (call: Call, fd: number, ptr: number) {
     writeFilestat(call.memory, ptr, await fileOf(call, fd).stat(call))
@@ -105,9 +131,9 @@ export const fileDescriptorCalls: CallFamily = {
   },
   async fd_filestat_set_size (call: Call, fd: number, size: bigint) {
     const file = fileOf(call, fd)
-    // As Wasmer words a file or folder without the right to change its size.
-    if (file instanceof DirectoryFile || (file instanceof Positioned && !file.writable)) fail('EACCES')
-    if (!(file instanceof Positioned)) fail('EINVAL')
+    // As Linux: a folder, or a file not opened for writing, is no descriptor to change the size of.
+    if (!(file instanceof Positioned) || !file.writable) fail('EINVAL')
+    wholeSize(call, offsetOf(size))
     await file.setSize(offsetOf(size))
     return SUCCESS
   },
@@ -116,9 +142,15 @@ export const fileDescriptorCalls: CallFamily = {
     const set = { atim: BigInt.asUintN(64, atim), mtim: BigInt.asUintN(64, mtim), flags }
     if (file instanceof RegularFile) {
       const stat = await file.current()
-      file.node.set = { ...timesAsked(timesOf(file.node, stat), set), size: stat.size, hostMtimeMs: stat.mtimeMs }
+      const asked = timesAsked(timesOf(file.node, stat), set)
+      const { key } = file.node
+      if (key === undefined) file.node.set = { ...asked, size: stat.size, hostMtimeMs: stat.mtimeMs }
+      // 1 and 2 set atime (to a value, or now), 4 and 8 mtime.
+      else await keepSiteTimes(key, stat, (flags & 3) !== 0 ? asked.atimNs : undefined, (flags & 12) !== 0 ? asked.mtimNs : undefined)
+      vfsFor(call.kernel).events.used(file, IN.ATTRIB)
     } else if (file instanceof MemoryFile) {
       file.node.times = timesAsked(file.node.times, set)
+      vfsFor(call.kernel).events.used(file, IN.ATTRIB)
     } else if (file instanceof DirectoryFile) {
       await vfsFor(call.kernel).setTimes('/', file.base(), true, set)
     } else if (file.kind !== 'device' && file.kind !== 'terminal') {
@@ -141,7 +173,7 @@ export const fileDescriptorCalls: CallFamily = {
   },
   async fd_pread (call: Call, fd: number, iovsPtr: number, iovsLen: number, offset: bigint, nreadPtr: number) {
     const file = positioned(call, fd)
-    // Wasmer refuses this one with EACCES, which is what the C library's `mmap` of a write-only file answers with.
+    // Wasmer refuses this one with EACCES, which is what a C library's `mmap` of a write-only file answers with.
     if (!file.readable) fail('EACCES')
     const iovecs = iovecsOf(call.memory, iovsPtr, iovsLen)
     const data = await file.readAt(offsetOf(offset), iovecs.reduce((sum, iov) => sum + iov.len, 0))
@@ -151,7 +183,8 @@ export const fileDescriptorCalls: CallFamily = {
   async fd_pwrite (call: Call, fd: number, iovsPtr: number, iovsLen: number, offset: bigint, nwrittenPtr: number) {
     const file = positioned(call, fd)
     const data = call.memory.gather(iovecsOf(call.memory, iovsPtr, iovsLen))
-    call.memory.u32(nwrittenPtr, await file.writeAt(offsetOf(offset), data))
+    const at = offsetOf(offset)
+    call.memory.u32(nwrittenPtr, await file.writeAt(at, data.subarray(0, fileRoom(call, at, data.length))))
     return SUCCESS
   },
   async fd_sync (call: Call, fd: number) { return await sync(call, fd) },
@@ -162,7 +195,12 @@ export const fileDescriptorCalls: CallFamily = {
     if (!file.writable) fail('EACCES')
     if (len <= 0n) fail('EINVAL')
     const end = offsetOf(offsetOf(offset) === 0 ? len : offset + len)
-    if (end > await file.size()) await file.setSize(end)
+    if (end > await file.size()) {
+      wholeSize(call, end)
+      // A regular file is grown, never set to a length: another may have written past `end` since its size was asked.
+      if (file instanceof RegularFile) await file.grow(end)
+      else await file.setSize(end)
+    }
     return SUCCESS
   },
   fd_advise (call: Call, fd: number, offset: bigint, len: bigint, advice: number) {

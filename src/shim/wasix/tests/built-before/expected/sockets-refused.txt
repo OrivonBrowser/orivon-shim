@@ -1,0 +1,5 @@
+blocking: Connection refused
+nonblocking: Operation in progress
+events: out=0 err=1
+so_error: Connection refused
+so_error again: 0

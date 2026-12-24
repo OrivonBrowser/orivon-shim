@@ -417,7 +417,8 @@ describe('reporting', () => {
   })
 
   // Windows has no mode that denies a read to the file's owner: chmod only sets or clears the read-only attribute, which a read ignores.
-  it.skipIf(process.platform === 'win32')('reports a file the permissions deny', () => {
+  // Root reads what the mode denies.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('reports a file the permissions deny', () => {
     const root = repo({ 'src/shim/shut.ts': install(PLATFORM) })
     chmodSync(join(root, 'src/shim/shut.ts'), 0o000)
     const result = checkPageGlobals(root)

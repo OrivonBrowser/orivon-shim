@@ -1,0 +1,28 @@
+read(fd, buf, 3) -> ok
+tell 3 3
+end 8
+read(other, buf, 10) -> ok
+read 89
+lseek(fd, -100, SEEK_CUR) -> EINVAL
+lseek(fd, -1, SEEK_SET) -> EINVAL
+lseek(fd, 0, 99) -> EINVAL
+tell 10
+pread(fd, buf, 4, 2) -> ok
+pread 2345 tell 10
+pwrite(fd, "AB", 2, 1) -> ok
+pread(fd, buf, 4, 100) -> ok
+cat f: [0AB3456789] 10
+write(fd, "z", 1) -> ok
+size 16
+pread(fd, buf, 8, 9) -> ok
+sparse 57 0 0 z
+ftruncate(fd, 4) -> ok
+ftruncate(fd, 8) -> ok
+pread(fd, buf, 8, 0) -> ok
+cut 0AB3 0 0
+ftruncate(fd, -1) -> EINVAL
+fallocate ok
+size 12
+fadvise ok
+fsync(fd) -> ok
+fdatasync(fd) -> ok

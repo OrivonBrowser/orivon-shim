@@ -3,23 +3,31 @@
 // child or a thread, and every Worker parses all of its script before it runs a line.
 
 import './early-globals.js'
+import { carryFrom } from './origin-link.js'
 import type { ParentChannel } from './parent.js'
 import type { ToWorker } from './protocol.js'
 import { runThreaded } from './runtime-spawn-wasix.js'
+import { stamp } from '../wasix/stamp.js'
 
 const scope = globalThis as unknown as {
   close: () => void
   postMessage: (message: unknown, transfer: Transferable[]) => void
   onmessage: ((event: MessageEvent<ToWorker>) => void) | null
 }
+stamp('the kernel\'s Worker runs')
 const handlers: Array<(message: ToWorker) => void> = []
 const parent: ParentChannel = {
   post: (message, transfer = []) => { scope.postMessage(message, transfer) },
   onMessage: (handler) => { handlers.push(handler) }
 }
 
+/** Set where the page that started this program carries the app's channels to it (origin-link.ts): what it changes in the files is heard that way. */
+let isLinks: ((message: ToWorker) => boolean) | undefined
+
 scope.onmessage = (event) => {
   const message = event.data
+  if (isLinks?.(message) === true) return
+  if (message.type === 'spawn' && message.origin !== undefined) isLinks = carryFrom(message.origin, parent.post, false)
   if (message.type === 'spawn' && message.program.kind === 'threaded') void runThreaded(message, message.program, parent, WebAssembly).finally(() => { scope.close() })
   else for (const handler of handlers) handler(message)
 }

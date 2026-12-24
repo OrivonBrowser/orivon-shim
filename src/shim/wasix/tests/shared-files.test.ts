@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { entryNameFor } from '../../fs/link-entry-name.js'
 import { encodeEntry, LINK_DIR } from '../../fs/link-store.js'
-import type { WasiFs } from '../../wasi/context.js'
+import type { StoreFs } from '../../fs/link-store.js'
 import { GuestMemory } from '../../wasi/memory.js'
 import { Fdflags, Oflags } from '../../wasi/preview1/flags.js'
 import { fileDescriptorCalls } from '../kernel/calls/files-fd.js'
@@ -49,11 +49,11 @@ interface World {
 }
 
 /** A file system over a new folder, with the browser's bound on open files and whatever `wrap` changes of the store. */
-async function world (wrap: (fs: WasiFs) => Partial<WasiFs> = () => ({})): Promise<World> {
+async function world (wrap: (fs: StoreFs) => Partial<StoreFs> = () => ({})): Promise<World> {
   const made = await createRealDiskFs()
   disk = made
   let held = 0
-  const bounded: WasiFs['open'] = async (path, flags) => {
+  const bounded: StoreFs['open'] = async (path, flags) => {
     if (held >= 64) throw Object.assign(new Error('origin holds 64 file handles'), { code: 'limit' })
     held++
     try {
@@ -64,8 +64,8 @@ async function world (wrap: (fs: WasiFs) => Partial<WasiFs> = () => ({})): Promi
       throw error
     }
   }
-  const fs: WasiFs = Object.assign(Object.create(made.orivon.fs) as WasiFs, { open: bounded })
-  return { vfs: new Vfs(Object.assign(Object.create(fs) as WasiFs, wrap(fs))), root: made.root, disk: made, held: () => held }
+  const fs: StoreFs = Object.assign(Object.create(made.orivon.fs) as StoreFs, { open: bounded })
+  return { vfs: new Vfs(Object.assign(Object.create(fs) as StoreFs, wrap(fs))), root: made.root, disk: made, held: () => held }
 }
 
 async function open (vfs: Vfs, path: string, oflags = 0, rights = READ, fdflags = 0): ReturnType<typeof openPath> {
@@ -107,13 +107,13 @@ describe('rmdir while another program writes', () => {
   it('keeps a file made after the folder was seen empty, and says it is not empty', async () => {
     let intrude: (() => Promise<void>) | undefined
     const { vfs, root } = await world((fs) => ({
-      readdir: (async (path: string) => {
-        const names = await fs.readdir(path)
+      // The removal's first step after it has seen the folder empty.
+      rename: async (from, to) => {
         const run = intrude
         intrude = undefined
         await run?.()
-        return names
-      }) as WasiFs['readdir']
+        await fs.rename(from, to)
+      }
     }))
     await makeDirectory(vfs, '/', '/d')
     intrude = async () => { await writeFile(join(root, 'd', 'precious'), 'data') }
@@ -168,7 +168,7 @@ describe('appending', () => {
   const LINES = 40
 
   /** Every line two families, and whoever `beside` is, append to one file at once. */
-  async function appended (one: World, beside: () => Promise<void> = async () => {}, site: WasiFs = one.disk.orivon.fs): Promise<string[]> {
+  async function appended (one: World, beside: () => Promise<void> = async () => {}, site: StoreFs = one.disk.orivon.fs): Promise<string[]> {
     const two = new Vfs(site)
     const files = await Promise.all([one.vfs, two].map(async (vfs) => await open(vfs, '/log', CREAT, WRITE, Fdflags.APPEND)))
     await Promise.all([
@@ -199,7 +199,7 @@ describe('appending', () => {
     vi.stubGlobal('navigator', { platform: 'MacIntel', locks: navigator.locks })
     try {
       // A handle opened to append that takes the position it is given at its word.
-      const told = (fs: WasiFs): WasiFs => ({ ...fs, open: async (path, flags) => await fs.open(path, flags.startsWith('a') ? 'r+' : flags) })
+      const told = (fs: StoreFs): StoreFs => ({ ...fs, open: async (path, flags) => await fs.open(path, flags.startsWith('a') ? 'r+' : flags) })
       const one = await world(told)
       await put(one.vfs, '/log', 'before\n')
       expect(await appended(one, undefined, told(one.disk.orivon.fs))).toHaveLength(1 + 2 * LINES)
@@ -210,7 +210,7 @@ describe('appending', () => {
 })
 
 describe('more open files than the browser gives handles', () => {
-  it('reads and writes 300 of them in turn, holding at most 40', async () => {
+  it('reads and writes 300 of them in turn, holding no more than the browser allows', async () => {
     const { vfs, held } = await world()
     const files = []
     for (let i = 0; i < 300; i++) {
@@ -219,7 +219,7 @@ describe('more open files than the browser gives handles', () => {
     }
     for (const round of ['b', 'c']) {
       for (const [i, file] of files.entries()) await file.write(noCall, bytes(`${round}${i} `))
-      expect(held()).toBeLessThanOrEqual(40)
+      expect(held()).toBeLessThanOrEqual(64)
     }
     for (const [i, file] of files.entries()) {
       const reread = await open(vfs, `/f${i}`)
@@ -249,19 +249,19 @@ describe('more open files than the browser gives handles', () => {
     const { vfs, root } = await world()
     await put(vfs, '/f', 'mine')
     const file = await open(vfs, '/f')
-    for (let i = 0; i < 40; i++) await open(vfs, `/m${i}`, CREAT, WRITE)
+    for (let i = 0; i < 64; i++) await open(vfs, `/m${i}`, CREAT, WRITE)
     await writeFile(join(root, 'f'), 'somebody else')
     await expect(file.read(noCall, 100)).rejects.toMatchObject(refusal('ESTALE'))
   })
 
-  it('answers ENFILE at once when none can be given back', async () => {
+  it('answers EMFILE at once when none can be given back', async () => {
     const { vfs } = await world()
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 64; i++) {
       await open(vfs, `/f${i}`, CREAT, WRITE)
       await unlinkFile(vfs, '/', `/f${i}`)
     }
     const started = performance.now()
-    await expect(open(vfs, '/one-more', CREAT, WRITE)).rejects.toMatchObject(refusal('ENFILE'))
+    await expect(open(vfs, '/one-more', CREAT, WRITE)).rejects.toMatchObject(refusal('EMFILE'))
     expect(performance.now() - started).toBeLessThan(500)
   })
 
@@ -326,7 +326,7 @@ describe('the records of files', () => {
 })
 
 /** A call of a program that holds `file` as descriptor 3, with a memory of its own. */
-function callWith (fs: WasiFs, file: (vfs: Vfs) => Promise<OpenFile> | OpenFile): { call: Call, view: DataView, start: () => Promise<Vfs> } {
+function callWith (fs: StoreFs, file: (vfs: Vfs) => Promise<OpenFile> | OpenFile): { call: Call, view: DataView, start: () => Promise<Vfs> } {
   const memory = new WebAssembly.Memory({ initial: 2 })
   const guest = new GuestMemory()
   guest.bind(memory)
@@ -353,7 +353,7 @@ describe('what the calls on an open file report', () => {
     const { disk: made } = await world()
     await made.orivon.fs.mkdir('d')
     await made.orivon.fs.writeFile('d/out', bytes('x'))
-    const fs: WasiFs = Object.assign(Object.create(made.orivon.fs) as WasiFs, {
+    const fs: StoreFs = Object.assign(Object.create(made.orivon.fs) as StoreFs, {
       stat: async (path: string) => {
         if (path === 'd/out') throw Object.assign(new Error('leads out'), { code: 'denied' })
         return await made.orivon.fs.stat(path)

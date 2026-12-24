@@ -17,10 +17,10 @@ describe('the memory of programs that have ended', () => {
     let most = before
     const watch = setInterval(() => { most = Math.max(most, size()) }, 10)
     const program = fixture('thread-side')
-    const result = await runProgram(program, { guestSource, files: { 'thread-side.wasm': program }, args: ['thread-side', 'children', '12'] })
+    const result = await runProgram(program, { guestSource, files: { 'thread-side.wasm': program }, args: ['thread-side', 'children', '24'], deepStack: false })
     clearInterval(watch)
     expect(result.stdout).toBe('done\n')
-    // Twelve children of 100 MB held at once would be 1200 more.
-    expect(most - before).toBeLessThan(700)
+    // Twenty-four children of 100 MB held at once would be 2400 more. A system may take its time to count one as gone.
+    expect(most - before).toBeLessThan(1200)
   })
 })

@@ -4,6 +4,7 @@ import { PathError } from '../../../wasi/fds.js'
 import { unsigned } from '../../../wasi/memory.js'
 import { Gone } from '../call.js'
 import { E, fail } from '../errno.js'
+import { threadSignals } from '../signal-state.js'
 import { NEVER, type Call, type CallFamily } from '../types.js'
 
 /** `__wasi_thread_start_t`: the top of the new stack first, its size near the end. */
@@ -21,7 +22,10 @@ function spawn (call: Call, startPtr: number): number {
   const start = unsigned(startPtr)
   call.memory.bytes(start, START_BYTES)
   if (call.memory.readU32(start + STACK_SIZE) > call.memory.readU32(start + STACK_TOP)) throw fail(E.INVAL)
-  return call.kernel.startThread(call.process, { kind: 'thread', start }).tid
+  const thread = call.kernel.startThread(call.process, { kind: 'thread', start })
+  // A new thread blocks what its maker blocks.
+  threadSignals(thread).blocked = threadSignals(call.thread).blocked
+  return thread.tid
 }
 
 function spawnInto (call: Call, startPtr: number, tidPtr: number): number {

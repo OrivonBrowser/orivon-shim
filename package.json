@@ -17,6 +17,9 @@
   "publishConfig": {
     "access": "public"
   },
+  "bin": {
+    "wasix-run": "scripts/wasix-run.mjs"
+  },
   "exports": {
     ".": {
       "types": "./src/shim/bundler/index.d.ts",
@@ -60,6 +63,7 @@
   "files": [
     "dist",
     "src",
+    "scripts/wasix-run.mjs",
     "!src/**/tests/**",
     "src/shim/**/tests/support/**",
     "src/shim/**/tests/fixtures/**",
@@ -81,7 +85,7 @@
     "check:electron-exports": "node scripts/electron-exports.mjs --check",
     "check:root-certificates": "node scripts/root-certificates.mjs --check",
     "smoke:pack": "node scripts/pack-smoke.mjs",
-    "prepack": "npm run build:dist"
+    "prepack": "npm run build:dist && node scripts/build-wasix-run.mjs"
   },
   "orivon": {
     "shimPackages": [

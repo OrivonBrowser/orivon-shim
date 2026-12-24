@@ -8,13 +8,14 @@ open("f/", O_RDONLY) -> ENOTDIR
 open("f/x", O_RDONLY) -> ENOTDIR
 open("nodir/x", O_WRONLY | O_CREAT, 0644) -> ENOENT
 open("new/", O_WRONLY | O_CREAT, 0644) -> EISDIR
-open("", O_RDONLY) -> ok
-open("d", O_RDONLY | O_CREAT, 0644) -> ok
+open("", O_RDONLY) -> ENOENT
+open("d", O_RDONLY | O_CREAT, 0644) -> EISDIR
 open("d", O_RDONLY | O_CREAT | O_EXCL, 0644) -> EEXIST
-read(fd, &c, 1) -> EACCES
-write(fd, "x", 1) -> EACCES
-ftruncate(fd, 0) -> EACCES
+read(fd, &c, 1) -> EBADF
+write(fd, "x", 1) -> EBADF
+ftruncate(fd, 0) -> EINVAL
 trunc ok
 cat f: [] 0
 cloexec 1
 cloexec 0
+open(".", O_TMPFILE | O_RDWR, 0600) -> ok

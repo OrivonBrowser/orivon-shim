@@ -2,24 +2,36 @@
 // Provisional: what real programs use, measured, would settle each number.
 
 export const LIMITS = {
-  /** Processes alive at once, the dead a parent has not collected included. */
+  /** Processes alive at once, the dead a parent has not collected included, where the site was granted no more. */
   processes: 64,
-  /** Threads alive at once, across every process. */
+  /** Threads alive at once, across every process, likewise. */
   threads: 512,
-  /** Descriptors open in one process. */
+  /**
+   * Shared memory a family may hold where the site was granted no more: anonymous mappings and segments whole, a mapped
+   * file by the bytes it holds (arena/layout.ts has addresses for 1 GiB at most).
+   */
+  sharedMemoryBytes: 1 << 28,
+  /** Descriptors open in one process until it raises `RLIMIT_NOFILE`, and the most it may raise it to. */
   descriptors: 1024,
-  /** Real file handles held at once; the browser gives a site 64, the page's own included (vfs/handles.ts). */
-  fileHandles: 40,
+  descriptorsHard: 1 << 19,
+  /** Named pipes the family holds, which no store keeps (vfs/fifo.ts). */
+  fifos: 4096,
+  /** Paths, and folders, whose look is remembered at once (vfs/seen.ts). */
+  seenPaths: 8192,
   /** Guest Workers kept waiting for the next thread. */
   idleWorkers: 8,
   /** The most bytes one read or one write moves; a program that asks for more is answered short. */
   transferBytes: 1 << 24,
   /** The most buffers one read or write may name (IOV_MAX). */
   iovecs: 1024,
+  /** Byte ranges locked on one file (kernel/locks.ts). */
+  lockRanges: 4096,
   /** A path, as Linux's PATH_MAX. */
   pathBytes: 4096,
   /** A program's arguments and environment together, as Linux's ARG_MAX. */
   argumentBytes: 1 << 21,
+  /** One of them with its ending zero, as Linux's MAX_ARG_STRLEN. */
+  argumentStringBytes: 1 << 17,
   /** A program or a library. */
   programBytes: 1 << 29,
   /** The folders of one PATH or library path that are searched. */
@@ -30,13 +42,56 @@ export const LIMITS = {
   siteWriteBytes: 1 << 16,
   /** Bytes the pipes and sockets of a family hold between them; past it a write waits as for its own full buffer. */
   familyBufferBytes: 1 << 26,
+  /** Pseudo terminals a family holds open at once. */
+  pseudoTerminals: 256,
   /** The most one write copies out of a program at a time. */
-  writePieceBytes: 1 << 16
+  writePieceBytes: 1 << 16,
+  /** Shared mappings of one process, as Linux's `max_map_count`. */
+  mappings: 65530,
+  /** inotify instances of one family, as Linux's `max_user_instances`. */
+  inotifyInstances: 128,
+  /** Paths one family watches, as Linux's `max_user_watches`. */
+  watches: 8192,
+  /** System V semaphore sets, and the semaphores in them together. */
+  semaphoreSets: 4096,
+  semaphores: 1 << 17,
+  /** System V message queues; each holds Linux's default of 16 KiB unless lowered. */
+  messageQueues: 1024,
+  /** POSIX message queues, as Linux's `queues_max`. */
+  posixQueues: 256,
+  namedSemaphores: 4096,
+  /** Questions the name server at 127.0.0.53 has out at once; past it the answer is SERVFAIL. */
+  dnsQueries: 64
 } as const
 
+/** What one family may hold of what a site declares in its manifest (`capabilities.resources`). */
+export interface Resources {
+  readonly programs: number
+  readonly threads: number
+  readonly sharedMemoryBytes: number
+  /** The browser knows the manifest member, so a developer can be told to declare more. */
+  readonly declarable?: boolean
+}
+
+/** Where the start says nothing (a host that is not a page): the arena may then fill its whole address range. */
+export const UNDECLARED: Resources = { programs: LIMITS.processes, threads: LIMITS.threads, sharedMemoryBytes: 1 << 30 }
+
+/** How long what the first program left running has to make a session of its own before the family ends. */
+export const DAEMON_GRACE_MS = 500
 /** How long a thread of an ended program has to leave its Worker before the Worker is terminated. */
 export const LEAVE_MS = 250
+/**
+ * How long a Worker may go on after `terminate()` on a program that only computes: Chromium takes two seconds. Nothing
+ * reports the end, so what such a thread could still write to is held this long.
+ */
+export const TERMINATE_MS = 2500
 /** How often a thread waiting in a futex is woken again until it has taken a flag. */
 export const REWAKE_MS = 5
 /** How long a signal that ends a program by default may stay untaken before the kernel ends the program itself. */
 export const SIGNAL_GRACE_MS = 3000
+
+/** How long after it was told to a process counts as stopped, where no parent has read of it before. */
+export const STOP_TAKES_MS = 20
+
+/** Names whose removal is remembered, so that a file made there again has a new inode number. */
+export const MAX_RETIRED_NAMES = 65536

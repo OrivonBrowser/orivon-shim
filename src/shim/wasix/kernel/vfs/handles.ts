@@ -1,7 +1,8 @@
-// The real file handles of a family. The browser gives a site 64 of them, the page's own included, and a program may hold
-// 1024 descriptors, so at most `LIMITS.fileHandles` are real: past that the one idle longest is given back and its file is
+// The real file handles of a family. The browser holds only so many open for a site, the page's own included (100,000, or
+// 64 or 1,024 in an older one), and says so with `limit`: past that the one idle longest is given back and its file is
 // opened again by its path when next used. A file that cannot be opened again (removed or replaced while open) keeps its
-// handle, and one that turns out to be another file (size or time unlike what the family left) answers ESTALE.
+// handle, and one that turns out to be another file (size or time unlike what the family left, with no write of the
+// family's own since) answers ESTALE.
 //
 // Calls made from here never go through the fs queue: a use of a handle is already inside it (host.ts), and a call that
 // waited for a place there to reopen one would wait for itself.
@@ -9,10 +10,13 @@
 import type { FileHandle, FileStat } from '../../../../contracts/handles.js'
 import { isLimit, retryLimited } from '../../../limit-retry.js'
 import type { WasiFs } from '../../../wasi/context.js'
-import { LIMITS } from '../limits.js'
+import { isPickedPath } from '../picked/place.js'
 import { fail, isErrno } from './errno.js'
 import { ask } from './host.js'
 import type { Node, Nodes } from './nodes.js'
+
+/** Whether a refusal is the broker's budget of calls, and not its bound on open handles. */
+const isBusy = (error: unknown): boolean => String((error as { message?: unknown }).message).includes('too frequently')
 
 export class Handles {
   /** Real handles held, those being opened included. */
@@ -23,14 +27,15 @@ export class Handles {
   readonly #all = new Set<PooledHandle>()
   #waiting: Array<() => void> = []
 
-  constructor (readonly fs: WasiFs, readonly nodes: Nodes, readonly most: number = LIMITS.fileHandles) {}
+  /** `most` is learned from the first refusal where none is given. */
+  constructor (readonly fs: WasiFs, readonly nodes: Nodes, public most: number = Number.POSITIVE_INFINITY) {}
 
-  /** Opens `key` with `flags`, in a place made for it. ENFILE when there is none to be had. */
+  /** Opens `key` with `flags`, in a place made for it. EMFILE when there is none to be had. */
   async open (key: string, flags: string): Promise<PooledHandle> {
     await this.room(false)
     this.#opening++
     try {
-      const handle = new PooledHandle(this, await this.#openFirst(key, flags), flags)
+      const handle = new PooledHandle(this, await this.openReal(key, flags), flags)
       this.#all.add(handle)
       return handle
     } catch (error) {
@@ -42,19 +47,25 @@ export class Handles {
     }
   }
 
-  async #openFirst (key: string, flags: string): Promise<FileHandle> {
+  /** Opens a real handle in the place already taken for it, giving others back where the browser holds no more. */
+  async openReal (key: string, flags: string): Promise<FileHandle> {
     const run = async (): Promise<FileHandle> => await this.fs.open(key, flags)
-    try {
-      return await run()
-    } catch (error) {
-      if (!isLimit(error)) throw error
-      // Others of the site hold handles too: one of ours makes way, and only then is it the call budget to wait for.
-      await this.#giveBackOne()
+    let full = false
+    for (;;) {
       try {
-        return await ask(run)
-      } catch (again) {
-        if (isLimit(again)) fail('ENFILE')
-        throw again
+        const real = await run()
+        // What the site may hold is what is held now, so the next one makes way before it is refused.
+        if (full) this.most = Math.max(1, this.#held)
+        return real
+      } catch (error) {
+        if (!isLimit(error)) throw error
+        // A refusal for calls made too fast is waited out with every handle kept: one given back is lost where another
+        // process writes the file meanwhile.
+        if (isBusy(error)) return await ask(run)
+        full = true
+        if (await this.#giveBackOne()) continue
+        if (this.#opening <= 1 && ![...this.#all].some((handle) => handle.inUse)) fail('EMFILE')
+        await this.settled()
       }
     }
   }
@@ -63,7 +74,7 @@ export class Handles {
   async room (anyway: boolean): Promise<void> {
     while (!anyway && this.#held >= this.most) {
       if (await this.#giveBackOne()) continue
-      if (this.#opening === 0 && ![...this.#all].some((handle) => handle.inUse)) fail('ENFILE')
+      if (this.#opening === 0 && ![...this.#all].some((handle) => handle.inUse)) fail('EMFILE')
       await new Promise<void>((resolve) => { this.#waiting.push(resolve) })
     }
     this.#held++
@@ -99,14 +110,6 @@ export class Handles {
 
   forget (handle: PooledHandle): void { this.#all.delete(handle) }
 
-  /** What the handle `by` just changed is what those given back must find again. */
-  async changed (by: PooledHandle): Promise<void> {
-    const others = [...this.#all].filter((handle) => handle !== by && handle.node === by.node && handle.givenBack)
-    if (others.length === 0) return
-    const stat = await by.stat()
-    for (const handle of others) handle.expect(stat)
-  }
-
   /** Whether a real handle is open on the file at `key`. */
   holds (key: string): boolean {
     return [...this.#all].some((handle) => handle.node?.key === key && !handle.givenBack)
@@ -137,8 +140,11 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
   /** Set while the real handle is being given back, opened again or swapped for one of another mode. */
   #changing: Promise<void> | undefined
   #left: FileStat | undefined
+  /** The record's count of the family's changes when the handle was given back: another descriptor may write meanwhile. */
+  #leftChanges: number | undefined
   #pinned = false
   #append = false
+  #closed = false
   readonly #readable: boolean
   readonly #writable: boolean
 
@@ -161,10 +167,9 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
   get idle (): boolean { return this.#real !== undefined && !this.inUse && !this.#pinned && this.node?.key !== undefined }
   get givenBack (): boolean { return this.#real === undefined }
 
-  expect (stat: FileStat): void { this.#left = stat }
-
   async #use<T> (run: (real: FileHandle) => Promise<T>): Promise<T> {
     while (this.#changing !== undefined || this.#real === undefined) {
+      if (this.#closed) fail('EBADF')
       if (this.#changing !== undefined) await this.#changing.catch(() => {})
       else await this.#change(async () => { await this.#reopen() })
     }
@@ -196,6 +201,8 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
   async giveBack (): Promise<void> {
     await this.#change(async () => {
       const real = this.#real as FileHandle
+      // Read first: a write on its way counts once more when it ends.
+      this.#leftChanges = this.node?.changes
       this.#left = await retryLimited(async () => await real.stat())
       await real.close()
       this.#real = undefined
@@ -211,11 +218,12 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
     try {
       // `a` would make a file that is gone.
       if (this.#append) await retryLimited(async () => await this.owner.fs.stat(key))
-      real = await retryLimited(async () => await this.owner.fs.open(key, this.#flags(this.#append)))
+      real = await this.owner.openReal(key, this.#flags(this.#append))
       const opened = real
       const stat = await retryLimited(async () => await opened.stat())
       const left = this.#left
-      if (left !== undefined && (stat.size !== left.size || stat.mtimeMs !== left.mtimeMs)) fail('ESTALE')
+      // The person's own programs write in what they picked: the file there now is the one.
+      if (left !== undefined && !isPickedPath(key) && this.node?.changes === this.#leftChanges && (stat.size !== left.size || stat.mtimeMs !== left.mtimeMs)) fail('ESTALE')
       this.#real = real
     } catch (error) {
       await real?.close().catch(() => {})
@@ -223,7 +231,7 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
       // Another of the file's names went meanwhile, and took its bytes back from the hidden file they were in.
       if (isErrno(error, 'ENOENT') && this.node?.key !== undefined && this.node.key !== key) return await this.#reopen()
       if (isErrno(error, 'ENOENT') || isErrno(error, 'EISDIR')) fail('ESTALE')
-      if (isLimit(error)) fail('ENFILE')
+      if (isLimit(error)) fail('EMFILE')
       throw error
     }
   }
@@ -241,6 +249,9 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
   async appending (append: boolean): Promise<boolean> {
     if (append === this.#append) return true
     await this.#use(async () => {})
+    // Another writer may be turning it at this moment: one change at a time, and nothing to do where it did the same.
+    while (this.#changing !== undefined) await this.#changing.catch(() => {})
+    if (append === this.#append) return true
     await this.#change(async () => {
       while (this.#busy > 0) await this.owner.settled()
       const key = this.node?.key
@@ -278,6 +289,8 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
   }
 
   async close (): Promise<void> {
+    // A call that comes after this finds the file closed: it is not opened again.
+    this.#closed = true
     await this.#changing?.catch(() => {})
     const real = this.#real
     this.#real = undefined

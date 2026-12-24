@@ -21,6 +21,7 @@ import { heldBytes, heldMoved } from './held-writes.js'
 import { toFsError, type FsCall } from './errors.js'
 import { attachPageFile, openPageFile, type PageFileWire } from './page-files.js'
 import { pageHooks } from './page-hooks.js'
+import { appFs, diskNames } from './disk-names.js'
 
 /** What orivon.fs.open's synchronous twin returns: a handle whose own methods block too (orivon-client.ts's `decodeSync`). */
 export interface SyncFileHandleWire {
@@ -130,7 +131,7 @@ function waiting (twin: SyncOrivonFs): SyncOrivonFs {
 /** The page's twin as the channel gives it, or `undefined` in a Worker and where there is none. */
 function pageChannel (): SyncOrivonFs | undefined {
   const twin = (getOrivon() as unknown as Record<symbol, { fs: SyncOrivonFs } | undefined>)[SYNCHRONOUS]?.fs
-  return twin === undefined || twin.open !== undefined ? undefined : waiting(twin)
+  return twin === undefined || twin.open !== undefined ? undefined : waiting(diskNames(twin))
 }
 
 /** The blocking side of a file the callback family opened on a page (page-files.ts), or `undefined` off a page. */
@@ -152,10 +153,11 @@ const pageTwins = new WeakMap<SyncOrivonFs, SyncOrivonFs>()
 /** `undefined` outside a Worker with shared memory -- never throws, for existsSync's own fallback to the page's whole-file-read route. */
 export function trySyncFs (): SyncOrivonFs | undefined {
   const twin = (orivonIfAny() as unknown as Record<symbol, { fs: SyncOrivonFs } | undefined> | undefined)?.[SYNCHRONOUS]?.fs
+  if (twin === undefined) return undefined
   // A Worker's twin has `open`, and no cap to get past.
-  if (twin === undefined || twin.open !== undefined) return twin
+  if (twin.open !== undefined) return diskNames(twin)
   let page = pageTwins.get(twin)
-  if (page === undefined) pageTwins.set(twin, page = withLargeFiles(twin))
+  if (page === undefined) pageTwins.set(twin, page = withLargeFiles(diskNames(twin)))
   return page
 }
 
@@ -165,7 +167,7 @@ export function readWholeSync (path: string): Uint8Array {
   const page = trySyncFs()
   if (page !== undefined && page.open === undefined) startBehind()
   try {
-    return getOrivon().fs.readFileSync(path)
+    return appFs().readFileSync(path)
   } catch (error) {
     const twin = trySyncFs()
     if (twin === undefined || !isLimit(error) || isBusy(error)) throw error

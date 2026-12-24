@@ -1,5 +1,5 @@
 // Pipes, socket pairs, event counters, poll and epoll with real programs (fixtures/waiting.c). The lines are Linux's,
-// which are Wasmer's wherever Wasmer does what Linux does: its pipe holds any amount, its epoll is edge-triggered
+// with WASI's errno numbers; they are Wasmer's wherever Wasmer does what Linux does: its pipe holds any amount, its epoll is edge-triggered
 // only and misses hang-ups, its event counter accepts short reads, and it never ends some absolute sleeps.
 
 import esbuild from 'esbuild'
@@ -16,13 +16,13 @@ const program = fixture('waiting')
 const CASES: ReadonlyArray<readonly [name: string, does: string, lines: readonly string[]]> = [
   ['pipe', 'carries bytes, ends its reader, and fails a writer nobody reads with SIGPIPE and EPIPE', [
     'pipe 0 0',
-    'type 0 0',
+    'type 4096 0',
     'flags 0 0',
     'write 5 0',
     'read-short 3 0',
     'read-rest 2 0',
-    'read-write-end -1 2',
-    'write-read-end -1 2',
+    'read-write-end -1 8',
+    'write-read-end -1 8',
     'zero-write 0 0',
     'read-empty -1 6',
     'write-last 3 0',
@@ -78,9 +78,9 @@ const CASES: ReadonlyArray<readonly [name: string, does: string, lines: readonly
     'in-on-write-end 0 0 in=0 out=0 hup=0 err=0 nval=0',
     'data-in 1 0 in=1 out=0 hup=0 err=0 nval=0',
     'closed-with-data 1 0 in=1 out=0 hup=1 err=0 nval=0',
-    'closed-empty 1 0 in=1 out=0 hup=1 err=0 nval=0',
+    'closed-empty 1 0 in=0 out=0 hup=1 err=0 nval=0',
     'nval 1 0 in=0 out=0 hup=0 err=0 nval=1',
-    'no-reader 1 0 in=0 out=0 hup=1 err=0 nval=0',
+    'no-reader 1 0 in=0 out=1 hup=0 err=1 nval=0',
     'negative 0 0 in=0 out=0 hup=0 err=0 nval=0',
     'file 1 0 in=1 out=1 hup=0 err=0 nval=0',
     'poll-nothing 0 0'
@@ -107,37 +107,37 @@ const CASES: ReadonlyArray<readonly [name: string, does: string, lines: readonly
   ]],
   ['epoll', 'is level and edge triggered and one-shot, and reports hang-ups and errors unasked', [
     'add 0 0',
-    'add-again 20 0',
-    'mod-absent 44 0',
-    'del-absent 44 0',
-    'add-bad-fd 8 0',
+    'add-again -1 20',
+    'mod-absent -1 44',
+    'del-absent -1 44',
+    'add-bad-fd -1 8',
     'empty 0 0',
-    'level 1 0 [1 1]',
-    'level-again 1 0 [1 1]',
+    'level 1 0 [1 in]',
+    'level-again 1 0 [1 in]',
     'mod-edge 0 0',
-    'edge 1 0 [1 1]',
+    'edge 1 0 [1 in]',
     'edge-again 0 0',
-    'edge-new-data 1 0 [1 1]',
+    'edge-new-data 1 0 [1 in]',
     'mod-oneshot 0 0',
-    'oneshot 1 0 [1 1]',
+    'oneshot 1 0 [1 in]',
     'oneshot-spent 0 0',
-    'rearmed 1 0 [1 1]',
+    'rearmed 1 0 [1 in]',
     'drained 0 0',
-    'writer-gone 1 0 [1 10]',
+    'writer-gone 1 0 [1 hup]',
     'del 0 0',
     'after-del 0 0',
-    'writable 1 0 [2 4]',
-    'no-reader 1 0 [2 c]',
+    'writable 1 0 [2 out]',
+    'no-reader 1 0 [2 out err]',
     'closed-watched 0 0'
   ]],
   ['epoll-posix', 'keeps a file open under another descriptor, nests, and refuses a loop', [
-    'dup-kept 1 0 [1 1]',
+    'dup-kept 1 0 [1 in]',
     'outer-add 0 0',
-    'nested 1 0 [3 1]',
-    'loop 32 0',
-    'self 28 0',
+    'nested 1 0 [3 in]',
+    'loop -1 32',
+    'self -1 28',
     'last-closed 0 0',
-    'add-file 63 0'
+    'add-file -1 63'
   ]],
   ['epoll-fair', 'takes turns when more files are ready than there is room for', [
     'round 2',
@@ -152,7 +152,7 @@ const CASES: ReadonlyArray<readonly [name: string, does: string, lines: readonly
   ]],
   ['pair', 'joins two stream sockets both ways', [
     'pair 0 0',
-    'type 57344',
+    'type 49152',
     'write 4 0',
     'read 4 0',
     'back 2 0',
@@ -161,12 +161,12 @@ const CASES: ReadonlyArray<readonly [name: string, does: string, lines: readonly
     'read-eof 0 0',
     'peer-closed 1 0 in=1 out=0 hup=1 err=0 nval=0',
     'write-after-close -1 64',
-    'fresh 1 0 [1 4]',
-    'closed 1 0 [1 2015]'
+    'fresh 1 0 [1 out]',
+    'closed 1 0 [1 in out hup rdhup]'
   ]],
   ['pair-dgram', 'keeps the bounds of datagrams', [
     'pair 0 0',
-    'type 57344',
+    'type 49152',
     'first 3 0',
     'cut 3 0',
     'rest-gone -1 6'

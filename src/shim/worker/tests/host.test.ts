@@ -109,6 +109,21 @@ describe('createChildHost', () => {
     vi.unstubAllGlobals()
   })
 
+  it('ends a child\'s Worker once the child is over, but not while it has children running', async () => {
+    const host = createChildHost({} as never)
+    const { page, hostSide } = pagePortPair()
+    host.addPage(hostSide)
+    nextProgram.value = { kind: 'threaded' }
+    const { message } = startChildMessage({ type: 'spawn', command: '/bin/x.wasm', args: ['x'], env: {}, preopens: {} } as never)
+    page.postMessage(message, [message.port])
+    await waitFor(() => createdWorkers[0]?.posted.length === 1, 'the start message')
+    const worker = createdWorkers[0] as FakeWorker
+    worker.emit({ type: 'exit', code: 0, signal: null, orphans: true })
+    expect(worker.terminated).toBe(false)
+    worker.emit({ type: 'gone' })
+    expect(worker.terminated).toBe(true)
+  })
+
   it('starts a fork, relays its FromWorker messages back to the page', async () => {
     const host = createChildHost({} as never)
     const { page, hostSide } = pagePortPair()
@@ -183,6 +198,35 @@ describe('createChildHost', () => {
     childPage.onmessage = (event) => { received.push(event.data as FromWorker) }
     await waitFor(() => received.length === 1, 'the started message to reach the page')
     expect(received[0]).toEqual({ type: 'started' })
+  })
+
+  it('hands a WASIX program what the site was granted of this computer, which the page does not send', async () => {
+    const { page, hostSide } = pagePortPair()
+    nextProgram.value = { kind: 'threaded', path: '/bin/tool.wasm', bytes: new Uint8Array() }
+    const app = {
+      undeclaredResources: { openFiles: 100_000, programs: 64, threads: 512, sharedMemoryBytes: 1 << 28 },
+      grants: async () => [{ capability: 'resources', patterns: ['programs:200'] }]
+    }
+    createChildHost({ app } as never).addPage(hostSide)
+    const { message } = startChildMessage({ type: 'spawn', command: '/bin/tool.wasm', args: ['/bin/tool.wasm'], env: {}, preopens: {} })
+    page.postMessage(message, [message.port])
+    await waitFor(() => createdWorkers[0]?.posted.length === 1, 'the start message')
+    expect(createdWorkers[0]!.posted[0]!.message).toMatchObject({ resources: { programs: 200, threads: 512, sharedMemoryBytes: 1 << 28, declarable: true } })
+  })
+
+  it('hands the Worker everything the page asked of a program, whatever a later field is called', async () => {
+    nextProgram.value = { kind: 'threaded' }
+    const { page, hostSide } = pagePortPair()
+    createChildHost({} as never).addPage(hostSide)
+    const asked = {
+      args: ['tool', 'x'], env: { A: '1' }, preopens: { '.': '/orivon/app' }, pid: 7, ppid: 3, programs: '/tools/',
+      terminal: { columns: 80, rows: 24 }, pipes: [3], ipc: 4, detached: true as const
+    }
+    const { message } = startChildMessage({ type: 'spawn', command: '/tool.wasm', ...asked })
+    page.postMessage(message, [message.port])
+    await waitFor(() => createdWorkers[0]?.posted.length === 1, 'the start message')
+    expect(createdWorkers[0]!.posted[0]!.message).toMatchObject({ type: 'spawn', program: { kind: 'threaded' }, ...asked })
+    expect(createdWorkers[0]!.posted[0]!.message).not.toHaveProperty('command')
   })
 
   it('buffers a message sent while a spawn\'s own program is still loading, and delivers it once the Worker exists', async () => {

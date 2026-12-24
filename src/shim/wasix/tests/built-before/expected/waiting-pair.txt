@@ -1,0 +1,12 @@
+pair 0 0
+type 57344
+write 4 0
+read 4 0
+back 2 0
+read-joined 4 0
+read-after-close 4 0
+read-eof 0 0
+peer-closed 1 0 in=1 out=0 hup=1 err=0 nval=0
+write-after-close -1 64
+fresh 1 0 [1 4]
+closed 1 0 [1 2015]

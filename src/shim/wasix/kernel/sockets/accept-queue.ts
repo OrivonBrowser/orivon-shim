@@ -1,8 +1,9 @@
 // The connections a listener holds for accept: the outside ones, taken from orivon.net only while there is room, and
 // the family's own, whose connect waits for room as a real one waits out a full backlog.
 
-import type { TcpServer, TcpSocket } from '../../../../contracts/handles.js'
-import { E, socketErrno } from './errnos.js'
+import type { TcpSocket } from '../../../../contracts/handles.js'
+import { resetConnection } from '../browser-members.js'
+import { E } from './errnos.js'
 import { PathError } from '../../../wasi/fds.js'
 
 /** The most a program may queue, whatever it asks for. */
@@ -19,10 +20,10 @@ export class AcceptQueue {
   readonly #waiting: Waiting[] = []
   #backlog = 1
   #closed = false
-  #drained: (() => void) | undefined
-  #reader: ReadableStreamDefaultReader<TcpSocket> | undefined
   /** The errno accept reports once the outside listener has failed. */
   failure = 0
+  /** What an outside listener does once there is room again. */
+  onRoom: (() => void) | undefined
 
   constructor (private readonly onChange: () => void) {}
 
@@ -33,12 +34,12 @@ export class AcceptQueue {
     this.#refill()
   }
 
-  get #full (): boolean { return this.#queue.length > this.#backlog }
+  get full (): boolean { return this.#queue.length > this.#backlog }
 
   /** A connection from a program of the family; settles once it is queued, and fails once the listener is gone. */
   async offer (handle: TcpSocket, signal: AbortSignal): Promise<void> {
     if (this.#closed || signal.aborted) throw new PathError(E.CONNREFUSED as number)
-    if (!this.#full) { this.#push(handle); return }
+    if (!this.full) { this.push(handle); return }
     // A connect given up leaves the line at once, so a program cannot grow it by connecting and closing.
     await new Promise<void>((resolve, reject) => {
       const entry = { handle, queued: resolve, refused: reject }
@@ -52,8 +53,13 @@ export class AcceptQueue {
     })
   }
 
-  #push (handle: TcpSocket): void {
+  push (handle: TcpSocket): void {
     this.#queue.push(handle)
+    this.onChange()
+  }
+
+  fail (errno: number): void {
+    this.failure = errno
     this.onChange()
   }
 
@@ -64,46 +70,26 @@ export class AcceptQueue {
   }
 
   #refill (): void {
-    while (!this.#full) {
+    while (!this.full) {
       const next = this.#waiting.shift()
       if (next === undefined) break
-      this.#push(next.handle)
+      this.push(next.handle)
       next.queued()
     }
-    const drained = this.#drained
-    this.#drained = undefined
-    drained?.()
+    if (!this.full) this.onRoom?.()
   }
 
-  async pump (server: TcpServer): Promise<void> {
-    this.#reader = server.connections.getReader()
-    try {
-      for (;;) {
-        while (this.#full && !this.#closed) await new Promise<void>((resolve) => { this.#drained = resolve })
-        if (this.#closed) return
-        const { done, value } = await this.#reader.read()
-        if (done) break
-        if (this.#closed) { value.close().catch(() => {}); return }
-        this.#push(value)
-      }
-    } catch (error) {
-      this.failure = socketErrno(error)
-      this.onChange()
-    } finally {
-      this.#reader.releaseLock()
-      this.#reader = undefined
-    }
-  }
-
-  /** Resets every connection not yet accepted and refuses those still waiting. */
-  close (): void {
+  /** Resets every connection not yet accepted, which it answers, and refuses those still waiting. */
+  close (): readonly TcpSocket[] {
     this.#closed = true
-    for (const handle of this.#queue.splice(0)) {
-      handle.writable.abort(Object.assign(new Error('reset'), { code: 'reset' })).catch(() => {})
-      handle.close().catch(() => {})
+    const reset = this.#queue.splice(0)
+    for (const handle of reset) {
+      const sent = resetConnection(handle)
+      const close = (): void => { handle.close().catch(() => {}) }
+      if (sent === undefined) close()
+      else void sent.then(close)
     }
     for (const { refused } of this.#waiting.splice(0)) refused(new PathError(E.CONNREFUSED as number))
-    this.#reader?.cancel().catch(() => {})
-    this.#drained?.()
+    return reset
   }
 }

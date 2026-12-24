@@ -37,9 +37,31 @@ export function loopbackAddress (family: Family): IpAddress {
     : { tag: 'ipv6', val: [0, 0, 0, 0, 0, 0, 0, 1] }
 }
 
+/**
+ * The one address of its own a program is shown where the browser is online and tells none (local-addresses.ts): a private one, of a
+ * network hardly anybody has, as a container behind a router has one. It says nothing of this computer.
+ */
+export const STAND_IN: IpAddress = { tag: 'ipv4', val: [10, 213, 77, 2] }
+
+export const isStandIn = (address: IpAddress): boolean => sameAddress(unmapped(address), STAND_IN)
+
 /** A connect or a datagram to the unspecified address reaches this computer, as Linux sends it to loopback. */
 export function isHere (address: IpAddress): boolean {
-  return isLoopback(address) || isUnspecified(address)
+  return isLoopback(address) || isUnspecified(address) || isStandIn(address)
+}
+
+/** An IPv4 address as a socket that speaks both families names it: `::ffff:a.b.c.d`. An IPv6 address is itself. */
+export function mapped (address: IpAddress): IpAddress {
+  if (address.tag === 'ipv6') return address
+  const [a, b, c, d] = address.val
+  return { tag: 'ipv6', val: [0, 0, 0, 0, 0, 0xffff, (a << 8) | b, (c << 8) | d] }
+}
+
+/** The IPv4 address a mapped one stands for; any other address is itself. */
+export function unmapped (address: IpAddress): IpAddress {
+  if (address.tag === 'ipv4' || address.val[5] !== 0xffff || address.val.slice(0, 5).some((group) => group !== 0)) return address
+  const [high, low] = [address.val[6] as number, address.val[7] as number]
+  return { tag: 'ipv4', val: [high >> 8, high & 0xff, low >> 8, low & 0xff] }
 }
 
 export function sameAddress (a: IpAddress, b: IpAddress): boolean {

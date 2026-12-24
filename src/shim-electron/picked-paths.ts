@@ -55,6 +55,9 @@ export function registerPickedDirectory (handle: DirectoryHandle): string {
   return keep({ kind: 'directory', id: newId(), handle })
 }
 
+/** The ids of the picks that can be reached now. */
+export const pickedIds = (): string[] => [...picks.keys()]
+
 /** Resolves `.` and `..` in an absolute path. A `..` at the top stays at the top, as in the kernel. */
 function normalizeAbsolute (path: string): string {
   const kept: string[] = []

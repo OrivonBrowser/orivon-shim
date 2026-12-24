@@ -1,9 +1,9 @@
-ls d: ..:3 .:3 a:4 b:4 sub:3
-ls d/sub: ..:3 .:3
+ls d: ..:4 .:4 a:8 b:8 sub:4
+ls d/sub: ..:4 .:4
 ls d/a: ENOTDIR
 ls nothing: ENOENT
 count 5
 after rewind 6
 big 302
 removed while listing 300
-ls big: ..:3 .:3
+ls big: ..:4 .:4

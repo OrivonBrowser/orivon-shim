@@ -9,8 +9,9 @@ import type { Orivon } from '../../contracts/capability-api.js'
 import { fileAt, isEmptyFile, isHidden, isShared, keyOf, linkTargetOf, linkTargetOfSync, loadTable, loadTableSync, refresh, refreshSync, tableVersion, wasNameSince } from './links.js'
 import { hasStore } from './link-store.js'
 import { isAbandoned, againFlags, removeOne, removeOneSync, removeTree, removeTreeSync, renameOne, renameOneSync, ROUNDS } from './names.js'
-import { flushRecords, flushRecordsSync, loadRecords } from './records.js'
-import { dropTimesUnder, moveTimes } from './times.js'
+import { doubtState } from './notices.js'
+import { flushDueRecords, flushRecordsSync, loadRecords, loadRecordsToMove } from './records.js'
+import { dropTimes, dropTimesUnder, moveTimes } from './times.js'
 import { trySyncFs, type SyncFileHandleWire, type SyncOrivonFs } from './sync-orivon.js'
 
 type NamedCalls = 'open' | 'stat' | 'readdir' | 'mkdir' | 'rm' | 'rename'
@@ -60,8 +61,9 @@ function leadingSync (path: string): string {
   }
 }
 
-/** `run` where `path` leads, again where it holds nothing or is missing and a change of the store since says it leads elsewhere. `drop` lets go of what the first run opened. */
-async function atName<T> (path: string, run: (at: string, again: boolean) => Promise<T>, isEmpty: (value: T) => Promise<boolean>, drop: (value: T, at: string) => Promise<void>): Promise<T> {
+/** `run` where `path` leads, again where it holds nothing or is missing and a change of the store since says it leads elsewhere. `drop` lets go of what the first run opened; `close` where the look fails; `made` says the run creates its file or fails. */
+async function atName<T> (path: string, run: (at: string, again: boolean) => Promise<T>, isEmpty: (value: T) => Promise<boolean>, drop: (value: T, at: string) => Promise<void>,
+  emptied = false, close: (value: T) => Promise<void> = async () => {}, made = false): Promise<T> {
   for (let at = await leading(path), round = 0; ; round += 1) {
     const since = tableVersion()
     let value: { readonly made: T } | undefined
@@ -71,22 +73,34 @@ async function atName<T> (path: string, run: (at: string, again: boolean) => Pro
     } catch (error) {
       failure = error
     }
-    const asks = isShared() && round < ROUNDS && (value === undefined ? isMissing(failure) : await isEmpty(value.made))
-    if (asks) {
-      await refresh()
-      const now = await leading(path)
-      if (now !== at || wasNameSince(keyOf(at), since)) {
-        if (value !== undefined) await drop(value.made, at)
-        at = now
-        continue
+    try {
+      const asks = isShared() && round < ROUNDS && (value === undefined ? isMissing(failure) : await isEmpty(value.made))
+      if (asks) {
+        // A name's own empty file, or a hidden file that is gone, is what a change under way leaves.
+        // Not for a file this call has just made or emptied, which is empty for that.
+        if ((value !== undefined && !emptied) || isHidden(at)) doubtState()
+        await refresh()
+        const now = await leading(path)
+        if (now !== at || wasNameSince(keyOf(at), since)) {
+          if (value !== undefined) await drop(value.made, at)
+          at = now
+          continue
+        }
       }
+    } catch (error) {
+      if (value === undefined) throw error
+      // What an exclusive create made is its answer: refused here and asked again, it would find the file it made.
+      if (made === true && round === 0) return value.made
+      await close(value.made)
+      throw error
     }
     if (value === undefined) throw failure
     return value.made
   }
 }
 
-function atNameSync<T> (path: string, run: (at: string, again: boolean) => T, isEmpty: (value: T) => boolean, drop: (value: T, at: string) => void): T {
+function atNameSync<T> (path: string, run: (at: string, again: boolean) => T, isEmpty: (value: T) => boolean, drop: (value: T, at: string) => void,
+  close: (value: T) => void = () => {}, made = false): T {
   for (let at = leadingSync(path), round = 0; ; round += 1) {
     const since = tableVersion()
     let value: { readonly made: T } | undefined
@@ -96,15 +110,22 @@ function atNameSync<T> (path: string, run: (at: string, again: boolean) => T, is
     } catch (error) {
       failure = error
     }
-    const asks = isShared() && round < ROUNDS && (value === undefined ? isMissing(failure) : isEmpty(value.made))
-    if (asks) {
-      refreshSync()
-      const now = leadingSync(path)
-      if (now !== at || wasNameSince(keyOf(at), since)) {
-        if (value !== undefined) drop(value.made, at)
-        at = now
-        continue
+    try {
+      const asks = isShared() && round < ROUNDS && (value === undefined ? isMissing(failure) : isEmpty(value.made))
+      if (asks) {
+        refreshSync()
+        const now = leadingSync(path)
+        if (now !== at || wasNameSince(keyOf(at), since)) {
+          if (value !== undefined) drop(value.made, at)
+          at = now
+          continue
+        }
       }
+    } catch (error) {
+      if (value === undefined) throw error
+      if (made === true && round === 0) return value.made
+      close(value.made)
+      throw error
     }
     if (value === undefined) throw failure
     return value.made
@@ -119,7 +140,7 @@ export function namedFs (fs: NamedFs): NamedFs {
       async (handle, at) => {
         await handle.close().catch(() => {})
         if (isAbandoned(at)) await fs.rm(at).catch(() => {})
-      }),
+      }, /^w/.test(flags), async (handle) => { await handle.close().catch(() => {}) }, flags.includes('x')),
     stat: async (path) => await atName<FileStat>(path, async (at) => await fs.stat(at), async (stat) => isEmptyFile(stat), async () => {}),
     readdir: (async (path: string) => await fs.readdir(path)) as NamedFs['readdir'],
     mkdir: async (path, options) => { await fs.mkdir(path, options) },
@@ -130,17 +151,20 @@ export function namedFs (fs: NamedFs): NamedFs {
       const plainly = async (): Promise<void> => { await fs.rm(path, options) }
       if (options?.recursive === true) await removeTree(path, call, plainly)
       else await removeOne(path, call, plainly)
-      await loadRecords()
-      dropTimesUnder(path)
-      await flushRecords().catch(() => {})
+      // Only a whole tree has records that need finding.
+      if (options?.recursive === true) {
+        await loadRecords()
+        dropTimesUnder(path)
+      } else dropTimes(path)
+      await flushDueRecords().catch(() => {})
     },
     rename: async (from, to) => {
       if (!hasStore()) return await fs.rename(from, to)
       await loadTable()
+      await loadRecordsToMove(keyOf(from), async () => (await fs.stat(from)).isDirectory)
       if (!await renameOne(from, to, { syscall: 'rename', path: from, dest: to }, async () => { await fs.rename(from, to) })) return
-      await loadRecords()
       moveTimes(from, to)
-      await flushRecords().catch(() => {})
+      await flushDueRecords().catch(() => {})
     }
   }
 }
@@ -155,7 +179,8 @@ export function namedSyncFs (fs: NamedSyncFs): NamedSyncFs {
       (handle, at) => {
         try { handle.close() } catch { /* another file's */ }
         try { if (isAbandoned(at)) fs.rm(at) } catch { /* nothing leads to it */ }
-      }),
+      },
+      (handle) => { try { handle.close() } catch { /* the failure is the answer */ } }, flags.includes('x')),
     stat: (path) => atNameSync(path, (at) => fs.stat(at), isEmptyFile, () => {}),
     readdir: (path) => fs.readdir(path),
     mkdir: (path, options) => { fs.mkdir(path, options) },

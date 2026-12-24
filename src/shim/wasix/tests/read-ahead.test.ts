@@ -5,7 +5,7 @@ import { writeFileSync } from 'node:fs'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FileHandle, FileStat } from '../../../contracts/handles.js'
 import { RegularFile } from '../kernel/vfs/file.js'
 import { answered, Freshness, MAX_AGE_MS } from '../kernel/vfs/fresh.js'
@@ -36,6 +36,9 @@ function counted (size: number): { file: RegularFile, fresh: Freshness, node: Re
 afterEach(() => { vi.useRealTimers() })
 
 describe('a regular file read a little at a time', () => {
+  // What is read ahead goes stale with age, so the clock stands still unless a case moves it: a busy computer must not.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['performance'] }) })
+
   it('asks the store once, and knows where the file ends', async () => {
     const { file, reads } = counted(10)
     const got: string[] = []
@@ -57,7 +60,6 @@ describe('a regular file read a little at a time', () => {
     ['something from outside arrived', (it: ReturnType<typeof counted>) => { it.fresh.heard() }],
     ['a moment passed', () => { vi.advanceTimersByTime(MAX_AGE_MS) }]
   ])('asks again once %s', async (_why, change) => {
-    vi.useFakeTimers({ toFake: ['performance'] })
     const held = counted(10)
     await held.file.read(undefined, 2)
     await held.file.read(undefined, 2)

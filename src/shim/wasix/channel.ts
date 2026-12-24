@@ -15,13 +15,19 @@ const WORD = {
   FLAGS: 3,
   /** Byte address of the futex the thread waits on in the program's memory, plus one; 0 when it waits on none. */
   FUTEX: 4,
-  /** One bit for each pending signal, 1 to 63. */
+  /** One bit for each pending signal, signal 1 the lowest of the 64. */
   SIGNALS_LOW: 5,
   SIGNALS_HIGH: 6,
   /** Bytes of DATA the last answer carries. */
   DATA_LENGTH: 7,
   /** Rises once for each call the thread writes: what the kernel waits on. */
-  BELL: 8
+  BELL: 8,
+  /** Byte address of the word the program looks at while it computes, plus one; 0 when it looks at none. */
+  PREEMPT: 9,
+  /** Of the futex wait in FUTEX: the value waited on, the most it waits in ms (-1 for no end), when it began (s). */
+  FUTEX_EXPECTED: 10,
+  FUTEX_LIMIT: 11,
+  FUTEX_SINCE: 12
 } as const
 const ANSWERED = 0
 const CALLING = 1
@@ -71,6 +77,8 @@ class Ends {
 /** The thread's end. */
 export class GuestChannel extends Ends {
   readonly #ring: () => void
+  /** Hears when the thread blocks for an answer (true) and runs again (false): the time it is blocked is no processor time. */
+  blocked: ((blocked: boolean) => void) | undefined
 
   /** `ring` posts the message that tells a kernel with no `waitAsync` that a call is written. */
   constructor (buffer: SharedArrayBuffer, ring: () => void) {
@@ -97,8 +105,12 @@ export class GuestChannel extends Ends {
     this.#ring()
     // END is looked at after CALLING is stored, and the kernel looks for CALLING after it raises END: one of the two
     // sees the other, so a thread ending as it calls is never left waiting.
-    while (Atomics.load(words, WORD.STATE) === CALLING && (Atomics.load(words, WORD.FLAGS) & Flag.END) === 0) {
-      Atomics.wait(words, WORD.STATE, CALLING)
+    if (Atomics.load(words, WORD.STATE) === CALLING && (Atomics.load(words, WORD.FLAGS) & Flag.END) === 0) {
+      this.blocked?.(true)
+      while (Atomics.load(words, WORD.STATE) === CALLING && (Atomics.load(words, WORD.FLAGS) & Flag.END) === 0) {
+        Atomics.wait(words, WORD.STATE, CALLING)
+      }
+      this.blocked?.(false)
     }
     return words[WORD.RESULT] as number
   }
@@ -112,7 +124,7 @@ export class GuestChannel extends Ends {
   takeSignals (): number[] {
     Atomics.and(this.words, WORD.FLAGS, ~Flag.SIGNAL)
     const taken: number[] = []
-    for (const [word, base] of [[WORD.SIGNALS_LOW, 0], [WORD.SIGNALS_HIGH, 32]] as const) {
+    for (const [word, base] of [[WORD.SIGNALS_LOW, 1], [WORD.SIGNALS_HIGH, 33]] as const) {
       const bits = Atomics.exchange(this.words, word, 0)
       for (let bit = 0; bit < 32; bit++) if ((bits & (1 << bit)) !== 0) taken.push(base + bit)
     }
@@ -123,8 +135,25 @@ export class GuestChannel extends Ends {
     Atomics.and(this.words, WORD.FLAGS, ~flag)
   }
 
+  /** Says where this thread looks while it computes, so the kernel can set it with a signal. */
+  preemptAt (address: number): void {
+    Atomics.store(this.words, WORD.PREEMPT, address + 1)
+  }
+
+  /** Puts back signals taken and not handled: the next point takes them. */
+  giveBack (signals: readonly number[]): void {
+    for (const signal of signals) Atomics.or(this.words, signal <= 32 ? WORD.SIGNALS_LOW : WORD.SIGNALS_HIGH, 1 << ((signal - 1) % 32))
+    Atomics.or(this.words, WORD.FLAGS, Flag.SIGNAL)
+  }
+
   /** Says which futex the thread is about to wait on, so the kernel can wake it for a flag; `undefined` once it is awake. */
-  waitingOn (address: number | undefined): void {
+  waitingOn (address: number | undefined, expected = 0, limit = Infinity): void {
+    if (address !== undefined) {
+      // Only what a report of a stalled program reads (kernel/stall/report.ts).
+      this.words[WORD.FUTEX_EXPECTED] = expected
+      this.words[WORD.FUTEX_LIMIT] = Number.isFinite(limit) ? Math.min(Math.ceil(limit), 0x7fffffff) : -1
+      this.words[WORD.FUTEX_SINCE] = Math.floor(Date.now() / 1000)
+    }
     Atomics.store(this.words, WORD.FUTEX, address === undefined ? 0 : address + 1)
   }
 }
@@ -175,27 +204,46 @@ export class KernelChannel extends Ends {
   }
 
   addSignal (signal: number): void {
-    Atomics.or(this.words, signal < 32 ? WORD.SIGNALS_LOW : WORD.SIGNALS_HIGH, 1 << (signal % 32))
+    Atomics.or(this.words, signal <= 32 ? WORD.SIGNALS_LOW : WORD.SIGNALS_HIGH, 1 << ((signal - 1) % 32))
     this.raiseFlag(Flag.SIGNAL)
   }
 
   /** Whether the thread has yet to take `signal`. */
   isPending (signal: number): boolean {
-    const word = signal < 32 ? WORD.SIGNALS_LOW : WORD.SIGNALS_HIGH
-    return (Atomics.load(this.words, word) & (1 << (signal % 32))) !== 0
+    const word = signal <= 32 ? WORD.SIGNALS_LOW : WORD.SIGNALS_HIGH
+    return (Atomics.load(this.words, word) & (1 << ((signal - 1) % 32))) !== 0
   }
 
   /** The signals the thread has not taken, lowest number first. */
   untakenSignals (): number[] {
-    return Array.from({ length: 64 }, (_, signal) => signal).filter((signal) => this.isPending(signal))
+    return Array.from({ length: 64 }, (_, index) => index + 1).filter((signal) => this.isPending(signal))
+  }
+
+  /** Takes back a signal the thread has not taken; false when it has. */
+  withdrawSignal (signal: number): boolean {
+    const word = signal <= 32 ? WORD.SIGNALS_LOW : WORD.SIGNALS_HIGH
+    const mask = 1 << ((signal - 1) % 32)
+    return (Atomics.and(this.words, word, ~mask) & mask) !== 0
   }
 
   raiseFlag (flag: number): void {
     Atomics.or(this.words, WORD.FLAGS, flag)
   }
 
+  /** For SIGNAL the signals themselves count: a thread may have taken them between their marking and the flag. */
   hasFlag (flag: number): boolean {
-    return (Atomics.load(this.words, WORD.FLAGS) & flag) !== 0
+    if ((Atomics.load(this.words, WORD.FLAGS) & flag) === 0) return false
+    return flag !== Flag.SIGNAL || (Atomics.load(this.words, WORD.SIGNALS_LOW) | Atomics.load(this.words, WORD.SIGNALS_HIGH)) !== 0
+  }
+
+  /** Where the thread looks while it computes, as a byte address in the program's memory. */
+  get preemptWord (): number | undefined {
+    const word = Atomics.load(this.words, WORD.PREEMPT) >>> 0
+    return word === 0 ? undefined : word - 1
+  }
+
+  get futexWait (): { readonly expected: number, readonly limit: number, readonly since: number } {
+    return { expected: this.words[WORD.FUTEX_EXPECTED] as number, limit: this.words[WORD.FUTEX_LIMIT] as number, since: this.words[WORD.FUTEX_SINCE] as number }
   }
 
   /** The futex the thread waits on, as a byte address in the program's memory. */

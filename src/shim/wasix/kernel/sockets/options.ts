@@ -48,6 +48,9 @@ export const LEAST_BUFFER = 4096
 export const MOST_BUFFER = 4 * 1024 * 1024
 export const DEFAULT_BUFFER = 256 * 1024
 
+/** What TTL reads before a program sets it. */
+export const DEFAULT_TTL = 64n
+
 export const isFlagOption = (option: number): boolean => FLAGS.has(option)
 export const isSizeOption = (option: number): boolean => SIZES.has(option)
 export const isTimeOption = (option: number): boolean => TIMES.has(option)
@@ -56,8 +59,11 @@ export class SocketOptions {
   readonly flags = new Set<number>([Option.MULTICAST_LOOP_V4, Option.MULTICAST_LOOP_V6])
   readonly sizes = new Map<number, bigint>([
     [Option.RECV_BUF_SIZE, BigInt(DEFAULT_BUFFER)], [Option.SEND_BUF_SIZE, BigInt(DEFAULT_BUFFER)],
-    [Option.RECV_LOWAT, 1n], [Option.SEND_LOWAT, 1n], [Option.TTL, 64n], [Option.MULTICAST_TTL_V4, 1n]
+    [Option.RECV_LOWAT, 1n], [Option.SEND_LOWAT, 1n], [Option.MULTICAST_TTL_V4, 1n]
   ])
+
+  /** What `setsockopt` kept that has no field of its own, by level and name (sockopt.ts). */
+  readonly kept = new Map<string, number | Uint8Array>()
 
   /** Nanoseconds; absent is none, which for a timeout means wait for ever. */
   readonly times = new Map<number, bigint>()
@@ -68,6 +74,7 @@ export class SocketOptions {
     for (const flag of this.flags) out.flags.add(flag)
     for (const [option, value] of this.sizes) out.sizes.set(option, value)
     for (const [option, value] of this.times) out.times.set(option, value)
+    for (const [option, value] of this.kept) out.kept.set(option, value)
     return out
   }
 
@@ -81,6 +88,12 @@ export class SocketOptions {
   buffer (option: number): number {
     const value = Number(this.sizes.get(option))
     return Math.min(MOST_BUFFER, Math.max(LEAST_BUFFER, value))
+  }
+
+  /** The TTL the program set, where it is one a packet can carry; absent leaves it to the computer. */
+  ttl (): number | undefined {
+    const value = Number(this.sizes.get(Option.TTL))
+    return value >= 1 && value <= 255 ? value : undefined
   }
 
   milliseconds (option: number): number | undefined {

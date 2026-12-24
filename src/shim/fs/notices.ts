@@ -25,7 +25,7 @@ import type { FileRecord } from './link-store.js'
 
 export type WatchKind = 'rename' | 'change'
 /** `others` are the file's other names (link()): a watcher of one of them hears the change too, a folder's watcher only of `path`. */
-export type NoticeListener = (path: string, kind: WatchKind, others?: readonly string[]) => void
+export type NoticeListener = (path: string, kind: WatchKind, others?: readonly string[], family?: boolean) => void
 
 /**
  * A change to the store (link-store.ts) as another realm hears of it: that links changed, with the state they are now in
@@ -51,7 +51,8 @@ const ANSWER_MS = 200
 /** After opening its channel a context posts every notice: a watcher it has not heard of repeats itself within one beat. */
 const SETTLE_MS = HEARTBEAT_MS + 1_000
 
-const local = new Set<NoticeListener>()
+/** Each listener, and whether it hears what this context itself changed. */
+const local = new Map<NoticeListener, boolean>()
 const storeListeners = new Set<(change: StoreChange) => void>()
 const remote = new Map<string, { readonly count: number, readonly at: number }>()
 let channel: OriginChannel<Message> | undefined
@@ -64,8 +65,21 @@ export function normalizeNoticePath (path: string): string {
   return path.split('/').filter((part) => part !== '' && part !== '.').join('/')
 }
 
-function dispatch (path: string, kind: WatchKind, others?: readonly string[]): void {
-  for (const listener of [...local]) queueFromEventLoop(() => { if (local.has(listener)) listener(path, kind, others) })
+let announcingFamily = false
+
+/** Runs `run`, whose announcements are of what a program's kernel changed itself (wasix/kernel/vfs/root-names.ts). */
+export function byFamily<T> (run: () => T): T {
+  announcingFamily = true
+  try {
+    return run()
+  } finally {
+    announcingFamily = false
+  }
+}
+
+function dispatch (path: string, kind: WatchKind, others: readonly string[] | undefined, own: boolean): void {
+  const family = own && announcingFamily
+  for (const [listener, hearsOwn] of [...local]) if (hearsOwn || !own) queueFromEventLoop(() => { if (local.has(listener)) listener(path, kind, others, family) })
 }
 
 function tellCount (): void {
@@ -97,7 +111,7 @@ function open (): OriginChannel<Message> | undefined {
   if (typeof BroadcastChannel === 'undefined') return undefined
   const opened = originChannel<Message>(NOTICES)
   opened.onmessage = ({ data: message }) => {
-    if (message.t === 'fs') dispatch(message.path, message.kind, message.others)
+    if (message.t === 'fs') dispatch(message.path, message.kind, message.others, false)
     else if (message.t === 'store') { for (const listener of storeListeners) listener(message.change) }
     else if (message.t === 'hello') { if (local.size > 0) tellCount() }
     else if (message.count === 0) remote.delete(message.from)
@@ -109,15 +123,24 @@ function open (): OriginChannel<Message> | undefined {
   return opened
 }
 
-/** Registers `listener` for every announcement, this context's and others'. Returns the function that removes it. */
-export function subscribe (listener: NoticeListener): () => void {
+function listen (listener: NoticeListener, hearsOwn: boolean): () => void {
   open()
-  local.add(listener)
+  local.set(listener, hearsOwn)
   tellCount()
   return () => {
     local.delete(listener)
     tellCount()
   }
+}
+
+/** Registers `listener` for every announcement, this context's and others'. Returns the function that removes it. */
+export function subscribe (listener: NoticeListener): () => void {
+  return listen(listener, true)
+}
+
+/** As `subscribe`, without what this context changed: for a program's kernel, which tells its own changes to its watchers. */
+export function subscribeToOthers (listener: NoticeListener): () => void {
+  return listen(listener, false)
 }
 
 /** Opens the channel, so that what another realm changes in the store from now on is heard. */
@@ -127,6 +150,28 @@ export function listenStore (): void {
 
 export function onStore (listener: (change: StoreChange) => void): void {
   storeListeners.add(listener)
+}
+
+const madeAround = new Set<() => void>()
+
+/** A change that did not go through this realm's own orivon.fs: another realm made it, or the blocking twin did. */
+export function onMadeElsewhere (listener: () => void): void {
+  madeAround.add(listener)
+}
+
+export function madeElsewhere (): void {
+  for (const listener of madeAround) listener()
+}
+
+const doubters = new Set<() => void>()
+
+/** What was read of the store's state is asked again: the notice of a change may still be on its way. */
+export function onStateDoubted (listener: () => void): void {
+  doubters.add(listener)
+}
+
+export function doubtState (): void {
+  for (const listener of doubters) listener()
 }
 
 /** Tells every other realm of a change to the store, whether or not one watches. */
@@ -141,10 +186,16 @@ export function watchersExist (): boolean {
 }
 
 function tell (path: string, kind: WatchKind, others?: readonly string[]): void {
-  dispatch(path, kind, others)
+  dispatch(path, kind, others, true)
   const opened = open()
   // Another context needs the notice only if it watches, and a context hears of one by its count.
   if (opened !== undefined && (Date.now() - openedAt < SETTLE_MS || remoteWatching())) opened.postMessage({ t: 'fs', path, kind, ...(others === undefined ? {} : { others }) } satisfies Message)
+}
+
+/** A change this context made that its own listeners know of already, as a program's kernel does (wasix/kernel/vfs/remember.ts). */
+export function tellOthers (path: string): void {
+  const opened = open()
+  if (opened !== undefined && (Date.now() - openedAt < SETTLE_MS || remoteWatching())) opened.postMessage({ t: 'fs', path: normalizeNoticePath(path), kind: 'change' } satisfies Message)
 }
 
 /**

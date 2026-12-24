@@ -1,13 +1,27 @@
 // A process and its threads, as the kernel holds them.
 
+import type { Sleep } from './call.js'
+import type { Asked } from './stall/watch.js'
+import { CpuTimes, createCpuTimes } from '../cpu-time.js'
 import { GuestMemory } from '../../wasi/memory.js'
+import { USER } from '../../user.js'
+import { ARENA_IMPORT, OWN_PAGES } from '../arena/layout.js'
 import type { KernelChannel } from '../channel.js'
 import type { Entry, GuestWorker, PlacedLibrary } from '../messages.js'
 import { Changes } from './changes.js'
 import type { Waiter } from './call.js'
 import { E, fail } from './errno.js'
+import { createAttributes, type Attributes } from './jobs/attributes.js'
+import { createJob, type Job } from './jobs/state.js'
 import { notAProgram } from './programs/compile.js'
-import type { DescriptorTable, ExitStatus, NewProcess, Process, ProcessSignals, Program, Thread } from './types.js'
+import type { Credentials, DescriptorTable, ExitStatus, NewProcess, Process, ProcessSignals, Program, Thread } from './types.js'
+
+function firstCredentials (): Credentials {
+  const { uid, gid } = USER
+  return { uid, euid: uid, suid: uid, gid, egid: gid, sgid: gid, groups: [gid] }
+}
+
+export interface SpawnAttributes { readonly flags: number, readonly pgroup: number, readonly mask: number }
 
 export class KernelProcess extends Changes implements Process {
   readonly pid: number
@@ -17,7 +31,13 @@ export class KernelProcess extends Changes implements Process {
   args: readonly string[]
   env: readonly string[]
   cwd: string
+  /** The folder removed while it was the working one: the process has none to name until it takes another. */
+  cwdRemoved: string | undefined
+  /** Where the program's library is to be told that its folder was renamed, as an address; it keeps the name itself. */
+  cwdMoved: number | undefined
   fds: DescriptorTable
+  readonly credentials: Credentials
+  umask: number
   /** A new one for each program the process runs: a call keeps the one it began with. */
   memory!: GuestMemory
   #raw!: WebAssembly.Memory
@@ -27,8 +47,12 @@ export class KernelProcess extends Changes implements Process {
   status: ExitStatus | undefined = undefined
   readonly cleanups = new Set<() => void>()
   startedAt = Date.now()
+  readonly job: Job
+  readonly attributes: Attributes
   /** What `clock_time_set` added to each clock; a child starts with its parent's. */
   readonly clockOffsets = new SharedArrayBuffer(4 * BigInt64Array.BYTES_PER_ELEMENT)
+  readonly cpuTable = createCpuTimes()
+  readonly cpu = new CpuTimes(this.cpuTable)
 
   constructor (pid: number, start: NewProcess, memory: WebAssembly.Memory) {
     super()
@@ -40,15 +64,34 @@ export class KernelProcess extends Changes implements Process {
     this.cwd = start.cwd
     this.fds = start.fds
     this.rawMemory = memory
+    const parent = start.parent instanceof KernelProcess ? start.parent : undefined
+    this.credentials = parent === undefined ? firstCredentials() : { ...parent.credentials }
+    this.umask = parent?.umask ?? 0o022
     if (start.parent instanceof KernelProcess) new Uint8Array(this.clockOffsets).set(new Uint8Array(start.parent.clockOffsets))
     this.signals = { handled: false, ignored: new Set(start.ignoredSignals) }
+    this.libraries = start.libraries ?? []
+    this.job = createJob(pid, parent?.job)
+    this.attributes = createAttributes(start.program.script ?? start.program.path, parent?.attributes, start.memory !== undefined || start.threadless === true)
   }
+
+  get session (): number { return this.job.sid }
+  get group (): number { return this.job.pgid }
 
   get rawMemory (): WebAssembly.Memory { return this.#raw }
   set rawMemory (memory: WebAssembly.Memory) {
     this.#raw = memory
     this.memory = new GuestMemory()
     this.memory.bind(memory)
+    this.cwdMoved = undefined
+  }
+
+  /** A rename took the working folder, or one above it, to another name: the process goes with it. */
+  followFolder (moved: (path: string) => string): void {
+    const next = moved(this.cwd)
+    if (next === this.cwd) return
+    if (this.cwdRemoved === this.cwd) this.cwdRemoved = next
+    this.cwd = next
+    if (this.cwdMoved !== undefined) this.memory.u32(this.cwdMoved, 1)
   }
 }
 
@@ -61,8 +104,17 @@ export class KernelThread extends Changes implements Thread, Waiter {
   /** The memory this thread was started over, which `exec` may since have replaced in its process. */
   readonly raw: WebAssembly.Memory
   ended = false
+  /** What `posix_spawn` asked of the child the thread is about to start. */
+  spawn: SpawnAttributes | undefined
+  /** What `prctl` or `pthread_setname_np` named it. */
+  name: string | undefined
+  /** Its row in the program's table of processor time. */
+  readonly cpuSlot: number
   borrowed: Process | undefined = undefined
   readonly waits = new Set<(reason: Error) => void>()
+  /** Kept only while a stall is watched for (stall/watch.ts). */
+  sleeps: Set<Sleep> | undefined
+  asked: Asked | undefined
 
   constructor (tid: number, process: Process, channel: KernelChannel, worker: GuestWorker, entry: Entry) {
     super()
@@ -72,6 +124,7 @@ export class KernelThread extends Changes implements Thread, Waiter {
     this.worker = worker
     this.entry = entry
     this.raw = process.rawMemory
+    this.cpuSlot = (process as KernelProcess).cpu.claim()
   }
 
   get waiting (): boolean {
@@ -85,13 +138,22 @@ export class KernelThread extends Changes implements Thread, Waiter {
   }
 }
 
+/**
+ * The most pages of a program's memory: it stops below the arena where the program has it, or may come to have it at a
+ * shared mapping (it can fork, so it has a stack to unwind).
+ */
+export function maximumFor (program: Program, declared: number | undefined): number {
+  const shares = program.info.imports.some((entry) => entry.name === ARENA_IMPORT.name || entry.name === 'proc_fork')
+  return Math.min(declared ?? 65536, shares ? OWN_PAGES : 65536)
+}
+
 /** The memory a program imports (compile.ts makes one it defines into an import), made to its limits. */
 export function createMemory (program: Program, wasm: typeof WebAssembly): WebAssembly.Memory {
   const imported = program.info.imports.find((entry) => entry.kind === 'memory')
   if (imported === undefined || imported.kind !== 'memory' || !imported.limits.shared) throw notAProgram('the program has no memory for its calls to read')
   const { minimum, maximum } = imported.limits
   try {
-    return new wasm.Memory({ initial: minimum, maximum: maximum ?? 65536, shared: true })
+    return new wasm.Memory({ initial: minimum, maximum: maximumFor(program, maximum), shared: true })
   } catch {
     throw fail(E.NOMEM)
   }

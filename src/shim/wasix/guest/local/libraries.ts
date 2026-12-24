@@ -41,7 +41,7 @@ export const librariesFunctions: LocalFamily = (guest) => ({
     const name = guest.memory.string(namePtr, nameLength)
     try {
       // RTLD_DEFAULT is 0: every module.
-      if (session.linker.lookup(handle >>> 0, name) === undefined) return report(guest, 'failed to resolve symbol: Missing export', errorBuffer, errorLength)
+      if (session.linker.lookup(handle >>> 0, name) === undefined) return report(guest, `failed to resolve symbol: undefined symbol: ${name}`, errorBuffer, errorLength)
       guest.memory.u32(symbolPtr, session.symbol(handle >>> 0, name, namePtr, nameLength))
     } catch (error) {
       if (!(error instanceof LinkError)) throw error
@@ -49,6 +49,6 @@ export const librariesFunctions: LocalFamily = (guest) => ({
     }
     return E.SUCCESS
   },
-  // The C library's `dlclose` only asks whether the handle is one; nothing is unloaded.
-  dl_invalid_handle: (handle: number) => sessionOf(guest)?.linker.has(handle >>> 0) === true ? E.SUCCESS : E.NOEXEC
+  // The C library's `dlclose` only asks whether the handle is one; nothing is unloaded. The program's own handle is one.
+  dl_invalid_handle: (handle: number) => handle >>> 0 === MAIN_HANDLE || sessionOf(guest)?.linker.has(handle >>> 0) === true ? E.SUCCESS : E.NOEXEC
 })

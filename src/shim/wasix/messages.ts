@@ -26,6 +26,7 @@ export interface PlacedLibrary {
   readonly info: ModuleInfo
   readonly memoryBase: number
   readonly tableBase: number
+  readonly preload?: boolean | undefined
 }
 
 export interface RunMessage {
@@ -33,6 +34,8 @@ export interface RunMessage {
   readonly module: WebAssembly.Module
   readonly info: ModuleInfo
   readonly memory: WebAssembly.Memory
+  /** The family's arena, for a program that has it (arena/layout.ts). */
+  readonly arena?: WebAssembly.Memory | undefined
   readonly channel: SharedArrayBuffer
   readonly pid: number
   readonly tid: number
@@ -40,8 +43,9 @@ export interface RunMessage {
   readonly libraries: readonly PlacedLibrary[]
   /** Four i64, one for each clock id: what `clock_time_set` added to that clock, shared by the threads of the process. */
   readonly clockOffsets: SharedArrayBuffer
-  /** When the program started, in milliseconds since the epoch: what its processor-time clock counts from. */
-  readonly startedAt: number
+  /** The program's table of processor time (cpu-time.ts), and this thread's row in it. */
+  readonly cpuTimes: SharedArrayBuffer
+  readonly cpuSlot: number
   /** Set where the kernel has no `Atomics.waitAsync`: each call is then told with a message too. */
   readonly ringByMessage?: boolean
 }
@@ -57,7 +61,7 @@ export type FromGuest =
   /** A call is written in the channel of the program this Worker runs. */
   | { readonly type: 'call' }
   /** The program has left the Worker, which may run another. `trap` is set when it did not leave by returning or by a call that ends it. */
-  | { readonly type: 'idle', readonly trap?: { readonly message: string, readonly stack: string } }
+  | { readonly type: 'idle', readonly trap?: { readonly message: string, readonly stack: string, readonly signal?: number } }
 
 /** A guest's Worker as the kernel uses it: a Web Worker, or what stands for one in a test. */
 export interface GuestWorker {

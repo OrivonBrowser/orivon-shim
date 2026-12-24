@@ -2,6 +2,8 @@
 // thread's linker level with the kernel's record (log.ts), and tells the kernel what it placed.
 
 import { readModuleInfo } from '../../module-info.js'
+import { addArena } from '../../arena/rewrite.js'
+import { allowCallCasts, allowsCasts } from '../../call-casts.js'
 import { followMemoryGrowth } from '../../memory-bounds.js'
 import type { AnyCallName } from '../../abi.js'
 import { Flag } from '../../channel.js'
@@ -10,9 +12,11 @@ import type { Link } from '../link.js'
 import type { Guest } from '../types.js'
 import type { ScalarKind } from '../wasm-writer.js'
 import { addTypes } from '../local/functions.js'
+import { decodeState } from '../saved.js'
 import { VALUE_TYPES } from '../local/value-types.js'
 import { Linker, LinkError, type LibrarySource, type Placement } from './linker.js'
-import type { LinkEntry, LoadPlan, Planned, Placed } from './log.js'
+import { RTLD_GLOBAL, type LinkEntry, type LoadPlan, type Planned, type Placed } from './log.js'
+import { LeftStack } from '../local/preempt.js'
 
 const decoder = new TextDecoder()
 const encoder = new TextEncoder()
@@ -38,9 +42,12 @@ export class Session {
     this.linker = new Linker({
       wasm: guest.wasm,
       memory: guest.run.memory,
+      arena: guest.run.arena,
       link,
       // What the reference says and exits with (NOEXEC) when a function has no definition anywhere.
-      missing: (name) => this.fail(`WASI error: Dynamically-linked symbol not found or has bad type: ${name}`, 45)
+      missing: (name) => this.fail(`WASI error: Dynamically-linked symbol not found or has bad type: ${name}`, 45),
+      construct: (fn) => { construct(guest, fn) },
+      placed: () => { guest.onPlaced?.() }
     }, guest.run.module, guest.run.info)
   }
 
@@ -64,17 +71,38 @@ export class Session {
         try { this.#catchUp({ stack, tls }) } finally { this.#busy = false }
         return
       }
+      // A copy of a program that was running (fork): its memory holds the libraries' data as it was, so they are placed
+      // where they were and nothing of them is initialised again. The stack pointer comes back with the saved stack.
+      if (run.entry.kind === 'rewind') {
+        this.linker.resumed = new Map(decodeState(run.entry.stack.frames).tls)
+        this.#busy = true
+        try { this.#catchUp({ stack: 0, tls: 0 }) } finally {
+          this.linker.resumed = undefined
+          this.#busy = false
+        }
+        return
+      }
       this.#locked(() => {
         const plan = this.#plan('$dl_needed')
         if (plan === undefined) return this.fail('error: Linker error: a library the program needs is not one this host can run')
         const linked = this.linker.start(plan.libraries.map((planned) => this.#source(planned)), undefined, undefined)
         this.#publish(plan, linked.placements)
+        // Before the constructors, which may save and switch stacks.
+        this.#guest.instance = this.linker.mainInstance
         linked.initialize()
       })
     } catch (error) {
       if (!this.#guest.left && isLinkFailure(error)) this.fail(`error: Linker error: ${error.message}`)
       throw error
     }
+  }
+
+  /**
+   * Runs `work` with every library in place in this thread and none being loaded by another: what a copy of the program
+   * is made under. `work` is given where each module's thread-local storage is.
+   */
+  forking<T> (work: (tls: Array<[number, number]>) => T): T {
+    return this.#locked(() => work(this.linker.tlsBases()))
   }
 
   /** Applies what other threads did since this one last looked; also called when the kernel flags the thread. */
@@ -96,7 +124,11 @@ export class Session {
       const answer = ask(this.#guest, '$dl_open', pathPtr, pathLength, libraryPathPtr, libraryPathLength, flags)
       if (answer.errno !== 0) return { errno: answer.errno, message: decoder.decode(answer.data) }
       const plan = JSON.parse(decoder.decode(answer.data)) as LoadPlan
+      const open = (flags & RTLD_GLOBAL) !== 0
+      if (open) this.linker.show(plan.root)
       if (plan.libraries.length === 0) return { handle: plan.root }
+      // Other threads learn this from the record; this one does not replay what it does itself.
+      if (!open) for (const planned of plan.libraries) this.linker.hide(planned.handle)
       const length = this.linker.table.length
       let published = false
       try {
@@ -191,7 +223,9 @@ export class Session {
           const sources = entry.libraries.map((placed: Placed) => this.#source(placed))
           if (this.#applied === 0 && thread !== undefined) this.linker.start(sources, entry.libraries, thread)
           else this.linker.load(sources, entry.libraries)
-        } else if (entry.op === 'symbol') this.linker.symbol(entry.handle, entry.name)
+          for (const placed of entry.libraries) if (placed.local === true) this.linker.hide(placed.handle)
+        } else if (entry.op === 'global') this.linker.show(entry.handle)
+        else if (entry.op === 'symbol') this.linker.symbol(entry.handle, entry.name)
         else if (entry.op === 'slots') this.linker.reserveSlots(entry.count)
         else if (entry.op === 'closure') {
           this.#guest.onClosure?.(entry.slot, {
@@ -222,7 +256,12 @@ export class Session {
       let at = 0
       for (const part of parts) { bytes.set(part, at); at += part.length }
       // The thread is blocked, so nothing can be posted to it; a Worker may compile any size synchronously.
-      source = { handle: planned.handle, path: planned.path, module: new this.#guest.wasm.Module(followMemoryGrowth(bytes) as Uint8Array<ArrayBuffer>), info: readModuleInfo(bytes) }
+      // A program with the arena has libraries that reach it too.
+      // A library's calls allow another type where the program's do.
+      const own = this.#guest.run.arena === undefined ? bytes : addArena(bytes)
+      const followed = followMemoryGrowth(own)
+      const runnable = allowsCasts(this.#guest.run.info) ? allowCallCasts(followed) : followed
+      source = { handle: planned.handle, path: planned.path, preload: planned.preload, module: new this.#guest.wasm.Module(runnable as Uint8Array<ArrayBuffer>), info: readModuleInfo(own) }
       this.#sources.set(planned.handle, source)
       addTypes(this.#guest, source.info.types)
     }
@@ -230,10 +269,27 @@ export class Session {
   }
 }
 
+/**
+ * A library's constructors are called from here and not from the program's own code, so a stack they unwind (`setjmp`,
+ * `longjmp`) is put back here too. There is nothing to copy them into for `fork`, which is refused meanwhile.
+ */
+function construct (guest: Guest, fn: () => void): void {
+  guest.constructing++
+  try {
+    for (;;) {
+      try { fn() } catch (error) { if (!(error instanceof LeftStack)) throw error }
+      const unwound = guest.onUnwound
+      if (unwound === undefined) break
+      guest.onUnwound = undefined
+      unwound()
+    }
+  } finally { guest.constructing-- }
+}
+
 function isLinkFailure (error: unknown): error is Error {
   return error instanceof LinkError || error instanceof WebAssembly.LinkError || error instanceof WebAssembly.CompileError || error instanceof WebAssembly.RuntimeError
 }
 
 function sourceOf (library: PlacedLibrary): LibrarySource {
-  return { handle: library.handle, path: library.path, module: library.module, info: library.info }
+  return { handle: library.handle, path: library.path, preload: library.preload, module: library.module, info: library.info }
 }

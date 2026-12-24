@@ -329,7 +329,8 @@ removed. `fs._toUnixTimestamp` ([`timestamp.ts`](timestamp.ts)) is Node's conver
 `.orivon-shim-links/` holds a record file per path that has a set time or mode, `m` and the hex of the path's hash, and the hidden data
 files of hard links, `h` and an id. The listing made at a realm's first path call names the records there are, so a path with none costs
 no call and a site that never uses `chmod` or `utimes` pays nothing; a record is read at the first `stat` of its path. A change is written
-after it is made in memory and told to the site's other realms (`notices.ts`), whether or not anyone watches.
+after it is made in memory and told to the site's other realms (`notices.ts`), whether or not anyone watches. A WASIX
+program's kernel holds its writes back for a moment (`holdingWrites`): one that goes again in that time costs no call.
 
 **The disk and the store share the times and modes** ([`times.ts`](times.ts), [`modes.ts`](modes.ts),
 [`disk-entries.ts`](disk-entries.ts)). A browser with `utimes` and `chmod` is given what the disk can hold: the
@@ -554,6 +555,21 @@ too). macOS writes at the position given on a file opened to append, so there ea
 asynchronous ones, a WASIX program's included, take turns by a web lock named after the file; a synchronous one cannot wait
 its turn, so another realm's append between its two calls is written over. Windows puts a folder renamed onto a file in the
 file's place, so there both are looked at first and the answer is `ENOTDIR`.
+
+**Every name Linux takes** ([`disk-names.ts`](disk-names.ts)). `orivon.fs` refuses, on every system, a name that is a Windows
+device with any extension (`aux.c`, `con`), a backslash, a leading `C:` and a name of blanks only, and a Windows disk refuses
+`<>:"|?*`, control characters and a trailing dot or blank besides. Such a name is kept under another, made without a table: the
+offending character moves to U+F000 plus its code (for a device name its last letter), a byte that is not UTF-8 to U+F080 to
+U+F0FF, and U+F000 before a character says it is itself. Listings read it back. Only the names that need it change, so a file the
+page wrote itself keeps its name (one with a character of that range goes down unchanged too, once listed or looked for), and a
+page that reads the store directly sees the moved characters. `appFs()` and `diskNames()`
+are the only way the shim reaches `orivon.fs` with a program's path, the synchronous twin included; the keys of the link store and
+what watchers hear are the program's names. A moved character takes three bytes of the disk's 255, so a very long name with one
+can be `ENAMETOOLONG` where Linux takes it.
+
+**Upper and lower case are the disk's.** Linux keeps `Name` and `name` as two files; the disks of Windows and macOS do not, for any
+program, and nothing here changes that: the second name opens the first file. `git` finds it out by itself at `init` and `clone`
+(`core.ignorecase`), as it does on those systems.
 
 **Windows will not move what is open**, so `fs.rename` there gets past it ([`rename-over-open.ts`](rename-over-open.ts), which the
 WASI hosts share; [`open-moves.ts`](open-moves.ts)): an open file in the way is moved aside, its name taken, and then removed,

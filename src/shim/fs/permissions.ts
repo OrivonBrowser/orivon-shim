@@ -6,7 +6,7 @@ import { findStatSync } from './core-sync.js'
 import { changeMode, modeBits } from './modes.js'
 import { diskChmod, diskChmodSync } from './disk-entries.js'
 import { onDisk } from './times.js'
-import { getOrivon } from '../orivon-global.js'
+import { appFs } from './disk-names.js'
 import { flushRecords, flushRecordsSync } from './records.js'
 import { guardedSync, syncFs, trySyncFs } from './sync-orivon.js'
 import { systemAccess } from './system-bin.js'
@@ -21,7 +21,7 @@ export async function doChmod (path: PathLike, mode: unknown): Promise<void> {
   const { stat, identity } = await findStat(path, 'chmod', true)
   const call = { syscall: 'chmod', path }
   const set = onDisk(identity) && await diskChmod(identity, modeBits(mode), call)
-  changeMode(identity, stat, mode, set ? await guarded(async () => await getOrivon().fs.stat(identity), call) : stat)
+  changeMode(identity, stat, mode, set ? await guarded(async () => await appFs().stat(identity), call) : stat)
   await flushRecords()
 }
 

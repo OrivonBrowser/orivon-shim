@@ -6,9 +6,9 @@ renameat(dir, "f", dir, "sub/g") -> ok
 unlinkat(dir, "sub/g", 0) -> ok
 unlinkat(dir, "sub", AT_REMOVEDIR) -> ok
 read(dir, &c, 1) -> EISDIR
-write(dir, "x", 1) -> EACCES
+write(dir, "x", 1) -> EBADF
 lseek(dir, 0, SEEK_CUR) -> ok
-ftruncate(dir, 0) -> EACCES
+ftruncate(dir, 0) -> EINVAL
 fsync(dir) -> ok
 fstat(dir, &s) -> ok
 dirfd is dir 1

@@ -2,11 +2,13 @@
 // them from (page-wait.ts).
 
 import { offerPageFs, offerThreads } from './page-wait.js'
+import { namedByDisk } from '../fs/disk-names.js'
 
 export function startSpares (): void {
   offerThreads(() => {
     void import('../fs/sync-orivon.js').then(({ trySyncFs, syncFsForFiles, retriedSync }) => {
-      offerPageFs({ fs: trySyncFs, forFiles: () => syncFsForFiles('fs.open'), retried: retriedSync })
+      // A thread has turned its paths to the disk's names already (../fs/disk-names.ts).
+      offerPageFs({ fs: () => { const fs = trySyncFs(); return fs === undefined ? undefined : namedByDisk(fs) }, forFiles: () => namedByDisk(syncFsForFiles('fs.open')), retried: retriedSync })
     })
   })
 }

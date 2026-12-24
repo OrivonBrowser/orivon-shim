@@ -1,6 +1,8 @@
-// `/dev/null` and its neighbours. `/dev/stdin`, `/dev/fd/N` and the terminal are not here: opening one opens the
-// descriptor itself (open.ts).
+// `/dev/null` and its neighbours. `/dev/stdin` and its two neighbours are links into `/proc/self/fd` (places.ts), and
+// `/dev/tty` opens the terminal (open.ts).
 
+import type { Call } from '../types.js'
+import { USER } from '../../../user.js'
 import { inodeFor } from '../../../wasi/fds.js'
 import { fail } from './errno.js'
 import { Filetypes, type FullFilestat } from './filestat.js'
@@ -10,8 +12,19 @@ import { Positioned } from './positioned.js'
 /** The most random bytes one `getRandomValues` answers. */
 const RANDOM_CHUNK = 65536
 
+/** Linux's major and minor numbers of the devices a program may ask about. */
+const NUMBERS: Readonly<Record<string, readonly [number, number]>> = {
+  null: [1, 3], zero: [1, 5], full: [1, 7], random: [1, 8], urandom: [1, 9], tty: [5, 0], ptmx: [5, 2]
+}
+const DEVICES_DEVICE = 101n
+
 export function deviceStat (path: string): FullFilestat {
-  return { ino: inodeFor(path), filetype: Filetypes.CHARACTER_DEVICE, size: 0n, mtimNs: 0n }
+  const [major, minor] = NUMBERS[path.slice(path.lastIndexOf('/') + 1)] ?? [136, Number(path.slice(path.lastIndexOf('/') + 1)) || 0]
+  return {
+    dev: DEVICES_DEVICE, ino: inodeFor(path), filetype: Filetypes.CHARACTER_DEVICE, size: 0n, mtimNs: 0n,
+    // A pseudo terminal's end belongs to whoever opened it and is its user's alone to write.
+    mode: major === 136 ? 0o620 : 0o666, uid: major === 136 ? USER.uid : 0, rdev: BigInt((major << 8) | minor)
+  }
 }
 
 function randomBytes (length: number): Uint8Array {
@@ -19,6 +32,8 @@ function randomBytes (length: number): Uint8Array {
   for (let at = 0; at < length; at += RANDOM_CHUNK) crypto.getRandomValues(out.subarray(at, at + RANDOM_CHUNK))
   return out
 }
+
+const RNDGETENTCNT = 0x80045200
 
 export class DeviceFile extends Positioned {
   readonly kind = 'device'
@@ -42,6 +57,13 @@ export class DeviceFile extends Positioned {
 
   override async seek (_offset: bigint, whence: number): Promise<number> {
     if (whence < 0 || whence > 2) fail('EINVAL')
+    return 0
+  }
+
+  /** `RNDGETENTCNT`: the pool of a current Linux always holds 256 bits. */
+  ioctl (call: Call, request: number, argument: number): number | undefined {
+    if (request !== RNDGETENTCNT || (this.#name !== 'random' && this.#name !== 'urandom')) return undefined
+    call.memory.u32(argument, 256)
     return 0
   }
 

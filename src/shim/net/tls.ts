@@ -18,6 +18,7 @@ import { Server as NetServer, kSecureAccept, kListenKind, type NetListenFn, type
 import { JSStreamSocket } from './js-stream-socket.js'
 import { normalizeConnectArgs, type ConnectTarget } from './args.js'
 import { getOrivon } from '../orivon-global.js'
+import { retryLimited, retryLimitedListen } from '../limit-retry.js'
 import { connectNeedsEngine } from '../tls-engine/route.js'
 import { EngineSocket, type CipherInfo } from '../tls-engine/socket-state.js'
 import { dialEngine, DialFailure, type ServerSide } from '../tls-engine/dial.js'
@@ -144,7 +145,7 @@ class NodeTLSSocket extends Socket {
     const state: HandshakeState = {}
     // The dial reaches the socket only once connect() runs it, after super() has returned.
     const self: { socket?: TLSSocket } = {}
-    const brokerDial = secureDial((given[kDial] as SecureDialFn | undefined) ?? ((opts) => getOrivon().net.connectSecure(opts)), plan ?? planTls({ ...given, socket: undefined }, 'tls.connect'), state, () => self.socket?.tlsOptions.servername ?? given.servername)
+    const brokerDial = secureDial((given[kDial] as SecureDialFn | undefined) ?? (async (opts) => await retryLimited(async () => await getOrivon().net.connectSecure(opts))), plan ?? planTls({ ...given, socket: undefined }, 'tls.connect'), state, () => self.socket?.tlsOptions.servername ?? given.servername)
     // Node's TLSSocket takes `highWaterMark` alone of the three.
     super(socketOptionsFrom({ ...given, readableHighWaterMark: undefined, writableHighWaterMark: undefined }, async (opts) => {
       const own = self.socket!
@@ -544,7 +545,7 @@ export function secureListener (options: Record<string, unknown>): SecureListene
   const listen = Object.assign(async (opts: Parameters<NetListenFn>[0]): ReturnType<NetListenFn> => {
     // Loaded ahead of the first connection; a failure is that connection's own.
     void loadTlsEngine().catch(() => {})
-    return await getOrivon().net.listen(opts)
+    return await retryLimitedListen(async () => await getOrivon().net.listen(opts))
   }, { [kListenKind]: 'tcp' })
   return {
     state,

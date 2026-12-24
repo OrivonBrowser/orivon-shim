@@ -5,12 +5,14 @@
 // program that cannot start: 'error', then 'close', never a throw at the call.
 
 import { toConfinedPath } from '../fs/paths.js'
+import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import { refuseShim } from '../errors.js'
 import { invalidOption } from '../arg-errors.js'
 import { abortError } from '../node-errors.js'
 import { childDirectory } from './directory.js'
+import { USER } from '../user.js'
 import { PARENT_PID } from './parent-pid.js'
-import { argsAndOptions, validateArguments, validateCommand, validateSpawnOptions } from './validate.js'
+import { argsAndOptions, validateArguments, validateCommand, validateSpawnOptions, checkArgumentSize } from './validate.js'
 
 export { validateCommand }
 import { getOrivon } from '../orivon-global.js'
@@ -23,13 +25,11 @@ import { createPageMail, pageWaits, type PageMail } from '../worker/page-wait.js
 import type { ToWorker } from '../worker/protocol.js'
 import type { HostStart } from '../worker/host-protocol.js'
 import { ChildProcess, type StdioMode } from './child.js'
-import { answerExit, answerVersion, nodeCommand, nodeForkStart, parseNodeArguments, type ForkRequest, type NodeCommand, type NodeExit, type NodeInvocation } from './node-program.js'
+import { nodeCommand, parseNodeArguments } from './node-program.js'
 import { readStdio } from './stdio.js'
 import { leadsGroup } from './pids.js'
-import { loadProgram, spawnError } from './program.js'
-import { shellStart, startShell, utilityStart } from './shell.js'
-import { scriptRun } from './shebang.js'
-import type { ProgramStarter } from '../shell/run.js'
+import { shellStart } from './shell.js'
+import { start, startNode, startShellCommand } from './start-program.js'
 import { createRemoteWorker, hasChildHost } from './host-client.js'
 import { carriedWorker } from '../worker/origin-link.js'
 import { answeringPicks } from '../worker/picked-link.js'
@@ -62,12 +62,17 @@ export interface SpawnOptions {
    * terminal widget to `stdin`, and tell it of a new size with `child.resize(columns, rows)`. Other programs have none.
    */
   readonly terminal?: { readonly columns: number, readonly rows: number }
+  /**
+   * Not Node's: the folder of the site, as a path from its origin, that holds the shell, utilities and font a WASIX program
+   * asks for where the site ships none of its own. `/orivon-programs/` where left out, which the bundler plugins fill.
+   */
+  readonly programs?: string
 }
 
 /** Node's `uid` and `gid`: the program's own user is one a child may run as, any other is refused at the call, `EPERM`, as Linux refuses it to an ordinary user. */
 export function checkUser (options: SpawnOptions): void {
   const own = (globalThis as { process?: { getuid?: () => number, getgid?: () => number } }).process
-  for (const [name, mine] of [['uid', own?.getuid?.()], ['gid', own?.getgid?.()]] as const) {
+  for (const [name, mine] of [['uid', own?.getuid?.() ?? USER.uid], ['gid', own?.getgid?.() ?? USER.gid]] as const) {
     const value: unknown = options[name]
     if (value === undefined || value === null) continue
     if (typeof value !== 'number' || !Number.isInteger(value) || value < -(2 ** 31) || value >= 2 ** 31) {
@@ -77,9 +82,15 @@ export function checkUser (options: SpawnOptions): void {
   }
 }
 
+/** A path of a pick that is alive here, or the list of them. */
+function isPickedFolder (path: string): boolean {
+  const status = resolvePickedPath(path)?.status
+  return status === 'pick' || status === 'list'
+}
+
 /** `cwd` as a path that is missing fails the child, `ENOENT`, as Node's does; what the program cannot ask about is left to the child. */
 export async function missingDirectory (cwd: string | undefined): Promise<boolean> {
-  if (cwd === undefined || !cwd.startsWith(`${VIRTUAL_ROOT}/`)) return false
+  if (cwd === undefined || !(cwd.startsWith(`${VIRTUAL_ROOT}/`) || isPickedFolder(cwd))) return false
   try {
     const fs = await import('../fs/promises.js')
     return !(await fs.default.stat(cwd)).isDirectory()
@@ -95,6 +106,13 @@ function terminalOption (terminal: SpawnOptions['terminal']): { columns: number,
     if (!Number.isInteger(terminal?.[name]) || terminal[name] <= 0) throw invalidOption(`terminal.${name}`, 'a positive integer', terminal?.[name])
   }
   return { columns: terminal.columns, rows: terminal.rows }
+}
+
+/** `programs`, checked: a path from the site's origin. */
+function programsOption (programs: unknown): string | undefined {
+  if (programs === undefined) return undefined
+  if (typeof programs !== 'string' || !programs.startsWith('/') || programs.startsWith('//')) throw invalidOption('programs', 'a path from the site\'s origin, such as /assets/programs/', programs)
+  return programs.endsWith('/') ? programs : `${programs}/`
 }
 
 /** The environment a child gets: `env` as given, or the page's process.env. */
@@ -229,88 +247,9 @@ export async function launchChild (
  */
 export function preopensFor (cwd: string | undefined): Record<string, string> {
   const dir = cwd ?? VIRTUAL_ROOT
-  toConfinedPath(dir, 'spawn')
+  // What the person picked is beside the app's files, and a program may start there.
+  if (!isPickedFolder(dir)) toConfinedPath(dir, 'spawn')
   return { '/': VIRTUAL_ROOT, [VIRTUAL_ROOT]: VIRTUAL_ROOT, '.': dir }
-}
-
-async function start (child: ChildProcess, command: string, args: readonly string[], options: SpawnOptions, cwd: string): Promise<void> {
-  let preopens: Record<string, string>
-  try {
-    preopens = preopensFor(cwd)
-  } catch {
-    child.fail(spawnError('ENOENT', command, args, `cwd ${cwd} is outside the app's files`))
-    return
-  }
-  if (options.cwd !== undefined && await missingDirectory(cwd)) { child.fail(spawnError('ENOENT', command, args)); return }
-  const env = environmentOf(options.env)
-  const utility = utilityStart(command, args, child.spawnargs[0] as string)
-  // A program the app ships under a utility's name wins; with none, the utility runs.
-  if (utility !== undefined && await lacksProgram(command, args)) {
-    await startShell(child, utility, cwd, env, startProgram)
-    return
-  }
-  const script = utility === undefined ? await scriptRun(command, args, cwd, env) : undefined
-  if (script !== undefined) {
-    if (child.stopped) return
-    if ('missing' in script) child.fail(spawnError('ENOENT', command, args))
-    else if ('shell' in script) await startShell(child, script.shell, cwd, env, startProgram)
-    else await startNode(child, command, args, { args: script.node, env: (each) => ({ ...each }) }, parseNodeArguments(script.node), false, [], options, cwd)
-    return
-  }
-  const extra = {
-    ...(child.pid === undefined ? {} : { pid: child.pid }),
-    ...(options.terminal === undefined ? {} : { terminal: options.terminal })
-  }
-  await launchChild(
-    child,
-    `child_process ${command}`,
-    { type: 'spawn', command, args: child.spawnargs, env, preopens, ...extra },
-    async () => ({ type: 'spawn', program: await loadProgram(command, args), args: child.spawnargs, env, preopens, ...extra })
-  )
-}
-
-/** Names found to have no program: an app's files are fixed for its pinned version. */
-const notPrograms = new Set<string>()
-
-async function lacksProgram (command: string, args: readonly string[]): Promise<boolean> {
-  if (notPrograms.has(command)) return true
-  try {
-    await loadProgram(command, args)
-    return false
-  } catch (error) {
-    if ((error as { code?: string }).code !== 'ENOENT') return false
-    notPrograms.add(command)
-    return true
-  }
-}
-
-/** One program without a shell of its own: what a shell runs for a name that is not one of its own. */
-const startProgram: ProgramStarter = (command, args, options) => spawn(command, args, options)
-
-/** `node` as the program: a fork of the script, or of the runner for what has no script of the site. */
-async function startNode (child: ChildProcess, command: string, args: readonly string[], node: NodeCommand, invocation: NodeInvocation, ipc: boolean, pipes: readonly number[], options: SpawnOptions, cwd: string): Promise<void> {
-  if (options.cwd !== undefined && await missingDirectory(cwd)) { child.fail(spawnError('ENOENT', command, args)); return }
-  if (invocation.version === true && invocation.refusal === undefined) { if (!child.stopped) answerVersion(child); return }
-  let request: ForkRequest | NodeExit
-  try {
-    request = await nodeForkStart(invocation, {
-      command,
-      args,
-      env: node.env(environmentOf(options.env)),
-      cwd,
-      ipc,
-      serialization: options.serialization ?? 'json',
-      argv0: child.spawnargs[0] as string,
-      pid: child.pid as number,
-      ppid: options[PARENT_PID] ?? (globalThis as { process?: { pid?: number } }).process?.pid ?? 1
-    })
-  } catch (error) {
-    child.fail(error as Error)
-    return
-  }
-  if ('exit' in request) { if (!child.stopped) answerExit(child, '', request.stderr, request.exit); return }
-  const fork = { ...request, pipes }
-  await launchChild(child, `child_process node ${new URL(fork.url).pathname}`, fork, () => fork)
 }
 
 export function spawn (command: string, argsOrOptions?: readonly string[] | SpawnOptions, maybeOptions?: SpawnOptions): ChildProcess {
@@ -320,6 +259,7 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
   validateSpawnOptions(options)
   checkUser(options)
   const terminal = terminalOption(options.terminal)
+  const programs = programsOption(options.programs)
   const cwd = childDirectory(options.cwd)
   const stdio = readStdio(options.stdio)
   let shell = shellStart(command, texts, options.shell)
@@ -327,26 +267,19 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
   if (shell !== undefined && options.argv0 !== undefined && shell.argv0 === command) shell = { ...shell, argv0: options.argv0 }
   const node = shell === undefined ? nodeCommand(command, texts) : undefined
   const invocation = node === undefined ? undefined : parseNodeArguments(node.args)
-  // An IPC channel to a program that is not Node, a descriptor past stderr: Node throws neither at the call, so each is the child's failure.
-  const refusal = stdio.ipc && invocation === undefined
-    ? refuseShim('child_process.spawn options.stdio', 'not-applicable', "'ipc' connects two Node processes; spawn node, or use fork, for a JavaScript child")
-    : stdio.refusal !== undefined
-      ? refuseShim('child_process.spawn options.stdio', 'not-applicable', stdio.refusal)
-      : stdio.extra.length > 0 && invocation === undefined
-        ? refuseShim('child_process.spawn options.stdio', 'not-applicable', 'a descriptor past stderr is a pipe between two Node processes; spawn node, or use fork, for a JavaScript child')
-        : undefined
-  const ipc = stdio.ipc && invocation !== undefined
   const spawnargs = shell !== undefined && options.shell !== undefined && options.shell !== false
-    ? [shell.spelled, '-c', shell.script]
+    ? [options.argv0 ?? shell.spelled, '-c', shell.script]
     : [options.argv0 ?? command, ...texts]
-  const child = new ChildProcess({ spawnfile: shell === undefined ? command : shell.spelled, spawnargs, stdio: stdio.modes, redirects: stdio.redirects, extra: invocation === undefined ? [] : stdio.extra, stdioLength: stdio.length, ipc, serialization: options.serialization ?? 'json' })
-  if (refusal !== undefined) {
-    child.fail(refusal)
+  checkArgumentSize(spawnargs, environmentOf(options.env))
+  const child = new ChildProcess({ spawnfile: shell === undefined ? command : shell.spelled, spawnargs, stdio: stdio.modes, redirects: stdio.redirects, extra: stdio.extra, stdioLength: stdio.length, ipc: stdio.ipc, serialization: options.serialization ?? 'json' })
+  if (stdio.refusal !== undefined) {
+    child.fail(refuseShim('child_process.spawn options.stdio', 'not-applicable', stdio.refusal))
     return child
   }
   applyLifetime(child, options)
-  if (shell !== undefined) void startShell(child, shell, cwd, environmentOf(options.env), startProgram)
-  else if (node === undefined || invocation === undefined) void start(child, command, texts, terminal === undefined ? options : { ...options, terminal }, cwd)
-  else void startNode(child, command, texts, node, invocation, ipc, stdio.extra.map(({ fd }) => fd), options, cwd)
+  const request = { command, args: texts, options: { ...options, ...(terminal === undefined ? {} : { terminal }), ...(programs === undefined ? {} : { programs }) }, cwd, stdio }
+  if (shell !== undefined) void startShellCommand(child, shell, request)
+  else if (node === undefined || invocation === undefined) void start(child, request)
+  else void startNode(child, request, node, invocation)
   return child
 }

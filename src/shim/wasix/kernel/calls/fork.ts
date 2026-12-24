@@ -2,10 +2,18 @@
 // program's memory (guest/local/stack.ts), so a copy of that memory holds everything the child needs to go on from the
 // same call. A vfork's child has no thread of its own: the caller's thread answers as it until it execs or leaves.
 
+import type { KernelProcess } from '../process.js'
 import { Errno } from '../../../wasi/errno.js'
 import { PathError } from '../../../wasi/fds.js'
+import { holdUntilReady } from '../early-signals.js'
+import { callerSignals, processSignals, threadSignals } from '../signal-state.js'
 import type { Entry } from '../../messages.js'
+import { live } from '../call.js'
 import { E } from '../errno.js'
+import { forkLibraries, rebuiltLibraries } from './libraries.js'
+import { programToShare } from '../programs/index.js'
+import { maximumFor } from '../process.js'
+import { mappingsFor } from '../shared/mappings.js'
 import { NEVER, type Call, type CallFamily, type ExitStatus, type Process, type Program } from '../types.js'
 
 const PAGE = 65_536
@@ -13,13 +21,13 @@ const PAGE = 65_536
 /** A new shared memory with the pages of `memory` and the limit the program imports it with. */
 function copyMemory (call: Call, program: Program, memory: WebAssembly.Memory): WebAssembly.Memory {
   const imported = program.info.imports.find((entry) => entry.kind === 'memory')
-  const maximum = imported?.kind === 'memory' ? imported.limits.maximum : undefined
+  const maximum = maximumFor(program, imported?.kind === 'memory' ? imported.limits.maximum : undefined)
   // Read once: another thread may grow the memory meanwhile, and a second read is longer than the copy.
   const from = memory.buffer
   const pages = from.byteLength / PAGE
   let copy: WebAssembly.Memory
   try {
-    copy = new call.kernel.options.wasm.Memory({ initial: pages, maximum: maximum ?? pages, shared: true })
+    copy = new call.kernel.options.wasm.Memory({ initial: pages, maximum, shared: true })
   } catch {
     throw new PathError(E.NOMEM)
   }
@@ -52,12 +60,19 @@ function childEntry (entry: Entry, saved: Uint8Array): Entry {
   return { kind: 'rewind', entry: started, stack: { frames: saved }, value: Errno.SUCCESS }
 }
 
+/** A child blocks what the thread that made it blocks, and reaps its own children as its parent does. */
+export function inheritSignals (call: Call, child: Process): void {
+  const { blocked } = callerSignals(call.thread)
+  if (blocked !== 0n) for (const thread of child.threads.values()) threadSignals(thread).blocked = blocked
+  if (processSignals(call.process).reaps) processSignals(child).reaps = true
+}
+
 /** A child with copies of the descriptors, folder, environment and ignored signals of the process that makes it. */
-function startChild (call: Call, start: { memory: WebAssembly.Memory, entry?: Entry, threadless?: boolean }): Process {
+function startChild (call: Call, start: { memory: WebAssembly.Memory, entry?: Entry, threadless?: boolean, prepare?: ((child: Process) => void) | undefined }): Process {
   const { process, kernel } = call
   const fds = call.fds.copy()
   try {
-    return kernel.startProcess({
+    const child = kernel.startProcess({
       program: process.program,
       args: process.args,
       env: process.env,
@@ -65,8 +80,17 @@ function startChild (call: Call, start: { memory: WebAssembly.Memory, entry?: En
       fds,
       parent: process,
       ignoredSignals: process.signals.ignored,
-      ...start
+      // A borrowing child has no thread to give them to.
+      libraries: start.memory === process.rawMemory ? undefined : process.libraries,
+      ...start,
+      prepare: (made) => {
+        inheritSignals(call, made)
+        start.prepare?.(made)
+      }
     })
+    // Its memory is a copy, or the same one: what the parent's library told the kernel still stands.
+    ;(child as KernelProcess).cwdMoved = (process as KernelProcess).cwdMoved
+    return child
   } catch (error) {
     // A family that is full: the copies must not keep a pipe open.
     void fds.closeAll()
@@ -81,6 +105,7 @@ function borrow (call: Call, pidAt: number): number {
   call.memory.u32(pidAt, 0)
   const child = startChild(call, { memory: process.rawMemory, threadless: true })
   call.memory.u32(pidAt, child.pid)
+  if (process.signals.handled) holdUntilReady(child, true)
   thread.borrowed = child
   // A child with no thread of its own ends with the program that lends it one.
   const gone = (): void => { call.kernel.endProcess(child, PARENT_ENDED) }
@@ -95,6 +120,20 @@ export const forkCalls: CallFamily = {
   $fork_borrow: borrow,
   proc_fork_env: borrow,
 
+  // A first shared mapping: the program is compiled again with the arena and its thread goes on in that.
+  $share_memory: async (call, from: number, length: number) => {
+    const { process, thread } = call
+    // Another thread would go on in the module that has no arena.
+    if (process.threads.size !== 1) return Errno.BUSY
+    const saved = call.memory.bytes(from, length).slice()
+    const program = await programToShare(call.kernel, process.program)
+    if (thread.ended || process.status !== undefined) return NEVER
+    if (process.threads.size !== 1) return Errno.BUSY
+    rebuiltLibraries(process, program)
+    call.kernel.rebuildThread(thread, program, childEntry(thread.entry, saved))
+    return NEVER
+  },
+
   // A vfork child leaves and its parent's thread goes on; any other program ends.
   proc_exit2: (call, code: number) => {
     const { thread } = call
@@ -106,12 +145,20 @@ export const forkCalls: CallFamily = {
   },
 
   // Only the calling thread goes on in the child: the others' stacks are copied with the memory and never run.
-  $fork_copy: (call, pidAt: number, from: number, length: number) => {
+  $fork_copy: async (call, pidAt: number, from: number, length: number) => {
     const { process, thread } = call
     const saved = call.memory.bytes(from, length).slice()
     // The child reads its own number as 0 from the copy.
     call.memory.u32(pidAt, 0)
-    const child = startChild(call, { memory: copyMemory(call, process.program, process.rawMemory), entry: childEntry(thread.entry, saved) })
+    // Held before the child runs: its first call may be the registration that ends the holding.
+    const prepare = (made: Process): void => {
+      if (process.signals.handled) holdUntilReady(made, false)
+      mappingsFor(call.kernel).fork(process, made)
+      forkLibraries(process, made)
+    }
+    const memory = await call.kernel.withMemory(() => copyMemory(call, process.program, process.rawMemory))
+    live(call)
+    const child = startChild(call, { memory, entry: childEntry(thread.entry, saved), prepare })
     call.memory.u32(pidAt, child.pid)
     return Errno.SUCCESS
   }

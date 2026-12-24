@@ -368,7 +368,9 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
         const { fn, self } = 'path' in request && request.path[0] === 'picked'
           ? { fn: async (...args: unknown[]) => await servePicked(orivon, request.path[1] ?? '', args, picks), self: undefined }
           : target(request)
-        if (typeof fn !== 'function') throw new TypeError(`orivon has no method ${'path' in request ? request.path.join('.') : request.method}`)
+        // The one member of orivon that is a value: a Worker reads it by calling it.
+        const held = 'path' in request && request.path.join('.') === 'app.undeclaredResources' && typeof fn === 'object' && fn !== null
+        if (!held && typeof fn !== 'function') throw new TypeError(`orivon has no method ${'path' in request ? request.path.join('.') : request.method}`)
         // Its Worker is gone, and another realm may already have what it held.
         if (disposed) throw new Error('the Worker that asked has gone')
         const args = [...request.args]
@@ -379,7 +381,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
           args[0] = { ...args[0], signal: controller.signal }
         }
         try {
-          value = await inTime(request.by, () => (fn as (...args: unknown[]) => unknown).apply(self, args))
+          value = held ? fn : await inTime(request.by, () => (fn as (...args: unknown[]) => unknown).apply(self, args))
         } finally {
           abandoning.delete(request.id)
         }

@@ -16,17 +16,23 @@ export interface OpenNames {
   readonly giveBackIn: (folder: string) => Promise<boolean>
 }
 
-let last: Promise<unknown> = Promise.resolve()
+export type InTurn = <T>(run: () => Promise<T>) => Promise<T>
 
 /**
- * Runs `run` when every rename asked before it is over: two onto one name, or of one folder and another inside it, each
- * see what the one before left.
+ * A queue of renames. Each runs when every one asked of the queue before it is over: two onto one name, or of one folder and
+ * another inside it, each see what the one before left. A rename that ends in one of another queue needs a queue of its own.
  */
-export async function inTurn<T> (run: () => Promise<T>): Promise<T> {
-  const turn = last.then(run)
-  last = turn.catch(() => {})
-  return await turn
+export function turns (): InTurn {
+  let last: Promise<unknown> = Promise.resolve()
+  return async (run) => {
+    const turn = last.then(run)
+    last = turn.catch(() => {})
+    return await turn
+  }
 }
+
+/** The queue of this realm's `fs`. */
+export const inTurn: InTurn = turns()
 
 /** `from` to `to`; a failure `refused` says the system gave for an open file is got around where one is held, and passed on otherwise. */
 export async function renameOverOpen (names: OpenNames, from: string, to: string, refused: (error: unknown) => boolean): Promise<void> {

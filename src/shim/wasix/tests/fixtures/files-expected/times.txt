@@ -3,7 +3,7 @@ atime 1000.000005000 mtime 2000.000007000
 futimens(fd, only) -> ok
 atime 1000 mtime 3000
 futimens(fd, NULL) -> ok
-now 0 0
+now 1 1
 utime("f", &u) -> ok
 utime 10 20
 utimensat(AT_FDCWD, "missing", set, 0) -> ENOENT

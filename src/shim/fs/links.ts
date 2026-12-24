@@ -370,6 +370,13 @@ export function linkCount (identity: string): number {
   return id === undefined ? 1 : Math.max(namesOf(id).length, 1)
 }
 
+/** What tells the symbolic link at `key` from others, and how many names it has: `link` of one gives it another. */
+export function symbolicNames (key: string): { readonly identity: string, readonly names: number } {
+  const link = entries.get(key)
+  if (link?.soft !== true || link.hard === undefined) return { identity: key, names: 1 }
+  return { identity: dataKeyOf(link.hard), names: Math.max(namesOf(link.hard).length, 1) }
+}
+
 /** Whether the store holds an entry for `key` itself, a symbolic link or a name of a hard link. */
 export const hasEntry = (key: string): boolean => entries.has(key) || dead.has(key)
 

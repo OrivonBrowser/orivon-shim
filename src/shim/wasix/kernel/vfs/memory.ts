@@ -2,9 +2,19 @@
 // has what orivon.fs lacks (inodes, hard links, times that are kept) and stops at a fixed number of bytes, and at a fixed
 // amount of names, as a tmpfs does. `/dev/shm` is one: the C library makes a named semaphore there by linking a temporary file to its name.
 
+import type { Mappable } from './mapped.js'
+import { IN } from '../events/masks.js'
 import { fail } from './errno.js'
 import { Filetypes, type FullFilestat } from './filestat.js'
 import { Positioned } from './positioned.js'
+import { bytesOfText } from '../../../fs/name-bytes.js'
+
+/** fcntl's F_SEAL_* bits. */
+export const SEAL_SEAL = 1
+export const SEAL_SHRINK = 2
+export const SEAL_GROW = 4
+export const SEAL_WRITE = 8
+export const SEAL_FUTURE_WRITE = 16
 
 export const MEMORY_LIMIT = 256 * 1024 * 1024
 /** What the names, links and folders may take, beside the files' bytes. */
@@ -30,14 +40,21 @@ interface Common {
   readonly ino: bigint
   times: Times
   nlink: number
+  /** Permission bits, set by chmod or at creation; undefined for the usual ones. */
+  mode?: number
+  xattrs?: Map<string, Uint8Array>
 }
 
-export interface MemoryFileNode extends Common {
+export interface MemoryFileNode extends Common, Mappable {
   readonly kind: 'file'
   /** At least `size` long; what is past `size` is zero. */
   data: Uint8Array
   size: number
   opens: number
+  /** A Unix socket was bound here. */
+  socket?: boolean
+  /** The seals of a `memfd_create` file (fcntl F_SEAL_*); undefined for any other file. */
+  seals?: number
 }
 
 export type MemoryNode =
@@ -47,7 +64,6 @@ export type MemoryNode =
 
 type MemoryDirectory = Extract<MemoryNode, { kind: 'directory' }>
 
-const utf8 = new TextEncoder()
 
 function now (): bigint {
   return BigInt(Date.now()) * 1_000_000n
@@ -80,6 +96,8 @@ export class MemoryFs {
     this.#limit = limit
     this.#namesLimit = namesLimit
     this.root = this.#directory()
+    // As a tmpfs: root's, and everyone may make names in it.
+    this.root.mode = 0o1777
   }
 
   #directory (): MemoryDirectory {
@@ -145,9 +163,12 @@ export class MemoryFs {
   }
 
   statOf (node: MemoryNode): FullFilestat {
-    const filetype = node.kind === 'file' ? Filetypes.REGULAR_FILE : node.kind === 'directory' ? Filetypes.DIRECTORY : Filetypes.SYMBOLIC_LINK
-    const size = node.kind === 'file' ? node.size : node.kind === 'link' ? utf8.encode(node.target).length : node.entries.size
-    return { dev: this.device, ino: node.ino, filetype, nlink: BigInt(node.nlink), size: BigInt(size), ...node.times }
+    const filetype = node.kind === 'file' ? (node.socket === true ? Filetypes.SOCKET : Filetypes.REGULAR_FILE) : node.kind === 'directory' ? Filetypes.DIRECTORY : Filetypes.SYMBOLIC_LINK
+    const size = node.kind === 'file' ? node.size : node.kind === 'link' ? bytesOfText(node.target).length : node.entries.size
+    return {
+      dev: this.device, ino: node.ino, filetype, nlink: BigInt(node.nlink), size: BigInt(size), ...node.times,
+      ...(node.mode === undefined ? {} : { mode: node.mode }), ...(node === this.root ? { uid: 0 } : {})
+    }
   }
 
   create (key: string): MemoryFileNode {
@@ -156,6 +177,14 @@ export class MemoryFs {
     this.#enter(folder, name, node)
     touch(folder)
     return node
+  }
+
+  /** Gives a file that has no name one, which `linkat` of an O_TMPFILE file does. */
+  adopt (node: MemoryFileNode, key: string): void {
+    const { folder, name } = this.#vacant(key)
+    this.#enter(folder, name, node)
+    node.nlink++
+    touch(folder)
   }
 
   mkdir (key: string): void {
@@ -248,10 +277,11 @@ export class MemoryFs {
   #unnamed (node: MemoryNode): void {
     node.nlink--
     node.times.ctimNs = now()
-    if (node.kind === 'file') this.#reclaim(node)
+    if (node.kind === 'file') this.reclaim(node)
   }
 
-  #reclaim (node: MemoryFileNode): void {
+  /** Frees the bytes of a file that has neither a name nor a descriptor. */
+  reclaim (node: MemoryFileNode): void {
     if (node.nlink > 0 || node.opens > 0) return
     this.#used -= node.data.length
     node.size = 0
@@ -282,7 +312,7 @@ export class MemoryFs {
     node.opens++
     return new MemoryFile(node, flags, rightsBase, this, () => {
       node.opens--
-      this.#reclaim(node)
+      this.reclaim(node)
     })
   }
 }
@@ -290,7 +320,7 @@ export class MemoryFs {
 export class MemoryFile extends Positioned {
   readonly kind = 'file'
   readonly filetype = Filetypes.REGULAR_FILE
-  readonly node: MemoryFileNode
+  override readonly node: MemoryFileNode
   readonly #fs: MemoryFs
   readonly #closed: () => void
 
@@ -301,21 +331,55 @@ export class MemoryFile extends Positioned {
     this.#closed = closed
   }
 
+  /** Another open file on the same node, as `open` of `/proc/self/fd/N` makes. */
+  reopen (flags: number, rightsBase: bigint): MemoryFile {
+    return this.#fs.open(this.node, flags, rightsBase)
+  }
+
   protected async fetch (offset: number, max: number): Promise<Uint8Array> {
     return this.node.data.slice(offset, Math.min(offset + max, this.node.size))
+  }
+
+  get seals (): number | undefined { return this.node.seals }
+
+  addSeals (seals: number): void {
+    if (this.node.seals === undefined) fail('EINVAL')
+    if ((this.node.seals & SEAL_SEAL) !== 0 || !this.writable) fail('EPERM')
+    this.node.seals |= seals
+  }
+
+  /** The same file opened again, with a position of its own. */
+  again (flags: number, rightsBase: bigint): MemoryFile {
+    this.node.opens++
+    return new MemoryFile(this.node, flags, rightsBase, this.#fs, () => {
+      this.node.opens--
+      this.#fs.reclaim(this.node)
+    })
   }
 
   protected async store (offset: number, data: Uint8Array, append: boolean): Promise<{ written: number, end: number }> {
     const at = append ? this.node.size : offset
     const end = at + data.length
     if (end > Number.MAX_SAFE_INTEGER) fail('EFBIG')
+    const seals = this.node.seals ?? 0
+    if ((seals & (SEAL_WRITE | SEAL_FUTURE_WRITE)) !== 0 || ((seals & SEAL_GROW) !== 0 && end > this.node.size)) fail('EPERM')
     this.#fs.resize(this.node, Math.max(end, this.node.size))
     this.node.data.set(data, at)
     return { written: data.length, end }
   }
 
   async size (): Promise<number> { return this.node.size }
-  async setSize (length: number): Promise<void> { this.#fs.resize(this.node, length) }
+  async setSize (length: number): Promise<void> {
+    const seals = this.node.seals ?? 0
+    if (((seals & SEAL_SHRINK) !== 0 && length < this.node.size) || ((seals & SEAL_GROW) !== 0 && length > this.node.size)) fail('EPERM')
+    const resize = (): void => {
+      this.#fs.resize(this.node, length)
+      this.node.mapped?.resized(length)
+    }
+    if (this.node.mapped === undefined) resize()
+    else await this.node.mapped.ordered(async () => { resize() })
+    this.onUse?.(IN.MODIFY)
+  }
   async sync (): Promise<void> {}
   release (): void { this.#closed() }
   async stat (): Promise<FullFilestat> { return this.#fs.statOf(this.node) }

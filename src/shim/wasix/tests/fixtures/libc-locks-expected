@@ -1,0 +1,14 @@
+lockf: ok
+flock: ok
+child lockf: EAGAIN
+child lockf test: EACCES
+child fcntl: EAGAIN
+child flock: EAGAIN
+child asks: ok
+in the way: write by its parent: 1
+description lock beside the process's: ok
+another description on it: EAGAIN
+flock from another description: EAGAIN
+it waits: 1
+unlock: ok
+child waited: exit 0

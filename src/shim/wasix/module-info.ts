@@ -51,6 +51,8 @@ export interface ModuleInfo {
   /** Every global, imported ones first. */
   readonly globals: ReadonlyArray<{ readonly value: ValueKind, readonly mutable: boolean }>
   readonly dynamic: DynamicLinking | undefined
+  /** Set where the module was compiled without calls of another type, as it was asked (call-casts.ts castHint). */
+  readonly castsRefused?: boolean
 }
 
 export class MalformedModule extends Error {}
@@ -138,6 +140,8 @@ export class Reader {
 
 function functionType (reader: Reader): FunctionType {
   const form = reader.byte()
+  // The array type call-casts.ts adds for its cache: no function has it.
+  if (form === 0x5e) { reader.value(); reader.byte(); return { parameters: ['ref'], results: ['ref'] } }
   // A type in a recursive group or marked as a subtype wraps the function type; the compilers these programs come from emit neither.
   if (form !== 0x60) throw new MalformedModule(`type form 0x${form.toString(16)} is not a function's`)
   return { parameters: reader.list(() => reader.value(), MOST_VALUES), results: reader.list(() => reader.value(), MOST_VALUES) }
@@ -161,6 +165,8 @@ function skipExpression (reader: Reader): void {
   for (;;) {
     const opcode = reader.byte()
     if (opcode === 0x0b) return
+    // array.new_default, the only instruction of the GC prefix a global here starts with.
+    if (opcode === 0xfb) { reader.skipLeb(); reader.skipLeb(); continue }
     if (opcode === 0x43) reader.at += 4 // f32.const
     else if (opcode === 0x44) reader.at += 8 // f64.const
     else if (opcode === 0xfd) { reader.skipLeb(); reader.at += 16 } // v128.const

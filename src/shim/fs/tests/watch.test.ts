@@ -75,6 +75,23 @@ afterEach(() => {
   vi.resetModules()
 })
 
+describe('subscribeToOthers', () => {
+  it('hears what another part of the site changed, and not what this one did', async () => {
+    const mine = await import('../notices.js')
+    vi.resetModules()
+    const other = await import('../notices.js')
+    const heard: string[] = []
+    const all: string[] = []
+    const stops = [mine.subscribeToOthers((path, kind) => { heard.push(`${kind} ${path}`) }), mine.subscribe((path, kind) => { all.push(`${kind} ${path}`) })]
+    mine.announce('own', 'change')
+    other.announce('other', 'rename')
+    expect(await until(() => heard.length > 0 && all.length > 1)).toBe(true)
+    expect(heard).toEqual(['rename other'])
+    expect(all).toEqual(['change own', 'rename other'])
+    for (const stop of stops) stop()
+  })
+})
+
 describe('fs.watch on a directory', () => {
   it('reports a created file as rename then change, and a rewrite as change', async () => {
     installFakeOrivon()

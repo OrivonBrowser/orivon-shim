@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/wait.h>
 #include <wasi/api_wasix.h>
 #include <wasix/call_dynamic.h>
 #include <wasix/context.h>
@@ -48,7 +49,10 @@ static void many_fn(void) { for (;;) wasix_context_switch(wasix_context_main); }
 static void forks_fn(void) {
 #ifndef __wasm_exception_handling__
   pid_t pid = fork();
-  printf("fork in a context: %d %d\n", pid, errno == ENOTSUP);
+  if (pid == 0) _exit(7);
+  int status = 0;
+  waitpid(pid, &status, 0);
+  printf("fork in a context: %d\n", WEXITSTATUS(status));
 #endif
   wasix_context_switch(wasix_context_main);
 }

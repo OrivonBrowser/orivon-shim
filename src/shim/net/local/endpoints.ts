@@ -5,11 +5,11 @@
 
 import type { TcpServer, TcpSocket } from '../../../contracts/handles.js'
 import { createSocketEntry, removeSocketEntry } from '../../fs/socket-entries.js'
-import { getOrivon } from '../../orivon-global.js'
 import { systemError } from '../../node-errors.js'
 import { kHandleRef, ownLiveness, trackHandle } from '../handle-ref.js'
 import { connectTo, register } from './bus.js'
 import { followLinks, localPath, tooLong, type LocalPath } from './paths.js'
+import { appFs } from '../../fs/disk-names.js'
 
 /** Node's error for a listen on a path: `port` is -1 there. */
 function listenFailure (code: string, path: string): Error {
@@ -99,7 +99,7 @@ async function removeEntry (where: LocalPath): Promise<void> {
 async function somethingAt (where: LocalPath): Promise<boolean> {
   if (where.inApp === undefined) return false
   try {
-    await getOrivon().fs.stat(where.inApp)
+    await appFs().stat(where.inApp)
     return true
   } catch {
     return false

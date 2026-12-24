@@ -10,6 +10,7 @@ import type { Socket as ShimSocket } from '../../net/socket.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { listenViaRealSocket } from '../../tests/support/real-tcp-listen.js'
 import { hasJspi } from '../../wasi/tests/support/jspi.js'
+import { RELAY_WINDOW } from '../relay-link.js'
 import { createPrimary, type PrimaryCluster } from '../primary.js'
 import { installPage, primaryProcess, until, workerModule } from './support/realm.js'
 
@@ -194,6 +195,46 @@ describe.skipIf(!hasJspi)('two workers on one port', () => {
     const back = await echoed(port, payload)
     expect(back.size).toBe(payload.length)
     expect(back.sha256).toBe(createHash('sha256').update(payload).digest('hex'))
+  }, 60_000)
+
+  it('give a worker every byte the client sent, where the worker ends its own side first and reads slowly', async () => {
+    let size = 0
+    let ended = false
+    workerModule('/server.js', ({ cluster, net, scope }) => {
+      const mine = cluster.createCluster(scope.process as never) as unknown as { _setupWorker (): void }
+      mine._setupWorker()
+      net.createServer({ allowHalfOpen: true }, (socket: ShimSocket) => {
+        socket.on('error', () => {})
+        socket.on('data', (chunk: Buffer) => { size += chunk.length })
+        // Nothing is read until the client has sent all it can: the last of it waits for room in the primary.
+        socket.pause()
+        setTimeout(() => { socket.resume() }, 300)
+        socket.on('end', () => { ended = true })
+        socket.end('hello')
+      }).listen(0)
+    })
+    const { port } = await startCluster(1)
+    const payload = counted(RELAY_WINDOW + 16 * 1024)
+    expect((await echoed(port, payload)).size).toBe(5)
+    await until(() => ended, 30_000)
+    expect(size).toBe(payload.length)
+  }, 60_000)
+
+  // A socket let go with bytes unread resets the connection. Windows then drops what the client has not read, under Node too.
+  it.skipIf(process.platform === 'win32')('give the client every byte of a reply the worker closed behind, while the client is still sending', async () => {
+    const reply = counted(384 * 1024)
+    workerModule('/server.js', ({ cluster, net, scope }) => {
+      const mine = cluster.createCluster(scope.process as never) as unknown as { _setupWorker (): void }
+      mine._setupWorker()
+      net.createServer((socket: ShimSocket) => {
+        socket.on('error', () => {})
+        socket.once('data', () => { socket.pause(); socket.end(reply, () => { socket.destroy() }) })
+      }).listen(0)
+    })
+    listenSlowly(200)
+    const { port } = await startCluster(1)
+    const back = await echoed(port, counted(2 * 1024 * 1024))
+    expect(back.size).toBe(reply.length)
   }, 60_000)
 
   it('see the client\'s address as the socket\'s remote address', async () => {

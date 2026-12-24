@@ -23,13 +23,13 @@ open("loop1", O_RDONLY) -> ELOOP
 stat("loop1", &s) -> ELOOP
 symlink("d", "ld") -> ok
 cat ld/inside: [in] 2
-ls ld: ..:3 .:3 inside:4
+ls ld: ..:4 .:4 inside:8
 cat ld/../f: [target] 6
 unlink("l") -> ok
 cat f: [target] 6
 rename("ld", "ld2") -> ok
 lstat ld2: link size=1 nlink=1
-ls d: ..:3 .:3 inside:4
+ls d: ..:4 .:4 inside:8
 link("f", "hard") -> ok
 lstat f: file size=6 nlink=2
 lstat hard: file size=6 nlink=2

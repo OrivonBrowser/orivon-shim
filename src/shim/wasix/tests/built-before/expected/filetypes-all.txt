@@ -1,0 +1,13 @@
+mkfifo 0
+stat 0 fifo
+lstat 0 fifo
+statx 0 fifo
+mknod 0
+stat 0 fifo
+mknod device 1
+pipe 0 fifo
+socket 0 socket
+folder 0 folder
+file 0 file
+link 0 link
+listed fifo 1 folder 1 file 1 link 1

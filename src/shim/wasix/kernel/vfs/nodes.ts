@@ -1,12 +1,20 @@
 // What the file system remembers of a file that orivon.fs does not say: an inode number that stays with the file when it
 // is renamed, the times a program set, and whether an open file's name is gone. A record is kept while the file is open,
-// has times set or has a number that is not its path's; any other path answers a number derived from it, so the numbers
-// are the same from one run to the next. A file with several names has one record, under the hidden file its bytes are in.
+// has times set or has a number that is not its name's; any other path answers a number derived from its name, so the
+// numbers of files that stay are the same from one run to the next. A name that was removed or renamed away counts it,
+// and what is made there next has another number, as on Linux. A file with several names has one record, under the hidden
+// file its bytes are in.
 
 import type { FileStat } from '../../../../contracts/handles.js'
 import { onBytesMoved } from '../../../fs/links.js'
 import { inodeFor } from '../../../wasi/fds.js'
+import type { FileRecord } from '../../../fs/link-store.js'
+import { pickOf, isPickedPath } from '../../../worker/picked-client.js'
+import { PICKED_KEY } from '../../../worker/picked-protocol.js'
 import { msToNs } from '../../../wasi/time.js'
+import { MAX_RETIRED_NAMES } from '../limits.js'
+import type { Mappable } from './mapped.js'
+import { Writes } from './writes.js'
 
 export interface Times {
   readonly atimNs: bigint
@@ -14,18 +22,25 @@ export interface Times {
   readonly ctimNs: bigint
 }
 
-export interface Node {
+export interface Node extends Mappable {
   readonly ino: bigint
   /** Undefined once the file has no name: it is read and written until its last descriptor closes. */
   key: string | undefined
-  /** Times a program set, which hold while the store reports the file as it was then. */
+  /** What the store kept of it, held here once the file has no name. */
+  kept?: FileRecord
+  /** Times a program set on a file with no name, which hold while the store reports the file as it was then. */
   set: (Times & { readonly size: number, readonly hostMtimeMs: number }) | undefined
   /** Rises with every change made through the kernel, so a stat taken before is known to be old. */
   changes: number
   /** Appends to one file are done in turn, whichever open file they come through. */
   turn: Promise<unknown>
+  readonly writes: Writes
+  /** Made with no name (anonymous.ts): it counts no link. */
+  unnamed?: boolean
   /** The open files of this record. */
   opens: number
+  /** A Unix socket was bound here: `stat` calls it a socket and `open` refuses it. */
+  socket?: boolean
 }
 
 export function timesOf (node: Node | undefined, stat: FileStat): Times {
@@ -38,6 +53,18 @@ export function timesOf (node: Node | undefined, stat: FileStat): Times {
   return { atimNs: host, mtimNs: host, ctimNs: host }
 }
 
+/** Dates set on a file whose disk holds none: they hold while the file is as it was, for this family alone. */
+export function holdTimes (node: Node, stat: FileStat, atimNs: bigint | undefined, mtimNs: bigint | undefined): void {
+  const current = timesOf(node, stat)
+  node.set = { atimNs: atimNs ?? current.atimNs, mtimNs: mtimNs ?? current.mtimNs, ctimNs: msToNs(Date.now()), size: stat.size, hostMtimeMs: stat.mtimeMs }
+}
+
+/**
+ * The name a file's number comes from. A pick's id is new each time the folder is picked, and a number that changed with it
+ * would have git read every file again, so it is left out; the device tells two picks apart.
+ */
+const numberedAs = (key: string): string => isPickedPath(key) ? `${PICKED_KEY}${key.slice(PICKED_KEY.length + 1 + (pickOf(key) as string).length)}` : key
+
 function under (key: string, folder: string): boolean {
   return key === folder || key.startsWith(`${folder}/`)
 }
@@ -45,6 +72,8 @@ function under (key: string, folder: string): boolean {
 export class Nodes {
   readonly #byKey = new Map<string, Node>()
   readonly #held = new Set<bigint>()
+  /** How often each name lost its file in this run: the oldest are forgotten past the bound. */
+  readonly #gone = new Map<string, number>()
   /** How many records lie inside each folder, so that only the removal of one that has some looks through them. */
   readonly #within = new Map<string, number>()
 
@@ -58,7 +87,11 @@ export class Nodes {
 
   inoOf (key: string): bigint {
     const file = this.fileAt(key)
-    return this.#byKey.get(file)?.ino ?? this.#freshIno(file)
+    const node = this.#byKey.get(file)
+    if (node !== undefined) return node.ino
+    // A number that is not the path's own is recorded, so that it stays when the file that holds the path's is gone.
+    const number = inodeFor(numberedAs(file))
+    return this.#held.has(number) ? this.#recordOf(file).ino : number
   }
 
   find (key: string): Node | undefined {
@@ -73,7 +106,7 @@ export class Nodes {
   #recordOf (key: string): Node {
     let node = this.#byKey.get(key)
     if (node === undefined) {
-      node = { ino: this.#freshIno(key), key, set: undefined, changes: 0, turn: Promise.resolve(), opens: 0 }
+      node = { ino: this.#freshIno(key), key, set: undefined, changes: 0, turn: Promise.resolve(), writes: new Writes(), opens: 0 }
       this.#add(key, node)
       this.#held.add(node.ino)
     }
@@ -88,16 +121,32 @@ export class Nodes {
   letGo (node: Node): void {
     node.opens--
     const { key } = node
-    if (node.opens > 0 || key === undefined || node.set !== undefined || node.ino !== inodeFor(key)) return
+    // The last open file of a removed name gives its number back.
+    if (node.opens === 0 && key === undefined) this.#held.delete(node.ino)
+    if (node.opens > 0 || key === undefined || node.set !== undefined || node.ino !== this.#numberOf(key)) return
     if (this.#byKey.get(key) !== node) return
     this.#delete(key)
     this.#held.delete(node.ino)
   }
 
-  /** A number derived from the path, moved on when a file that has been renamed away from here still holds it. */
+  /** The number of what is at this name now. */
+  #numberOf (key: string): bigint {
+    const gone = this.#gone.get(key)
+    return inodeFor(gone === undefined ? numberedAs(key) : `${numberedAs(key)}\0/${gone}`)
+  }
+
+  /** The file at `key` is no longer there: the next one made is another. */
+  #retire (key: string): void {
+    const times = (this.#gone.get(key) ?? 0) + 1
+    this.#gone.delete(key)
+    this.#gone.set(key, times)
+    if (this.#gone.size > MAX_RETIRED_NAMES) this.#gone.delete(this.#gone.keys().next().value as string)
+  }
+
+  /** A number derived from the path, moved on while another file holds it: one renamed away, or removed and still open. */
   #freshIno (key: string): bigint {
-    let ino = inodeFor(key)
-    for (let salt = 1; this.#held.has(ino); salt++) ino = inodeFor(`${key}\0${salt}`)
+    let ino = this.#numberOf(key)
+    for (let salt = 1; this.#held.has(ino); salt++) ino = inodeFor(`${numberedAs(key)}\0${salt}`)
     return ino
   }
 
@@ -126,12 +175,13 @@ export class Nodes {
     return node === undefined ? [] : [[key, node]]
   }
 
-  /** The name is gone; an open file keeps its record. */
+  /** The name is gone; an open file keeps its record, and its number with it. */
   drop (key: string): void {
+    this.#retire(key)
     for (const [name, node] of this.#at(key)) {
       node.key = undefined
       this.#delete(name)
-      this.#held.delete(node.ino)
+      if (node.opens === 0) this.#held.delete(node.ino)
     }
   }
 
@@ -142,6 +192,7 @@ export class Nodes {
     this.drop(to)
     for (const [name, node] of this.#at(from)) {
       this.#delete(name)
+      this.#retire(name)
       node.key = `${to}${name.slice(from.length)}`
       this.#add(node.key, node)
     }

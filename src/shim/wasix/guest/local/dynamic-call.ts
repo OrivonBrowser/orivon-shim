@@ -77,6 +77,12 @@ export function dynamicCallFunctions (guest: Guest): { call_dynamic: ImportFunct
 
   const call = (suspend: boolean, ...[slot, values, valuesLength, results, resultsLength, strict]: CallArguments): number | Promise<number> => {
     attend()
+    // A handler that unwound the stack: nothing is called now, and this is made again once the stack is back.
+    if (unwinding(guest)) {
+      const frame = stackState(guest).handlers.at(-1)
+      if (frame !== undefined) frame.again = true
+      return Errno.SUCCESS
+    }
     const table = tableOf(guest)
     const pointer = stackPointerOf(guest)
     if (table === undefined || pointer === undefined) return Errno.NOTSUP

@@ -186,8 +186,8 @@ other failed call of a socket, a server, a datagram socket or `dns` is worded th
 ([`../node-errors.ts`](../node-errors.ts)): `connect ECONNREFUSED 127.0.0.1:8080`, `read ECONNRESET`, `write EPIPE`,
 `getaddrinfo ENOTFOUND example.test`, with `orivonCode` holding the broker's code. The `address` of a connect is the
 host the app passed, where Node's is the address the name resolved to. It comes in the turn the broker's refusal arrives, as Node's comes in the turn the
-bind fails: `net.createServer` asks the broker again while its limiter is busy
-([`../limit-retry.ts`](../limit-retry.ts)), and a taken port is an answer, never asked again.
+bind fails: a server of `net`, `tls`, `http` or `http2`, a `dgram` socket and a WASIX program's sockets ask the broker again while
+its limiter is busy ([`../limit-retry.ts`](../limit-retry.ts)), and a taken port is an answer, never asked again.
 
 **A listen, a bind or a connect the browser refuses is Node's `EACCES`, with what the app asked for**
 ([`refused.ts`](refused.ts)). The broker's refusal names no port and no host, on purpose. The shim knows what
@@ -230,7 +230,8 @@ options in this realm. A listen on that port that asks for anything else waits f
 with a Web Lock that says it is alive; a connect asks on a channel all parts hear ([`../origin-channel.ts`](../origin-channel.ts))
 and the connection has a channel of its own, with credit that holds a fast writer back. A page and its forked child see none of
 each other's locks, so between them a server is there while a channel named after its path is open, and an end while its own is. A path in the app's files has an entry there
-([`../fs/socket-entries.ts`](../fs/socket-entries.ts)), a file holding a mark that `fs` reads as a socket. A Worker
+([`../fs/socket-entries.ts`](../fs/socket-entries.ts)), a file holding a mark that `fs` reads as a socket. A stream listener of a
+WASIX program is in the same table, and its connects ask it ([`../wasix/kernel/sockets/site-names.ts`](../wasix/kernel/sockets/site-names.ts)). A Worker
 that is ended without closing is noticed through its locks. That is what the platform specifies and Node's own locks
 do not do for a waiting request, so no test here covers it: *provisional* until a run in the browser shows it.
 

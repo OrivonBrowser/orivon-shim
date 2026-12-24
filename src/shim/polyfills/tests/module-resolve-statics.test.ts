@@ -132,13 +132,16 @@ describe.skipIf(process.platform === 'win32')('the statics of Module against Nod
       // Node does the same for the entries NODE_PATH names, and then adds the folders of the person's own home and install
       node._initPaths()
       expect(node.globalPaths.slice(0, 3)).toEqual([`${VIRTUAL_ROOT}/nested/node_modules`, `${VIRTUAL_ROOT}/lib`, '/outside/the/app'])
+      // With no NODE_PATH, whatever the computer that runs this has set.
+      delete process.env.NODE_PATH
+      shim._initPaths()
+      expect(shim.globalPaths).toEqual([`${VIRTUAL_ROOT}/.node_modules`, `${VIRTUAL_ROOT}/.node_libraries`])
     } finally {
       if (before === undefined) delete process.env.NODE_PATH
       else process.env.NODE_PATH = before
       shim._initPaths()
       node._initPaths()
     }
-    expect(shim.globalPaths).toEqual([`${VIRTUAL_ROOT}/.node_modules`, `${VIRTUAL_ROOT}/.node_libraries`])
   })
 
   it('reads _extensions when it looks, so a handler added for .ts finds ./custom, and removing it loses it again', () => {

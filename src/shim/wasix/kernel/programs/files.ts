@@ -1,6 +1,7 @@
 // Where programs are looked for among the files a program sees: the two questions the search asks of them. A path is
 // absolute as a program writes it, and goes the way the program's own would: links, `/tmp`, `/dev/shm`, `/dev/fd/N`.
 
+import { allows, MAY } from '../meta/access.js'
 import { PathError } from '../../../wasi/fds.js'
 import { E } from '../errno.js'
 import { LIMITS } from '../limits.js'
@@ -19,6 +20,8 @@ const HEAD_BYTES = 256
 export interface ProgramStat {
   readonly kind: 'file' | 'directory' | 'other'
   readonly size: number
+  /** Whether its mode lets the program run it. */
+  readonly executable: boolean
 }
 
 export interface ProgramFiles {
@@ -45,7 +48,7 @@ export function programFiles (kernel: Kernel): ProgramFiles {
     try {
       const found = await vfs.stat('/', path, true, call, true)
       const kind = found.filetype === Filetypes.REGULAR_FILE ? 'file' : found.filetype === Filetypes.DIRECTORY ? 'directory' : 'other'
-      return { kind, size: Number(found.size) }
+      return { kind, size: Number(found.size), executable: allows(found, MAY.EXEC) }
     } catch (error) {
       // A file where a folder should be has no code of its own, only the platform's.
       const platform = (error as { platformCode?: unknown }).platformCode

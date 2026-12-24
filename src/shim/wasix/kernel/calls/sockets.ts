@@ -3,14 +3,14 @@
 // kernel (a socket pair) or a pipe takes the plain send, receive and shutdown calls through the methods it has.
 
 import { type Iovec, unsigned } from '../../../wasi/memory.js'
-import { isUnspecified, parseAddress } from '../../../wasi-p2/addresses.js'
+import { parseAddress } from '../../../wasi-p2/addresses.js'
 import { Gone } from '../call.js'
 import { E } from '../errno.js'
 import { LIMITS } from '../limits.js'
 import { isLocalSocket } from '../waiting/local-socket.js'
 import type { Call, CallFamily, OpenFile } from '../types.js'
 import { Positioned } from '../vfs/positioned.js'
-import { addressFromBytes, bytesOfAddress, readEndpoint, Tag, writeAddress, writeEndpoint, ADDRESS_SIZE, type Family } from '../sockets/address.js'
+import { addressFromBytes, readEndpoint, Tag, writeAddress, writeEndpoint, ADDRESS_SIZE, type Family } from '../sockets/address.js'
 import { fail, failWith } from '../sockets/errnos.js'
 import { familyNet } from '../sockets/family.js'
 import { isFlagOption, isSizeOption, isTimeOption, Option } from '../sockets/options.js'
@@ -18,7 +18,10 @@ import { resolveName } from '../sockets/resolve.js'
 import { NONBLOCK, type ReceiveFlags, type SendFlags, Socket, SOCKET_STREAM } from '../sockets/socket.js'
 import { TcpSocket } from '../sockets/tcp.js'
 import { UdpSocket } from '../sockets/udp.js'
+import { UnixSocket } from '../sockets/unix.js'
 import { gatherAt, writeInPieces } from '../pieces.js'
+import { openedFile } from '../vfs/path-file.js'
+import { ownedIovecs } from './files-args.js'
 
 /** `__wasi_socktype`. */
 const STREAM = 1
@@ -40,14 +43,20 @@ const TRUNCATED = 0x20
 const LONGEST_NAME = 1024
 
 function socketOf (call: Call, fd: number): Socket {
-  const { file } = call.fds.need(fd)
-  return file instanceof Socket ? file : fail('NOTSOCK')
+  const file = openedFile(call, fd)
+  return file instanceof Socket ? file : fail(file.pathOnly === true ? 'BADF' : 'NOTSOCK')
+}
+
+/** A socket whose name an `__wasi_addr_port_t` can hold. The published C library reads ENOTSOCK as AF_UNIX (`getsockname`). */
+function networkSocketOf (call: Call, fd: number): Socket {
+  const socket = socketOf(call, fd)
+  return socket.family === 'unix' ? fail('NOTSOCK') : socket
 }
 
 /** The buffers a transfer names, at most one call's worth of bytes, every pointer checked before anything is done. */
 function buffers (call: Call, ptr: number, count: number): { iovecs: Iovec[], total: number, all: number } {
   if (unsigned(count) > LIMITS.iovecs) fail('INVAL')
-  const iovecs = call.memory.iovecs(ptr, count)
+  const iovecs = ownedIovecs(call.memory.iovecs(ptr, count))
   let all = 0
   for (const iov of iovecs) {
     call.memory.bytes(iov.ptr, iov.len)
@@ -63,7 +72,7 @@ async function open (call: Call, family: number, type: number, protocol: number,
   call.memory.bytes(fdPtr, 4)
   const net = familyNet(call.kernel)
   const kind = family === Tag.UNIX ? 'unix' : family === Tag.INET4 ? 4 : 6
-  const socket = type === STREAM ? new TcpSocket(net, kind) : new UdpSocket(net, kind)
+  const socket = kind === 'unix' ? new UnixSocket(net, type === STREAM ? 'stream' : 'dgram') : type === STREAM ? new TcpSocket(net, kind) : new UdpSocket(net, kind)
   call.memory.u32(fdPtr, call.fds.add(socket))
   return E.SUCCESS as number
 }
@@ -74,6 +83,7 @@ async function accept (call: Call, fd: number, flags: number, fdPtr: number, add
   if (addressPtr !== undefined) call.memory.bytes(addressPtr, 20)
   // As Wasmer does: NONBLOCK asked of the new socket also makes this accept answer at once. mio's WASIX listener is
   // left blocking and counts on it.
+  call.fds.checkRoom()
   const { file, peer } = await socket.accept(call, (flags & NONBLOCK) !== 0)
   file.flags = (flags & NONBLOCK) !== 0 || (socket.flags & NONBLOCK) !== 0 ? NONBLOCK : 0
   call.memory.u32(fdPtr, call.fds.add(file))
@@ -82,7 +92,7 @@ async function accept (call: Call, fd: number, flags: number, fdPtr: number, add
 }
 
 async function receive (call: Call, fd: number, iovsPtr: number, count: number, flags: number, lengthPtr: number, flagsPtr: number, addressPtr: number | undefined): Promise<number> {
-  const { file } = call.fds.need(fd)
+  const file = openedFile(call, fd)
   const { iovecs, total } = buffers(call, iovsPtr, count)
   call.memory.bytes(lengthPtr, 4)
   call.memory.bytes(flagsPtr, 2)
@@ -90,6 +100,8 @@ async function receive (call: Call, fd: number, iovsPtr: number, count: number, 
   const wanted: ReceiveFlags = { peek: (flags & PEEK) !== 0, waitAll: (flags & WAITALL) !== 0, dontWait: (flags & RECEIVE_DONTWAIT) !== 0 }
   if (file instanceof Socket) {
     const got = await file.recv(call, total, wanted)
+    // These calls have no control data: what came with the bytes is let go, as a plain read lets it go.
+    if (wanted.peek !== true) got.attached?.drop()
     const written = call.memory.scatter(iovecs, got.data)
     call.memory.u32(lengthPtr, got.truncated === true && (flags & TRUE_LENGTH) !== 0 ? got.length as number : written)
     call.memory.u16(flagsPtr, got.truncated === true ? TRUNCATED : 0)
@@ -105,13 +117,13 @@ async function receive (call: Call, fd: number, iovsPtr: number, count: number, 
   return E.SUCCESS as number
 }
 
-/** A pipe's end, which `send` and `recv` use as Wasmer does; anything else is no socket. */
+/** A pipe's end or a standard file, which `send` and `recv` read and write; anything else is no socket. */
 function plain (file: OpenFile): OpenFile {
-  return file.kind === 'pipe' || file.kind === 'socket' ? file : fail('NOTSOCK')
+  return file.kind === 'pipe' || file.kind === 'socket' || file.kind === 'stream' ? file : fail('NOTSOCK')
 }
 
 async function transmit (call: Call, fd: number, iovsPtr: number, count: number, flags: number, addressPtr: number | undefined, sentPtr: number): Promise<number> {
-  const { file } = call.fds.need(fd)
+  const file = openedFile(call, fd)
   const { iovecs, total, all } = buffers(call, iovsPtr, count)
   call.memory.bytes(sentPtr, 4)
   const dontWait = (flags & SEND_DONTWAIT) !== 0
@@ -172,7 +184,7 @@ async function sendFile (call: Call, fd: number, inFd: number, offset: bigint, c
 
 function shutdown (call: Call, fd: number, how: number): number {
   if (how < SHUT_READ || how > (SHUT_READ | SHUT_WRITE)) fail('INVAL')
-  const { file } = call.fds.need(fd)
+  const file = openedFile(call, fd)
   const read = (how & SHUT_READ) !== 0
   const write = (how & SHUT_WRITE) !== 0
   if (file instanceof Socket) file.shutdown(read, write)
@@ -181,15 +193,14 @@ function shutdown (call: Call, fd: number, how: number): number {
   return E.SUCCESS as number
 }
 
-function multicast (call: Call, fd: number, group: number, family: Family, join: boolean): number {
+/** WASIX's own joins: IPv4 names the card by an address, IPv6 by its index. */
+async function multicast (call: Call, fd: number, group: number, card: number, family: Family, what: 'join' | 'leave'): Promise<number> {
   const socket = socketOf(call, fd)
   if (!(socket instanceof UdpSocket)) fail('NOTSUP')
-  const bytes = call.memory.bytes(group, family === 4 ? 4 : 16)
-  const address = addressFromBytes(family, bytes)
-  const first = bytesOfAddress(address)[0] as number
-  if (isUnspecified(address) || (family === 4 ? (first & 0xf0) !== 0xe0 : first !== 0xff)) fail('INVAL')
-  // orivon.net has no group membership, so no interface takes the group, and none is left that was never joined.
-  return fail(join ? 'NODEV' : 'ADDRNOTAVAIL')
+  const address = addressFromBytes(family, call.memory.bytes(group, family === 4 ? 4 : 16))
+  const on = family === 4 ? { on: addressFromBytes(4, call.memory.bytes(card, 4)) } : { index: unsigned(card) }
+  await socket.membership({ what, group: address, ...on })
+  return E.SUCCESS as number
 }
 
 async function resolve (call: Call, hostPtr: number, length: number, _port: number, addressesPtr: number, room: number, countPtr: number): Promise<number> {
@@ -238,11 +249,11 @@ export const socketsCalls: CallFamily = {
     return E.SUCCESS as number
   },
   sock_addr_local: (call, fd: number, addressPtr: number) => {
-    writeEndpoint(call.memory, addressPtr, socketOf(call, fd).localEndpoint())
+    writeEndpoint(call.memory, addressPtr, networkSocketOf(call, fd).localEndpoint())
     return E.SUCCESS as number
   },
   sock_addr_peer: (call, fd: number, addressPtr: number) => {
-    writeEndpoint(call.memory, addressPtr, socketOf(call, fd).peerEndpoint())
+    writeEndpoint(call.memory, addressPtr, networkSocketOf(call, fd).peerEndpoint())
     return E.SUCCESS as number
   },
   sock_get_opt_flag: (call, fd: number, option: number, resultPtr: number) => {
@@ -291,9 +302,9 @@ export const socketsCalls: CallFamily = {
     else socket.options.times.delete(option)
     return E.SUCCESS as number
   },
-  sock_join_multicast_v4: (call, fd: number, group: number, _interface: number) => multicast(call, fd, group, 4, true),
-  sock_join_multicast_v6: (call, fd: number, group: number, _interface: number) => multicast(call, fd, group, 6, true),
-  sock_leave_multicast_v4: (call, fd: number, group: number, _interface: number) => multicast(call, fd, group, 4, false),
-  sock_leave_multicast_v6: (call, fd: number, group: number, _interface: number) => multicast(call, fd, group, 6, false),
+  sock_join_multicast_v4: async (call, fd: number, group: number, card: number) => await multicast(call, fd, group, card, 4, 'join'),
+  sock_join_multicast_v6: async (call, fd: number, group: number, card: number) => await multicast(call, fd, group, card, 6, 'join'),
+  sock_leave_multicast_v4: async (call, fd: number, group: number, card: number) => await multicast(call, fd, group, card, 4, 'leave'),
+  sock_leave_multicast_v6: async (call, fd: number, group: number, card: number) => await multicast(call, fd, group, card, 6, 'leave'),
   resolve
 }

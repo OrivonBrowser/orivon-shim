@@ -8,8 +8,17 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { setFlagsFromString } from 'node:v8'
+import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
+import type { Orivon } from '../../../../contracts/capability-api.js'
 import type { SocketNet } from '../../../wasi-p2/addresses.js'
+import { asksForNullChecks } from '../../arena/null-checks.js'
+import { asksForCasts } from '../../call-casts.js'
+import { asksForPreemption } from '../../preempt-checks.js'
+import { useLinkFs } from '../../../fs/link-store.js'
+import { refresh } from '../../../fs/links.js'
+import { markPrograms } from './executable.js'
+import { memberNet } from './member-net.js'
 import { createRealDiskFs } from '../../../tests/support/real-disk-fs.js'
 import { connectViaRealSocket } from '../../../tests/support/real-tcp-connect.js'
 import { listenViaRealSocket } from '../../../tests/support/real-tcp-listen.js'
@@ -18,7 +27,7 @@ import { InputQueue } from '../../kernel/input.js'
 import { createKernel, type RunningKernel } from '../../kernel/kernel.js'
 import { programOf } from '../../kernel/programs/index.js'
 import type { FromGuest, GuestWorker, ToGuest } from '../../messages.js'
-import type { ExitStatus, InputSource, TerminalSize } from '../../kernel/types.js'
+import type { ExitStatus, InputSource, KernelOptions, TerminalSize } from '../../kernel/types.js'
 
 /** The flags the guests need: stack switching and the exception instructions with `exnref`. */
 export function enableEngineFeatures (): void {
@@ -49,13 +58,19 @@ export function guestFile (source: string): string {
   return file
 }
 
+const ENGINE_STACK_MB = 64
+
 export class NodeGuestWorker implements GuestWorker {
   onmessage: ((event: { readonly data: FromGuest }) => void) | null = null
   onerror: ((event: { readonly message?: string }) => void) | null = null
   readonly #worker: Worker
+  /** False once it has been terminated or has left by itself. */
+  alive = true
 
-  constructor (file: string) {
-    this.#worker = new Worker(file)
+  constructor (file: string, deepStack = true) {
+    // The engine's stack for calls, far above Node's 4 MiB: the program's 8 MiB of frames end before it does.
+    this.#worker = new Worker(file, deepStack ? { resourceLimits: { stackSizeMb: ENGINE_STACK_MB } } : {})
+    this.#worker.on('exit', () => { this.alive = false })
     this.#worker.on('message', (data: FromGuest) => { this.onmessage?.({ data }) })
     this.#worker.on('error', (error) => { this.onerror?.({ message: String(error.stack ?? error) }) })
   }
@@ -82,6 +97,8 @@ function realNet (): SocketNet {
 }
 
 export interface RunOptions {
+  /** False where the Worker must give memory back as one without limits of its own does: the deep engine stack delays it. */
+  readonly deepStack?: boolean
   /** The script of a guest's Worker, as guest-bundle.mjs builds it. */
   readonly guestSource: string
   /** argv, `argv[0]` included. */
@@ -89,6 +106,8 @@ export interface RunOptions {
   /** `KEY=value`. */
   readonly env?: readonly string[]
   readonly cwd?: string
+  /** The path the program has, `/program.wasm` without one: what `/proc/self/exe` names, and what it can run again. */
+  readonly path?: string
   /** Files the program finds, by path under `/`; ignored with `dir`. */
   readonly files?: Readonly<Record<string, string | Uint8Array>>
   /** A folder to be `/`; a new empty one otherwise, removed after. */
@@ -99,13 +118,31 @@ export interface RunOptions {
   readonly stdout?: (data: Uint8Array) => void | Promise<void>
   readonly stderr?: (data: Uint8Array) => void | Promise<void>
   readonly pid?: number
+  readonly parentPid?: number
   readonly terminal?: TerminalSize
   readonly net?: boolean
+  /** A browser with the newer members of `orivon.net` (member-net.ts). */
+  readonly members?: boolean
   /** The namespace the kernel compiles and makes memory with; a test passes one that runs out of memory. */
   readonly wasm?: typeof WebAssembly
   /** orivon.net as the site holds it, instead of this computer's: a test refuses what a site was not granted. */
   readonly socketNet?: SocketNet
   readonly trace?: (line: string) => void
+  readonly counted?: (name: string) => void
+  /** The Web Locks the kernel holds file locks under; this process's own otherwise. */
+  readonly locks?: KernelOptions['locks']
+  /** Told of the changes made to the files outside the family, as the site's page tells them. */
+  readonly watch?: KernelOptions['watch']
+  /** What the computer is, instead of what this one says. */
+  readonly machine?: KernelOptions['machine']
+  /** orivon.fs as the kernel gets it, given the disk's own: a test counts the calls, or changes a file between two. */
+  readonly over?: (fs: Orivon['fs']) => Orivon['fs']
+  /** What the family may hold, as the page reads it from the site's grants. */
+  readonly resources?: KernelOptions['resources']
+  /** False for a site that serves none of the files the package carries. */
+  readonly packaged?: boolean
+  /** Told of each guest Worker the kernel starts. */
+  readonly onWorker?: (worker: GuestWorker) => void
   /** Called once the program has started, to act on it while it runs. */
   readonly onStart?: (kernel: RunningKernel) => void
 }
@@ -127,6 +164,15 @@ function inputOf (stdin: RunOptions['stdin']): InputSource {
 }
 
 export { InputQueue }
+// The script that runs a program from a shell passes its own terminal's new size on.
+export { terminalOf } from '../../kernel/terminal.js'
+
+/** `ORIVON_WASIX_PACKAGED` names the folder where this file is bundled and so cannot name it from its own place. */
+const PACKAGED = process.env['ORIVON_WASIX_PACKAGED'] ?? fileURLToPath(new URL('../../programs/', import.meta.url))
+
+function carried (file: string): Uint8Array | undefined {
+  try { return new Uint8Array(readFileSync(join(PACKAGED, `${file}.gz`))) } catch { return undefined }
+}
 
 export async function runProgram (bytes: Uint8Array, options: RunOptions): Promise<RunResult> {
   enableEngineFeatures()
@@ -137,30 +183,51 @@ export async function runProgram (bytes: Uint8Array, options: RunOptions): Promi
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, content)
   }
+  markPrograms(root)
   const served = resolve(options.serve ?? root)
   const written: Record<'stdout' | 'stderr', Uint8Array[]> = { stdout: [], stderr: [] }
   const sink = (name: 'stdout' | 'stderr') => options[name] ?? ((data: Uint8Array) => { written[name].push(data) })
   const guest = guestFile(options.guestSource)
   const disk = await createRealDiskFs(root)
+  // The store's listing is read once for a realm, which a page keeps to one site and a test file does not.
+  const fs = options.over?.(disk.orivon.fs) ?? disk.orivon.fs
+  useLinkFs(fs)
+  await refresh()
   const kernel = createKernel({
-    fs: disk.orivon.fs,
-    net: options.net === false ? undefined : options.socketNet ?? realNet(),
-    createWorker: () => new NodeGuestWorker(guest),
+    fs,
+    net: options.net === false ? undefined : options.socketNet ?? (options.members === true ? memberNet() : realNet()),
+    createWorker: () => {
+      const worker = new NodeGuestWorker(guest, options.deepStack)
+      options.onWorker?.(worker)
+      return worker
+    },
     fetchFile: async (path) => {
       const file = resolve(served, `.${path}`)
       if (file !== served && !file.startsWith(served + sep)) return undefined
       try { return new Uint8Array(readFileSync(file)) } catch { return undefined }
     },
+    // The files the package carries, as a site that added the plugin serves them; a test passes none with `packaged: false`.
+    ...(options.packaged === false ? {} : { packagedFile: async (file: string) => carried(file) }),
     input: inputOf(options.stdin),
     output: sink('stdout'),
     errors: sink('stderr'),
     terminal: options.terminal,
     pid: options.pid ?? 1,
+    stackLimit: 8n << 20n,
+    ...(options.parentPid === undefined ? {} : { parentPid: options.parentPid }),
     wasm: options.wasm ?? WebAssembly,
-    ...(options.trace === undefined ? {} : { trace: options.trace })
+    casts: asksForCasts(options.env ?? []),
+    nullChecks: asksForNullChecks(options.env ?? []),
+    preempt: asksForPreemption(options.env ?? [], options.terminal !== undefined),
+    ...(options.trace === undefined ? {} : { trace: options.trace }),
+    ...(options.counted === undefined ? {} : { counted: options.counted }),
+    ...(options.locks === undefined ? {} : { locks: options.locks }),
+    ...(options.watch === undefined ? {} : { watch: options.watch }),
+    ...(options.machine === undefined ? {} : { machine: options.machine }),
+    ...(options.resources === undefined ? {} : { resources: options.resources })
   })
   try {
-    const program = await programOf(kernel, '/program.wasm', bytes)
+    const program = await programOf(kernel, options.path ?? '/program.wasm', bytes)
     kernel.run(program, options.args ?? ['program.wasm'], options.env ?? [], options.cwd ?? '/')
     options.onStart?.(kernel)
     const status: ExitStatus = await kernel.ended

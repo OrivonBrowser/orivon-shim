@@ -11,7 +11,7 @@
 
 import { keyOf, under } from './store-keys.js'
 import {
-  forgetTimes, hasRecords, loadRecordsSync, onlyRepeats, recordKeysUnder, recordOf, setRecord, type FileRecord
+  forgetTimes, hasRecords, holdingWrites, isHeld, loadRecordsSync, onlyRepeats, recordKeysUnder, recordOf, setRecord, type FileRecord
 } from './records.js'
 import { isRootPath } from './root.js'
 import { fsError } from './errors.js'
@@ -145,6 +145,11 @@ export function checkTimes (atimeSeconds: number, mtimeSeconds: number, syscall:
   }
 }
 
+/** The removal of one file: its record, whether or not it was read. */
+export function dropTimes (identity: string): void {
+  if (hasRecords()) setRecord(keyOf(identity), null)
+}
+
 /** A removal: the record of `identity`, and every one inside it. An asynchronous caller reads the records first (`loadRecords`). */
 export function dropTimesUnder (identity: string): void {
   if (!hasRecords()) return
@@ -164,7 +169,12 @@ export function moveTimes (from: string, to: string): void {
   dropTimesUnder(target)
   const ctimeMs = Date.now()
   for (const [key, record] of moved) {
+    // A change that was held back is held back under the new name too.
+    const hold = isHeld(key)
     setRecord(key, null)
-    if (record !== undefined && under(key, source)) setRecord(`${target}${key.slice(source.length)}`, { ...record, ctimeMs })
+    if (record === undefined || !under(key, source)) continue
+    const move = (): void => { setRecord(`${target}${key.slice(source.length)}`, { ...record, ctimeMs }) }
+    if (hold) holdingWrites(move)
+    else move()
   }
 }
