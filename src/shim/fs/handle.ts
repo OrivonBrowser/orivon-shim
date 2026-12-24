@@ -40,8 +40,9 @@ import { webStreamOf } from './web-stream.js'
 import { isAppendFlag, LocalCursor } from './cursor.js'
 import { appendingAlone, appendsWhereTold } from './host-system.js'
 import { toUnixTimestamp } from './timestamp.js'
-import { checkTimes, keepTimes } from './times.js'
-import { changeMode, creationMode, keepNewMode } from './modes.js'
+import { checkTimes, diskTimes, keepTimes, onDisk } from './times.js'
+import { diskChmod, diskChmodSync, diskUtimes, diskUtimesSync } from './disk-entries.js'
+import { changeMode, creationMode, keepNewMode, modeBits } from './modes.js'
 import { flushRecords, flushRecordsSync, loadRecord } from './records.js'
 import { keyOf } from './store-keys.js'
 import { identityOf } from './open-paths.js'
@@ -270,8 +271,10 @@ export class NodeFileHandle extends EventEmitter {
       let stat = await read()
       checkTimes(atime, mtime, 'futime')
       await loadRecord(keyOf(handle.identity))
-      if (stat.isDirectory && touches(handle.identity, mtime) && await touch(handle.identity)) stat = await read()
-      keepTimes(handle.identity, stat, atime, mtime, 'futime')
+      let written: FileStat | undefined
+      if (!handle.file.device && handle.file.detached !== true && onDisk(handle.identity) && await diskUtimes(handle.identity, diskTimes(atime, mtime), { syscall: 'futime' })) written = await read()
+      else if (stat.isDirectory && touches(handle.identity, mtime) && await touch(handle.identity)) stat = await read()
+      keepTimes(handle.identity, stat, atime, mtime, 'futime', undefined, written)
       await flushRecords()
     })
   }
@@ -495,7 +498,10 @@ export class NodeFileHandle extends EventEmitter {
     await this.call('fchmod', async () => {
       assertMode(mode)
       await loadRecord(keyOf(this.identity))
-      changeMode(this.identity, await guarded(async () => await this.handle.stat(), { syscall: 'fchmod' }), mode)
+      const read = async (): Promise<FileStat> => await guarded(async () => await this.handle.stat(), { syscall: 'fchmod' })
+      const stat = await read()
+      const set = onDisk(this.identity) && this.file.detached !== true && await diskChmod(this.identity, modeBits(mode), { syscall: 'fchmod' })
+      changeMode(this.identity, stat, mode, set ? await read() : stat)
       await flushRecords()
     })
   }
@@ -976,7 +982,9 @@ export function fchmodSync (fd: number, mode: unknown): void {
   if (isRootPath(file.path)) return
   // A file with no blocking side is stat by its path: the mode needs no handle.
   const stat = guardedSync(() => file.blocking === undefined ? syncFs('fs.fchmodSync').stat(file.path) : file.blocking.stat(), { syscall: 'fchmod' })
-  changeMode(identityOf(file), stat, mode)
+  const identity = identityOf(file)
+  const set = onDisk(identity) && file.detached !== true && diskChmodSync(identity, modeBits(mode), { syscall: 'fchmod' }, 'fs.fchmodSync')
+  changeMode(identity, stat, mode, set ? guardedSync(() => syncFs('fs.fchmodSync').stat(identity), { syscall: 'fchmod' }) : stat)
   flushRecordsSync('fs.fchmodSync')
 }
 
@@ -1110,8 +1118,11 @@ export class SyncNodeFileHandle {
     let stat = read()
     checkTimes(atime, mtime, 'futime')
     const identity = identityOf(handle.file)
-    if (stat.isDirectory && touches(identity, mtime) && touchSync(syncFsForFiles('fs.futimesSync'), identity)) stat = read()
-    keepTimes(identity, stat, atime, mtime, 'futime')
+    let written: FileStat | undefined
+    // A page's open file answers its stat from memory, so the disk's date would only make the kept one look stale.
+    if (syncFsHasOpen() && !handle.file.device && handle.file.detached !== true && onDisk(identity) && diskUtimesSync(identity, diskTimes(atime, mtime), { syscall: 'futime' }, 'fs.futimesSync')) written = read()
+    else if (stat.isDirectory && touches(identity, mtime) && touchSync(syncFsForFiles('fs.futimesSync'), identity)) stat = read()
+    keepTimes(identity, stat, atime, mtime, 'futime', undefined, written)
     flushRecordsSync('fs.futimesSync')
   }
 

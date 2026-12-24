@@ -13,7 +13,7 @@
 // `confine`'s tmpdir Promise both replaced by their synchronous equivalents.
 
 import { direntNamed, direntOf, lazyDirent, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
-import { checkTimes, dropTimesUnder, keepTimes, moveTimes } from './times.js'
+import { checkTimes, diskTimes, dropTimesUnder, keepTimes, moveTimes, onDisk } from './times.js'
 import { creationMode, keepNewMode, permits } from './modes.js'
 import { flushRecordsSync, loadRecordsSync, recordOf, setRecord } from './records.js'
 import { touches, touchSync } from './touch.js'
@@ -40,7 +40,7 @@ import { systemAccess, systemExists, systemFound, systemListing, systemMkdir, sy
 import { announce, announceWrite, watchersExist } from './notices.js'
 import { markRoot } from './root-index.js'
 import { listRootDiskSync, listRootSync } from './root-list.js'
-import { diskRmdirSync, listKindsSync } from './disk-entries.js'
+import { diskRmdirSync, diskUtimesSync, listKindsSync } from './disk-entries.js'
 import { noteLarge, PAGE_CAP } from './sync-agent.js'
 import { guardedSync, syncFs, trySyncFs, tryStatSync, type SyncOrivonFs } from './sync-orivon.js'
 import type { FsCall } from './errors.js'
@@ -125,8 +125,11 @@ export function doUtimesSync (path: PathLike, atime: number, mtime: number, sysc
   const { identity } = found
   let { stat } = found
   checkTimes(atime, mtime, syscall, pathText(path))
-  if (stat.isDirectory && touches(identity, mtime) && touchSync(syncFs(api), identity)) stat = guardedSync(() => syncFs(api).stat(identity), { syscall, path })
-  keepTimes(identity, stat, atime, mtime, syscall, pathText(path))
+  const read = (): FileStat => guardedSync(() => syncFs(api).stat(identity), { syscall, path })
+  let written: FileStat | undefined
+  if (found.linkTarget === undefined && onDisk(identity) && diskUtimesSync(identity, diskTimes(atime, mtime), { syscall, path }, api)) written = read()
+  else if (stat.isDirectory && touches(identity, mtime) && touchSync(syncFs(api), identity)) stat = read()
+  keepTimes(identity, stat, atime, mtime, syscall, pathText(path), written)
   flushRecordsSync(api)
 }
 
@@ -503,7 +506,7 @@ export function doAccessSync (path: PathLike, syscall = 'access', api = 'fs.acce
   }
   const { stat, identity } = findStatSync(path, syscall, api, true)
   loadRecordsSync()
-  if (!permits(wanted, identity, stat.isDirectory)) throw fsError('EACCES', 'permission denied', syscall, pathText(path))
+  if (!permits(wanted, identity, stat)) throw fsError('EACCES', 'permission denied', syscall, pathText(path))
 }
 
 /** doReadlink's synchronous twin (core.ts's own doc comment has the detail). */

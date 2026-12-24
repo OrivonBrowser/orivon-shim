@@ -15,7 +15,7 @@ import { announceWrite, watchersExist } from './notices.js'
 import { READ_CHUNK } from './picked.js'
 import { noteLarge, PAGE_CAP } from './sync-agent.js'
 import { guardedSync, syncFs, type SyncFileHandleWire, type SyncOrivonFs } from './sync-orivon.js'
-import { FILE_MODE, keepNewMode, modeOf } from './modes.js'
+import { FILE_MODE, keepNewMode, diskModeOf, modeOf } from './modes.js'
 import { flushRecordsSync, setRecord } from './records.js'
 import { keyOf } from './store-keys.js'
 
@@ -113,8 +113,9 @@ function copySync (from: string, to: string, flags: number): void {
   // A pick keeps no record of times or modes.
   if (written.picked) return
   if (target !== undefined) setRecord(keyOf(target.identity), null)
-  const mode = modeOf(source.identity, false)
-  if (mode !== FILE_MODE) keepNewMode(confinedTo, mode)
+  const mode = modeOf(source.identity, false, source.stat)
+  // A file written over keeps the disk's own mode, so the source's is kept wherever that differs.
+  if (mode !== (diskModeOf(target?.stat) ?? FILE_MODE)) keepNewMode(confinedTo, mode)
   flushRecordsSync(API)
   announceWrite(confinedTo, existed, nameUsed(to, confinedTo))
 }

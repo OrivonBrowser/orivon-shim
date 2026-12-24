@@ -6,6 +6,7 @@ import { chmodSync, lstatSync, readdirSync, rmdirSync, statSync, utimesSync } fr
 import { join } from 'node:path'
 import type { DirectoryEntry, FileStat } from '../../../contracts/handles.js'
 import type { Orivon } from '../../../contracts/capability-api.js'
+import { LIMITS } from '../../../contracts/limits.js'
 import { SYNCHRONOUS } from '../../worker/sync-channel.js'
 import { createRealDiskFs, type RealDiskFs } from './real-disk-fs.js'
 
@@ -62,7 +63,7 @@ export async function createEntryDiskFs (options: { readonly withSync?: boolean,
   }
   const utimes = (path: string, times: { atimeMs?: number, mtimeMs?: number }): void => {
     calls.push(`utimes ${path}`)
-    if (Object.values(times).some((ms) => !(ms >= 0))) throw failure('invalid')
+    if (Object.values(times).some((ms) => !(ms >= 0 && ms <= LIMITS.maxFileTimeMs))) throw failure('invalid')
     const found = asBrowser(() => statSync(at(path)))
     utimesSync(at(path), (times.atimeMs ?? found.atimeMs) / 1000, (times.mtimeMs ?? found.mtimeMs) / 1000)
   }

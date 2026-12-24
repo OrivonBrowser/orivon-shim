@@ -25,7 +25,7 @@ import { helperMayBeWaitedFor, largeSeen, PAGE_CAP } from './sync-agent.js'
 import { getOrivon } from '../orivon-global.js'
 import { direntNamed, direntOf, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
 import { descriptorPath } from './std-descriptors.js'
-import { checkTimes, dropTimesUnder, keepTimes, moveTimes } from './times.js'
+import { checkTimes, diskTimes, dropTimesUnder, keepTimes, moveTimes, onDisk } from './times.js'
 import { creationMode, keepNewMode, permits } from './modes.js'
 import { flushRecords, loadRecord, loadRecords, recordOf, setRecord } from './records.js'
 import { touch, touches } from './touch.js'
@@ -40,7 +40,7 @@ import { asyncHandleOf, NodeFileHandle, openHandle } from './handle.js'
 import { announce, announceWrite, watchersExist } from './notices.js'
 import { markRoot } from './root-index.js'
 import { listRoot, listRootDisk } from './root-list.js'
-import { diskRmdir, listKinds, listPickedKinds, removePickedFolder, type Listed } from './disk-entries.js'
+import { diskRmdir, diskUtimes, listKinds, listPickedKinds, removePickedFolder, type Listed } from './disk-entries.js'
 import {
   assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootStat
 } from './root.js'
@@ -562,8 +562,11 @@ export async function doUtimes (path: PathLike, atime: number, mtime: number, sy
   const { identity } = found
   let { stat } = found
   checkTimes(atime, mtime, syscall, pathText(path))
-  if (stat.isDirectory && touches(identity, mtime) && await touch(identity)) stat = await guarded(async () => await getOrivon().fs.stat(identity), { syscall, path })
-  keepTimes(identity, stat, atime, mtime, syscall, pathText(path))
+  const read = async (): Promise<FileStat> => await guarded(async () => await getOrivon().fs.stat(identity), { syscall, path })
+  let written: FileStat | undefined
+  if (found.linkTarget === undefined && onDisk(identity) && await diskUtimes(identity, diskTimes(atime, mtime), { syscall, path })) written = await read()
+  else if (stat.isDirectory && touches(identity, mtime) && await touch(identity)) stat = await read()
+  keepTimes(identity, stat, atime, mtime, syscall, pathText(path), written)
   await flushRecords()
 }
 
@@ -823,7 +826,7 @@ export async function doAccess (path: PathLike, syscall = 'access', mode?: unkno
     return
   }
   const { stat, identity } = await findStat(path, syscall, true)
-  if (!permits(wanted, identity, stat.isDirectory)) throw fsError('EACCES', 'permission denied', syscall, pathText(path))
+  if (!permits(wanted, identity, stat)) throw fsError('EACCES', 'permission denied', syscall, pathText(path))
 }
 
 /** The target of the link at `path`, or `undefined` when the path exists and is not one. Picks, the root and the directories above it exist and hold none. */

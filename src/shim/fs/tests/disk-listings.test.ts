@@ -27,8 +27,10 @@ async function wide (disk: EntryDisk, count: number): Promise<void> {
   }))
 }
 
-const kindsOf = (entries: ReadonlyArray<{ name: string, isFile: () => boolean, isDirectory: () => boolean }>): string[] =>
-  entries.map((entry) => `${entry.name}:${entry.isFile() ? 'f' : entry.isDirectory() ? 'd' : '?'}`).sort()
+interface Listed { readonly name: unknown, isFile: () => boolean, isDirectory: () => boolean }
+
+const kindsOf = (entries: readonly unknown[]): string[] =>
+  (entries as readonly Listed[]).map((entry) => `${String(entry.name)}:${entry.isFile() ? 'f' : entry.isDirectory() ? 'd' : '?'}`).sort()
 
 afterEach(async () => {
   delete (globalThis as GlobalWithOrivon).orivon

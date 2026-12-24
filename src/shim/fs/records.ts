@@ -97,6 +97,12 @@ export function setRecord (key: string, record: FileRecord | null): void {
   pending.set(key, record)
 }
 
+/** Whether `record` says nothing the disk's `mtimeMs` does not: no mode, no times of its own, and no later change. */
+export function onlyRepeats (record: FileRecord, mtimeMs: number): boolean {
+  return record.mode === undefined && record.times === undefined && record.socket === undefined &&
+    (record.birthtimeMs ?? mtimeMs) === mtimeMs && (record.ctimeMs ?? mtimeMs) <= mtimeMs
+}
+
 /** Keeps `record` in this realm alone: what was read is no longer true of the file, and the disk's copy says so to everyone. */
 export function forgetTimes (key: string, record: FileRecord): void {
   const { times: _stale, ...rest } = record
