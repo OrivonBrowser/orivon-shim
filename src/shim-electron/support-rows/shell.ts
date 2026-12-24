@@ -19,9 +19,14 @@ export const MEMBERS: readonly SupportRow[] = [
     'A tab reaches no file manager: a notice says the file is kept inside the app and offers to save a copy. A path with no file shows nothing.',
     'offers a copy of the file'),
   ...of('shell', 'both')('different', 'trashItem',
-    'Moves the file or folder to a trash in the site\'s private folder (`.local/share/Trash`), kept 30 days; the person\'s own trash is not reached. ' +
-    'It reaches the site\'s own files only: a path with nothing there, a path outside them, one the person picked and a folder that holds the trash reject.',
-    'moves to the site\'s own trash'),
+    'Moves the file or folder to a trash in the site\'s private folder (`.local/share/Trash`), kept 30 days; the person\'s own trash is not reached, ' +
+    'so the system\'s file manager cannot restore it. A file or folder of a picked folder is copied there, the copy read back against the original, ' +
+    'and only then deleted through the pick; the copy takes the site\'s space and keeps no dates or permissions. A symbolic link that stays in the ' +
+    'picked folder is copied as what it points at and only the link is removed, since a pick cannot tell the two apart. It rejects, leaving the ' +
+    'original: a file picked by itself and a picked folder itself (nothing deletes them), a link that leads out of the pick or nowhere, what is ' +
+    'neither file nor folder, what changes while it is copied, a copy that does not fit, a path with nothing there, one outside the site\'s files ' +
+    'and a folder that holds the trash. A deletion that fails part way rejects, names what is left and keeps the whole copy.',
+    'moves to the site\'s own trash, not the computer\'s'),
   ...of('shell', 'both')('different', 'beep', 'A 200 ms tone of Web Audio, silent where the browser keeps the page silent until a click.', 'a short tone'),
   ...of('shell', 'both')('inert', 'readShortcutLink writeShortcutLink', 'Read `undefined`, as on Linux: shortcut files are Windows only.',
     'undefined, as on Linux')

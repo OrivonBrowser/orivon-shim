@@ -593,9 +593,19 @@ absolute URL rejects with `invalid-usage` before any window is asked for. Electr
 
 **`shell.trashItem` moves to a trash of the site's own (`trash.ts`).** A tab reaches no trash of the person's, so the
 site's private folder holds one, laid out as a Linux desktop's, and entries older than 30 days are removed at the first
-deletion of a page. It goes through `fs.promises` of the runtime's Node layer, so it moves what `fs.rename` moves under
-the site's root. A path with nothing there, one outside the site's files, one a person picked (their file) and a folder
-that holds the trash reject with Electron's message and the reason after it.
+deletion of a page. What the person deleted is in the app's trash, not in the computer's. A file of the site's own is
+moved there with `fs.promises` of the runtime's Node layer, so it moves what `fs.rename` moves under the site's root.
+
+**What is in a picked folder is copied, then deleted (`trash-picked.ts`).** The order keeps the person's file safe: walk
+it, copy it 1 MiB at a time, flush, read each copy back byte by byte against the original, walk again and compare names,
+sizes and dates, write the entry's `.trashinfo` (until then it is marked `X-Unfinished=true`), and only then delete
+through the pick, file by file, stopping at a file that changed or a folder something appeared in. A folder of many
+files meets the site's call budget, so each call on the pick is asked again while the browser answers that it is busy. A failure before the
+deletion removes the copy; one during it keeps the copy and names what is left. A pick has no `lstat`, so a link that
+stays inside the folder is copied as what it points at; the deletion asks every folder to go without `recursive` first,
+which removes a link and is refused by a real folder, so it never deletes through one. A file or folder picked by itself
+has no call that deletes it, and is refused, as are a path with nothing there, one outside the site's files and a folder
+that holds the trash. The reason follows Electron's message.
 
 **`shell.openPath` hands a file to the browser (`open-path.ts`).** A type shown without running anything opens as a
 `blob:` tab; any other is a download, since a `blob:` of the app's own markup would run with the site's grants.
