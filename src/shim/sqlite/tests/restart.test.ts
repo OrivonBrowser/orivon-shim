@@ -10,10 +10,13 @@ import { join } from 'node:path'
 import { DatabaseSync as NodeDatabaseSync } from 'node:sqlite'
 import esbuild from 'esbuild'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { lockTiming } from '../lock-timing.js'
 import type { RestartData, RestartSays } from './support/restart-entry.js'
 
 const require = createRequire(import.meta.url)
 const DB = 'app.sqlite3'
+/** A write that waits for the last run's marks to grow old takes `staleMs` at least; one let in at once is far from it on any computer. */
+const WAITED_MS = lockTiming.staleMs / 2
 let scratch: string
 let entry: string
 let root: string
@@ -87,7 +90,7 @@ describe('after a run that ended with a transaction open', () => {
 
     const { said: wrote } = await start({ ...next, does: 'write' })
     expect(wrote).toMatchObject({ rows: ['before', 'after'] })
-    expect(wrote.ms).toBeLessThan(1000)
+    expect(wrote.ms).toBeLessThan(WAITED_MS)
     expect(onDisk()).toEqual({ tags: ['before', 'after'], integrity: 'ok' })
   })
 
@@ -97,7 +100,7 @@ describe('after a run that ended with a transaction open', () => {
     const { said: { views = [] } } = await start({ ...HELPED, does: 'write', root: scratchRun() } as never)
     const { said: wrote } = await start({ kind: 'child', does: 'write', views })
     expect(wrote).toMatchObject({ rows: ['before', 'after'] })
-    expect(wrote.ms).toBeLessThan(1000)
+    expect(wrote.ms).toBeLessThan(WAITED_MS)
   })
 })
 
