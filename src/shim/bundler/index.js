@@ -2636,6 +2636,7 @@ function registerSyncHold(build, options) {
 // esbuild-plugin.ts
 var HERE = fileURLToPath4(new URL(".", import.meta.url));
 var SHIM_DIR2 = fileURLToPath4(new URL("../", import.meta.url));
+var SHIM_ELECTRON_DIR = fileURLToPath4(new URL("../../shim-electron/", import.meta.url));
 var PACKAGE_ROOT = fileURLToPath4(new URL("../../../", import.meta.url));
 var TABLE = JSON.parse(readFileSync10(`${HERE}alias-table.generated.json`, "utf8"));
 var virtualRoot = TABLE.virtualRoot;
@@ -2795,7 +2796,7 @@ function shimPackages() {
 }
 function isShimScript(entries) {
   const files = Array.isArray(entries) ? entries.map((entry) => typeof entry === "string" ? entry : entry.in) : Object.values(entries ?? {});
-  return files.length > 0 && files.every((file) => resolve8(file).startsWith(SHIM_DIR2));
+  return files.length > 0 && files.every((file) => [SHIM_DIR2, SHIM_ELECTRON_DIR].some((dir) => resolve8(file).startsWith(dir)));
 }
 function isShimTree(file) {
   if (file.startsWith(SHIM_DIR2)) return true;

@@ -32,6 +32,7 @@ interface AliasTable {
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 const SHIM_DIR = fileURLToPath(new URL('../', import.meta.url))
+const SHIM_ELECTRON_DIR = fileURLToPath(new URL('../../shim-electron/', import.meta.url))
 /** The package's own directory: this repository, a checkout of Orivon, or `node_modules/@orivon/shim/`. Its package.json names the shim's packages. */
 const PACKAGE_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const TABLE: AliasTable = JSON.parse(readFileSync(`${HERE}alias-table.generated.json`, 'utf8'))
@@ -312,10 +313,10 @@ function shimPackages (): Set<string> {
   return seen
 }
 
-/** True where every entry of a build is a file of the shim itself. */
+/** True where every entry of a build is a file of the package itself: a Worker script, or a script an Electron page boots from. */
 function isShimScript (entries: BuildOptions['entryPoints']): boolean {
   const files = Array.isArray(entries) ? entries.map((entry) => typeof entry === 'string' ? entry : entry.in) : Object.values(entries ?? {})
-  return files.length > 0 && files.every((file) => resolve(file).startsWith(SHIM_DIR))
+  return files.length > 0 && files.every((file) => [SHIM_DIR, SHIM_ELECTRON_DIR].some((dir) => resolve(file).startsWith(dir)))
 }
 
 /**
