@@ -6,6 +6,7 @@
 // A page can move and size such a window, focus it, and close it; it cannot minimise, maximise, hide or keep it on
 // top. The person closes it with the system's button, which the tab learns of by looking.
 
+import { pageFocused } from './focus-order.js'
 import { browserOpen } from './window-open.js'
 import type { RealmGlobal } from './seams.js'
 
@@ -43,6 +44,8 @@ export interface SystemPlace {
   move (to: { readonly [K in keyof Bounds]?: number | undefined }): void
   focus (): void
   focused (): boolean
+  /** Whether the window holds a document the app's page did not join from: another site's, or one that has loaded. */
+  elsewhere (): boolean
   /** Calls `heard` for the focus and size events of the page's `window`, once for each document. */
   listen (realm: RealmGlobal, heard: (event: 'focus' | 'blur' | 'resize') => void): void
   /** Calls `looked` on every look, until the window is closed by this place. */
@@ -86,6 +89,11 @@ export function openSystemWindow (tab: RealmGlobal, url: string, size: { width: 
   let timer: unknown
   const set = openOf(tab)
 
+  /** Whether the window shows a page the tab can read: another site's answers next to nothing. */
+  const here = (): boolean => {
+    try { return child.document !== null } catch { return false }
+  }
+
   const place: SystemPlace = {
     window: child as unknown as RealmGlobal,
     get joined () { return joined },
@@ -98,10 +106,13 @@ export function openSystemWindow (tab: RealmGlobal, url: string, size: { width: 
       set.delete(place)
       if (timer !== undefined) view.clearInterval?.(timer)
       timer = undefined
-      try { if (!child.closed) close() } catch { /* its page is another site's by now */ }
+      try { if (!child.closed) close() } catch { /* the document it was taken from has gone */ }
+      // The browser's own `close` answers on a window showing another site too.
+      if (!child.closed) child.close()
     },
     bounds () {
-      if (!joined || child.closed) return undefined
+      // A window showing another site answers none of its size or place.
+      if (!joined || child.closed || !here()) return undefined
       const read = (value: number | undefined): number => Math.round(value ?? 0)
       return { x: read(child.screenX), y: read(child.screenY), width: read(child.innerWidth), height: read(child.innerHeight) }
     },
@@ -112,7 +123,13 @@ export function openSystemWindow (tab: RealmGlobal, url: string, size: { width: 
       if (to.x !== undefined || to.y !== undefined) child.moveTo(to.x ?? now.x, to.y ?? now.y)
     },
     focus () { child.focus() },
-    focused () { return joined && !child.closed && child.document?.hasFocus?.() === true },
+    focused () { return joined && !child.closed && here() && pageFocused(child.document) },
+    elsewhere () {
+      if (child.closed) return false
+      if (!here()) return true
+      const document = child.document as Document | undefined
+      return document?.readyState === 'complete' && document.URL !== 'about:blank'
+    },
     listen (realm, heard) {
       const document = realm.document
       if (document === undefined || heardIn.has(document)) return

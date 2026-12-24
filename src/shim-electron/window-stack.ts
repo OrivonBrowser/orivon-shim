@@ -824,7 +824,8 @@ export class WindowStack {
         const has = pageFocused(document)
         if (has === this.held) return
         this.held = has
-        this.active?.announce(has ? 'focus' : 'blur')
+        // A window of the system hears its own: the tab loses the focus as such a window takes it.
+        if (this.active?.system === undefined) this.active?.announce(has ? 'focus' : 'blur')
       })
     }
     view.addEventListener?.('focus', check)

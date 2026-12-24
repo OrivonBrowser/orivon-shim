@@ -132,23 +132,28 @@ export interface MenuFocus {
 export function createMenuFocus (document: () => Document | undefined): MenuFocus {
   let from: HTMLElement | null | undefined
   let host: Element | undefined
+  /** The document of the menu that took the focus: the tab's, or that of a window of the system. */
+  let taken: Document | undefined
 
   const focused = (): HTMLElement | null => {
-    let at = (document()?.activeElement ?? null) as HTMLElement | null
+    let at = (taken?.activeElement ?? null) as HTMLElement | null
     while (at?.shadowRoot?.activeElement != null) at = at.shadowRoot.activeElement as HTMLElement
     return at
   }
 
   return {
     take (element) {
-      if (from === undefined) from = focused()
+      if (from === undefined) {
+        taken = element.ownerDocument ?? document()
+        from = focused()
+      }
       host = (element.getRootNode() as ShadowRoot).host
       element.focus({ preventScroll: true })
     },
     giveBack () {
       const before = from
       from = undefined
-      const page = document()
+      const page = taken
       if (before === undefined || page === undefined) return
       const now = page.activeElement
       if (now !== null && now !== page.body && now !== host) return

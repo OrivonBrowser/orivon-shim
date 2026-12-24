@@ -316,7 +316,9 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     const half = window[STATE].painted
     const seat = window[STATE].seat
     if (half?.system === undefined) return
-    const at = (half.system.window as unknown as { location?: Location }).location?.href
+    let at: string | undefined
+    // Unreadable where the window shows another site: that page is not one to keep.
+    try { at = (half.system.window as unknown as { location?: Location }).location?.href } catch {}
     if (at !== undefined && at !== 'about:blank') keepPainted(at)
     half.system = undefined
     seat?.home?.()

@@ -251,6 +251,8 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     })
     place.watch(() => {
       system.looked()
+      // The page left and nothing joined in its place: another site has no load event the tab could hear.
+      if (out === place && place.joined && current === undefined && !expected && !place.closed && place.elsewhere()) loaded()
       if (out !== place || !place.closed) return
       if (place.joined) { system.gone(); return }
       out = undefined

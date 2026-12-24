@@ -7,7 +7,7 @@ export const ABOUT = 'Menus drawn in the page'
 
 const BAR = 'The application menu an app sets has a bar over the top of the page, which moves nothing in it: the page keeps its size ' +
   'and coordinates. The bar shows for three seconds as the menu is first set, comes back with Alt alone, F10 or the pointer resting at the top ' +
-  'edge, and leaves with Escape, a click elsewhere, a chosen item or the pointer leaving it. A later window painted in the tab has the bar over the top of its own page while it has the focus. `autoHideMenuBar` leaves it to Alt and F10; full ' +
+  'edge, and leaves with Escape, a click elsewhere, a chosen item or the pointer leaving it. A later window, painted in the tab or a window of the system, has the bar over the top of its own page while it has the focus. `autoHideMenuBar` leaves it to Alt and F10; full ' +
   'screen to those and the edge. An app that sets no menu has no bar: Electron\'s default menu is answered and never drawn, and none of its ' +
   'keys are taken. A menu walked with the keys takes the focus, and gives it back.'
 const KEYS = 'Accelerators of the application menu run for a key the page did not take, and leave a text field its editing keys, as in ' +

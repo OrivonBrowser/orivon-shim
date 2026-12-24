@@ -8,6 +8,8 @@ import { FRAME_MARK } from '../hidden-frame.js'
 import type { BootConfig } from '../seams.js'
 import { fakeAppCore, fakeEnv, fakeIpcBus, fakePageHost, manualTasks } from './support/seam-fakes.js'
 import { fakeWindow, type FakeWindow } from './support/fake-window.js'
+import { addContentsMembers, type ContentsMemberDeps } from '../contents-members.js'
+import { realmOf } from '../web-contents.js'
 
 const APP = '/orivon/app/.orivon/install/app'
 const CONFIG: BootConfig = {
@@ -198,6 +200,38 @@ describe('a window of the system', () => {
     views.layout()
     await made.tasks.drain()
     expect([made.popup.closed, made.added.length, made.stored.get('orivon-partition/painted-windows')]).toEqual([true, 1, '["/worker.html"]'])
+  })
+
+  it('prints its own page and no other, and is what getCurrentWindow answers there', async () => {
+    const made = make()
+    const print = vi.fn()
+    const tabPrint = vi.fn()
+    Object.assign(made.popup, { print })
+    Object.assign(made.realm, { print: tabPrint })
+    const { window } = await second(made)
+    made.popup.load()
+    const offer = made.windows.adopt({ global: made.popup, page: fakePageHost(fakeEnv(made.tasks)) })
+    await made.tasks.drain()
+    expect(offer.window).toBe(window)
+    addContentsMembers({ tab: made.windows.tab, realmOf, task: (run: () => void) => { run() } } as unknown as ContentsMemberDeps)
+    ;(window.webContents as unknown as { print: () => void }).print()
+    expect([print.mock.calls.length, tabPrint.mock.calls.length]).toEqual([1, 0])
+  })
+
+  it('that went to another site is still open, its size no longer read, and main hears the navigation', async () => {
+    const made = make()
+    const { window, events } = await second(made)
+    await made.join(made.popup)
+    const navigated: string[] = []
+    window.webContents.on('did-navigate', (_event: unknown, url: string) => { navigated.push(url) })
+    Object.defineProperty(made.popup, 'document', { configurable: true, get: () => { throw new Error('cross-origin') } })
+    Object.defineProperty(made.popup, 'location', { configurable: true, get: () => ({ get href (): string { throw new Error('cross-origin') } }) })
+    made.popup.fire('pagehide', {})
+    await made.tasks.drain()
+    await made.look()
+    await made.look()
+    expect([navigated.length, window.isDestroyed(), events.includes('closed')]).toEqual([1, false, false])
+    expect(() => window.getBounds()).not.toThrow()
   })
 
   it('says once what a page cannot do to it', async () => {
