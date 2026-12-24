@@ -485,6 +485,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       icon: () => iconOf(window),
       close: () => { window.close() },
       home: () => { home(window) },
+      document: () => window[STATE].seat?.realm()?.document as Document | undefined,
       unplaced: unplaced(given),
       frameless: given.frame === false || (given.titleBarStyle !== undefined && given.titleBarStyle !== 'default')
     }, readSettings(given), state.shown, parentFor(given.parent))

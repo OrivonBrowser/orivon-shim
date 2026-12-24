@@ -10,6 +10,7 @@ import { fakeAppCore, fakeEnv, fakeIpcBus, fakePageHost, manualTasks } from './s
 import { fakeWindow, type FakeWindow } from './support/fake-window.js'
 import { addContentsMembers, type ContentsMemberDeps } from '../contents-members.js'
 import { realmOf } from '../web-contents.js'
+import { PLACE_ATTRIBUTE } from '../frame-box.js'
 
 const APP = '/orivon/app/.orivon/install/app'
 const CONFIG: BootConfig = {
@@ -60,6 +61,7 @@ function make (given: { feature?: boolean, active?: boolean, popup?: Child | nul
   document.createElement = (tag) => {
     if (tag !== 'iframe') return createElement(tag)
     const frame: FakeFrame = { attributes: {}, style: { cssText: '' }, setAttribute: (name, value) => { frame.attributes[name] = value }, addEventListener: () => {} }
+    Object.assign(frame, { contentWindow: fakeWindow('about:blank'), getAttribute: (name: string) => frame.attributes[name] ?? null, toggleAttribute: () => {}, removeAttribute: (name: string) => { delete frame.attributes[name] } })
     return frame
   }
   document.documentElement.appendChild = (frame) => { added.push(frame) }
@@ -317,6 +319,31 @@ describe('a window of the system', () => {
       await made.look()
       expect([thrown.mock.calls.length, window.isDestroyed()]).toEqual([1, true])
     })
+  })
+
+  it('places the frame of the next page where that one is not a window of the system\'s', async () => {
+    const made = make()
+    const { window } = await second(made)
+    await made.join(made.popup)
+    void window.loadURL('about:blank').catch(() => {})
+    await made.tasks.drain()
+    expect(made.popup.closed).toBe(true)
+    expect(made.added.map((frame) => Object.keys(frame.attributes).includes(PLACE_ATTRIBUTE))).toEqual([true])
+  })
+
+  it('has its page inert while a modal window of its own is up', async () => {
+    const made = make()
+    const inert = new Set<string>()
+    const root = (made.popup.document as unknown as { documentElement: { toggleAttribute?: (name: string, on: boolean) => void } }).documentElement
+    root.toggleAttribute = (name, on) => { if (on) inert.add(name); else inert.delete(name) }
+    const { window } = await second(made)
+    await made.join(made.popup)
+    const child = new made.BrowserWindow({ modal: true, parent: window, width: 500, height: 400 })
+    await made.tasks.drain()
+    expect([...inert]).toEqual(['inert'])
+    child.destroy()
+    await made.tasks.drain()
+    expect([...inert]).toEqual([])
   })
 
   it('says once what a page cannot do to it', async () => {

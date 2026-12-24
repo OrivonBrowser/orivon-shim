@@ -39,6 +39,8 @@ export interface PaintedSource {
   readonly frameless: boolean
   /** Brings a window of the system back into the tab, to be painted from then on. */
   readonly home?: (() => void) | undefined
+  /** The page's document, for a window of the system, which the tab's own layout does not reach. */
+  readonly document?: (() => Document | undefined) | undefined
 }
 
 export interface WindowSettings {
@@ -392,6 +394,8 @@ export class PaintedWindow {
   /** The page's frame, which every load that makes a new one hands over. */
   attach (frame: HTMLElement | undefined): void {
     this.frame = frame
+    // A frame of the tab's is where the page is now: the window of the system it had is closed (`tab-page.ts`).
+    if (frame !== undefined) this.system = undefined
     this.refused = false
     this.stack.paint()
   }
@@ -435,6 +439,8 @@ export class PaintedWindow {
   draw (index: number): void {
     if (this.system !== undefined) {
       this.chrome?.hide()
+      // A modal window of its own holds it, as it holds a painted one.
+      this.source.document?.()?.documentElement?.toggleAttribute?.('inert', !this.settings.enabled || this.stack.blocked(this))
       return
     }
     const z = BASE_Z + index * BAND
