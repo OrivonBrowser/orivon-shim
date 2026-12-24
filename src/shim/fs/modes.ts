@@ -1,7 +1,8 @@
 // The mode `chmod` sets and the one a file or folder is made with. The disk holds what it takes of a `chmod` (the owner can
 // still read and write, and search a folder) and `stat` says it; the store (records.ts) keeps any other, the mode a file is
-// made with, and everything on a browser whose `stat` says no mode. A kept mode wins over the disk's. With neither a file
-// reads 0o644 and a folder 0o755, as Node's do under the usual umask 0o022, so an app that asks for none pays nothing.
+// made with wherever the disk made it with another (the system's umask), and everything on a browser whose `stat` says no
+// mode. A kept mode wins over the disk's. With neither a file reads 0o644 and a folder 0o755, as Node's do under the usual
+// umask 0o022, so an app that asks for none pays nothing.
 
 import { keyOf } from './store-keys.js'
 import { onlyRepeats, recordOf, setRecord, type FileRecord } from './records.js'
@@ -18,20 +19,26 @@ function umask (): number {
   return typeof mask === 'number' ? mask : 0o022
 }
 
+/** The mode a file or folder reads with when nothing says otherwise. */
+export const usualMode = (directory: boolean): number => directory ? FOLDER_MODE : FILE_MODE
+
 /**
- * The mode a new file or folder is to keep, or `undefined` for the one it reads without: the `mode` of the call less the
- * umask. Node passes 0o666 (a folder 0o777) where the app gave none, which reads as the usual mode.
+ * The mode the app asked a new file or folder to have, less the umask, or `undefined` where it asked for none. Node passes
+ * 0o666 (a folder 0o777) where the app gave none.
  */
 export function creationMode (mode: unknown, directory: boolean): number | undefined {
   if (mode === undefined || mode === null) return undefined
   const asked = number(mode)
   if (!Number.isInteger(asked) || asked === (directory ? 0o777 : 0o666)) return undefined
-  const kept = asked & ~umask() & PERMISSIONS
-  return kept === (directory ? FOLDER_MODE : FILE_MODE) ? undefined : kept
+  return asked & ~umask() & PERMISSIONS
 }
 
-/** The mode of a file or folder just made; its birth time is now. */
-export function keepNewMode (identity: string, mode: number): void {
+/**
+ * The mode of a file or folder just made; its birth time is now. The usual mode is kept by nothing where `disk`, a stat of
+ * what was made, answers it too.
+ */
+export function keepNewMode (identity: string, mode: number, disk?: { readonly mode?: number | undefined }, directory = false): void {
+  if (mode === usualMode(directory) && (diskModeOf(disk) ?? mode) === mode) return
   setRecord(keyOf(identity), { mode, birthtimeMs: Date.now() })
 }
 

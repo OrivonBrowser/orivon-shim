@@ -273,7 +273,7 @@ export class NodeFileHandle extends EventEmitter {
     file = NodeFileHandle.register({ asynchronous, blocking, refused, cursor, path: at, flags, name: nameUsed(path, at) })
     const made = file.handle
     if (!existed) announce(at, 'rename')
-    if (kept !== undefined && !existed) { keepNewMode(at, kept); await flushRecords() }
+    if (kept !== undefined && !existed) { keepNewMode(at, kept, await handle.stat().catch(() => undefined)); await flushRecords() }
     return made
   }
 
@@ -1092,7 +1092,7 @@ export class SyncNodeFileHandle {
     const cursor = guardedSync(() => openCursorSync(blocking, flags), { syscall: 'open', path })
     const file = NodeFileHandle.register({ blocking, cursor, path: at, flags, name: nameUsed(path, at) })
     if (!existed) announce(at, 'rename')
-    if (kept !== undefined && !existed) { keepNewMode(at, kept); flushRecordsSync('fs.openSync') }
+    if (kept !== undefined && !existed) { keepNewMode(at, kept, blocking.stat()); flushRecordsSync('fs.openSync') }
     return new SyncNodeFileHandle(file)
   }
 
