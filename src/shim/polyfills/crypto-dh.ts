@@ -101,7 +101,9 @@ function define (self: object, prime: Uint8Array, generator: Uint8Array, safe = 
   const handle: Handle = { prime, generator, named: namedBits(prime, generator), priv: undefined, pub: undefined }
   handles.set(self, handle)
   let flags = safe ? 0 : undefined
-  Object.defineProperty(self, 'verifyError', { enumerable: true, get: () => (flags ??= check(handle)) })
+  const verifyError = { enumerable: true, get: () => (flags ??= check(handle)) }
+  // orivon:locked-global -- a property of this Diffie-Hellman object, read-only as Node's is, and of no global.
+  Object.defineProperty(self, 'verifyError', verifyError)
 }
 
 function int32 (value: number, name: string): number {
