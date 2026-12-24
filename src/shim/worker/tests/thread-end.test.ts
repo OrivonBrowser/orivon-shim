@@ -1,5 +1,5 @@
 // A thread's 'exit' comes after every message it posted, as Node's does: each case runs the same thread body in Node
-// and in the shim and compares the order of the events the Worker tells.
+// and in the shim and compares the order of the events the Worker tells, where Node promises one.
 
 import * as nodeWorkerThreads from 'node:worker_threads'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -61,14 +61,23 @@ const BODIES: Array<[string, Body]> = [
   ['a thread that ends on its own', (port) => { for (let at = 0; at < 50; at++) port.postMessage(at) }],
   ['process.exit right after posting', (port, exit) => { port.postMessage('result'); port.postMessage('last'); exit(3) }],
   ['parentPort.close() right after posting', (port) => { port.postMessage('result'); port.close() }],
-  ['an uncaught error after posting', (port) => { port.postMessage(1); port.postMessage(2); throw new Error('boom') }],
   ['a thread that posts nothing', () => {}]
 ]
 
+const THROWS_AFTER_POSTING: Body = (port) => { port.postMessage(1); port.postMessage(2); throw new Error('boom') }
+
 describe('the order of a Worker\'s last messages and its exit', () => {
-  it.for(BODIES)('is Node\'s for %s', async ([name, body], { skip }) => {
-    skip(process.platform === 'win32' && name === 'an uncaught error after posting', 'Node on Windows may report the error ahead of the messages')
+  it.each(BODIES)('is Node\'s for %s', async (_name, body) => {
     expect(await inShim(body)).toEqual(await inNode(body))
+  })
+
+  // Node promises no order between an uncaught error and the messages posted before it: only that 'exit' is last.
+  it('is the messages, the error and the exit for an uncaught error after posting', async () => {
+    const told = ['message 1', 'message 2', 'error boom', 'exit 1']
+    expect(await inShim(THROWS_AFTER_POSTING)).toEqual(told)
+    const node = await inNode(THROWS_AFTER_POSTING)
+    expect([...node].sort()).toEqual([...told].sort())
+    expect(node.at(-1)).toBe('exit 1')
   })
 
   it('reports a terminated thread\'s exit without waiting for a mark', async () => {
