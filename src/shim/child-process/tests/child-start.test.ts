@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
+import { asLinuxErrno } from '../../tests/support/linux-errno.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import * as fs from '../../fs/fs.js'
 import { type ChildProcess, execFile, fork, spawn } from '../index.js'
@@ -211,13 +212,13 @@ describe('maxBuffer', () => {
 
 describe('a child that never started', () => {
   it('has its exit code by the time it says error, as Node\'s does', async () => {
-    const said = async (start: typeof nodeSpawn): Promise<unknown[]> => {
+    const said = async (start: typeof nodeSpawn, asLinux = (exitCode: unknown): unknown => exitCode): Promise<unknown[]> => {
       const seen: unknown[] = []
       const child = start('/no/such/program')
-      for (const event of ['error', 'exit', 'close']) child.on(event, () => { seen.push([event, child.exitCode, child.signalCode]) })
+      for (const event of ['error', 'exit', 'close']) child.on(event, () => { seen.push([event, asLinux(child.exitCode), child.signalCode]) })
       await new Promise((resolve) => { child.on('close', resolve) })
       return seen
     }
-    expect(await said(spawn as unknown as typeof nodeSpawn)).toEqual(await said(nodeSpawn))
+    expect(await said(spawn as unknown as typeof nodeSpawn)).toEqual(await said(nodeSpawn, (exitCode) => asLinuxErrno('ENOENT', exitCode)))
   })
 })
