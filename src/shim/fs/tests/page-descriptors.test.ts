@@ -90,8 +90,11 @@ function transcript (fs: typeof node, at: (name: string) => string): unknown[] {
   say('futimes', () => { fs.futimesSync(fd, 1000, 2000); return fs.fstatSync(fd).mtimeMs })
   say('fdatasync', () => { fs.fdatasyncSync(fd) })
   fs.closeSync(fd)
-  say('closed', () => read(fd, 1, 0))
-  say('close twice', () => { fs.closeSync(fd) })
+  // Node is asked of a number nothing has open: the helper's thread, starting meanwhile, may have been given `fd` again,
+  // and closing that one ends the process.
+  const closed = fs === node ? 9999 : fd
+  say('closed', () => read(closed, 1, 0))
+  say('close twice', () => { fs.closeSync(closed) })
   say('exclusive on an existing file', () => fs.openSync(at('a'), 'wx'))
 
   const only = fs.openSync(at('a'), 'r')
