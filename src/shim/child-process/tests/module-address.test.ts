@@ -7,7 +7,7 @@ import { type ChildProcess, fork, spawn } from '../index.js'
 import { Worker } from '../thread.js'
 import { forkModules, threadModules } from './support/in-process-worker.js'
 
-vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 
 const ORIGIN = 'https://app.test'
 let disk: RealDiskFs

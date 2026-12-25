@@ -9,6 +9,7 @@ import { installLinkHub, THREAD_HUB_SYMBOL, threadHub } from '../thread-hub.js'
 const made: Array<{ name: string, terminated: boolean, posted: unknown[] }> = []
 
 vi.mock('../launch.js', () => ({
+  loadChildRuntime: () => undefined,
   createChildWorker: (name: string) => {
     const worker = { name, terminated: false, posted: [] as unknown[], onmessage: null, onerror: null, postMessage (message: unknown) { worker.posted.push(message) }, terminate () { worker.terminated = true } }
     made.push(worker)

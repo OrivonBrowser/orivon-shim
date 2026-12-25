@@ -13,7 +13,7 @@ import * as fs from '../../fs/fs.js'
 import { type ChildProcess, execFile, fork, spawn } from '../index.js'
 import { forkModules } from './support/in-process-worker.js'
 
-vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 
 const ORIGIN = 'https://app.test'
 let disk: RealDiskFs

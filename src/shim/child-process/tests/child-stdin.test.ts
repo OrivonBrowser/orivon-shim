@@ -16,7 +16,7 @@ import { fork as shimFork } from '../fork.js'
 import { Worker as ShimThread } from '../thread.js'
 import { threadFolder } from './support/thread-worker.js'
 
-vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/thread-worker.js')).createThreadWorker }))
+vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/thread-worker.js')).createThreadWorker, loadChildRuntime: () => undefined }))
 
 /** One child per reading style. Each writes what it read to stdout. */
 const CHILDREN: Record<string, string> = {

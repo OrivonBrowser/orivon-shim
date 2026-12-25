@@ -16,7 +16,7 @@ import { transferableAbortController } from '../../polyfills/util-abort.js'
 import { installThreadMessages } from '../thread-messages.js'
 import { createMessageChannel } from '../node-port.js'
 
-vi.mock('../launch.js', async () => ({ createChildWorker: (await import('../../child-process/tests/support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../launch.js', async () => ({ createChildWorker: (await import('../../child-process/tests/support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 
 const ORIGIN = 'https://thread-ports.test'
 let disk: RealDiskFs

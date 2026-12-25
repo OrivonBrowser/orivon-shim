@@ -7,15 +7,15 @@
 // It is a script of a few lines and not the runtime, which would be read and compiled once more to relay messages.
 
 /** What the page sends it: the runtime's address first, which it answers, then a link for each thread. */
-export type ToThreadMaker = { readonly url: string } | { readonly link: MessagePort }
+export type ToThreadMaker = { readonly url: string, readonly missing?: string | undefined } | { readonly link: MessagePort }
 
 export const THREAD_MAKER = `
-let url, ahead
+let url, missing, ahead
 const prepare = () => {
   const made = {}
   try {
     made.worker = new Worker(url, { type: 'module', name: 'WorkerThread' })
-    made.worker.onerror = (event) => { event.preventDefault(); made.failed = event.message || 'its Worker did not start' }
+    made.worker.onerror = (event) => { event.preventDefault(); made.failed = event.message || missing || 'its Worker did not start' }
   } catch (error) {
     made.failed = String((error && error.message) || error)
   }
@@ -24,6 +24,7 @@ const prepare = () => {
 self.onmessage = ({ data }) => {
   if (data.url !== undefined) {
     url = data.url
+    missing = data.missing
     ahead = prepare()
     self.postMessage('ready')
     return
@@ -34,7 +35,7 @@ self.onmessage = ({ data }) => {
   const report = (message) => { link.postMessage({ type: 'error', message }) }
   if (failed !== undefined) { report(failed); return }
   worker.onmessage = (event) => { link.postMessage({ type: 'message', data: event.data }, [...event.ports]) }
-  worker.onerror = (event) => { event.preventDefault(); report(event.message) }
+  worker.onerror = (event) => { event.preventDefault(); report(event.message || missing) }
   link.onmessage = (event) => {
     if (event.data.type === 'post') worker.postMessage(event.data.message, event.data.transfer)
     else { worker.terminate(); link.close() }
@@ -42,9 +43,10 @@ self.onmessage = ({ data }) => {
 }
 `
 
-export function startThreadMaker (runtimeUrl: string): Worker {
+/** `missing`: what a thread whose script did not load is failed with, where the browser gives no reason. */
+export function startThreadMaker (runtimeUrl: string, missing?: string): Worker {
   const address = URL.createObjectURL(new Blob([THREAD_MAKER], { type: 'text/javascript' }))
   const worker = new Worker(address, { name: 'orivon-thread-maker' })
-  worker.postMessage({ url: runtimeUrl } satisfies ToThreadMaker)
+  worker.postMessage({ url: runtimeUrl, ...(missing === undefined ? {} : { missing }) } satisfies ToThreadMaker)
   return worker
 }

@@ -7,7 +7,8 @@ import type { TcpServer, TcpSocket as NetSocket } from '../../../../contracts/ha
 import { addressGot, isLoopback, isUnspecified, parseAddress, type SocketNet } from '../../../wasi-p2/addresses.js'
 import { openAtScope } from '../../../bind-scope.js'
 import type { BindScope } from '../../../../contracts/index.js'
-import { bindPlace, fromPort, ipFamily, listenOn, noIPv6, takesFamily } from '../browser-members.js'
+import { bindPlace, ipFamily, listenOn, noIPv6, takesFamily } from '../browser-members.js'
+import { connectFromPort } from '../../../from-port.js'
 import { portReleased } from '../../../port-releases.js'
 import type { Call, Readiness } from '../types.js'
 import { AcceptQueue } from './accept-queue.js'
@@ -392,12 +393,8 @@ export class TcpSocket extends Socket {
     const host = this.net.names.hostFor(address)
     const connect = async (from: { readonly localPort?: number }): Promise<NetSocket> => await this.net.need().connect({ host, port: to.port, signal, ...from })
     // No browser connects from a port it listens on, which Linux does where the two sockets share it.
-    const from = port !== undefined && this.net.outside.tcp.has(port) ? {} : fromPort(port)
-    const handle = await connect(from).catch(async (error: unknown) => {
-      // Through a proxy or a tunnel no port is the program's to choose, and asking for one is refused.
-      if (from.localPort !== undefined && (error as { code?: unknown } | null)?.code === 'denied') return await connect({})
-      throw error
-    }).catch((error: unknown) => {
+    const from = port !== undefined && this.net.outside.tcp.has(port) ? undefined : port
+    const handle = await connectFromPort(from, connect).catch((error: unknown) => {
       // A computer with no IPv6 outside still has the family's own ::1: nobody listening there refuses, as on Linux.
       if (isHere(to.address) && socketErrno(error) === E.AFNOSUPPORT) fail('CONNREFUSED')
       throw error

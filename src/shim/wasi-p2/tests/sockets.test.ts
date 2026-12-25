@@ -66,6 +66,53 @@ describe('TCP', () => {
     expect(net.connect).toHaveBeenCalledWith({ host: '10.0.0.7', port: 8080, signal: expect.any(AbortSignal) })
   })
 
+  /** Binds to `port` on every interface, then connects. */
+  async function connectFrom (net: SocketNet, port: number): Promise<TcpSocket> {
+    const socket = createTcp(socketInterfaces(net))
+    socket.startBind({}, v4(0, 0, 0, 0, port))
+    socket.finishBind()
+    socket.startConnect({}, v4(10, 0, 0, 7, 8080))
+    await socket.subscribe().block()
+    return socket
+  }
+
+  const refusal = (fields: object): Error => Object.assign(new Error('no'), fields)
+
+  it('connects from the port the program bound, to each of many destinations at once', async () => {
+    const net = fakeNet()
+    const sockets = await Promise.all([connectFrom(net, 6881), connectFrom(net, 6881)])
+    for (const socket of sockets) socket.finishConnect()
+    expect(net.connect.mock.calls.map(([options]) => (options as { localPort?: number }).localPort)).toEqual([6881, 6881])
+  })
+
+  it.each([0, 80])('leaves the port to the system for a bind to %i, which no page may connect from', async (port) => {
+    const net = fakeNet()
+    ;(await connectFrom(net, port)).finishConnect()
+    expect(net.connect).toHaveBeenCalledWith({ host: '10.0.0.7', port: 8080, signal: expect.any(AbortSignal) })
+  })
+
+  it.each([
+    ['refused behind a proxy', { code: 'denied' }],
+    ['held, as one socket per port is on Windows', { code: 'limit', platformCode: 'EADDRINUSE' }]
+  ])('connects from a port of the system\'s where the bound one is %s', async (_name, fields) => {
+    const net = fakeNet()
+    net.connect.mockRejectedValueOnce(refusal(fields))
+    ;(await connectFrom(net, 6881)).finishConnect()
+    expect(net.connect).toHaveBeenCalledTimes(2)
+    expect(net.connect.mock.calls[1]?.[0]).not.toHaveProperty('localPort')
+  })
+
+  it.each([
+    ['refused', { code: 'unreachable', platformCode: 'ECONNREFUSED' }, 'connection-refused'],
+    ['over the limit of sockets', { code: 'limit' }, 'new-socket-limit']
+  ])('does not try again where the connect is %s', async (_name, fields, code) => {
+    const net = fakeNet()
+    net.connect.mockRejectedValue(refusal(fields))
+    const socket = await connectFrom(net, 6881)
+    expect(() => socket.finishConnect()).toThrow(code)
+    expect(net.connect).toHaveBeenCalledTimes(1)
+  })
+
   it('reports a refused connect as its error code once finished, and closes the socket', async () => {
     const socket = createTcp(socketInterfaces(fakeNet({ connect: async () => { throw Object.assign(new Error('no'), { code: 'denied' }) } })))
     socket.startConnect({}, v4(1, 2, 3, 4, 80))

@@ -8,7 +8,7 @@ import { fixture } from '../../wasix/tests/support/fixture.js'
 import { execFile } from '../index.js'
 import { openSite, PROGRAM, type Site } from './support/wasix-site.js'
 
-vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 vi.mock('../../wasix/kernel/launch.js', async () => ({ createGuestWorker: (await import('./support/wasix-site.js')).createGuestWorker }))
 
 let site: Site

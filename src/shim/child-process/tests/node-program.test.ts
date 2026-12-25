@@ -13,7 +13,7 @@ import { isNodePath, nodeArguments, parseNodeArguments } from '../node-program.j
 import { installSignals } from '../../child-signals.js'
 import { forkModules } from './support/in-process-worker.js'
 
-vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 
 const ORIGIN = 'https://app.test'
 let disk: RealDiskFs

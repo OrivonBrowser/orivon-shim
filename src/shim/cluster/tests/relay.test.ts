@@ -14,7 +14,7 @@ import { RELAY_WINDOW } from '../relay-link.js'
 import { createPrimary, type PrimaryCluster } from '../primary.js'
 import { installPage, primaryProcess, until, workerModule } from './support/realm.js'
 
-vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('../../child-process/tests/support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('../../child-process/tests/support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 
 let page: ReturnType<typeof installPage>
 const clients: Socket[] = []

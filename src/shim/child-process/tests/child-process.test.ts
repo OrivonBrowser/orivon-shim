@@ -20,7 +20,7 @@ import { type SpawnFn, runSpawnSync } from '../spawn-sync.js'
 import { failNext, forkModules, workers } from './support/in-process-worker.js'
 import { asOrdinaryUser } from './support/ordinary-user.js'
 
-vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 
 const ORIGIN = 'https://app.test'
 const COMPONENT_HEADER = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00])

@@ -6,7 +6,7 @@ import { createContext, runInContext } from 'node:vm'
 import esbuild from 'esbuild'
 import { expect, it } from 'vitest'
 import { shimEsbuildPlugin } from '../../tests/support/shim-esbuild-plugin.js'
-import runtime from '../runtime.generated.json'
+import { runtimeSource } from './support/runtime-source.js'
 
 it('a page that names worker_threads and Atomics.wait loads without SharedArrayBuffer', async () => {
   const built = await esbuild.build({
@@ -26,7 +26,7 @@ delete globalThis.process
 const events = new EventTarget()
 Object.assign(globalThis, { self: globalThis, close () {}, location: new URL('https://app.test/'), postMessage () {}, addEventListener: events.addEventListener.bind(events) })
 `
-  const code = `${scope}${runtime.source}\n;port.postMessage(typeof globalThis.onmessage)`
+  const code = `${scope}${runtimeSource}\n;port.postMessage(typeof globalThis.onmessage)`
   const thread = new Worker(new URL(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`))
   const loaded = await new Promise((resolve) => {
     thread.once('message', resolve)

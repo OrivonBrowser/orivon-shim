@@ -12,7 +12,7 @@ import { THREAD_HUB_SYMBOL } from '../../worker/thread-hub.js'
 import { Worker } from '../thread.js'
 import { threadModules } from './support/in-process-worker.js'
 
-vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 
 const ORIGIN = 'https://thread-members.test'
 let disk: RealDiskFs
