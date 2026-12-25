@@ -141,13 +141,6 @@ export const bindPlace = (address: IpAddress): { readonly address?: string } =>
 export const sharedPort = (reuse: boolean, port: number): { readonly reuseAddress?: true } =>
   reuse && port !== 0 ? { reuseAddress: true } : {}
 
-/** The lowest port a page may connect from. */
-const LEAST_FROM = 1024
-
-/** `localPort` on `connect`: the port the program bound is the one its peer sees. Below the least, the browser picks one. */
-export const fromPort = (port: number | undefined): { readonly localPort?: number } =>
-  port === undefined || port < LEAST_FROM ? {} : { localPort: port }
-
 /**
  * Ends a connection with a reset: `TcpSocket.reset` where there is one, whose promise the caller closes the handle
  * after; else an aborted writer, as before, and nothing to wait for.

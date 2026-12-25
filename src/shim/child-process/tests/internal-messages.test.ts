@@ -11,7 +11,7 @@ import { hasJspi } from '../../wasi/tests/support/jspi.js'
 import { fork } from '../index.js'
 import { forkModules } from './support/in-process-worker.js'
 
-vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 
 const ORIGIN = 'https://app.test'
 const fixture = fileURLToPath(new URL('./support/internal-messages.cjs', import.meta.url))

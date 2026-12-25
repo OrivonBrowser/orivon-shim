@@ -10,7 +10,7 @@ import { hasJspi } from '../../wasi/tests/support/jspi.js'
 import { createPrimary } from '../primary.js'
 import { installPage, primaryProcess, until, workerModule } from './support/realm.js'
 
-vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('../../child-process/tests/support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('../../child-process/tests/support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 
 const scenarioPath = fileURLToPath(new URL('./support/two-workers.cjs', import.meta.url))
 const scenario = createRequire(import.meta.url)(scenarioPath) as {

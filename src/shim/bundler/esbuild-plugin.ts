@@ -11,7 +11,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BuildOptions, OnResolveArgs, OnResolveResult, Plugin, PluginBuild, TransformFailure } from 'esbuild'
 import { globalBindingsStep } from './global-bindings.ts'
-import { bareGlobalsStep, withBareGlobals } from './bare-globals-step.ts'
+import { bareGlobalsStep, INSTALLERS, withBareGlobals } from './bare-globals-step.ts'
 import { FEATURE_MODULES, namedFeaturesStep } from './named-features.ts'
 import { carryMapped as mapped } from './carry-mapped.ts'
 import { carryContext as carry, loadedAsIs, registerContext } from './context-step.ts'
@@ -27,6 +27,7 @@ import { registerSourcePass } from './source-pass.ts'
 import { compiledAhead } from './precompiled.ts'
 import { escapeFilter, exactly, registerBareHooks } from './resolve-filters.ts'
 import { registerSyncHold } from './sync-agent.ts'
+import { registerWorkerRuntimeFile } from './worker-runtime-file.ts'
 import { listPackaged, holdsChildProcess } from './packaged-programs.ts'
 
 interface AliasTable {
@@ -526,6 +527,15 @@ export interface ShimPluginOptions {
    * itself; a list names, against the app's folder, the files a program forks by a path it makes only as it runs.
    */
   readonly forks?: false | readonly string[]
+  /**
+   * Where the Worker runtime a child, a fork or a thread starts from is. `'bundle'`, the default: packed in the bundle,
+   * unpacked at the first start. `'file'`: written beside the bundle as `orivon-shim-worker.js` (and
+   * `orivon-shim-worker-wasix.js`, a WASIX program's), for the site to serve and list in its manifest's `assets`; a page
+   * that starts no child never loads it (worker-runtime-file.ts). Not read under `modules: 'shared'`.
+   */
+  readonly workerRuntime?: 'bundle' | 'file'
+  /** Set by the plugin, so that a child's build tells the build that writes the files. */
+  readonly workerRuntimeUse?: { found: boolean } | undefined
   /** Set by the plugin on the build of a child, never by its caller. */
   readonly shared?: { readonly found: Map<string, { readonly path: string, readonly file: string, guessed: boolean, held?: boolean }>, readonly from: string }
   /** Given a list, the plugin fills it with each child bundle it wrote: its name below the output, and its path. */
@@ -593,7 +603,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
           // Compiled ahead where no map is asked for, which the one in dist/ does not carry.
           const code = (sourcemap === false ? compiled(realpathSync(args.path), source) : undefined) ??
             (await build.esbuild.transform(source, { loader: 'ts', tsconfigRaw: shimTsconfigRaw, sourcefile: args.path, sourcemap })).code
-          const given = bare && !args.path.endsWith('bare-globals.ts') ? await withBareGlobals(build, code, 'js', true) ?? code : code
+          const given = bare && !INSTALLERS.test(args.path) ? await withBareGlobals(build, code, 'js', args.path, true) ?? code : code
           return { contents: withNotice(await context.shimFile(given, args.path)), loader: 'js' }
         } catch (failure) {
           const errors = (failure as Partial<TransformFailure>).errors
@@ -603,9 +613,15 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       })
       // Every change to an app's own files is a step of this one pass, in the order given.
       // An Electron app's processes are listed in its manifest and built by their own builds (`dirname`).
-      const forked = options.dirname === undefined ? [registerChildModules(build, options, TABLE.virtualRoot, join(SHIM_DIR, 'child-signals-install.ts'), (each) => [orivonShimPlugin(each)]).step] : []
+      const workerRuntimeUse = options.workerRuntimeUse ?? { found: false }
+      const forked = options.dirname === undefined ? [registerChildModules(build, { ...options, workerRuntimeUse }, TABLE.virtualRoot, join(SHIM_DIR, 'child-signals-install.ts'), (each) => [orivonShimPlugin(each)]).step] : []
       const warned = options.builds === undefined && !takesNodeBuilds(options.builds, options.role) ? [registerBrowserBuildsWarning(build, isShimTree, pooled ? THREAD_POOLS : undefined)] : []
-      registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...(options.dirname === undefined && options.role !== 'preload' ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : []), namedFeaturesStep(build, options.modules === 'shared', isShimTree), globalBindingsStep(build, isShimTree), ...(bare ? [bareGlobalsStep(build, isShimTree)] : []), requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree), ...(context.step === undefined ? [] : [context.step]), ...pools, requireEsm.step])
+      registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...(options.dirname === undefined && options.role !== 'preload' ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : []), namedFeaturesStep(build, options.modules === 'shared', isShimTree), globalBindingsStep(build, isShimTree), ...(bare ? [bareGlobalsStep(build, isShimTree, options.shared === undefined)] : []), requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree), ...(context.step === undefined ? [] : [context.step]), ...pools, requireEsm.step])
+      // After the children's `onEnd`: a child's bundle may be the only one that starts a Worker.
+      if (options.workerRuntime === 'file' && options.modules !== 'shared') {
+        build.initialOptions.metafile = true
+        registerWorkerRuntimeFile(build, options.shared?.from ?? '', workerRuntimeUse)
+      }
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}
       // `Atomics.wait` where the app's graph names it (polyfills/atomics-wait.ts); elsewhere an empty module stands in, so
       // the bundle holds none of the wait. The shim's own files that wait on a page import it themselves.

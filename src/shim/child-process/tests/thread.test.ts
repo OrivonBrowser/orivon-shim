@@ -16,7 +16,7 @@ import { hasChildHost } from '../host-client.js'
 import { Worker } from '../thread.js'
 import { failNext, forkModules, threadModules, workers } from './support/in-process-worker.js'
 
-vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 // Wraps the real function (never fakes it) so a call to it is still observable: the point is
 // that a thread's own launchChild() call never reaches it at all -- `viaHost: false` short-
 // circuits before `hasChildHost()` would ever run (F1's structural check replaced the old,

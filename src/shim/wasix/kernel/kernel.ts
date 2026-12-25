@@ -63,6 +63,8 @@ export interface RunningKernel extends Kernel {
 
 /** The most times a thread's next call is taken without giving other work a turn. */
 const CALLS_BEFORE_A_TURN = 16
+/** Stands for the memory of an ended process that still has to be waited for. No real one: programs end where none can be had. */
+const NO_MEMORY = { buffer: new ArrayBuffer(0), grow: () => 0 } as unknown as WebAssembly.Memory
 
 /** A thread whose end has been told and whose Worker has not yet said that it left. */
 interface Leaving {
@@ -81,8 +83,6 @@ class FamilyKernel implements RunningKernel {
   readonly #pool: WorkerPool
   readonly #reclaimer = new Reclaimer()
   readonly #departures = new Departures()
-  /** Stands for the memory of an ended process that still has to be waited for. */
-  #empty: WebAssembly.Memory | undefined
   readonly #warnOnce = createWarnOnce('orivon WASIX host')
   readonly #leaving = new Map<KernelThread, Leaving>()
   /** The files of ended processes, still being closed. */
@@ -207,6 +207,7 @@ class FamilyKernel implements RunningKernel {
     const arena = usesArena(process.program) ? arenaFor(this).memory : undefined
     if (arena !== undefined) process.memory.bindUpper(arena, ARENA)
     prepare?.(process)
+    this.#reclaimer.running(worker, this.processes.size)
     worker.postMessage({
       type: 'run',
       module: process.program.module,
@@ -411,9 +412,9 @@ class FamilyKernel implements RunningKernel {
     for (const process of this.processes.values()) if (process.status === undefined && process.rawMemory === memory) return
     // One that has ended and not been waited for would hold it.
     for (const process of this.processes.values()) {
-      if (process.rawMemory === memory) process.rawMemory = this.#empty ??= new this.options.wasm.Memory({ initial: 0, maximum: 0, shared: true })
+      if (process.rawMemory === memory) process.rawMemory = NO_MEMORY
     }
-    this.#reclaimer.ended(memory)
+    this.#reclaimer.ended(memory, this.processes.size)
   }
 
   /**

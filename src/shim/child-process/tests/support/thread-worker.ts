@@ -6,7 +6,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
-import runtime from '../../../worker/runtime.generated.json'
+import { runtimeSource } from '../../../worker/tests/support/runtime-source.js'
 import type { FromWorker, ToWorker, WorkerLike } from '../../../worker/protocol.js'
 
 /** Where the modules of the children are, and the folder their runtime is written to. */
@@ -28,7 +28,7 @@ let written = ''
 
 function runtimeFile (): string {
   const file = join(threadFolder.path, 'runtime.mjs')
-  if (written !== file) writeFileSync(file, PREAMBLE + runtime.source)
+  if (written !== file) writeFileSync(file, PREAMBLE + runtimeSource)
   return (written = file)
 }
 

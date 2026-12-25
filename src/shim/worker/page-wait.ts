@@ -11,7 +11,7 @@
 import { refuseShim } from '../errors.js'
 import type { SyncOrivonFs } from '../fs/sync-orivon.js'
 // Through the folder's name, which the runtime's build resolves to its own launcher (launch-self.ts).
-import { childWorkerUrl, createChildWorker } from '../worker/launch.js'
+import { childRuntimeMissing, childWorkerUrl, createChildWorker, loadChildRuntime } from '../worker/launch.js'
 import { LinkedWorker } from './linked-worker.js'
 import { Mailbox } from './port-mailbox.js'
 import { createChannelBuffer, hasSharedMemory } from './sync-channel.js'
@@ -31,7 +31,10 @@ export interface PageMail {
 }
 
 interface Maker {
-  readonly worker: Worker
+  /** Undefined while the runtime it starts threads from is still unpacking. */
+  worker: Worker | undefined
+  /** Links asked for before there was a Worker to give them to. */
+  readonly links: MessagePort[]
   ready: boolean
   /** Settled once the maker is up, or when it is clear that it will not be. */
   readonly settled: Promise<void>
@@ -123,32 +126,44 @@ export function pageWaits (): boolean {
 function startMaker (): void {
   const state = registry()
   if (state.maker !== undefined) return
-  let worker: Worker
-  try {
-    worker = startThreadMaker(childWorkerUrl())
-  } catch {
-    return
-  }
   let settle = (): void => {}
-  const maker: Maker = { worker, ready: false, settled: new Promise<void>((resolve) => { settle = resolve }), asked: new Map() }
+  const maker: Maker = { worker: undefined, links: [], ready: false, settled: new Promise<void>((resolve) => { settle = resolve }), asked: new Map() }
   state.maker = maker
-  // It answers once it runs, and takes a message posted while the page spins from the task after that.
-  worker.onmessage = () => {
-    setTimeout(() => {
-      maker.ready = true
-      for (const thread of maker.asked.keys()) if (state.unstarted.delete(thread)) state.running.add(thread)
-      maker.asked.clear()
-      settle()
-    }, 0)
-  }
-  worker.onerror = (event) => {
-    event.preventDefault()
+  const fail = (message: string): void => {
     if (state.maker === maker) delete state.maker
-    for (const linked of maker.asked.values()) linked.fail(event.message)
+    for (const linked of maker.asked.values()) linked.fail(message)
     maker.asked.clear()
     settle()
   }
-  setTimeout(settle, MAKER_WAIT_MS)
+  const start = (): void => {
+    let worker: Worker
+    try {
+      worker = startThreadMaker(childWorkerUrl(), childRuntimeMissing())
+    } catch (error) {
+      fail(String((error as Error)?.message ?? error))
+      return
+    }
+    maker.worker = worker
+    // It answers once it runs, and takes a message posted while the page spins from the task after that.
+    worker.onmessage = () => {
+      setTimeout(() => {
+        maker.ready = true
+        for (const thread of maker.asked.keys()) if (state.unstarted.delete(thread)) state.running.add(thread)
+        maker.asked.clear()
+        settle()
+      }, 0)
+    }
+    worker.onerror = (event) => {
+      event.preventDefault()
+      fail(event.message)
+    }
+    for (const link of maker.links.splice(0)) worker.postMessage({ link } satisfies ToThreadMaker, [link])
+    setTimeout(settle, MAKER_WAIT_MS)
+  }
+  // Unpacked off the thread first, so that a page that waits is not held as it loads.
+  const loading = loadChildRuntime()
+  if (loading === undefined) start()
+  else void loading.then(start)
 }
 
 /**
@@ -168,7 +183,8 @@ export function takeThreadWorker (thread: object, name: string): Worker | Linked
     return worker
   }
   const { port1, port2 } = new MessageChannel()
-  maker.worker.postMessage({ link: port2 } satisfies ToThreadMaker, [port2])
+  if (maker.worker === undefined) maker.links.push(port2)
+  else maker.worker.postMessage({ link: port2 } satisfies ToThreadMaker, [port2])
   const worker = new LinkedWorker(port1)
   if (maker.ready) state.running.add(thread)
   else {

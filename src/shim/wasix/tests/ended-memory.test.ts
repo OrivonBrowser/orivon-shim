@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { fixture } from './support/fixture.js'
 import { buildGuest } from './support/guest-bundle.mjs'
 import { runProgram } from './support/run-program.js'
-import { dropBuffer } from '../collect.js'
+import { collectNow, collectSoon } from '../collect.js'
 
 let guestSource = ''
 beforeAll(async () => { guestSource = await buildGuest(esbuild) })
@@ -13,11 +13,11 @@ beforeAll(async () => { guestSource = await buildGuest(esbuild) })
 const size = (): number => process.memoryUsage().rss / 2 ** 20
 
 describe('the memory of programs that have ended', () => {
-  it('is asked back without using any', async () => {
+  it.each([['soon', collectSoon], ['now', collectNow]])('is asked back without using any: %s', async (_, collect) => {
     const before = size()
     let most = before
     for (let round = 0; round < 12; round++) {
-      dropBuffer(1024 ** 3)
+      collect()
       await new Promise((resolve) => setTimeout(resolve, 10))
       most = Math.max(most, size())
     }

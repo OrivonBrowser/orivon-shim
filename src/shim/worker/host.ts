@@ -26,7 +26,7 @@ import { runSpawnSync, type SpawnSyncRequest } from '../child-process/spawn-sync
 import { setOrivon } from '../orivon-global.js'
 import { familyResources } from '../wasix/kernel/family-resources.js'
 import { childThreads } from './hosted-workers.js'
-import { createChildWorker } from './launch.js'
+import { createChildWorker, loadChildRuntime } from './launch.js'
 import { serveOrivon } from './orivon-server.js'
 import { picksOfThePage } from './picked-link.js'
 import { ENDED_WORKER_MS, toWireError } from './protocol.js'
@@ -129,9 +129,11 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
     undefined, picks.calls
   )
 
+  const wasix = base.type === 'spawn' && base.program.kind === 'threaded'
+  await loadChildRuntime(wasix)
   let worker: ReturnType<typeof createChildWorker>
   try {
-    worker = createChildWorker(workerNameFor(start), base.type === 'spawn' && base.program.kind === 'threaded')
+    worker = createChildWorker(workerNameFor(start), wasix)
   } catch (error) {
     void server.dispose()
     port.postMessage(failedMessage(error))

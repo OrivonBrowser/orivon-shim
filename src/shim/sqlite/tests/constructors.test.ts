@@ -4,6 +4,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { DatabaseSync as NodeDatabaseSync, StatementSync as NodeStatementSync } from 'node:sqlite'
 import esbuild from 'esbuild'
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -75,9 +76,12 @@ describe('in a bundle built through the plugin', () => {
     const dir = mkdtempSync(join(tmpdir(), 'orivon-sqlite-names-'))
     try {
       const entry = join(dir, 'app.js')
+      const bundle = join(dir, 'bundle.mjs')
       writeFileSync(entry, "import { DatabaseSync, StatementSync } from 'node:sqlite'\nclass DatabaseSync2 {}\nexport const names = [DatabaseSync.name, StatementSync.name, DatabaseSync2.name]\n")
-      const built = await esbuild.build({ entryPoints: [entry], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent', plugins: [orivonShimPlugin()] })
-      const module = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0]?.text ?? '').toString('base64')}`) as { names: string[] }
+      await esbuild.build({ entryPoints: [entry], bundle: true, format: 'esm', platform: 'browser', outfile: bundle, logLevel: 'silent', plugins: [orivonShimPlugin()] })
+      // From a file, not a `data:` address: the engine reports that it finds no sqlite3.wasm beside the bundle, with a
+      // stack that names the bundle's address on each line, and one that holds the bundle is 11 MB a line.
+      const module = await import(pathToFileURL(bundle).href) as { names: string[] }
       expect(module.names.slice(0, 2)).toEqual(['DatabaseSync', 'StatementSync'])
     } finally {
       rmSync(dir, { recursive: true, force: true })

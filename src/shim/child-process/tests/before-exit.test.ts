@@ -9,7 +9,7 @@ import { FORK_LIVENESS_SYMBOL } from '../../worker/symbols.js'
 import { fork } from '../fork.js'
 import { forkModules } from './support/in-process-worker.js'
 
-vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 
 const ORIGIN = 'https://before-exit.test'
 let disk: RealDiskFs

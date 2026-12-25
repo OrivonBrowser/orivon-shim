@@ -23,6 +23,7 @@ const createdWorkers: FakeWorker[] = []
 const failNextWorker = { value: false }
 
 vi.mock('../launch.js', () => ({
+  loadChildRuntime: () => undefined,
   createChildWorker: (_name: string) => {
     if (failNextWorker.value) { failNextWorker.value = false; throw new Error('CSP refused a Worker') }
     const worker = new FakeWorker()

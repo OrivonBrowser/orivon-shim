@@ -11,7 +11,7 @@ import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../
 import { hasJspi } from '../../wasi/tests/support/jspi.js'
 import { forkModules, workers } from './support/in-process-worker.js'
 
-vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 
 const fixture = fileURLToPath(new URL('./support/orphan.cjs', import.meta.url))
 const { program } = createRequire(import.meta.url)(fixture) as { program (proc: unknown, mods: unknown): void }

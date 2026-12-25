@@ -12,6 +12,7 @@ import { orivonShimPlugin } from '../esbuild-plugin.js'
 import { runBundles, type Bundle } from './run-bundles.js'
 
 // test:changed reads src/shim/ src/shim-electron/
+import { unpack } from '../../worker/tests/support/runtime-source.js'
 
 const SHARED_RUNTIME = fileURLToPath(new URL('../shared-runtime.ts', import.meta.url))
 const WORKER_RUNTIME = fileURLToPath(new URL('../../worker/runtime.generated.json', import.meta.url))
@@ -52,6 +53,7 @@ it('the shared runtime loads', async () => {
 }, 60_000)
 
 it('the script a thread and a forked child start from loads', () => {
-  const { source } = JSON.parse(readFileSync(WORKER_RUNTIME, 'utf8')) as { source: string }
+  const { packed } = JSON.parse(readFileSync(WORKER_RUNTIME, 'utf8')) as { packed: string }
+  const source = unpack(packed)
   loads([{ text: source, format: 'esm' }], 'none')
 }, 60_000)

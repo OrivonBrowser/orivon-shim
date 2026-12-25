@@ -29,25 +29,36 @@ module.exports = async (electron, tools) => {
   const importing = (options) => new Promise((resolve) => {
     try { app.importCertificate(options, resolve) } catch (error) { resolve([error.constructor.name, error.message]) }
   })
-  // What the server saw of the client: its certificate's name, or `none`.
+  // What the server saw of the client: its certificate's name, or `none`. A server that asks refuses a client with
+  // no certificate, as Node's does, so it answers no request: it tells why in `tlsClientError`, before the client sees
+  // its own error.
+  const refusals = new Map()
   const serve = async (asks = true) => {
-    const server = https.createServer({ key: fs.readFileSync(at('server.key')), cert: fs.readFileSync(at('server.pem')), requestCert: asks, rejectUnauthorized: false, ca: fs.readFileSync(at('ca.pem')) },
+    const server = https.createServer({ key: fs.readFileSync(at('server.key')), cert: fs.readFileSync(at('server.pem')), requestCert: asks, ca: fs.readFileSync(at('ca.pem')) },
       (request, response) => { response.end(request.socket.getPeerCertificate()?.subject?.CN ?? 'none') })
     await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve) })
-    return `https://127.0.0.1:${server.address().port}/`
+    const url = `https://127.0.0.1:${server.address().port}/`
+    server.on('tlsClientError', (error) => { if (error.code === 'ERR_SSL_PEER_DID_NOT_RETURN_A_CERTIFICATE') refusals.set(url, true) })
+    return url
   }
+  // What a request that failed answers: `none` where its server refused it for bringing no certificate.
+  const failed = (url, why) => refusals.get(url) === true ? 'none' : why
   const read = (response, resolve) => {
     let text = ''
     response.on('data', (chunk) => { text += chunk })
     response.on('end', () => { resolve(text) })
   }
   const get = (url) => new Promise((resolve) => {
+    refusals.delete(url)
     const request = electron.net.request(url)
     request.on('response', (response) => { read(response, resolve) })
-    request.on('error', (error) => { resolve(error.message) })
+    request.on('error', (error) => { resolve(failed(url, error.message)) })
     request.end()
   })
-  const nodeGet = (url) => new Promise((resolve) => { https.get(url, { ca: fs.readFileSync(at('ca.pem')), agent: false }, (response) => { read(response, resolve) }).on('error', (error) => { resolve(error.code) }) })
+  const nodeGet = (url) => new Promise((resolve) => {
+    refusals.delete(url)
+    https.get(url, { ca: fs.readFileSync(at('ca.pem')), agent: false }, (response) => { read(response, resolve) }).on('error', (error) => { resolve(failed(url, error.code)) })
+  })
   let asked = 0
   const listen = (listener) => {
     app.removeAllListeners('select-client-certificate')

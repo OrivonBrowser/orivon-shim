@@ -8,7 +8,9 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import esbuild, { type Plugin } from 'esbuild'
 import { expect, it } from 'vitest'
+import { deflateRawSync } from 'node:zlib'
 import { orivonShimPlugin } from '../../bundler/esbuild-plugin.js'
+import { unpack } from './support/runtime-source.js'
 
 // test:changed reads src/shim/ src/contracts/
 
@@ -16,6 +18,7 @@ const ENTRY = fileURLToPath(new URL('../runtime.ts', import.meta.url))
 const GENERATED = fileURLToPath(new URL('../runtime.generated.json', import.meta.url))
 const WASIX_ENTRY = fileURLToPath(new URL('../runtime-wasix.ts', import.meta.url))
 const WASIX_GENERATED = fileURLToPath(new URL('../runtime-wasix.generated.json', import.meta.url))
+const NOTICES = fileURLToPath(new URL('../runtime-notices.generated.js', import.meta.url))
 const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
 const SELF_LAUNCH = fileURLToPath(new URL('../launch-self.ts', import.meta.url))
 
@@ -88,18 +91,41 @@ async function bundle (entry: string = ENTRY): Promise<{ source: string, package
   return { source, packages: packageFolders(Object.keys(built.metafile.inputs)), inputs: Object.keys(built.metafile.inputs) }
 }
 
+/** The generated file of a script: packed (launch.ts), with the packages inside it. */
+function generated (source: string, packages: string[]): string {
+  return `${JSON.stringify({ packed: deflateRawSync(source, { level: 9 }).toString('base64'), packages })}\n`
+}
+
+/** Compared by what it unpacks to: the packed bytes are the zlib's of whoever wrote them. */
+function expectCurrent (file: string, source: string, packages: string[]): void {
+  if (process.env.ORIVON_WRITE_WORKER_RUNTIME === '1') writeFileSync(file, generated(source, packages))
+  const held = JSON.parse(readFileSync(file, 'utf8')) as { packed: string, packages: string[] }
+  expect(unpack(held.packed) === source, 'stale: rerun with ORIVON_WRITE_WORKER_RUNTIME=1').toBe(true)
+  expect(held.packages, 'stale: rerun with ORIVON_WRITE_WORKER_RUNTIME=1').toEqual(packages)
+}
+
+/** The legal comments of the scripts, which packed text no longer shows. */
+function noticesModule (sources: readonly string[]): string {
+  const notices = [...new Set(sources.flatMap((source) => source.match(/\/\*![\s\S]*?\*\//g) ?? []))]
+  return `// Generated with runtime.generated.json: the legal comments of the packed Worker scripts.\n${notices.join('\n')}\nexport {}\n`
+}
+
 it('runtime.generated.json is the current bundle of runtime.ts', async () => {
   const { source, packages } = await bundle()
-  const fresh = `${JSON.stringify({ source, packages })}\n`
-  if (process.env.ORIVON_WRITE_WORKER_RUNTIME === '1') writeFileSync(GENERATED, fresh)
-  expect(readFileSync(GENERATED, 'utf8'), 'stale: rerun with ORIVON_WRITE_WORKER_RUNTIME=1').toBe(fresh)
-})
+  expectCurrent(GENERATED, source, packages)
+}, 60_000)
+
+it('runtime-notices.generated.js holds every legal comment of both scripts', async () => {
+  const fresh = noticesModule([(await bundle()).source, (await bundle(WASIX_ENTRY)).source])
+  if (process.env.ORIVON_WRITE_WORKER_RUNTIME === '1') writeFileSync(NOTICES, fresh)
+  expect(readFileSync(NOTICES, 'utf8') === fresh, 'stale: rerun with ORIVON_WRITE_WORKER_RUNTIME=1').toBe(true)
+  expect(fresh).toContain('OpenSSL')
+  expect(fresh).toContain('Bundled license information')
+}, 60_000)
 
 it('runtime-wasix.generated.json is the current bundle of runtime-wasix.ts, holding nothing the whole runtime lacks', async () => {
   const { source, packages } = await bundle(WASIX_ENTRY)
-  const fresh = `${JSON.stringify({ source, packages })}\n`
-  if (process.env.ORIVON_WRITE_WORKER_RUNTIME === '1') writeFileSync(WASIX_GENERATED, fresh)
-  expect(readFileSync(WASIX_GENERATED, 'utf8'), 'stale: rerun with ORIVON_WRITE_WORKER_RUNTIME=1').toBe(fresh)
+  expectCurrent(WASIX_GENERATED, source, packages)
   // The licence notices of a build name the packages of the whole runtime's list alone.
   expect((await bundle()).packages).toEqual(expect.arrayContaining(packages))
   // What makes it worth having: a Worker parses the whole script before it runs, and the whole runtime is megabytes.

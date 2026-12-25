@@ -14,6 +14,7 @@ import { InputStream, OutputStream, Pollable, Signal } from './io.js'
 import { openAtScope } from '../bind-scope.js'
 import { releaseBehindWrites, STALL_MS } from './release.js'
 import { portReleased, releasingPort } from '../port-releases.js'
+import { connectFromPort, portDenied } from '../from-port.js'
 
 type State = 'unbound' | 'bind-started' | 'bound' | 'connect-started' | 'connected' | 'listen-started' | 'listening' | 'closed'
 type ShutdownType = 'receive' | 'send' | 'both'
@@ -21,6 +22,14 @@ type Connection = [TcpSocket, InputStream, OutputStream]
 
 /** Connections accepted ahead of the program; past this, the listener waits before taking more. */
 const DEFAULT_BACKLOG = 128
+
+/**
+ * A bound port a connect cannot leave from: the browser refuses one through a proxy or a tunnel, and says `EADDRINUSE`
+ * where the system gives the port to one socket at a time (Windows), where a listener holds it, or where a connection
+ * to that destination already left from it. WASI names no error a connect must give for a port the program bound, so
+ * each connects from one of the system's, and `local-address` says which.
+ */
+const portUnusable = (error: unknown): boolean => portDenied(error) || (error as { platformCode?: unknown } | null)?.platformCode === 'EADDRINUSE'
 
 /** A failure as the socket throws it: a revoked grant stays a termination, which unwinds the component. */
 function rethrow (error: unknown): never {
@@ -144,7 +153,14 @@ export class TcpSocket {
     if (remoteAddress.val.port === 0 || isUnspecified(address)) throw 'invalid-argument'
     const connecting = new AbortController()
     this.#connecting = connecting
-    this.#start(this.#context.net.connect({ host: this.#context.names.hostFor(address), port: remoteAddress.val.port, signal: connecting.signal })
+    const host = this.#context.names.hostFor(address)
+    const connect = async (from: { readonly localPort?: number }): Promise<OrivonTcpSocket> =>
+      await this.#context.net.connect({ host, port: remoteAddress.val.port, signal: connecting.signal, ...from })
+    // The port the program bound, once a close of it this realm has under way is answered.
+    const bound = this.#local?.val.port
+    const before = bound === undefined || bound === 0 ? undefined : portReleased('tcp', bound)
+    const connected = before === undefined ? connectFromPort(bound, connect, portUnusable) : before.then(async () => await connectFromPort(bound, connect, portUnusable))
+    this.#start(connected
       .then((socket) => { void this.#adopt(socket, (kept) => { this.#socket = kept }) })
       .finally(() => { if (this.#connecting === connecting) this.#connecting = undefined }))
     this.#state = 'connect-started'

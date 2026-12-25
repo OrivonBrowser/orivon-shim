@@ -117,6 +117,17 @@ export interface ShimPluginOptions {
      * itself; a list names, against the app's folder, the files a program forks by a path it makes only as it runs.
      */
     readonly forks?: false | readonly string[];
+    /**
+     * Where the Worker runtime a child, a fork or a thread starts from is. `'bundle'`, the default: packed in the bundle,
+     * unpacked at the first start. `'file'`: written beside the bundle as `orivon-shim-worker.js` (and
+     * `orivon-shim-worker-wasix.js`, a WASIX program's), for the site to serve and list in its manifest's `assets`; a page
+     * that starts no child never loads it (worker-runtime-file.ts). Not read under `modules: 'shared'`.
+     */
+    readonly workerRuntime?: 'bundle' | 'file';
+    /** Set by the plugin, so that a child's build tells the build that writes the files. */
+    readonly workerRuntimeUse?: {
+        found: boolean;
+    } | undefined;
     /** Set by the plugin on the build of a child, never by its caller. */
     readonly shared?: {
         readonly found: Map<string, {

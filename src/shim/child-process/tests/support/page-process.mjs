@@ -73,7 +73,9 @@ class WebWorker {
 
 /** A `blob:` address that a thread can read too: the text in a file. */
 let blobs = 0
-class PageBlob { constructor (parts) { this.source = parts.join('') } }
+class PageBlob { constructor (parts) { this.source = parts.map((part) => typeof part === 'string' ? part : Buffer.from(part).toString('utf8')).join('') } }
+/** What the page's own unpacking ends in: a blob of the kind above. */
+class PageResponse extends Response { async blob () { return new PageBlob([await this.text()]) } }
 class PageURL extends URL {
   static createObjectURL (blob) {
     const file = at(`blob-${String(blobs++)}`)
@@ -103,7 +105,7 @@ const orivon = Object.defineProperty({ version: 0, fs: { ...later, readFileSync:
 const context = createContext({
   TextDecoder, TextEncoder, URL: PageURL, Blob: PageBlob, console, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, performance, crypto: globalThis.crypto,
   MessageChannel, MessagePort, MessageEvent, BroadcastChannel, AbortController, AbortSignal, EventTarget, Event, DOMException, structuredClone, process,
-  SharedArrayBuffer, document: new EventTarget(), location: { origin: 'https://app.test', href: 'https://app.test/' }, Worker: WebWorker, orivon,
+  SharedArrayBuffer, atob, ReadableStream, DecompressionStream, Response: PageResponse, document: new EventTarget(), location: { origin: 'https://app.test', href: 'https://app.test/' }, Worker: WebWorker, orivon,
   report: (answers) => { process.stdout.write(answers, () => { process.exit(0) }) }
 })
 runInContext("globalThis.window = globalThis; globalThis.global = globalThis; globalThis.self = globalThis; window.addEventListener = () => {}; window.removeEventListener = () => {}; Atomics.wait = () => { throw new TypeError('Atomics.wait cannot be called in this context') }", context)

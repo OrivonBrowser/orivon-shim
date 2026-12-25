@@ -77,6 +77,19 @@ async function traceOf (stream: AnyStream, names: readonly string[] = ['open', '
   return log
 }
 
+/**
+ * `traceOf` for a stream ended before its open has answered: 'close' may then come before the open does, so the trace is
+ * read once 'ready' came too, or after five seconds without it, for the comparison to say what is missing.
+ */
+async function traceOfEnded (stream: AnyStream): Promise<string[]> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const ready = new Promise<void>((resolve) => { stream.once('ready', () => { resolve() }) })
+  const log = await traceOf(stream)
+  await Promise.race([ready, new Promise<void>((resolve) => { timer = setTimeout(resolve, 5000) })])
+  clearTimeout(timer)
+  return [...log]
+}
+
 /** The scenarios, each of a side. The key is the name the test is run under. */
 const SCENARIOS: Record<string, (side: Side) => Promise<string[]>> = {
   'a read stream calls open, read and close of the fs it is given': async (side) => {
@@ -273,7 +286,7 @@ const SCENARIOS: Record<string, (side: Side) => Promise<string[]>> = {
     const controller = new AbortController()
     controller.abort()
     const stream = side.fs.createReadStream(side.path('a.txt'), { signal: controller.signal } as never) as unknown as AnyStream
-    const trace = await traceOf(stream)
+    const trace = await traceOfEnded(stream)
     return [...trace, `fd: ${typeof stream.fd}`]
   },
   'a signal aborted while a write stream writes destroys it with an AbortError': async (side) => {
@@ -281,7 +294,7 @@ const SCENARIOS: Record<string, (side: Side) => Promise<string[]>> = {
     const stream = side.fs.createWriteStream(side.path('w.txt'), { signal: controller.signal } as never) as unknown as AnyStream
     stream.write('abc')
     controller.abort()
-    return await traceOf(stream)
+    return await traceOfEnded(stream)
   },
   'a signal that is not an AbortSignal is refused': async (side) => [
     `read: ${constructing(() => side.fs.createReadStream(side.path('a.txt'), { signal: 5 } as never) as never)}`,
