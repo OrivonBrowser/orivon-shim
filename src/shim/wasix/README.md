@@ -200,8 +200,10 @@ other way) or a `node:` module outside `tests/`.
   goes back to the one that did, through the record of libraries. From a signal handler a switch answers ENOTSUP.
 - **An ended program's memory** is given back by dropping a large ordinary buffer in the kernel and in each guest
   that ran it (`kernel/reclaim.ts`), at once for a large memory and after four small ones: shared memory brings on no
-  collection of its own, and a page holds only some hundred, however small. A memory that cannot be had is asked for
-  again for about a second while they are collected. A kernel's Worker lingers 100 ms after its family has ended, since
+  collection of its own, and a page holds only some hundred, however small. A program that
+  sleeps keeps its Worker from collecting, so from 48 memories on, running and ended ones together, a Worker drops what it
+  holds before it runs the next program. A memory that cannot be had is asked for again for about a second while they
+  are collected. A kernel's Worker lingers 100 ms after its family has ended, since
   one that closes at once leaves its guests' Workers running.
 - **Libraries** (`dlopen`, and a program linked with shared libraries) are linked in each thread, over the shared
   memory and its own table (`guest/dynamic/`). The kernel finds and reads the files and keeps a record of what was

@@ -16,8 +16,18 @@ const HELD_BEFORE_COLLECTING = 4
  */
 const KERNEL_HELD_BEFORE_COLLECTING = 24
 const KERNEL_BYTES_BEFORE_COLLECTING = 256 * 1024 * 1024
-/** Enough to bring on a collection in an isolate that holds little else. */
+/** With this many programs running, those of the kernel would take the place of programs still to come. */
+const FULL = 64
+const KERNEL_HELD_WHEN_FULL = 4
+/**
+ * With this many memories in all, those of the programs that run and the ended ones their Workers hold, a Worker gives back what
+ * it holds before it runs the next program. That takes it some ten milliseconds, so a smaller family does not pay it.
+ */
+const CROWDED = 48
+/** Enough to bring on a collection in an isolate that holds little else. The engine does it in steps, between other tasks. */
 const ENOUGH_TO_COLLECT = 1024 * 1024 * 1024
+/** Above half of the largest heap an isolate may have, where the engine collects at once instead. */
+const ENOUGH_TO_COLLECT_AT_ONCE = 3 * ENOUGH_TO_COLLECT
 
 /** The pauses before a memory that could not be had is asked for again, about a second in all. */
 const RETRY_MS = [5, 20, 50, 100, 200, 300, 300]
@@ -38,13 +48,24 @@ export class Reclaimer {
     this.#workers.add(worker)
   }
 
+  /**
+   * The Worker is given a thread next. Until that thread has left it, it can neither be asked to collect nor go on with a
+   * collection it has begun: what it still holds goes first, and at once.
+   */
+  running (worker: GuestWorker, programs: number): void {
+    if ((this.#held.get(worker) ?? 0) === 0) return
+    let memories = programs
+    for (const one of this.#workers) memories += this.#held.get(one) ?? 0
+    if (memories >= CROWDED) this.#collect(worker, ENOUGH_TO_COLLECT_AT_ONCE)
+  }
+
   /** The Worker was terminated, so it holds nothing. */
   gone (worker: GuestWorker): void {
     this.#workers.delete(worker)
   }
 
-  /** No thread and no program uses this memory any more. */
-  ended (memory: WebAssembly.Memory): void {
+  /** No thread and no program uses this memory any more, and `programs` go on. */
+  ended (memory: WebAssembly.Memory, programs: number): void {
     const workers = this.#ran.get(memory)
     if (workers === undefined) return
     this.#ran.delete(memory)
@@ -58,12 +79,12 @@ export class Reclaimer {
       else this.#held.set(worker, held)
     }
     this.#ownBytes += bytes
-    if (large || ++this.#ownHeld >= KERNEL_HELD_BEFORE_COLLECTING || this.#ownBytes >= KERNEL_BYTES_BEFORE_COLLECTING) this.#collectHere()
+    if (large || ++this.#ownHeld >= (programs < FULL ? KERNEL_HELD_BEFORE_COLLECTING : KERNEL_HELD_WHEN_FULL) || this.#ownBytes >= KERNEL_BYTES_BEFORE_COLLECTING) this.#collectHere()
   }
 
-  #collect (worker: GuestWorker): void {
+  #collect (worker: GuestWorker, bytes = ENOUGH_TO_COLLECT): void {
     this.#held.set(worker, 0)
-    worker.postMessage({ type: 'collect', bytes: ENOUGH_TO_COLLECT })
+    worker.postMessage({ type: 'collect', bytes })
   }
 
   #collectHere (): void {
