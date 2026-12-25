@@ -258,7 +258,10 @@ describe('fs.readv, beside Node\'s', () => {
     const answer = await readvOf(fs as unknown as CallbackApi, fd, [first, second], 0)
     expect(answer).toMatchObject({ error: null, bytesRead: 11, texts: ['hello', ' world'] })
     let calls = 0
-    const capture = await capturing(() => { fs.readv(fd, [filled(1, 0)], 0, () => { calls++; throw new Error('callback threw') }) })
+    // The read is a real one and takes the time it takes: the capture is settled once its callback has run.
+    const capture = await capturing(async () => {
+      await new Promise<void>((resolve) => { fs.readv(fd, [filled(1, 0)], 0, () => { calls++; resolve(); throw new Error('callback threw') }) })
+    })
     expect(calls).toBe(1)
     expectUncaught(capture, ['callback threw'])
     await closeFd(fs as unknown as CallbackApi, fd)
