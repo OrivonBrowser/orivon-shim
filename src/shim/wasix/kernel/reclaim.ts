@@ -18,7 +18,7 @@ const KERNEL_HELD_BEFORE_COLLECTING = 24
 const KERNEL_BYTES_BEFORE_COLLECTING = 256 * 1024 * 1024
 /**
  * With this many memories in all, those of the programs that run and the ended ones their Workers hold, a Worker gives back what
- * it holds before it runs the next program, and the kernel its own sooner, both at once instead of in steps. That takes some ten
+ * it holds before it runs the next program, and the kernel its own sooner, both at once instead of in steps. That takes some forty
  * milliseconds each time, so a smaller family does not pay it.
  */
 const CROWDED = 48

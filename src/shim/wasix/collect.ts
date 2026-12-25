@@ -19,7 +19,7 @@ export function collectSoon (): void {
 const REFUSED = [2 ** 52, 2 ** 35 - 1]
 
 /**
- * The engine has collected all it can when this returns, which takes some ten milliseconds: it does so before it refuses a buffer
+ * The engine has collected all it can when this returns, which takes some tens of milliseconds: it does so before it refuses a buffer
  * the system does not give. It takes no memory, where a buffer large enough to have the same effect is counted as used on Windows.
  */
 export function collectNow (): void {
