@@ -1,6 +1,6 @@
 # orivon-shim: agent operating instructions
 
-This is the source of truth of `@orivon/shim` (MIT, public): Node's builtins rebuilt on `orivon.*`
+This is the source of truth of `orivon-shim` (MIT, public): Node's builtins rebuilt on `orivon.*`
 (`src/shim/`), the `electron` compatibility package (`src/shim-electron/`), a hash-checked copy of
 Orivon's `src/contracts/`, and the tables of what works (`docs/compatibility/`). Orivon, the browser,
 pins a version of this package. `README.md` is the map for a developer using it; each folder under
@@ -42,7 +42,7 @@ read it before editing there.
 - **Here:** a unit test in the folder's `tests/`. They run against the page's polyfills, not Node's
   builtins (`vitest.config.ts`), as a bundled app gets them.
 - **In Orivon:** what an app relies on is a row of its app-behaviour catalogue, proven by an
-  end-to-end spec that runs the browser against `@orivon/shim`. `orivon-e2e.yml` runs the specs
+  end-to-end spec that runs the browser against `orivon-shim`. `orivon-e2e.yml` runs the specs
   Orivon selects for a new version of this package against each pull request here, so a change that
   breaks an app fails before it merges. A new behaviour is done when the Orivon pull request that
   bumps the pin, with its row and spec, passes.
