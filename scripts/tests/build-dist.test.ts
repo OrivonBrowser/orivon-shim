@@ -194,7 +194,7 @@ describe('where an output file of the build sits', () => {
 describe('the types', () => {
   it('typecheck a project that imports every entry by default and by name, under bundler and NodeNext resolution', () => {
     const project = join(scratch, 'types')
-    const shim = join(project, 'node_modules', '@orivon', 'shim')
+    const shim = join(project, 'node_modules', 'orivon-shim')
     mkdirSync(shim, { recursive: true })
     writeFileSync(join(shim, 'package.json'), readFileSync(join(ROOT, 'package.json')))
     cpSync(out, join(shim, 'dist'), { recursive: true })

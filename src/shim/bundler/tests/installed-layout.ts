@@ -39,7 +39,7 @@ export function shimDependencyDirs (root: string): string[] {
  */
 export function installShim (consumer: string, esbuildPackage: string): string {
   const modules = join(consumer, 'node_modules')
-  const shim = join(modules, '@orivon', 'shim')
+  const shim = join(modules, 'orivon-shim')
   mkdirSync(shim, { recursive: true })
   writeFileSync(join(shim, 'package.json'), readFileSync(join(REPOSITORY_ROOT, 'package.json')))
   cpSync(join(REPOSITORY_ROOT, 'src'), join(shim, 'src'), { recursive: true, filter: (source) => basename(source) !== 'tests' })

@@ -32,7 +32,8 @@ describe('a program whose libraries fail', () => {
   it('applies what is added to the record while it applies the record', async () => {
     const result = await run('dynamic', 'names', { 'many.so': lib('many') })
     expect(result.stdout).toBe('wrong 0\n')
-  })
+    // Four threads look up every name of a large library: 5 s alone on a slow Mac, some times that beside other tests.
+  }, 120_000)
 
   it('gets a library open while another thread only reads the clock', async () => {
     const result = await run('dynamic', 'polling', { 'good.so': lib('good') })

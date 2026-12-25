@@ -47,7 +47,7 @@ module.exports = async (electron, tools) => {
     request.on('error', (error) => { resolve(error.message) })
     request.end()
   })
-  const nodeGet = (url) => new Promise((resolve) => { https.get(url, { rejectUnauthorized: false, agent: false }, (response) => { read(response, resolve) }).on('error', (error) => { resolve(error.code) }) })
+  const nodeGet = (url) => new Promise((resolve) => { https.get(url, { ca: fs.readFileSync(at('ca.pem')), agent: false }, (response) => { read(response, resolve) }).on('error', (error) => { resolve(error.code) }) })
   let asked = 0
   const listen = (listener) => {
     app.removeAllListeners('select-client-certificate')

@@ -29,7 +29,7 @@ function answered (script: string): unknown {
 
 beforeAll(async () => {
   project = realpathSync.native(mkdtempSync(join(tmpdir(), 'orivon-dist-context-')))
-  const shim = join(project, 'node_modules', '@orivon', 'shim')
+  const shim = join(project, 'node_modules', 'orivon-shim')
   mkdirSync(shim, { recursive: true })
   writeFileSync(join(shim, 'package.json'), readFileSync(join(ROOT, 'package.json')))
   await buildDist(join(shim, 'dist'))
