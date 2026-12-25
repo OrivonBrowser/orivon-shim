@@ -12,13 +12,20 @@ import { encodeRecord, LINK_DIR } from '../../fs/link-store.js'
 import { recordNameFor } from '../../fs/store-keys.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
 import { fixture } from '../../wasix/tests/support/fixture.js'
+import { offerPageFs } from '../../worker/page-wait.js'
 import { type ChildProcess, spawn } from '../index.js'
-import { inPage, openPage, removeSite, root, served, setUpSite } from './support/program-site.js'
+import { inPage, openPage, removeSite, root, served, setUpSite, spawns } from './support/program-site.js'
 
 vi.mock('../../worker/launch.js', async (original) => ({
   ...await original<typeof import('../../worker/launch.js')>(),
   loadChildRuntime: () => undefined,
   createChildWorker: (await import('./support/program-site.js')).newKernel
+}))
+
+const page = vi.hoisted(() => ({ waits: false }))
+vi.mock('../../worker/page-wait.js', async (original) => ({
+  ...await original<typeof import('../../worker/page-wait.js')>(),
+  pageWaits: () => page.waits
 }))
 
 beforeAll(async () => {
@@ -55,6 +62,28 @@ describe('the files of a program in the page', () => {
     expect(err).toBe('')
     expect(out).toBe(expected(name))
     expect(await closed).toEqual([0, null])
+  }, 60_000)
+})
+
+describe('a program in a page whose code waits with Atomics.wait', () => {
+  it('has its files from handles: the page waits on a thread, and never on a program', async () => {
+    const REGISTRY = Symbol.for('orivon.page-wait')
+    const refuse = (): never => { throw new Error('asked of the page\'s blocking files') }
+    page.waits = true
+    offerPageFs({ fs: refuse, forFiles: refuse, retried: refuse })
+    try {
+      mkdirSync(join(root, 'waits'))
+      const child = start('/files.wasm', 'times', `${VIRTUAL_ROOT}/waits`)
+      const closed = once(child, 'close')
+      const [out, err] = await Promise.all([text(child.stdout), text(child.stderr)])
+      expect(err).toBe('')
+      expect(out).toBe(expected('times'))
+      expect(await closed).toEqual([0, null])
+      expect((spawns.at(-1) as { orivonMail?: unknown } | undefined)?.orivonMail).toBeUndefined()
+    } finally {
+      page.waits = false
+      delete (globalThis as Record<symbol, unknown>)[REGISTRY]
+    }
   }, 60_000)
 })
 

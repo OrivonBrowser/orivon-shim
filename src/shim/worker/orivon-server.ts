@@ -119,6 +119,9 @@ function exactly (file: BlockingFile, method: string, args: unknown[]): unknown 
   return value
 }
 
+/** The page's blocking files have no room for this one: only the helper has, or a handle. */
+const isTooLarge = (error: unknown): boolean => (error as { code?: unknown } | null)?.code === 'ERR_ORIVON_FS_SYNC_UNSUPPORTED'
+
 /** Whether a call only reads, so that it can be made twice. */
 function onlyLooks (request: CallRequest): boolean {
   if ('method' in request) return request.method === 'read' || request.method === 'stat'
@@ -404,6 +407,9 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
         }
         try {
           value = held ? fn : await inTime(request.by, () => (fn as (...args: unknown[]) => unknown).apply(self, args))
+        } catch (error) {
+          if (!('method' in request) || !outgrown(request.handle, error)) throw error
+          value = await inTime(request.by, () => (target(request).fn as (...args: unknown[]) => unknown)(...args))
         } finally {
           abandoning.delete(request.id)
         }
@@ -480,8 +486,39 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
   const queue = mail === undefined ? undefined : new Mailbox(mail.requests)
   queue?.attach()
   if (mail !== undefined) replies = channelOf(mail.replies)
-  /** Files opened while the page waited: their methods are called at once, with no turn of the event loop. */
-  const blockingFiles = new Set<number>()
+  /** Files opened where the page may wait, and as what: their methods are called at once, with no turn of the event loop. */
+  const blockingFiles = new Map<number, { readonly path: string, readonly flags: string }>()
+  /** The page waits now, so that nothing that needs its event loop is answered. */
+  let waiting = false
+
+  /**
+   * A handle in the place of a blocking file that has grown past what the page's channel carries. Every call from here on
+   * is made on it, in the order they come. False for any other handle, and while the page waits.
+   */
+  const outgrown = (id: number, error: unknown): boolean => {
+    const opened = blockingFiles.get(id)
+    if (waiting || opened === undefined || !isTooLarge(error)) return false
+    blockingFiles.delete(id)
+    // Writes back what it holds.
+    ;(handles.get(id)?.handle as BlockingFile).close!()
+    const { path, flags } = opened
+    // Neither cut short again nor refused for being there.
+    const handle = (orivon as { fs: { open: (path: string, flags: string) => Promise<Record<string, (...args: unknown[]) => unknown>> } }).fs
+      .open(path, flags.includes('w') ? 'r+' : flags.replace('x', ''))
+    handle.catch(() => {})
+    const members = Object.fromEntries(BLOCKING_HANDLE.map((method) => [method, async (...args: unknown[]) => await (await handle)[method]!(...args)]))
+    const { close } = members
+    members.close = async () => {
+      try {
+        await close!()
+      } finally {
+        handles.delete(id)
+        post({ closed: id })
+      }
+    }
+    handles.set(id, { handle: members })
+    return true
+  }
   /** Synchronous calls that change nothing, asked before the page waited and not answered yet: a wait makes them again. */
   const looking = new Map<number, CallRequest>()
   /** Those a wait answered. */
@@ -536,13 +573,13 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
         const file = value as BlockingFile
         const make = 'path' in request && request.byName === true ? exactly : (each: BlockingFile, method: string, args: unknown[]) => each[method]!(...args)
         handles.set(id, { handle: Object.fromEntries(BLOCKING_HANDLE.map((method) => [method, (...args: unknown[]) => make(file, method, args)])) })
-        blockingFiles.add(id)
+        blockingFiles.set(id, { path: String(request.args[0]), flags: String(request.args[1] ?? 'r') })
         value = { __orivonHandle: id, methods: BLOCKING_HANDLE, data: {}, pumped: {} } satisfies HandleDescriptor
       }
       reply = { id: request.id, ok: true, value }
     } catch (error) {
       // Too large for a page with no helper: the handle answers it once the page has returned.
-      if ((error as { code?: unknown } | null)?.code === 'ERR_ORIVON_FS_SYNC_UNSUPPORTED') return false
+      if (isTooLarge(error)) return false
       reply = { id: request.id, ok: false, error: wireErrorOf(error) }
     }
     if (request.sync === true) replies?.send(encodeSync(reply))
@@ -558,11 +595,16 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
   const stopWaiting = queue === undefined
     ? undefined
     : whileWaiting(() => {
-      for (const [id, request] of looking) {
-        looking.delete(id)
-        if (answerNow(request)) answered.add(id)
+      waiting = true
+      try {
+        for (const [id, request] of looking) {
+          looking.delete(id)
+          if (answerNow(request)) answered.add(id)
+        }
+        drain((request) => { if (!('id' in request) || !answerNow(request)) dispatch(request) })
+      } finally {
+        waiting = false
       }
-      drain((request) => { if (!('id' in request) || !answerNow(request)) dispatch(request) })
     })
 
   port.onmessage = (event: MessageEvent<Request>) => { dispatch(event.data) }

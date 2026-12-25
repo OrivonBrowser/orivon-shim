@@ -140,4 +140,70 @@ describe('a thread\'s calls while the page waits', () => {
     await server.dispose()
     port2.close()
   })
+
+  it.each([['w', 'r+'], ['a+', 'a+'], ['r', 'r']])('go to a handle, in order, once a file opened as %s has outgrown the page\'s channel', async (flags, again) => {
+    const wait = await page()
+    const { serveOrivon } = await import('../orivon-server.js')
+    const { createOrivonClient } = await import('../orivon-client.js')
+    const asked: string[] = []
+    let large = false
+    const held = (what: string) => (): number => {
+      if (large) throw Object.assign(new Error('too large'), { code: 'ERR_ORIVON_FS_SYNC_UNSUPPORTED' })
+      asked.push(`page ${what}`)
+      return 1
+    }
+    wait.offerPageFs({
+      fs: () => ({}) as never,
+      forFiles: () => ({ open: () => ({ write: held('write'), read: held('read'), close: () => { asked.push('page close') } }) }) as never,
+      retried: (run) => run()
+    })
+    const orivon = {
+      fs: {
+        open: async (path: string, as: string) => {
+          asked.push(`open ${path} ${as}`)
+          await new Promise((resolve) => setTimeout(resolve, 5))
+          return {
+            write: async ({ position }: { position: number }) => { asked.push(`write ${String(position)}`); return 1 },
+            read: async () => { asked.push('read'); return 1 },
+            close: async () => { asked.push('close') }
+          }
+        }
+      }
+    }
+    const { port1, port2 } = new MessageChannel()
+    const mail = wait.createPageMail()
+    const server = serveOrivon(port1, orivon, undefined, mail)
+    const client = createOrivonClient(port2, undefined, mail) as any
+    const file = await client.fs.open('log', flags)
+    await file.write({ position: 0 })
+    large = true
+    await Promise.all([file.write({ position: 1 }), file.write({ position: 2 }), file.read({ position: 0, length: 1 })])
+    await file.close()
+    await file.closed
+    expect(asked).toEqual(['page write', 'page close', `open log ${again}`, 'write 1', 'write 2', 'read', 'close'])
+    await server.dispose()
+    port2.close()
+  })
+
+  it('still fail inside a wait where the file is too large for it, since a handle would answer after it', async () => {
+    const wait = await page()
+    const { serveOrivon } = await import('../orivon-server.js')
+    const { createOrivonClient } = await import('../orivon-client.js')
+    const refuse = (): never => { throw Object.assign(new Error('too large'), { code: 'ERR_ORIVON_FS_SYNC_UNSUPPORTED' }) }
+    wait.offerPageFs({
+      fs: () => ({}) as never,
+      forFiles: () => ({ open: () => ({ write: refuse, close: () => {} }) }) as never,
+      retried: (run) => run()
+    })
+    const { port1, port2 } = new MessageChannel()
+    const mail = wait.createPageMail()
+    const server = serveOrivon(port1, { fs: { open: async () => await new Promise(() => {}) } }, undefined, mail)
+    const client = createOrivonClient(port2, undefined, mail) as any
+    const file = await client.fs.open('log', 'w')
+    const written = file.write({ position: 0 }).then(() => 'written', (error: Error) => error.message)
+    expect(wait.waitOnPage(shared(), 0, 0, 5)).toBe('timed-out')
+    expect(await written).toBe('too large')
+    await server.dispose()
+    port2.close()
+  })
 })

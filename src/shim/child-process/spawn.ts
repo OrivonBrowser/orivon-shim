@@ -222,7 +222,8 @@ export async function launchChild (
       : serveOrivon(
         channel.port1, getOrivon(),
         async (payload, registerChild) => await runSpawnSync(spawn, payload as SpawnSyncRequest, registerChild),
-        mail = pageWaits() ? createPageMail() : undefined
+        // A program has none of the page's memory, so no page waits for one, and its files are handles as any page's.
+        mail = pageWaits() && (base as ToWorker).type !== 'spawn' ? createPageMail() : undefined
       )
   } catch (error) {
     // A page whose CSP refuses the Worker, or that has no orivon: a spawn failure, reported as one.
