@@ -21,6 +21,8 @@ import type { RealmData, RealmSays } from './support/realm-stress-entry.js'
 
 const DB = 'stress.sqlite3'
 const DURATION = Number(process.env['STRESS_MS'] ?? 6000)
+/** How much longer a kind of realm that has not written yet may take: the others' kills can hold it off for the whole of DURATION. */
+const LATE_MS = 45_000
 /** A realm killed in another process holds what it held until its mark is this old. */
 const STALE_MS = 3000
 const require = createRequire(import.meta.url)
@@ -55,7 +57,7 @@ describe.each([['page', 'a journal'], ['page with its helper', 'a journal'], ['p
     const committed = new Set<string>()
     const by: Record<string, number> = {}
     const tally = { read: 0, busy: 0, killed: 0, torn: [] as string[], errors: [] as string[] }
-    const until = Date.now() + DURATION
+    let until = Date.now() + DURATION
     let count = 0
 
     const start = (kind: RealmData['kind']): Running => {
@@ -100,6 +102,11 @@ describe.each([['page', 'a journal'], ['page with its helper', 'a journal'], ['p
       realms[victim] = start(kinds[victim] ?? 'thread')
     }
     await Promise.all(realms.map(async (each) => { await each.over; await each.kill() }))
+    const last = Date.now() + LATE_MS
+    for (let late = kinds.filter((kind) => by[kind] === undefined); late.length > 0 && Date.now() < last; late = kinds.filter((kind) => by[kind] === undefined)) {
+      until = Date.now() + 2000
+      await Promise.all(late.map(start).map(async (each) => { await each.over; await each.kill() }))
+    }
 
     const db = new NodeDatabaseSync(join(disk.root, DB))
     const tags = (table: string): Set<string> => new Set((db.prepare(`select distinct tag from ${table}`).all() as Array<{ tag: string }>).map(({ tag }) => tag))
