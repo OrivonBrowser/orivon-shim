@@ -46,6 +46,8 @@ function fakeRuntimeApi (parts: RuntimeParts, modules: readonly ModuleFactory[])
     },
     define: (specifier, exports) => { table.set(specifier, exports) },
     process: (role: BundleRole) => role === 'main' ? main : own,
+    console: () => console,
+    resolveFrom: () => (request) => { throw Object.assign(new Error(`Cannot find module '${request}'`), { code: 'MODULE_NOT_FOUND' }) },
     adopt: (frame: FrameJoin): FrameOffer => ({ ...parts.windows.adopt(frame), electron })
   }
   return api

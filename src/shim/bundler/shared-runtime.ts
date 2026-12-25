@@ -39,6 +39,7 @@ import { startSharedRuntime } from '../../shim-electron/runtime.js'
 import type { RuntimeApi } from '../../shim-electron/seams.js'
 import { registerUtilityLaunch } from '../../shim-electron/utility-process.js'
 import { launchUtilityProcess } from '../child-process/utility.js'
+import { setAppRoot } from '../app-paths.js'
 
 /** Gives `runtime` every built-in this script carries. Each is evaluated here, as the script loads. */
 function carry (runtime: RuntimeApi): void {
@@ -115,7 +116,12 @@ function carry (runtime: RuntimeApi): void {
   runtime.define('node:test/reporters', require('node:test/reporters'))
 }
 
-// `utilityProcess.fork` starts its Worker through the Node layer, which the Electron runtime cannot import: this script holds both.
+/** Tells the Node layer the folder the app's source tree is under (`app-paths.ts`), for a `Sidecar`'s entry. Before any app code runs, in a hidden frame too. */
+function register (runtime: RuntimeApi): RuntimeApi {
+  setAppRoot(runtime.parts.config?.appPath)
+  return runtime
+}
+
 /**
  * `require` made at run time (`module.createRequire`, a preload chosen at run time and the files it requires) answers
  * `electron` under each of its names, as Electron's does in any file.
@@ -124,7 +130,8 @@ function answerElectron (runtime: RuntimeApi): void {
   for (const name of ['electron', 'electron/main', 'electron/renderer', 'electron/common']) registerLazyBuiltin(name, () => runtime.require(name))
 }
 
+// `utilityProcess.fork` starts its Worker through the Node layer, which the Electron runtime cannot import: this script holds both.
 registerUtilityLaunch(launchUtilityProcess)
-const runtime = startSharedRuntime(REAL_FACTORIES)
+const runtime = register(startSharedRuntime(REAL_FACTORIES))
 carry(runtime)
 answerElectron(runtime)

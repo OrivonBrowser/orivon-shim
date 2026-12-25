@@ -660,17 +660,34 @@ export type AnyOrder = readonly [string, ...unknown[]]
 
 const changer = (): StoreChanger | undefined => (orivonIfAny() as { [STORE_CHANGE]?: StoreChanger } | undefined)?.[STORE_CHANGE]
 
+/** `look`, for a realm that waits for the state after a change in progress. */
+const LOOK: AnyOrder = ['looking']
+
+/** The realm that serves this Worker may have changed files for it, by calls this one did not see, also where it failed. */
+function changedThere (order: AnyOrder): void {
+  if (order[0] !== LOOK[0]) madeElsewhere()
+}
+
 /** Has the realm that serves this Worker make the change; `undefined` where this realm makes its own. */
 export async function changingThere (order: AnyOrder): Promise<Answer | undefined> {
-  return await changer()?.ask(order) as Answer | undefined
+  const there = changer()
+  if (there === undefined) return undefined
+  try {
+    return await there.ask(order) as Answer
+  } finally {
+    changedThere(order)
+  }
 }
 
 export function changingThereSync (order: AnyOrder): Answer | undefined {
-  return changer()?.block?.(order) as Answer | undefined
+  const block = changer()?.block
+  if (block === undefined) return undefined
+  try {
+    return block(order) as Answer
+  } finally {
+    changedThere(order)
+  }
 }
-
-/** `look`, for a realm that waits for the state after a change in progress. */
-const LOOK: AnyOrder = ['looking']
 
 /** The state now, in one read; while a change is being made, what it is once it is done. */
 export async function stateNow (): Promise<State> {

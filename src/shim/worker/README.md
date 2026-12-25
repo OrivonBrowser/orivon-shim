@@ -83,8 +83,15 @@ any of them is stale: after changing anything the runtime imports, run it with `
 
 **A WASIX program's Worker starts from a smaller script**, `runtime-wasix.ts` bundled into
 `runtime-wasix.generated.json`: the kernel and no Node module. A Worker parses its whole script before it runs a line,
-and the whole runtime is some twenty times larger. Only the child host picks it; a WASIX program started from inside
-a forked child or a thread runs in the whole runtime, which holds the same kernel.
+and the whole runtime is some twenty times larger. The child host picks it, and so does a program `spawn` runs in the
+page (`inPage`, [`../child-process/`](../child-process/README.md)); a WASIX program started from inside
+a forked child or a thread runs in the whole runtime, which holds the same kernel. `dist/electron/program-kernel.js` is that
+script as a file, for a build that places it so that the app's first program (`BootConfig.early`) starts before the runtime
+script is there.
+
+**A WASIX program's descriptors past stderr are the child's ends of its pipes, and of Node's IPC channel**
+(`wasix-descriptors.ts`): a pipe goes over the same messages and window as a forked child's
+([`../child-process/`](../child-process/README.md), "stdio and signals").
 
 **A forked child or thread gets a global `require`** (`runtime-fork.ts`'s `setupChildProcess`),
 the loader behind `createRequire` ([`../polyfills/cjs-loader.ts`](../polyfills/cjs-loader.ts)):
@@ -102,10 +109,19 @@ The Worker's own console still gets every call.
 **`early-globals.ts` must stay the runtime's first import.** Polyfills in the bundle read
 `process` while they load; in a tab the preload installs it first, and in a Worker this module does.
 
-**A stream whose chunks are handles is pumped, every other stream is transferred.**
+**A stream whose chunks are handles is pumped, a UDP socket's have a port of their own, every other stream is transferred.**
 `TcpServer.connections` yields sockets, which carry streams of their own that structured clone
 cannot copy, so the server reads it one socket at a time (`HANDLE_STREAMS`). A new contract stream
 of handles must be added there, or its transfer fails.
+
+**A UDP socket's datagrams go on a port of their own, in batches** (`datagram-lane.ts`, `datagram-batch.ts`). A transferred
+stream carries one chunk a message and asks for the next with another, and each datagram is a chunk, so a socket that moves
+data would spend its time on messages. The page's end reads and writes the page's two streams; what is at hand in one turn
+goes as one transferred buffer, posted once 16 microtasks brought nothing further, never after a timer; and before the Worker
+says that its program has ended (`parent.ts`), or the page would close the socket ahead of them. Each way has a
+window: 256 datagrams to the Worker, past which the page stops reading and the browser drops as it does for a page that does
+not read, and 64 from it, past which a write waits until the page's stream took some. `close`, `abort`, a failure and what a
+handle's `close` waits for are as for any writable stream below.
 
 **A Worker's writable stream is the page's own, one step away** (`relayed-writable.ts`). The stream is transferred, so a
 write in the Worker answers once its chunk is posted. `close()` and `abort()` there wait until the page has made them, and a

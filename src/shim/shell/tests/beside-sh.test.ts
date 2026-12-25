@@ -188,6 +188,13 @@ function realShell (line: string, folder: string): { stdout: string, stderr: str
 /** The status a shell gives a command a signal ended, which is also what `bwrap` answers for one. */
 const ended = (signal: string): number => 128 + (constants.signals[signal as NodeJS.Signals] ?? 0)
 
+/** What `wait` says of a job a signal ended. `dash` says it on most runs and not on all, so its silence is allowed there. */
+const NOTICES: Record<string, string> = {
+  'sleep 5 & p=$!; kill $p; wait $p; echo $?': 'Terminated\n',
+  'sleep 5 & kill -s TERM $!; wait $!; echo $?': 'Terminated\n',
+  'sleep 5 & kill -9 $!; wait $!; echo $?': 'Killed\n'
+}
+
 describe('exec beside /bin/sh', () => {
   it('reads what the caller writes to the child', { timeout: 60_000 }, async () => {
     const written = await new Promise<string>((done) => {
@@ -245,7 +252,9 @@ describe('exec beside /bin/sh', () => {
   it.each(LINES)('%j', { timeout: 60_000 }, async (line) => {
     const node = realShell(line, folder)
     const ours = await shim(line)
-    const expected = { stdout: node.stdout, stderr: node.stderr, code: node.status ?? 0 }
+    const notice = NOTICES[line]
+    if (notice !== undefined) expect(['', notice]).toContain(node.stderr)
+    const expected = { stdout: node.stdout, stderr: notice ?? node.stderr, code: node.status ?? 0 }
     if (OWN_WORDS.has(line) || (!GNU && GNU_WORDS.has(line))) expect({ ...ours, stderr: '' }).toEqual({ ...expected, stderr: '' })
     else expect(ours, line).toEqual(expected)
     // tar archives carry times, so they are compared by name alone.

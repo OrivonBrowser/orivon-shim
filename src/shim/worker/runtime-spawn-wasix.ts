@@ -1,149 +1,188 @@
-// Inside the Worker: runs a WASIX program on a kernel of its own (../wasix/), its files and sockets the page's orivon,
-// the files the site serves its programs, and its input and output the page's ChildProcess streams.
+// Inside the Worker: runs a WASIX program for the page's ChildProcess, as a family of programs on a kernel of its
+// own (wasix-family.ts), or as the one a `prepare` before it had started (wasix-held.ts).
 
 import type { Orivon } from '../../contracts/capability-api.js'
 import { setOrivon } from '../orivon-global.js'
 import type { PathError } from '../wasi/fds.js'
 import type { SocketNet } from '../wasi-p2/addresses.js'
+import { servedFilesFs } from './served-files-fs.js'
 import type { StoreFs } from '../fs/link-store.js'
+import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { E } from '../wasix/errno.js'
-import { SIGKILL } from '../wasix/kernel/signals.js'
-import { InputQueue } from '../wasix/kernel/input.js'
-import { jobOf } from '../wasix/kernel/jobs/groups.js'
-import { createKernel, type RunningKernel } from '../wasix/kernel/kernel.js'
-import { createGuestWorker } from '../wasix/kernel/launch.js'
-import { asksForNullChecks } from '../wasix/arena/null-checks.js'
-import { asksForPreemption } from '../wasix/preempt-checks.js'
-import { asksForCasts } from '../wasix/call-casts.js'
-import { createMemory } from '../wasix/kernel/process.js'
 import { programOf } from '../wasix/kernel/programs/index.js'
-import { signalName } from '../wasix/signal-names.js'
-import { terminalOf } from '../wasix/kernel/terminal.js'
-import type { Process } from '../wasix/kernel/types.js'
-import { subscribeToOthers } from '../fs/notices.js'
+import { digestOf, prepareProgram } from '../wasix/kernel/programs/prepare.js'
+import { isRunnable } from '../wasix/kernel/programs/runnable.js'
+import { readModuleInfo } from '../wasix/module-info.js'
 import { createOrivonClient } from './orivon-client.js'
-import { OutputAcks, type ParentChannel } from './parent.js'
+import { KeptParent, type ParentChannel } from './parent.js'
 import { createPickedChannel } from './picked-client.js'
-import type { SpawnProgram, SpawnStart, StreamName } from './protocol.js'
+import type { AheadFile, HeldStart, ServedFile, SpawnProgram, SpawnStart } from './protocol.js'
 import { PipeReader } from './stdin-pipe.js'
-import { ChildDescriptors } from './wasix-descriptors.js'
+import { Family } from './wasix-family.js'
+import { asksFor, Held, type Page, type Ready } from './wasix-held.js'
 import { PipeInput } from './wasix-input.js'
 import { stamp } from '../wasix/stamp.js'
-
-/** Where a site's build lays the files of ../wasix/programs/ (../bundler/packaged-programs.ts). */
-const PROGRAMS_FOLDER = '/orivon-programs/'
 
 // The browser ends the Workers a Worker has told to end only while that Worker is alive: one that closes at once leaves
 // them running, each with its program's memory.
 const LINGER_MS = 100
 
 const NOT_ISOLATED = 'a program with threads shares memory between them, which needs the site to be cross-origin isolated: declare "crossOriginIsolated": true in the app\'s manifest'
+const ANOTHER_FILE = 'it is not the file that was asked for: its SHA-256 differs'
 
-/** The bytes at `path` on the site's own origin, or undefined where it serves none. */
-function siteFiles (origin: string): (path: string) => Promise<Uint8Array | undefined> {
-  return async (path) => {
-    const url = new URL(path, origin)
-    // `//host/x` would name another origin.
-    if (url.origin !== origin) return undefined
-    const response = await fetch(url).catch(() => undefined)
-    return response?.ok === true ? new Uint8Array(await response.arrayBuffer()) : undefined
+async function read (url: string): Promise<Uint8Array> {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`${url} could not be read: the site answered ${String(response.status)}`)
+  return new Uint8Array(await response.arrayBuffer())
+}
+
+async function readAhead (url: string): Promise<Ready> {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`${url} could not be read: the site answered ${String(response.status)}`)
+  const copy = response.clone()
+  // Not every answer can be compiled as it comes: the bytes are compiled then.
+  const streamed = (async () => await WebAssembly.compileStreaming(response))().catch(() => undefined)
+  const bytes = new Uint8Array(await copy.arrayBuffer())
+  stamp('its program is read')
+  const made = await madeOf(bytes, streamed)
+  stamp('its program is ready')
+  return { bytes, made }
+}
+
+/** The program ready to run: as it was compiled on its way, where its bytes run as they are. */
+async function madeOf (bytes: Uint8Array, streamed: Promise<WebAssembly.Module | undefined>): Promise<Ready['made']> {
+  if (!isRunnable(bytes)) return await prepareProgram(bytes)
+  const key = await digestOf(bytes)
+  const module = await streamed
+  // As it was published, so the calls of another type it was published with, if any: adding them now would be a second compilation.
+  return module === undefined ? await prepareProgram(bytes) : { key, module, info: readModuleInfo(bytes), casts: true }
+}
+
+async function readFile ({ url, sha256, path }: AheadFile): Promise<ServedFile> {
+  const bytes = await read(url)
+  if (await digestOf(bytes) !== sha256) throw new Error(`${path}: ${ANOTHER_FILE}`)
+  return { path, bytes }
+}
+const readFiles = async (files: readonly AheadFile[]): Promise<readonly ServedFile[]> => await Promise.all(files.map(readFile))
+
+/** What a `prepare` before the start named: read, made ready and started since then, and read again by the start where that failed. */
+export class Ahead {
+  readonly #url: string
+  readonly #files: readonly AheadFile[]
+  readonly #first: Promise<Ready | undefined>
+  readonly #firstFiles: Promise<readonly ServedFile[] | undefined>
+  readonly #start: HeldStart | undefined
+  readonly #held: Promise<Held | undefined>
+  /** A start asked for something else before the program was started: it is not, then. */
+  #unwanted = false
+
+  constructor (url: string, files: readonly AheadFile[] = [], held?: HeldStart, wasm: typeof WebAssembly = WebAssembly) {
+    this.#url = url
+    this.#files = files
+    this.#first = readAhead(url).catch(() => undefined)
+    this.#firstFiles = readFiles(files).catch(() => undefined)
+    this.#start = held
+    this.#held = held === undefined ? Promise.resolve(undefined) : this.#hold(held, wasm).catch((error: unknown) => {
+      stamp(`not held: ${String((error as Error | undefined)?.message ?? error)}`)
+      return undefined
+    })
+  }
+
+  /** Nothing runs of bytes that are not the ones the page's list names. */
+  async #hold (held: HeldStart, wasm: typeof WebAssembly): Promise<Held | undefined> {
+    const [ready, files] = await Promise.all([this.#first, this.#firstFiles])
+    if (this.#unwanted) return undefined
+    if (ready?.made.key !== held.key || files === undefined) throw new Error('the site did not answer with the files its list names')
+    if (typeof SharedArrayBuffer === 'undefined' || (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated === false) return undefined
+    return await Held.start(held, ready, files, wasm)
+  }
+
+  async ready (): Promise<Ready> { return await this.#first ?? await readAhead(this.#url) }
+  async files (): Promise<readonly ServedFile[]> { return await this.#firstFiles ?? await readFiles(this.#files) }
+
+  /** The program that was started ahead, gone on as `start` says. Undefined where `start` asks for something else, which waits for nothing of it then, or where it did not get as far. */
+  async take (start: SpawnStart, page: Page, parent: ParentChannel): Promise<Held | undefined> {
+    if (this.#start === undefined) return undefined
+    if (asksFor(start, this.#start)) {
+      const held = await this.#held
+      return await held?.goOn(start, page, parent) === true ? held : undefined
+    }
+    this.#unwanted = true
+    void this.#held.then((held) => { held?.letGo(start, page) })
+    return undefined
   }
 }
 
+type Threaded = Extract<SpawnProgram, { kind: 'threaded' }>
+
+/** The program's bytes, and it ready to run where that is still to do for a kernel after this one too. */
+async function readied ({ bytes, key, prepared }: Threaded, wasm: typeof WebAssembly, keeps: boolean, ahead: Ahead | undefined): Promise<{ readonly bytes: Uint8Array, readonly made?: Ready['made'] }> {
+  if (bytes !== undefined) return { bytes, ...(keeps && prepared === undefined ? { made: await prepareProgram(bytes, wasm) } : {}) }
+  const ready = await ahead?.ready()
+  // Nothing has run yet of bytes that are not the ones that were asked for.
+  if (ready === undefined || ready.made.key !== key) throw new Error(ANOTHER_FILE)
+  return ready
+}
+
+/** The files `start` brings, the ones read ahead of it included. */
+async function filesOf ({ files, filesAhead }: SpawnStart, ahead: Ahead | undefined): Promise<readonly ServedFile[] | undefined> {
+  return filesAhead === true ? [...files ?? [], ...await ahead?.files() ?? []] : files
+}
+
 /** Runs the program, then lingers: the caller closes this Worker as soon as this returns. */
-export async function runThreaded (start: SpawnStart, program: Extract<SpawnProgram, { kind: 'threaded' }>, parent: ParentChannel, wasm: typeof WebAssembly): Promise<void> {
-  await run(start, program, parent, wasm)
+export async function runThreaded (start: SpawnStart, program: Threaded, parent: ParentChannel, wasm: typeof WebAssembly, ahead?: Ahead): Promise<void> {
+  await run(start, program, parent, wasm, ahead)
   await new Promise((resolve) => { setTimeout(resolve, LINGER_MS) })
 }
 
-async function run (start: SpawnStart, program: Extract<SpawnProgram, { kind: 'threaded' }>, parent: ParentChannel, wasm: typeof WebAssembly): Promise<void> {
+async function run (start: SpawnStart, program: Threaded, parent: ParentChannel, wasm: typeof WebAssembly, ahead?: Ahead): Promise<void> {
   const fail = (message: string, code: string = 'ENOEXEC'): void => { parent.post({ type: 'failed', error: { name: 'Error', message, code } }) }
   if (typeof SharedArrayBuffer === 'undefined' || (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated === false) {
     fail(NOT_ISOLATED)
     return
   }
-  const queued = new InputQueue()
-  const acks = new OutputAcks()
-  let kernel: RunningKernel | undefined
-  let first: Process | undefined
-  const descriptors = new ChildDescriptors(parent, start.pipes ?? [], start.ipc)
-  const picks = createPickedChannel((call) => { parent.post(call) })
-  parent.onMessage((message) => {
-    if (message.type === 'stdin') queued.push(message.data)
-    else if (message.type === 'stdin-end') queued.end()
-    else if (message.type === 'ack') acks.ack(message.stream)
-    else if (picks.receive(message) || descriptors.receive(message)) return
-    else if (message.type === 'signal') {
-      if (kernel === undefined || first === undefined) return
-      // SIGKILL reaches the whole family, as ending this Worker would.
-      if (message.signal === SIGKILL) { kernel.close(); return }
-      // `process.kill(-pid)` reaches every process of a detached child's group, `child.kill` the one.
-      const group = jobOf(first).pgid
-      const to = message.group === true ? [...kernel.processes.values()].filter((each) => each.status === undefined && jobOf(each).pgid === group) : [first]
-      for (const each of to) kernel.sendSignal(each, message.signal)
-    } else if (message.type === 'resize' && kernel !== undefined) {
-      terminalOf(kernel)?.resize({ columns: message.columns, rows: message.rows })
-    }
-  })
-  // A copy crosses, never `data` itself: the guest's memory is shared and cannot be transferred.
-  const sink = (stream: StreamName) => async (data: Uint8Array): Promise<void> => {
-    const acked = acks.wait(stream)
-    const copy = data.slice()
-    parent.post({ type: 'output', stream, data: copy }, [copy.buffer])
-    await acked
-  }
-  const orivon = createOrivonClient(start.orivon)
+  // What the page sends from now on is kept for whichever family it turns out to be for.
+  const kept = new KeptParent(parent)
+  const orivon = createOrivonClient(start.orivon) as unknown as Orivon
+  const picks = start.picks === true ? createPickedChannel((call) => { parent.post(call) }) : undefined
+  if (picks !== undefined) parent.onMessage((message) => { picks.receive(message) })
   // The link store (../fs/links.ts) reads the app's files through it, as the rest of `fs` does.
-  if ((globalThis as { orivon?: unknown }).orivon === undefined) setOrivon(orivon as unknown as Orivon)
-  const env = Object.entries(start.env).map(([key, value]) => `${key}=${value}`)
+  if ((globalThis as { orivon?: unknown }).orivon === undefined) setOrivon(orivon)
+  const cwd = start.preopens['.'] ?? '/'
+  const folder = cwd.startsWith(`${VIRTUAL_ROOT}/`) ? cwd.slice(VIRTUAL_ROOT.length + 1) : '.'
+  const input = start.stdinPipe === undefined ? undefined : new PipeInput(new PipeReader(start.stdinPipe))
+
+  const own = orivon.fs as StoreFs
+  const disk = picks?.fs(own) ?? own
+  const held = await ahead?.take(start, { orivon, fs: disk, input, folder }, kept)
+  if (held !== undefined) {
+    kept.settled()
+    const { made } = await (ahead as Ahead).ready()
+    parent.post({ type: 'started', takesSignals: true, ...(start.returnPrepared === true ? { prepared: made } : {}) })
+    held.tell(parent)
+    await held.toEnd()
+    return
+  }
+
+  const family = new Family(start, kept)
+  kept.settled()
+  let made: Ready['made'] | undefined
   try {
-    kernel = createKernel({
-      fs: picks.fs(orivon.fs as StoreFs),
-      net: orivon.net as SocketNet | undefined,
-      createWorker: createGuestWorker,
-      fetchFile: siteFiles(self.location.origin),
-      packagedFile: async (file) => await siteFiles(self.location.origin)(`${start.programs ?? PROGRAMS_FOLDER}${file}.gz`),
-      input: start.stdinPipe === undefined ? queued : new PipeInput(new PipeReader(start.stdinPipe)),
-      output: sink('stdout'),
-      errors: sink('stderr'),
-      terminal: start.terminal,
-      ...(start.resources === undefined ? {} : { resources: start.resources }),
-      watch: subscribeToOthers,
-      // A Worker's own address is a blob: with no host name, so the site's is handed in.
-      machine: { hostname: new URL(self.location.origin).hostname || 'localhost' },
-      pid: start.pid ?? 1,
-      ...(start.ppid === undefined ? {} : { parentPid: start.ppid }),
-      wasm,
-      casts: asksForCasts(env),
-      nullChecks: asksForNullChecks(env),
-      preempt: asksForPreemption(env, start.terminal !== undefined)
-    })
+    const files = await filesOf(start, ahead)
+    const kernel = family.open({ fs: files === undefined ? disk : servedFilesFs(disk, files, folder), net: orivon.net as unknown as SocketNet | undefined, input }, wasm)
     stamp('its kernel is made')
-    const loaded = await programOf(kernel, program.path, program.bytes, program.prepared)
+    // Prepared here and not by the page, whose thread the rewrite and the digest would hold.
+    const ready = await readied(program, wasm, start.returnPrepared === true, ahead)
+    made = ready.made
+    const loaded = await programOf(kernel, program.path, ready.bytes, program.prepared ?? made)
     stamp('compiled')
-    const fresh = await kernel.withMemory(() => createMemory(loaded, wasm))
-    first = kernel.run(loaded, start.args, env, start.preopens['.'] ?? '/', fresh)
-    // A detached child leads a session, as Node's does; one in a terminal stays in the session that terminal controls.
-    if (start.detached === true && start.terminal === undefined) jobOf(first).sid = first.pid
-    descriptors.attach(kernel, first)
+    await family.run(loaded, start.args)
   } catch (error) {
-    kernel?.close()
+    family.close()
     if ((error as Partial<PathError>)?.errno === E.NOMEM) fail('the program cannot be started: there is no memory left for another one', 'ENOMEM')
     else fail(`the program cannot be started: ${String((error as Error)?.message ?? error)}`)
     return
   }
-  parent.post({ type: 'started', takesSignals: true })
-  let orphans = false
-  const status = await Promise.race([kernel.ended, kernel.left.then((left) => { orphans = true; return left })])
-  // A daemon may hold a pipe for good, so only a family that is over is waited for.
-  if (!orphans) await descriptors.drained()
-  // Nobody writes to a program that has ended: what still reads stdin hears its end.
-  else queued.end()
-  // The low 8 bits, as Node on Linux reports a child's status.
-  const how = 'code' in status ? { code: status.code & 0xff, signal: null } : { code: null, signal: signalName(status.signal) }
-  parent.post({ type: 'exit', ...how, ...(orphans ? { orphans } : {}) })
-  if (!orphans) return
-  await kernel.ended
-  await descriptors.drained()
-  parent.post({ type: 'gone' })
+  parent.post({ type: 'started', takesSignals: true, ...(made === undefined ? {} : { prepared: made }) })
+  await family.toEnd()
 }

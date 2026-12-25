@@ -12,6 +12,7 @@ import type { WireError } from './protocol.js'
 import { opensByName } from './by-name.js'
 import { PICKS } from './symbols.js'
 import { callDeadline } from './call-deadline.js'
+import { workerLane } from './datagram-lane.js'
 import { isWritableDescriptor, type Sending, sendingWritable } from './relayed-writable.js'
 import { holdHandle, kHandleRef, trackHandle } from '../net/handle-ref.js'
 import { CALL_BY, SPAWN_SYNC, STORE_CHANGE, STORE_SHARED, SYNCHRONOUS, type SharesNames, type StoreChanger, awaitReply, createChannelBuffer, decodeReply, hasSharedMemory } from './sync-channel.js'
@@ -125,6 +126,13 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
   const handleOf = (descriptor: HandleDescriptor): Record<string, unknown> => {
     const handle: Record<string, unknown> = { ...(decode(descriptor.data) as Record<string, unknown>) }
     const writing = Object.values(descriptor.data).filter(isWritableDescriptor).map(({ __orivonWritable: id }) => id)
+    if (descriptor.datagrams !== undefined) {
+      const { port: lane, writable: id } = descriptor.datagrams
+      const { readable, sending } = workerLane(lane, (wired) => toError(wired as WireError))
+      writables.set(id, sending)
+      writing.push(id)
+      Object.assign(handle, { readable, writable: sending.stream })
+    }
     for (const method of descriptor.methods) {
       handle[method] = async (...args: unknown[]) => {
         const sent = method === 'close' ? writing.flatMap((id) => { const count = writables.get(id)?.sent() ?? 0; return count > 0 ? [[id, count] as const] : [] }) : []

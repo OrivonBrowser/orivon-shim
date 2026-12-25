@@ -81,6 +81,18 @@ describe('the calls a file costs', () => {
   })
 })
 
+describe('a device, or a descriptor by its path', () => {
+  it('waits for nothing of the site, whose links are not on the way to one', async () => {
+    const asked: string[] = []
+    const never = new Proxy({}, { get: (_, name) => async () => { asked.push(String(name)); await new Promise(() => {}) } }) as RealDiskFs['orivon']['fs']
+    const vfs = new Vfs(never)
+    for (const path of ['/dev/null', '/dev/urandom']) expect((await vfs.resolve('/', path, true)).path).toBe(path)
+    expect((await vfs.resolve('/', '/dev/fd/5', true)).path).toBe('/proc/self/fd/5')
+    await (await open(vfs, '/dev/null')).release()
+    expect(asked).toEqual([])
+  })
+})
+
 describe('an exclusive create', () => {
   it('is one call where the name is new, and is refused where a link has it', async () => {
     const { vfs, calls } = await counted()

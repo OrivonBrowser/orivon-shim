@@ -1,19 +1,27 @@
-// Unix sockets by path between a program and the app's Node code (fixtures/path-sockets.c), with the shim's `net` over the
-// same files.
+// Unix sockets by path between a program and the app's Node code (fixtures/path-sockets.c): the program's kernel in this
+// realm, or started by `spawn` with `inPage` in a Worker of its own as in a tab, and the shim's `net` over the same files.
 
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type * as nodeNet from 'node:net'
 import type * as nodeFs from 'node:fs'
 import esbuild from 'esbuild'
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
+import { type ChildProcess, spawn } from '../../child-process/index.js'
+import { openPage, removeSite, root as siteRoot, served, setUpSite, sha256 } from '../../child-process/tests/support/program-site.js'
 import { createRealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
 import { fixture } from './support/fixture.js'
 import { buildGuest } from './support/guest-bundle.mjs'
 import { runProgram, type RunResult } from './support/run-program.js'
+
+vi.mock('../../worker/launch.js', async (original) => ({
+  ...await original<typeof import('../../worker/launch.js')>(),
+  loadChildRuntime: () => undefined,
+  createChildWorker: (await import('../../child-process/tests/support/program-site.js')).newKernel
+}))
 
 type Realm = typeof globalThis & { orivon?: Orivon }
 
@@ -178,3 +186,71 @@ describe('a program that connects to a path', () => {
   }, 60_000)
 })
 
+describe('a program whose kernel has a Worker of its own', () => {
+  beforeAll(async () => {
+    await setUpSite()
+    served.set('/path-sockets.wasm', program)
+  }, 60_000)
+  afterAll(removeSite)
+  beforeEach(async () => {
+    await appAt(siteRoot)
+    await openPage()
+  }, 60_000)
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  const inWorker = (...args: string[]): { readonly child: ChildProcess, readonly ended: Promise<unknown[]>, readonly said: (text: string) => Promise<void> } => {
+    const child = spawn('/path-sockets.wasm', args, { argv0: 'path-sockets.wasm', env: {}, inPage: { sha256: sha256(program) } })
+    let out = ''
+    const heard = new Set<() => void>()
+    child.stdout?.on('data', (data: Buffer) => { out += data.toString(); for (const one of [...heard]) one() })
+    child.stderr?.resume()
+    const ended = new Promise<unknown[]>((resolve) => { child.once('close', (...how: unknown[]) => { resolve(how) }) })
+    return {
+      child,
+      ended,
+      said: async (text) => {
+        await new Promise<void>((resolve, reject) => {
+          const look = (): void => { if (out.includes(text)) resolve() }
+          heard.add(look)
+          look()
+          void ended.then(() => { if (!out.includes(text)) reject(new Error(`it ended with: ${out}`)) })
+        })
+      }
+    }
+  }
+
+  it('is reached from the page, and reaches it', async () => {
+    const { ended, said } = inWorker('serve', 'a.sock')
+    await said('listening')
+    const large = pattern(1_000_000)
+    expect((await exchange('a.sock', large)).equals(large)).toBe(true)
+    await said('answered 1000000')
+    expect(await ended).toEqual([0, null])
+    expect(existsSync(join(siteRoot, 'a.sock'))).toBe(false)
+
+    const server = await serverAt('b.sock', (socket) => { socket.pipe(socket) })
+    const client = inWorker('connect', 'b.sock', '1000000')
+    await client.said('sent 1000000, back 1000000, wrong 0')
+    expect(await client.ended).toEqual([0, null])
+    await closed(server)
+  }, 60_000)
+
+  // A Worker terminated at once gives its locks back, which Node tells a waiting request of only at the next one: a tab shows it.
+  it('ends its connections when a signal ends it, and its path can be served again', async () => {
+    const first = inWorker('hold', 'c.sock')
+    await first.said('listening')
+    const socket = net.connect('c.sock')
+    await new Promise<void>((resolve) => { socket.once('connect', () => { resolve() }) })
+    const over = new Promise<void>((resolve) => { socket.once('close', () => { resolve() }) })
+    socket.resume()
+    socket.on('error', () => {})
+    first.child.kill('SIGTERM')
+    await over
+    expect(await failure('c.sock')).toBe('ECONNREFUSED')
+    await fs.promises.unlink('c.sock')
+    const second = inWorker('serve', 'c.sock')
+    await second.said('listening')
+    expect((await exchange('c.sock', Buffer.from('again'))).toString()).toBe('again')
+    await second.ended
+  }, 60_000)
+})

@@ -78,7 +78,8 @@ function collect (child: ChildProcess, options: ExecOptions, command: string, ca
     if (failure !== undefined || decoders === undefined) return
     for (const name of ['stdout', 'stderr'] as const) chunks[name].push(decoders[name].end())
   }
-  child.once('error', (error: ExecError) => { flush(); finish(error) })
+  // As Node's: the error says which command it was, and a second one is heard too.
+  child.on('error', (error: ExecError) => { flush(); finish(Object.assign(error, { cmd: command })) })
   child.once('close', (code: number | null, signal: string | null) => {
     flush()
     if (failure !== undefined) { finish(failure); return }

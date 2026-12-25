@@ -4,7 +4,7 @@
 // until it is given: the first tests hold a bundle built with no option to the bytes it had without them.
 
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -211,6 +211,21 @@ describe('role', () => {
     expect(runBundles(dir, [{ text, format: 'iife' }]).out).toMatchObject({ ...SEEN, type, resources: null })
   })
 
+  it.each(FORMATS)('gives main a console of its own: the free name and the console module, and no other role one (%s)', async (format) => {
+    const root = app(`role-console-${format}`, { 'main.js': [
+      "import fromModule from 'node:console'",
+      "const required = require('console')",
+      'function shadowed (console) { return console }',
+      "globalThis.out = { name: console.whose ?? null, same: fromModule === console && required === console, shadowed: shadowed('mine'), realm: globalThis.console.whose ?? null }"
+    ].join('\n') })
+    const { text } = await bundle(root, 'main.js', { modules: 'shared', role: 'main' }, format)
+    expect(count(text, `globalThis.${RUNTIME_GLOBAL}.runtime.console("main")`)).toBe(1)
+    const ran = runBundles(dir, [{ text, format }])
+    expect(ran.status, ran.stderr).toBe(0)
+    expect(ran.out).toEqual({ name: 'main', same: true, shadowed: 'mine', realm: null })
+    expect((await bundle(root, 'main.js', { modules: 'shared', role: 'page' }, format)).text).not.toContain('runtime.console(')
+  })
+
   it('is page where none is given', async () => {
     const root = app('role-default', { 'main.js': 'globalThis.out = process.type\n' })
     expect((await bundle(root, 'main.js', { modules: 'shared' })).text).toContain('runtime.process("page")')
@@ -296,6 +311,61 @@ describe('dirname', () => {
     // plugins; the build itself hands this one `plain.js` alone.
     expect(seen).toEqual(['main.js', 'plain.js', 'plain.js'])
   })
+})
+
+describe('apart', () => {
+  const FILES = {
+    'src/main/index.js': [
+      "require('./lib/deep.js')", "const worker = '/workers/main.js'",
+      "globalThis.out = { literal: require.resolve('../../workers/main.js'), index: require.resolve('..' + worker), deep: globalThis.deep }"
+    ].join('\n'),
+    // Asks for the program and starts nothing.
+    'src/main/lib/deep.js': "const name = './x.js'\nrequire.resolve('../../../workers/main.js')\nglobalThis.deep = require.resolve(name)\n",
+    // A bundle that held it would not build.
+    'workers/main.js': "require('no-such-package')\n"
+  }
+  const APART = ['workers/main.js']
+
+  it.each(FORMATS)('answers a named file\'s path and does not hold it, and one named at run time is asked of the page\'s runtime from the module\'s folder (%s)', async (format) => {
+    const root = app(`apart-${format}/app`, FILES)
+    const { text } = await bundle(root, 'src/main/index.js', { dirname: 'source-folder', appRoot: root, apart: APART }, format)
+    expect(text).not.toContain('no-such-package')
+    const ran = runBundles(dir, [{ text, format }])
+    expect(ran.stderr).toBe('')
+    expect(ran.out).toEqual({
+      literal: `${APP_PATH}/workers/main.js`,
+      index: `resolved:${APP_PATH}/src/main|../workers/main.js`,
+      deep: `resolved:${APP_PATH}/src/main/lib|./x.js`
+    })
+  }, 60_000)
+
+  it('leaves a file that is not named to the bundle', async () => {
+    const root = app('apart-none/app', FILES)
+    await expect(bundle(root, 'src/main/index.js', { dirname: 'source-folder', appRoot: root })).rejects.toThrow('no-such-package')
+  }, 60_000)
+
+  it('does not build a named file as a child, nor read it for what the app uses', async () => {
+    const root = app('apart-child/app', {
+      'main.js': "const { fork } = require('child_process')\nfork(require.resolve('./worker.js'))\n",
+      'worker.js': "require('no-such-package')\nrequire('async_hooks')\n"
+    })
+    const children: Array<{ name: string, path: string }> = []
+    const { text } = await bundle(root, 'main.js', { apart: ['worker.js'], children }, 'iife', { write: true, outfile: join(root, 'dist/out.js') })
+    expect(children).toEqual([])
+    expect(text).toBe('')
+    expect(readFileSync(join(root, 'dist/out.js'), 'utf8')).not.toContain('no-such-package')
+  }, 120_000)
+
+  it('refuses a path that is no file', async () => {
+    const root = app('apart-missing/app', { 'main.js': '' })
+    expect(await failure(root, 'main.js', { apart: ['nowhere.js'] })).toEqual([expect.stringContaining('apart: no file nowhere.js')])
+  }, 60_000)
+
+  it('asks the page\'s runtime from the built main\'s folder under main-folder', async () => {
+    const root = app('resolve-main/app', FILES)
+    const { text } = await bundle(root, 'src/main/index.js', { dirname: 'main-folder', apart: APART })
+    expect(runBundles(dir, [{ text, format: 'iife' }]).out).toMatchObject({ index: `resolved:${MAIN_DIRNAME}|../workers/main.js`, deep: `resolved:${MAIN_DIRNAME}|./x.js` })
+  }, 60_000)
 })
 
 describe('standIns', () => {

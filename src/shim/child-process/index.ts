@@ -121,6 +121,7 @@ function spawnSyncCore (
   validateArguments(args)
   validateSpawnOptions(options)
   checkUser(options)
+  if ((options as { inPage?: unknown }).inPage !== undefined) throw refuseShim(`${api} options.inPage`, 'not-applicable', `a program in the page answers in turns the page takes, which a synchronous call holds: use ${asyncApi}`)
   const stdio = syncStdio(options.stdio)
   const request = spawnSyncRequest(api, asyncApi)
   const from = stdio.redirects[0]

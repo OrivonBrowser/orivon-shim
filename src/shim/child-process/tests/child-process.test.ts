@@ -402,6 +402,11 @@ describe.skipIf(!hasJspi)('execFile and exec', () => {
     await expect(run('git', ['--version'])).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  it('names the command in the error of one that cannot run, as Node does', async () => {
+    const error = await new Promise<unknown>((resolve) => { execFile('git', ['--version'], (failure) => resolve(failure)) })
+    expect(error).toMatchObject({ code: 'ENOENT', cmd: 'git --version' })
+  })
+
   it('reads the options that follow an undefined args, as Node\'s execFile does', async () => {
     const error = await new Promise<unknown>((resolve) => {
       const child = execFile('/bin/echo', undefined, { maxBuffer: 2 }, (failure) => resolve(failure))

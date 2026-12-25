@@ -74,7 +74,7 @@ export const MEMBERS: readonly SupportRow[] = [
     '`before-mouse-event`, `input-event` and `context-menu` are heard in the page\'s frames of its own origin too; a frame of another site, or one ' +
     'inside a shadow tree, is not heard. Where this differs: a listener of ' +
     'the page\'s own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` ' +
-    'reports main\'s lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main ' +
+    'reports what main prints through `globalThis.console` too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main ' +
     'frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `cursor-changed`, the `devtools-*` events, ' +
     '`unresponsive`, `will-redirect`, `did-redirect-navigation`, `preload-error`, and `login` and the ' +
     '`select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: ' +

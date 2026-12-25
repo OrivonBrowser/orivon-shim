@@ -6,10 +6,12 @@ import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { PICKED_ROOT } from '../../shim-electron/picked-paths.js'
 import { refuseShim } from '../errors.js'
 import type { ProgramStarter } from '../shell/run.js'
+import type { SpawnProgram, SpawnStart } from '../worker/protocol.js'
 import type { ChildProcess } from './child.js'
 import { getOrivon } from '../orivon-global.js'
 import { familyResources } from '../wasix/kernel/family-resources.js'
 import { PARENT_PID } from './parent-pid.js'
+import { ownPid } from './pids.js'
 import { answerExit, answerVersion, nodeForkStart, parseNodeArguments, type ForkRequest, type NodeCommand, type NodeExit, type NodeInvocation } from './node-program.js'
 import { loadProgram, spawnError } from './program.js'
 import { startShell, utilityStart, type ShellStart } from './shell.js'
@@ -25,6 +27,8 @@ export interface ProgramRequest {
   readonly cwd: string
   readonly stdio: Stdio
 }
+
+type ProgramExtra = Pick<SpawnStart, 'picks' | 'pid' | 'ppid' | 'terminal' | 'programs' | 'pipes' | 'ipc' | 'detached'>
 
 /** One program without a shell of its own: what a shell runs for a name that is not one of its own. */
 const startProgram: ProgramStarter = (command, args, options) => spawn(command, args, options)
@@ -94,23 +98,31 @@ export async function start (child: ChildProcess, request: ProgramRequest): Prom
 }
 
 /** What a child's `getppid` answers: whoever asked for it, or this page or Worker. */
-const parentPidOf = (options: SpawnOptions): number => options[PARENT_PID] ?? (globalThis as { process?: { pid?: number } }).process?.pid ?? 1
+const parentPidOf = (options: SpawnOptions): number => options[PARENT_PID] ?? ownPid()
 
-/** A WebAssembly program the site serves. */
-async function startSiteProgram (child: ChildProcess, { command, args, options, cwd, stdio }: ProgramRequest): Promise<void> {
+/** Refuses pipes past stderr and Node's channel for a program that has three descriptors. */
+export function checkDescriptors (program: SpawnProgram, { pipes = [], ipc }: { readonly pipes?: readonly number[], readonly ipc?: number }): void {
+  if (program.kind === 'threaded' || (pipes.length === 0 && ipc === undefined)) return
+  throw refuseShim('child_process.spawn options.stdio', 'not-applicable', 'a WASI preview1 or 0.2 program has stdin, stdout and stderr only; build it with WASIX for more descriptors or an IPC channel')
+}
+
+/** What a spawn of one of the site's programs hands its Worker, past the program itself; `undefined` once the child has failed for where it was to start. */
+export async function programRequest (child: ChildProcess, { command, args, options, cwd, stdio }: ProgramRequest): Promise<{ readonly env: Record<string, string>, readonly preopens: Record<string, string>, readonly extra: ProgramExtra } | undefined> {
   let preopens: Record<string, string>
   try {
     preopens = preopensFor(cwd)
   } catch {
     child.fail(spawnError('ENOENT', command, args, `cwd ${cwd} is outside the app's files`))
-    return
+    return undefined
   }
-  if (options.cwd !== undefined && await missingDirectory(cwd)) { child.fail(spawnError('ENOENT', command, args)); return }
+  // A folder of the app's source tree may be asked for before anything has made it: a program in a page has it made.
+  if (options.cwd !== undefined && !(options.inPage !== undefined && cwd.startsWith(`${VIRTUAL_ROOT}/`)) && await missingDirectory(cwd)) { child.fail(spawnError('ENOENT', command, args)); return undefined }
   // Node's own variables for its channel. A program is handed JSON lines whatever `serialization` asks for the parent's side.
   const channel = stdio.ipc && stdio.ipcFd !== undefined ? { NODE_CHANNEL_FD: String(stdio.ipcFd), NODE_CHANNEL_SERIALIZATION_MODE: 'json' } : {}
   const env = { ...environmentOf(options.env), ...channel }
   const pipes = stdio.extra.map(({ fd }) => fd)
-  const extra = {
+  const extra: ProgramExtra = {
+    picks: true,
     ...(child.pid === undefined ? {} : { pid: child.pid, ppid: parentPidOf(options) }),
     ...(options.terminal === undefined ? {} : { terminal: options.terminal }),
     ...(options.programs === undefined ? {} : { programs: options.programs }),
@@ -118,15 +130,22 @@ async function startSiteProgram (child: ChildProcess, { command, args, options, 
     ...(stdio.ipc && stdio.ipcFd !== undefined ? { ipc: stdio.ipcFd } : {}),
     ...(options.detached === true ? { detached: true as const } : {})
   }
+  return { env, preopens, extra }
+}
+
+/** A WebAssembly program the site serves. */
+async function startSiteProgram (child: ChildProcess, request: ProgramRequest): Promise<void> {
+  const asked = await programRequest(child, request)
+  if (asked === undefined) return
+  const { env, preopens, extra } = asked
+  const { command, args } = request
   await launchChild(
     child,
     `child_process ${command}`,
     { type: 'spawn', command, args: child.spawnargs, env, preopens, ...extra },
     async () => {
       const program = await loadProgram(command, args)
-      if (program.kind !== 'threaded' && (stdio.ipc || pipes.length > 0)) {
-        throw refuseShim('child_process.spawn options.stdio', 'not-applicable', 'a WASI preview1 or 0.2 program has stdin, stdout and stderr only; build it with WASIX for more descriptors or an IPC channel')
-      }
+      checkDescriptors(program, extra)
       const resources = program.kind === 'threaded' ? { resources: await familyResources(getOrivon()) } : {}
       return { type: 'spawn', program, args: child.spawnargs, env, preopens, ...extra, ...resources }
     }

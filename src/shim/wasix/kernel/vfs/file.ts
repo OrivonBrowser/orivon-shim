@@ -227,6 +227,40 @@ export class RegularFile extends Positioned {
   }
 }
 
+/** Bytes that are not known yet: a read waits for them. Its size is 0, as a pipe's is, so that a program reads it to its end. */
+export class LateFile extends Positioned {
+  readonly kind = 'file'
+  readonly filetype = Filetypes.REGULAR_FILE
+  readonly #bytes: Promise<Uint8Array>
+  readonly #ino: bigint
+  /** Resolves once a read has met the end. */
+  readonly readOut: Promise<void>
+  #met: () => void = () => {}
+
+  constructor (bytes: Promise<Uint8Array>, ino: bigint, flags: number, rightsBase: bigint) {
+    super(flags, rightsBase)
+    this.#bytes = bytes
+    this.#ino = ino
+    this.readOut = new Promise((resolve) => { this.#met = resolve })
+  }
+
+  protected async fetch (offset: number, max: number): Promise<Uint8Array> {
+    const bytes = await this.#bytes
+    if (offset >= bytes.length) this.#met()
+    return bytes.slice(offset, offset + max)
+  }
+
+  protected async store (): Promise<never> { fail('EBADF') }
+  async size (): Promise<number> { return 0 }
+  async setSize (): Promise<never> { fail('EINVAL') }
+  async sync (): Promise<void> {}
+  release (): void {}
+
+  async stat (): Promise<FullFilestat> {
+    return { dev: FILES_DEVICE, ino: this.#ino, filetype: this.filetype, size: 0n, mtimNs: msToNs(0) }
+  }
+}
+
 /** Bytes that are only read: the running program's own module behind `/proc/self/exe`. */
 export class BytesFile extends Positioned {
   readonly kind = 'file'

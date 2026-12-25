@@ -389,4 +389,55 @@ describe('createChildHost', () => {
     worker.emit({ type: 'output', stream: 'stdout', data: new Uint8Array([1]) })
     await waitFor(() => acksOf('stdout') >= 2, 'a second ack for a second output message')
   })
+
+  it('gives a threaded program its descriptor 3, and lets it go when the page port closes', async () => {
+    nextProgram.value = { kind: 'threaded', bytes: new Uint8Array(), path: '/p' }
+    const host = createChildHost({} as never)
+    const { page, hostSide } = pagePortPair()
+    host.addPage(hostSide)
+
+    const { message, childPage } = startChildMessage({ type: 'spawn', command: '/p', args: ['/p'], env: {}, preopens: {}, pipes: [3] })
+    page.postMessage(message, [message.port])
+    await waitFor(() => createdWorkers.length === 1, 'the Worker to be created')
+    const worker = createdWorkers[0] as FakeWorker
+    expect(worker.posted[0]?.message).toMatchObject({ type: 'spawn', pipes: [3] })
+
+    childPage.close()
+    const posted = (): ToWorker[] => worker.posted.map((p) => p.message as ToWorker).filter((m) => m.type === 'pipe' || m.type === 'pipe-ack')
+    // The program reads the end, and nothing it writes afterwards waits for a page that is gone.
+    await waitFor(() => posted().length === 2, 'the end of input at descriptor 3')
+    expect(posted()).toEqual([{ type: 'pipe', fd: 3 }, { type: 'pipe-ack', fd: 3, bytes: Infinity }])
+  })
+
+  it('tells a threaded program all that its start says, and hangs up its channel when the page port closes', async () => {
+    nextProgram.value = { kind: 'threaded', bytes: new Uint8Array(), path: '/p' }
+    const host = createChildHost({} as never)
+    const { page, hostSide } = pagePortPair()
+    host.addPage(hostSide)
+
+    const said = { pid: 41, ppid: 40, programs: '/tools/', ipc: 4, detached: true, terminal: { columns: 80, rows: 24 } } as const
+    const { message, childPage } = startChildMessage({ type: 'spawn', command: '/p', args: ['/p'], env: {}, preopens: {}, ...said })
+    page.postMessage(message, [message.port])
+    await waitFor(() => createdWorkers.length === 1, 'the Worker to be created')
+    const worker = createdWorkers[0] as FakeWorker
+    expect(worker.posted[0]?.message).toMatchObject({ type: 'spawn', ...said })
+
+    childPage.close()
+    await waitFor(() => worker.posted.some((p) => (p.message as ToWorker).type === 'disconnect'), 'the channel to be hung up')
+  })
+
+  it('refuses a descriptor 3 pipe for a program that has none, with no Worker started', async () => {
+    nextProgram.value = { kind: 'component', glue: `${HOST_ORIGIN}/prog.p2/prog.js`, base: `${HOST_ORIGIN}/prog.p2/` }
+    const host = createChildHost({} as never)
+    const { page, hostSide } = pagePortPair()
+    host.addPage(hostSide)
+
+    const { message, childPage } = startChildMessage({ type: 'spawn', command: '/prog', args: [], env: {}, preopens: {}, pipes: [3] })
+    page.postMessage(message, [message.port])
+    const received: FromWorker[] = []
+    childPage.onmessage = (event) => { received.push(event.data as FromWorker) }
+    await waitFor(() => received.length === 1, 'the refusal to reach the page')
+    expect(received[0]).toMatchObject({ type: 'failed', error: { message: expect.stringContaining('has stdin, stdout and stderr only') as string } })
+    expect(createdWorkers).toHaveLength(0)
+  })
 })

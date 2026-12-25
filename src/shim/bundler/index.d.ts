@@ -30,6 +30,7 @@ export declare function shimAssets(): readonly {
 type BrowserEntries = readonly (readonly [string, string | false])[];
 export interface PackageInfo {
     readonly dir: string;
+    readonly name: string;
     readonly main: string;
     readonly browser: BrowserEntries;
 }
@@ -72,6 +73,11 @@ export interface StandIn {
     readonly file: string;
     /** The line of `file` that first names it, from 1; 0 where it was not found. */
     readonly line: number;
+}
+/** `since`: only where the version of the package installed for the importing file has this major version or a later one. */
+export interface Replacement {
+    readonly file: string;
+    readonly since?: number;
 }
 /** Each option but `asyncContext` is off where it is left out; README.md says what each is for, and what the plugin does with none. */
 export interface ShimPluginOptions {
@@ -138,6 +144,19 @@ export interface ShimPluginOptions {
         }>;
         readonly from: string;
     };
+    /**
+     * npm packages answered by a module of the build's own, beside the ones this package stands in for: by the name code
+     * imports, the module's file. A `require()` of one answers the module's default export where that is a function or an
+     * object. A name the shim answers itself is an error.
+     */
+    readonly replace?: Readonly<Record<string, string | Replacement>>;
+    /** Native add-on packages whose binding throws when it is called and not when it is required (`addon/deferred.ts`). */
+    readonly deferAddons?: readonly string[];
+    /**
+     * Files of the app that run apart from the page: a `require.resolve` that names one answers its path, and no bundle
+     * holds it. A relative one is taken from the build's working folder.
+     */
+    readonly apart?: readonly string[];
     /** Given a list, the plugin fills it with each child bundle it wrote: its name below the output, and its path. */
     readonly children?: Array<{
         readonly name: string;

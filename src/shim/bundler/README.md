@@ -5,6 +5,7 @@ bundle's Node builtins (`fs`, `net`, `http`, `child_process`, `events`, ...) at 
 [`plugin-options.ts`](plugin-options.ts), what its options add for the bundles of a built Electron app;
 [`source-pass.ts`](source-pass.ts), the one `onLoad` over an app's sources that every change to them is a step of;
 [`context-step.ts`](context-step.ts) and [`context-transform.ts`](context-transform.ts), the `asyncContext` option;
+[`replace.ts`](replace.ts), the `replace` option;
 [`alias-table.generated.json`](alias-table.generated.json), the table it reads;
 [`shared-names.generated.json`](shared-names.generated.json), the names it gives an `import` of a shared module;
 [`page-electron.ts`](page-electron.ts), the `electron` of a bundle that holds its own modules; and
@@ -121,6 +122,38 @@ unchanged and the package's native addon is never bundled. The `node:sqlite` set
 entry imports `orivon-node-shim/sqlite-ready` first and the bundle ships `sqlite3.wasm`. A `require()` of
 it is the `Database` function itself, as the package's `module.exports = Database` is.
 
+### Options for what the build knows: `replace`, `deferAddons` and `apart`
+
+A build can answer an npm package with a module of its own, and give a native add-on package a binding that does not
+stop the program on its first load ([`replace.ts`](replace.ts)).
+
+```js
+orivonShimPlugin({
+  replace: { 'made-up-db': '/path/to/made-up-plugin/db.js', 'made-up-swarm': { file: '/path/to/made-up-plugin/swarm.js', since: 4 } },
+  deferAddons: ['made-up-native'],
+  apart: ['/path/to/app/workers/main.js']
+})
+```
+
+- `replace` maps the name code imports to a module's file (a relative one is taken from the build's working folder).
+  The real package is not bundled. A name is matched whole, so a path inside a package is a row of its own.
+- A `require()` of a replaced package answers the module's default export where that is a function or an object, and
+  the namespace otherwise. An `import` gets the module.
+- With `since`, the row holds only where the version of the package installed for the importing file has that major
+  version or a later one: an earlier one, or none installed, is bundled as the build finds it.
+- An import written in the replacing file's own package is not replaced, so a module can wrap the package it stands
+  for. Where that file is part of the app's own package, only the file itself is left out.
+- A name the shim answers itself (a Node builtin, `electron`, `better-sqlite3`) is an error, as is a row whose file
+  does not exist.
+- The bundle names a replacing module by its package and the place in it, not by where it lies on the disk.
+- `deferAddons` names packages that reach their binding through `require-addon`: each gets one that throws when it is
+  called and not when it is required ([`../addon/`](../addon/README.md)). A package whose users catch the failed
+  `require` and take another way is not one to name.
+- `apart` names files of the app that run apart from the page, such as a program the app starts by its path. A
+  `require.resolve` of one, from any file, answers its path, and no bundle holds it: nor is it built as a child, or
+  read for what the app uses. A `require` of it that esbuild bundles still carries it. A path that is no file is an
+  error. A relative one is taken from the build's working folder. A file not named is bundled as any other.
+
 ## What the plugin does
 
 - Every `ready` row of `module-map.ts` matches its specifier whole, bare and `node:`-prefixed; a
@@ -128,8 +161,8 @@ it is the `Database` function itself, as the package's `module.exports = Databas
   A `local` row resolves to the `.ts` file of this package, a `package` row to the copy of the package that Node
   finds from the plugin's own directory (beside the shim in the port's `node_modules`, where npm hoists it, or below
   the shim), whatever directory the port builds from.
-- The package `better-sqlite3` resolves to the adapter in `sqlite/`, apart from the table: a row of
-  `module-map.ts` is a Node builtin, or a name of `electron`.
+- The package `better-sqlite3` resolves to a module in `sqlite/`, apart from the table: a row of `module-map.ts` is a
+  Node builtin, or a name of `electron`. A build adds packages of its own with `replace` (above).
 - A package of the shim's own tree that asks for a second implementation of what a row already answers gets the row's
   module instead, so a bundle carries one of each. `process/`, the trailing-slash escape readable-stream uses for the
   npm package, is the `process` row, the page's global (the package's `process/browser.js` is a stand-in whose
@@ -248,6 +281,7 @@ for (const { kind, name, file, line } of standIns) console.warn(`${file}:${line}
 | `builds` | `'node'`, `'browser'` | `'node'` under `role: 'main'` and `'process'`, `'browser'` otherwise |
 | `workerRuntime` | `'bundle'` or `'file'` | where the Worker runtime is: packed in the bundle, or a file beside it (above) |
 | `forks`, `children` | a list of files or `false`; an array the plugin fills | every `fork` the build can read is bundled |
+| `replace`, `deferAddons`, `apart` | a module for a package; a list of add-on packages; a list of files (see "Options for what the build knows" above) | every package and file is bundled as it is |
 
 **`modules: 'shared'`: the bundle holds no builtin and no `electron`.** Every row of the table, and
 `@electron/remote/main`, resolves to a stub whose whole body is
@@ -397,10 +431,17 @@ CommonJS file with no `require` of its own the rest of Node's:
 - `require.resolve` of one string is the path of the file below `/orivon/app`, and the bundle carries that file, so
   `require` of the answer is the bundled module. `fork`, `new Worker` and `fs.readFile` of it need the site to serve
   that file.
+- A file `apart` names is answered by its path and not carried. One named at run time
+  (`require.resolve('..' + specifier)`) is answered from the worker entries the page's runtime knows
+  ([`../../shim-electron/README.md`](../../shim-electron/README.md)).
 - A request made at run time, `require.resolve` of one, `resolve.paths`, `cache` and `extensions` are `module`'s own
   over the site's files. A file it loads must be in the site, listed in the manifest's assets, with the `package.json`
   files that say how it resolves. A `require` esbuild bundles itself, such as `'./locales/' + name + '.js'`, stays
   esbuild's and needs the extension.
+- A file that hands `require.resolve` on as a value, such as a default parameter, is answered for the requests it gives
+  its own calls as a first string: the path of each file the build finds, which the bundle does not carry.
+- A file with a computed `require` carries each module its data names by a relative path, such as the list a loop
+  requires one by one. A path that is an argument of a call is left out, since a call may name the script of a child.
 - Where a file of the program reads `require.cache`, each CommonJS file the bundle holds is a module of that cache:
   `delete` then `require` runs it again. A `.json` file stays as it was first read. A `require.extensions` handler sees
   only the files loaded from the site at run time, since a bundled file was compiled by the build.

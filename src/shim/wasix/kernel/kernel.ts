@@ -21,6 +21,8 @@ import { arenaFor } from './shared/arena.js'
 import { mappingsFor } from './shared/mappings.js'
 import { usesArena } from './shared/program.js'
 import { E, fail } from './errno.js'
+import { IPC_FD } from '../ipc-descriptor.js'
+import { createProgramIpc, type ProgramIpc } from './ipc.js'
 import { DAEMON_GRACE_MS, LEAVE_MS, REWAKE_MS, TERMINATE_MS, type Resources, UNDECLARED } from './limits.js'
 import { tellCeiling, tellResource, threadCeiling } from './family-resources.js'
 import { createMemory, KernelProcess, KernelThread } from './process.js'
@@ -59,6 +61,10 @@ export interface RunningKernel extends Kernel {
   report (): string
   /** Ends every program now, as if the first one had been killed. */
   close (): void
+  /** The page's end of the first program's descriptor 3, once `run` was called on a kernel made with `ipc`. */
+  readonly ipc: ProgramIpc | undefined
+  /** Takes what the site declares, for a kernel made before it was read. */
+  allow (resources: Resources): void
 }
 
 /** The most times a thread's next call is taken without giving other work a turn. */
@@ -95,6 +101,7 @@ class FamilyKernel implements RunningKernel {
   #turn: MessageChannel | undefined
   #nextId: number
   #first: Process | undefined
+  #ipc: ProgramIpc | undefined
   #stall: StallWatch | undefined
   #threadCount = 0
   #over = false
@@ -103,8 +110,8 @@ class FamilyKernel implements RunningKernel {
   #graced = false
   #grace: ReturnType<typeof setTimeout> | undefined
 
-  readonly #resources: Resources
-  readonly #mostThreads: number
+  #resources: Resources
+  #mostThreads: number
 
   constructor (options: KernelOptions) {
     this.options = options
@@ -115,6 +122,21 @@ class FamilyKernel implements RunningKernel {
     this.ended = new Promise((resolve) => { this.#settle = resolve })
     this.left = new Promise((resolve) => { this.#tellLeft = resolve })
     this.#pool = new WorkerPool(options.createWorker, (worker) => { this.#reclaimer.gone(worker) })
+  }
+
+  get resources (): Resources {
+    return this.#resources
+  }
+
+  allow (resources: Resources): void {
+    this.#resources = resources
+    this.#mostThreads = Math.min(resources.threads, threadCeiling())
+    const first = this.#first as KernelProcess | undefined
+    if (first !== undefined) first.attributes.limits[RLIMIT.NPROC] = { soft: BigInt(resources.programs), hard: BigInt(Math.max(Number(NPROC_CEILING), resources.programs)) }
+  }
+
+  get ipc (): ProgramIpc | undefined {
+    return this.#ipc
   }
 
   run (program: Program, args: readonly string[], env: readonly string[], cwd: string, fresh?: WebAssembly.Memory): Process {
@@ -128,7 +150,15 @@ class FamilyKernel implements RunningKernel {
     this.#outputs.push(standard.output, standard.error)
     this.#stall ??= stallWatch(this, env, this.options.errors)
     for (const { name, file } of providers.preopens?.(this, cwd) ?? []) fds.add(file, { preopenName: name })
-    return this.startProcess({ program, args, env, cwd, fds, parent: undefined, ...(fresh === undefined ? {} : { fresh }) })
+    const process = this.startProcess({ program, args, env, cwd, fds, parent: undefined, ...(fresh === undefined ? {} : { fresh }) })
+    if (this.options.ipc === true) {
+      // Before the program has made a call. Put on its number after the folders are on theirs: the C library resolves
+      // paths against those numbers, which stay the folders' whatever else is put there (descriptors.ts).
+      const { file, page } = createProgramIpc(this, process)
+      void fds.set(IPC_FD, file)
+      this.#ipc = page
+    }
+    return process
   }
 
   startProcess (start: NewProcess): Process {

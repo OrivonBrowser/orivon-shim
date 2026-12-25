@@ -70,6 +70,13 @@ An import or `require` of the npm package `better-sqlite3` resolves to the shim'
 `node:sqlite`, so the app's code is unchanged and the package's native addon is never bundled; the
 same set-up applies. [`src/shim/bundler/README.md`](src/shim/bundler/README.md) has the details.
 
+### A program of the site's own
+
+`spawn(path, args, { inPage: { sha256, files } })`, which Node does not have, runs a WASIX program the site serves in the
+page itself, and ends it with the page. The program and each file it is given are checked against the SHA-256 the call
+names. A built Electron app can name the start it will make first in its boot config (`early`), so the program is read and
+compiled while the page loads. See [`src/shim/child-process/README.md`](src/shim/child-process/README.md).
+
 ### Electron apps
 
 `electron` is a row of the same table: `import { app, dialog, ipcRenderer } from 'electron'`
@@ -95,7 +102,7 @@ in Node. A bundler needs no plugin of this package, only an alias per name, and 
 Alias each name exactly: a prefix alias also captures subpaths. A name in `unmapped` is a builtin the shim has no
 module for, as `missing.node` of [`support.json`](src/shim/support.json) lists it (bare, or `node:`-prefixed where only
 that form is one), and a build that imports one should fail naming it. The list is empty while every builtin of
-Node 24.11.1 has a module, as in this version. What each bundler needs, as [`scripts/tests/dist-bundlers.test.ts`](scripts/tests/dist-bundlers.test.ts) builds a
+Node 24.11.1 has a module, as in this version. What each bundler needs, as [`scripts/tests/support/dist-bundlers.ts`](scripts/tests/support/dist-bundlers.ts) builds a
 page that imports `node:fs` and `http`, requires `path`, and imports a CommonJS package that requires `path` and
 `events`:
 

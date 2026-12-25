@@ -33,6 +33,7 @@ function runtimeStandIn (nodeBuiltins: boolean): string {
     if (${String(nodeBuiltins)}) for (const [name, module] of [['fs', 'fs'], ['path', 'path/posix'], ['events', 'events']]) table.set(name, nodeRequire('node:' + module))
     const own = Object.assign(Object.create(process), { type: 'renderer' })
     const main = Object.assign(Object.create(own), { type: 'browser', resourcesPath: '/orivon/app/.orivon/install', argv: [process.execPath] })
+    const mainConsole = Object.assign(Object.create(console), { whose: 'main' })
     const utility = Object.assign(Object.create(own), { type: 'utility' })
     const asked = []
     const defined = []
@@ -41,13 +42,18 @@ function runtimeStandIn (nodeBuiltins: boolean): string {
       runtime: {
         asked,
         defined,
+        // What the runtime script registers for the Node layer (app-paths.ts): the app path.
+        parts: { config: { appPath: ${JSON.stringify(APP_PATH)} } },
         require (specifier) {
           asked.push(specifier)
           if (!table.has(specifier)) throw Object.assign(new Error("Cannot find module '" + specifier + "'"), { code: 'MODULE_NOT_FOUND' })
           return table.get(specifier)
         },
         define (specifier, exports) { defined.push(specifier); table.set(specifier, exports) },
-        process (role) { return role === 'main' ? main : role === 'process' ? utility : own }
+        process (role) { return role === 'main' ? main : role === 'process' ? utility : own },
+        console (role) { return role === 'main' ? mainConsole : console },
+        // Answers what it was asked, so a test reads the folder and the request a bundle's require.resolve passed.
+        resolveFrom (folder) { return (request) => 'resolved:' + (folder ?? '(none)') + '|' + request }
       }
     }
   }`

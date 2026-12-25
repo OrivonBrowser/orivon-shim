@@ -80,6 +80,25 @@ that needs one is refused as any call without its permission is. A manifest the 
 **An Electron object that has events is an `EventEmitter` of `emitter.ts`**, this folder's own, which behaves as
 Node's does: listeners run at once and in order, and one that throws stops the rest and the error leaves `emit`.
 
+**A program the app starts first is started while the page loads (`program-step.ts`).** `BootConfig.early` says the start:
+the program, its arguments as far as they are known, its environment, folder, pipes and files, each file with its SHA-256.
+After the identity and before the runtime script, a cross-origin isolated page that is no hidden frame makes the Worker the
+program will run in (`early.kernel`), since a Worker's script comes through the thread of the page that makes it, and the
+runtime script's evaluation holds that thread. Once the runtime script has arrived the Worker is told the program, reads it
+and its files, checks them, compiles the program and starts it up to where it would read its command line. The facts are on
+the env (`EarlyFacts`, `RuntimeEnv.early`); a `spawn` with `inPage` that says the same takes the Worker
+([`../shim/child-process/README.md`](../shim/child-process/README.md)), any other starts anew, and a Worker nobody took is
+ended after a minute. Nothing is asked of the site to decide whether to start.
+
+**`require.resolve` answers a file of the source tree, for a module that knows its folder (`require.ts`).** The runtime's
+`resolveFrom(folder)` is the resolver of a module that stands in `folder`: a bundled module's `require.resolve` asks it for a path
+the bundle does not hold ([`../shim/bundler/README.md`](../shim/bundler/README.md)), and the page's own `require.resolve` is the same with no folder.
+A built-in answers the name it was asked for. A relative or absolute path answers the absolute path of the file it names,
+after Node's suffixes (`.js`, `.json`, `.node`, a folder's index), and only for a file the page can name: a file of the
+boot config's `sources` (the page's files hold none), or one the page's `fs` finds (a file the app
+packed, asked through the synchronous channel and `false` where there is none). A path nothing is at is `MODULE_NOT_FOUND`,
+never an answer; so is a package name, which a tab has no `node_modules` to search, and a relative path asked with no folder.
+
 **The files an app reads from its own folder are packed by the build and written by the boot.** `boot-contract.ts`
 declares the format, an index and parts of at most 32 MiB, and holds the index's parser, so a build tool and the boot
 read one declaration. `install-files.ts` is the boot's step for them. After the runtime script and before main, it
@@ -281,7 +300,9 @@ A destroyed window and its `webContents` refuse their methods (`destroyed.ts`): 
 they stay emitters, and any other method throws `TypeError: Object has been destroyed`.
 
 What runs as a page goes is bounded by the browser: a reload or a navigation that unloads the page runs `beforeunload`
-and `pagehide`, and a synchronous write made there reaches the disk. A tab, window or browser the person closes runs
+and `pagehide`, and a synchronous write made there reaches the disk. The whole app goes with the page, so `beforeunload` asks
+in the order of a quit, `before-quit` and then each window's `close`: an app that hides to its tray on `close` is not left
+with a question at every reload. A tab, window or browser the person closes runs
 only `visibilitychange`, from which a synchronous call never arrives and only `localStorage` is kept, so no quit event
 fires there.
 
@@ -681,7 +702,8 @@ not started. A type other than the two Electron names throws `invalid-usage`.
 **`dialog` returns stand-in paths, and `picked-paths.ts` is where they are answered (ADR-0091).** `showOpenDialog` is Orivon's own picker
 (`orivon.fs.userSelected`) and `showSaveDialog` is the web's `showSaveFilePicker`; each registers what the person picked in a table
 and returns `/orivon/picked/<id>/<name>` (a folder: `/orivon/picked/<id>`), which `src/shim/fs/` routes to the pick's handle. The table is a
-module here and not a global: the dialog fills it, `src/shim/` reads it, and one app bundle holds one instance of each module. A
+module here and not a global: the dialog fills it, `src/shim/` reads it, and the shared runtime holds one instance of each module. Main's
+bundle has an instance of its own of a module it carries, so what it carries reads the table through `RuntimeApi.picked`. A
 Worker or a forked child has a table of its own, so a path made in the page is stale there. The id is random, never a counter, so a path from before
 a reload cannot name another pick. A path is normalised before it is matched. **What each Electron option becomes:** `openFile`,
 `openDirectory` (wins when both are given, as on Windows and Linux) and `multiSelections` choose the picker's shape, and `multiSelections` on a folder is

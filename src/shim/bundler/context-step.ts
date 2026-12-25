@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import type { Loader, PartialMessage, Plugin, PluginBuild } from 'esbuild'
 import { AWAIT_USING, mayCarry, ownMappings, shiftMappings, transform } from './context-transform.ts'
 import type { Insertion, Left, Notes } from './context-transform.ts'
+import type { ReplacedPackages } from './replace.ts'
 import { loadAcorn } from './source-pass.ts'
 import type { SourceStep, StepResult } from './source-pass.ts'
 
@@ -121,10 +122,10 @@ export interface Context {
 /** `Atomics.wait` as a file writes it: the spellings esbuild's `inject` replaces. */
 const NAMES_ATOMICS_WAIT = /\bAtomics\s*(?:\??\.\s*wait\b|\[\s*["'`]wait["'`])/
 
-export function registerContext (build: PluginBuild, asked: boolean | 'auto', packageSources: string, shimNames: ReadonlySet<string>, isShimPlugin: (plugin: Plugin) => boolean): Context {
+export function registerContext (build: PluginBuild, asked: boolean | 'auto', packageSources: string, shimNames: ReadonlySet<string>, isShimPlugin: (plugin: Plugin) => boolean, replaced: ReplacedPackages, apart: (file: string) => boolean): Context {
   // One walk of the app's graph answers every question a build asks of it.
   let scanned: Promise<Scanned> | undefined
-  const look = async (): Promise<Scanned> => await (scanned ??= scan(build, shimNames, isShimPlugin))
+  const look = async (): Promise<Scanned> => await (scanned ??= scan(build, shimNames, isShimPlugin, replaced, apart))
   const waits = async (): Promise<boolean> => (await look()).waits
   build.onStart(() => { scanned = undefined })
   // Without a bundle there is nowhere to put the carrier, and a call of it would end the program.
@@ -269,7 +270,7 @@ interface Scanned {
 }
 
 /** What the app's own graph asks for: a build of it alone, nothing written, what the shim provides left outside. */
-async function scan (build: PluginBuild, shimNames: ReadonlySet<string>, isShimPlugin: (plugin: Plugin) => boolean): Promise<Scanned> {
+async function scan (build: PluginBuild, shimNames: ReadonlySet<string>, isShimPlugin: (plugin: Plugin) => boolean, replaced: ReplacedPackages, apart: (file: string) => boolean): Promise<Scanned> {
   const { inject: _inject, plugins = [], ...options } = build.initialOptions
   let needed = false
   let waits = false
@@ -281,12 +282,17 @@ async function scan (build: PluginBuild, shimNames: ReadonlySet<string>, isShimP
   const look: Plugin = {
     name: 'orivon-shim-scan',
     setup (b) {
-      b.onResolve({ filter: /^[^./]/ }, ({ path }) => {
+      b.onResolve({ filter: /^[^./]/ }, ({ path, resolveDir, importer }) => {
+        // A replaced package's own code is not in the bundle: the module that answers for it is walked in its place.
+        const file = replaced.answer(path, resolveDir, importer)
+        if (file !== undefined) return { path: file }
         if (CONTEXT_MODULE.test(path) && (path.startsWith('node:') || path !== 'test')) needed = true
         return path.startsWith('node:') || BUILTINS.has(path) || shimNames.has(path) || PLUGIN_ONLY.test(path) ? { path, external: true } : undefined
       })
       b.onLoad({ filter: /\.node$/ }, () => ({ contents: '' }))
       b.onLoad({ filter: /\.(?:[cm]?[jt]s|[jt]sx)$/, namespace: 'file' }, ({ path }) => {
+        // A file that runs apart is no part of the app's graph.
+        if (apart(path)) return { contents: '' }
         const source = readFileSync(path, 'utf8')
         if (NAMES_ATOMICS_WAIT.test(source)) waits = true
         // p-queue asks for the module by name at run time, which no import shows.

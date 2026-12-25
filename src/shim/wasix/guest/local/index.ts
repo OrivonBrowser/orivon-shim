@@ -10,11 +10,12 @@ import { closuresFunctions } from './closures.js'
 import { librariesFunctions } from './libraries.js'
 import { modulesFunctions } from './modules.js'
 import { signalsFunctions } from './signals.js'
+import { intlFunctions } from './intl.js'
 import { preemptFunctions } from './preempt.js'
 
 const FAMILIES: readonly LocalFamily[] = [
   clocksFunctions, identityFunctions, futexFunctions, stackFunctions, contextsFunctions, closuresFunctions,
-  librariesFunctions, modulesFunctions, signalsFunctions, preemptFunctions
+  librariesFunctions, modulesFunctions, signalsFunctions, intlFunctions, preemptFunctions
 ]
 
 export function localFunctions (guest: Guest, families: readonly LocalFamily[] = FAMILIES): ReadonlyMap<string, ImportFunction | object> {

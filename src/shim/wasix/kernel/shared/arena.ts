@@ -6,7 +6,7 @@ import { ARENA, ARENA_PAGES, PAGE } from '../../arena/layout.js'
 import { E, fail } from '../errno.js'
 import type { Kernel } from '../types.js'
 import { tellResource } from '../family-resources.js'
-import { UNDECLARED } from '../limits.js'
+import type { Resources } from '../limits.js'
 
 interface Run { at: number, pages: number }
 
@@ -41,15 +41,11 @@ export class Arena {
   #top = 0
   #counted = 0
 
-  /** The most pages the family may hold, of the pages counted. */
-  readonly #most: number
+  readonly #held: () => Resources
 
-  readonly #declarable: boolean
-
-  constructor (wasm: typeof WebAssembly, bytes: number = UNDECLARED.sharedMemoryBytes, declarable = false) {
-    this.#declarable = declarable
+  constructor (wasm: typeof WebAssembly, held: () => Resources) {
     this.#wasm = wasm
-    this.#most = Math.min(ARENA_PAGES, Math.ceil(bytes / PAGE))
+    this.#held = held
   }
 
   get memory (): WebAssembly.Memory {
@@ -72,8 +68,10 @@ export class Arena {
 
   /** Counts `pages` more against the family's limit; ENOMEM where it holds all it may. */
   charge (pages: number): void {
-    if (this.#counted + pages > this.#most) {
-      tellResource('sharedMemoryBytes', this.#most * PAGE, this.#declarable)
+    const { sharedMemoryBytes, declarable } = this.#held()
+    const most = Math.min(ARENA_PAGES, Math.ceil(sharedMemoryBytes / PAGE))
+    if (this.#counted + pages > most) {
+      tellResource('sharedMemoryBytes', most * PAGE, declarable === true)
       throw fail(E.NOMEM)
     }
     this.#counted += pages
@@ -204,6 +202,6 @@ const arenas = new WeakMap<Kernel, Arena>()
 
 export function arenaFor (kernel: Kernel): Arena {
   let arena = arenas.get(kernel)
-  if (arena === undefined) arenas.set(kernel, arena = new Arena(kernel.options.wasm, kernel.options.resources?.sharedMemoryBytes, kernel.options.resources?.declarable))
+  if (arena === undefined) arenas.set(kernel, arena = new Arena(kernel.options.wasm, () => kernel.resources))
   return arena
 }

@@ -10,6 +10,7 @@ import esbuild from 'esbuild'
 import type { BuildOptions } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { orivonShimPlugin } from '../esbuild-plugin.js'
+import type { ShimPluginOptions } from '../esbuild-plugin.js'
 import { inAppPaths, runBundles } from './run-bundles.js'
 
 let dir = ''
@@ -65,6 +66,73 @@ globalThis.out = [own(found), own.resolve(found)]
     'node_modules/dep/index.js': 'module.exports = "dep"\n',
     'node_modules/dep/package.json': '{"name":"dep","main":"index.js"}'
   },
+  'a package the build replaces': {
+    'main.js': `
+const found = require.resolve('made-up-one')
+const out = [found, require.resolve('made-up-two'), typeof require('made-up-one'), require(found) === require('made-up-one')]
+const { createRequire } = require('module')
+const own = createRequire(__filename)
+out.push(require('path').dirname(found), own.resolve('made-up-one'), own(found) === require('made-up-one'))
+globalThis.out = out
+`,
+    'stand/one.js': 'export default class One {}\n',
+    'stand/two.js': 'export default class Two {}\n',
+    'node_modules/made-up-one/lib/one.js': 'module.exports = class One {}\n',
+    'node_modules/made-up-one/package.json': '{"name":"made-up-one","main":"lib/one.js"}',
+    'node_modules/made-up-two/index.js': 'module.exports = class Two {}\n',
+    'node_modules/made-up-two/package.json': '{"name":"made-up-two","exports":{".":"./index.js"}}'
+  },
+  'a file that runs apart': {
+    'main.js': `
+const find = (name, resolve = require.resolve) => resolve(name)
+require('./asks')
+globalThis.out = [require.resolve('./program'), find('./program.js'), find('./config'), require(require.resolve('./config')).n]
+`,
+    // Asks for the program and starts nothing.
+    'asks.js': "require.resolve('./program.js')\n",
+    // A bundle that held it would not build.
+    'program.js': "require('no-such-package')\n",
+    'config.js': 'module.exports = { n: 1 }\n'
+  },
+  'a require.resolve handed on as a value': {
+    'main.js': `
+const find = (name, resolve = require.resolve) => resolve(name)
+const own = { at: require.resolve }
+const out = [find('dep'), find('made-up-one'), own.at('scoped/part'), own.at('./config'), find('fs'), typeof own.at.paths]
+for (const missing of ['nope', './nope']) try { find(missing) } catch (e) { out.push(e.code) }
+try { own.at('absent') } catch (e) { out.push(e.code, e.requireStack.length) }
+globalThis.out = out
+`,
+    'config.js': 'module.exports = { n: 1 }\n',
+    'node_modules/dep/lib/main.js': 'module.exports = "dep"\n',
+    'node_modules/dep/package.json': '{"name":"dep","main":"lib/main.js"}',
+    'node_modules/scoped/package.json': '{"name":"scoped","exports":{"./part":"./src/part.js"}}',
+    'node_modules/scoped/src/part.js': 'module.exports = 1\n',
+    'stand/one.js': 'export default class One {}\n',
+    'node_modules/made-up-one/index.js': 'module.exports = class One {}\n',
+    'node_modules/made-up-one/package.json': '{"name":"made-up-one"}'
+  },
+  'modules a list names, required by a computed name': {
+    'main.js': `
+const { all, byName, tried } = require('./lib/list')
+globalThis.out = [all(), byName('three'), byName('data'), byName('one') === require('./one.js'), tried]
+`,
+    'lib/list.js': `
+const NAMES = ['../one.js', './two']
+const FILES = { one: '../one.js', three: './three', data: '../data.json' }
+const tried = []
+for (const name of ['./absent.js', 'absent']) try { require(name) } catch (e) { tried.push(e.code) }
+module.exports = { all: () => NAMES.map((name) => require(name).n), byName: (name) => require(FILES[name]), tried }
+`,
+    'one.js': 'exports.n = 1\n',
+    'data.json': '{"n":4}\n',
+    'lib/two/index.js': 'exports.n = 2\n',
+    'lib/three.js': 'exports.n = 3\n'
+  },
+  'a package the build replaces that is not installed': {
+    'stand/one.js': 'export default class One {}\n',
+    'main.js': "try { require.resolve('made-up-one') } catch (e) { globalThis.out = [e.code, e.requireStack.length] }\n"
+  },
   resolve: {
     'main.js': `
 const out = []
@@ -106,12 +174,22 @@ globalThis.out = out
   }
 }
 
+/** The plugin's options for the programs that have any, by the program's name. */
+const OPTIONS: Readonly<Record<string, ShimPluginOptions>> = {
+  'a package the build replaces': { replace: { 'made-up-one': 'stand/one.js', 'made-up-two': 'stand/two.js' } },
+  'a file that runs apart': { apart: ['program.js'] },
+  'a require.resolve handed on as a value': { replace: { 'made-up-one': 'stand/one.js' } },
+  'a package the build replaces that is not installed': { replace: { 'made-up-one': 'stand/one.js' } }
+}
+
 describe.each(Object.entries(PROGRAMS))('%s, in a bundle as in Node', (name, files) => {
   it.each(BUILDS)('%s', async (_, more) => {
     // The `__dirname` of a bundle is the `dirname` option's, or a define.
     const root = write(name, files)
     const expected = inNode(root, 'main.js')
-    const got = await bundled(root, 'main.js', { define: { __dirname: '"/orivon/app"', __filename: '"/orivon/app/main.js"' }, ...more })
+    const options = OPTIONS[name]
+    const plugins = options === undefined ? {} : { plugins: [orivonShimPlugin(options)] }
+    const got = await bundled(root, 'main.js', { define: { __dirname: '"/orivon/app"', __filename: '"/orivon/app/main.js"' }, ...plugins, ...more })
     expect(got).toEqual(expected)
   }, 60_000)
 })
@@ -144,6 +222,11 @@ describe('a bundle that uses none of it', () => {
     const text = await build(root, 'main.js')
     expect(text).not.toContain('bundleRequire')
     expect(text).not.toContain('__orivonRequireOf')
+  }, 60_000)
+
+  it('carries no file a call beside a computed require names, such as the script of a child', async () => {
+    const root = write('beside', { 'main.js': "const start = (file) => file\nstart('./child.js')\nglobalThis.out = (name) => require(name)\n", 'child.js': "globalThis.child = 'only a child runs this'\n" })
+    expect(await build(root, 'main.js')).not.toContain('only a child runs this')
   }, 60_000)
 
   it('leaves a file with a require of its own alone', async () => {

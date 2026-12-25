@@ -28,7 +28,7 @@ const CASES: Record<string, string> = {
   'function lengths and names': "log(process.hrtime.length, process.hrtime.name, process.hrtime.bigint.length, process.hrtime.bigint.name, process.uptime.length, process.uptime.name)",
   'what hrtime owns': "log(Object.getOwnPropertyNames(process.hrtime))",
   'taken off the process': "const { hrtime } = process; log(hrtime().length, typeof hrtime.bigint())",
-  'uptime is a number of seconds with a fraction, and takes no argument': "const u = process.uptime(); log(typeof u, u < 10, typeof process.uptime(1))"
+  'uptime is a number of seconds with a fraction, and takes no argument': "const u = process.uptime(); const at = Date.now(); while (Date.now() - at < 200); const d = process.uptime() - u; log(typeof u, u >= 0, d > 0.15 && d < 100, typeof process.uptime(1))"
 }
 
 describe('process.hrtime and process.uptime, beside Node 24', () => {

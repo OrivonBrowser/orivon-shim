@@ -49,7 +49,7 @@ async function family (fds = new Descriptors()): Promise<{ root: string, call: C
   const memory = new GuestMemory()
   memory.bind(raw)
   const thread: Waiter = { ended: false, channel: { hasFlag: () => false }, waits: new Set() }
-  const process = { pid: 1, cwd: '/', env: [], attributes: createAttributes('/program', undefined, false), fds }
+  const process = { pid: 1, cwd: '/', env: [], attributes: createAttributes('/program', undefined, false), program: { info: { imports: [], exports: [] } }, fds }
   const kernel = { options: { fs: disk.orivon.fs }, processes: new Map([[1, process]]) } as unknown as Kernel
   const wait = async <T>(sources: Iterable<Waitable>, check: () => T | undefined, options?: WaitOptions): Promise<T | undefined> => await waitFor(thread, sources, check, options)
   return { root: disk.root, kernel, vfs: vfsFor(kernel), call: { kernel, process, thread, memory, fds, wait } as unknown as Call }

@@ -1,7 +1,7 @@
 // What a child starts with: its directory, its pid and its parent's, `node`'s own flags, its environment, and what
 // `spawn` and `execFile` refuse at the call. Run over the real Worker runtime in process, and held beside Node.
 
-import { execFileSync, spawnSync as nodeSpawnSync } from 'node:child_process'
+import { execFileSync, spawn as nodeSpawn, spawnSync as nodeSpawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -206,5 +206,18 @@ describe('maxBuffer', () => {
     const node = JSON.parse(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }))
     const seen = await new Promise((resolve) => execFile('node', ['/says.js'], options, (e, so, se) => { resolve([(e as { code?: string }).code, e?.message, String(so), String(se)]) }))
     expect(seen).toEqual(node)
+  })
+})
+
+describe('a child that never started', () => {
+  it('has its exit code by the time it says error, as Node\'s does', async () => {
+    const said = async (start: typeof nodeSpawn): Promise<unknown[]> => {
+      const seen: unknown[] = []
+      const child = start('/no/such/program')
+      for (const event of ['error', 'exit', 'close']) child.on(event, () => { seen.push([event, child.exitCode, child.signalCode]) })
+      await new Promise((resolve) => { child.on('close', resolve) })
+      return seen
+    }
+    expect(await said(spawn as unknown as typeof nodeSpawn)).toEqual(await said(nodeSpawn))
   })
 })

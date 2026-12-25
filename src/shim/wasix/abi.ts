@@ -5,7 +5,7 @@
 export const PREVIEW1 = 'wasi_snapshot_preview1'
 export const WASIX = 'wasix_32v1'
 export const THREADS = 'wasi'
-/** Linux calls WASIX has no function for, by number (kernel/calls/linux.ts). */
+/** Linux calls WASIX has no function for, by number (kernel/calls/linux.ts), and the engine's Intl. */
 export const ORIVON = 'orivon_32v1'
 
 export const SIGNATURES = {
@@ -45,7 +45,9 @@ export const SIGNATURES = {
   // An older name of thread_spawn_v2 that Wasmer still answers to.
   thread_spawn: 'ii',
   // orivon_32v1: (number, a, b, c, d, e, f), answered with an i64.
-  syscall: 'iIIIIII'
+  syscall: 'iIIIIII',
+  // orivon_32v1: (operation, handle, in, its length, out, its length), answered in the guest (guest/local/intl.ts).
+  intl: 'iiiiii'
 } as const satisfies Readonly<Record<string, string>>
 
 /**

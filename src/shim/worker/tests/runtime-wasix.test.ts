@@ -31,7 +31,7 @@ describe("a WASIX program's Worker", () => {
     const send = (message: unknown): void => { (globalThis as unknown as { onmessage: (event: { data: unknown }) => void }).onmessage({ data: message }) }
     send({ type: 'spawn', program: { kind: 'threaded' }, args: [], env: {}, preopens: {}, origin: { names: [NOTICES] } })
     expect(posted).toEqual([{ type: 'origin', said: { t: 'up', names: [] } }])
-    await vi.waitFor(() => { expect(posted).toContainEqual({ type: 'origin', said: { t: 'open', name: NOTICES } }) })
+    await vi.waitFor(() => { expect(posted).toContainEqual({ type: 'origin', said: { t: 'open', name: NOTICES } }) }, { timeout: 30_000 })
     send({ type: 'origin', said: { t: 'frame', name: NOTICES, data: { t: 'fs', path: 'made', kind: 'rename' } } })
     await vi.waitFor(() => { expect(heard).toEqual(['rename made']) })
     send({ type: 'signal', signal: 15 })

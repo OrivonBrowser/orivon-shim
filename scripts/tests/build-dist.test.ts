@@ -8,6 +8,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix, win32 } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { inflateRawSync } from 'node:zlib'
 import { runInNewContext, Script } from 'node:vm'
 import { Window as DomWindow } from 'happy-dom'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -372,6 +373,13 @@ describe('the Electron files', () => {
       expect(code.length).toBeLessThan(28_800_000)
       expect(code.split('\n').length).toBeLessThan(3200)
       expect(code).not.toMatch(/^\/\/ src\/shim/m)
+    })
+
+    it('writes the script of a program\'s kernel as a file, unpacked from the one the runtime holds', () => {
+      const { packed } = JSON.parse(readFileSync(join(ROOT, 'src/shim/worker/runtime-wasix.generated.json'), 'utf8')) as { packed: string }
+      expect(read('program-kernel.js')).toBe(inflateRawSync(Buffer.from(packed, 'base64')).toString())
+      const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { exports: Record<string, unknown> }
+      expect(manifest.exports['./electron/program-kernel']).toBe('./dist/electron/program-kernel.js')
     })
 
     it('writes the script of a utility process\'s Worker with its names and syntax minified, and its marks kept', () => {

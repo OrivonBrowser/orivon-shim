@@ -4,9 +4,9 @@
 
 import './early-globals.js'
 import { carryFrom } from './origin-link.js'
-import type { ParentChannel } from './parent.js'
+import { parentOf } from './parent.js'
 import type { ToWorker } from './protocol.js'
-import { runThreaded } from './runtime-spawn-wasix.js'
+import { Ahead, runThreaded } from './runtime-spawn-wasix.js'
 import { stamp } from '../wasix/stamp.js'
 
 const scope = globalThis as unknown as {
@@ -16,10 +16,9 @@ const scope = globalThis as unknown as {
 }
 stamp('the kernel\'s Worker runs')
 const handlers: Array<(message: ToWorker) => void> = []
-const parent: ParentChannel = {
-  post: (message, transfer = []) => { scope.postMessage(message, transfer) },
-  onMessage: (handler) => { handlers.push(handler) }
-}
+const parent = parentOf((message, transfer) => { scope.postMessage(message, transfer) }, (handler) => { handlers.push(handler) })
+
+let ahead: Ahead | undefined
 
 /** Set where the page that started this program carries the app's channels to it (origin-link.ts): what it changes in the files is heard that way. */
 let isLinks: ((message: ToWorker) => boolean) | undefined
@@ -27,7 +26,11 @@ let isLinks: ((message: ToWorker) => boolean) | undefined
 scope.onmessage = (event) => {
   const message = event.data
   if (isLinks?.(message) === true) return
+  if (message.type === 'prepare') {
+    ahead = new Ahead(message.url, message.files, message.held)
+    return
+  }
   if (message.type === 'spawn' && message.origin !== undefined) isLinks = carryFrom(message.origin, parent.post, false)
-  if (message.type === 'spawn' && message.program.kind === 'threaded') void runThreaded(message, message.program, parent, WebAssembly).finally(() => { scope.close() })
+  if (message.type === 'spawn' && message.program.kind === 'threaded') void runThreaded(message, message.program, parent, WebAssembly, ahead).finally(() => { scope.close() })
   else for (const handler of handlers) handler(message)
 }

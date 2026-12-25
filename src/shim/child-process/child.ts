@@ -22,8 +22,9 @@ import { isSignalReport, signalMessage } from '../child-signals.js'
 import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
 import { handleFrame, type HandleFrame } from '../async-context/handle-frame.js'
 import { createPickedServer, type PickedServer } from './picked-serve.js'
+import { endLater } from '../worker/end-later.js'
 import type { OrivonServer } from '../worker/orivon-server.js'
-import { ENDED_WORKER_MS, isInternalMessage, type FromWorker, type StreamName, type ToWorker, type WorkerLike } from '../worker/protocol.js'
+import { isInternalMessage, type FromWorker, type StreamName, type ToWorker, type WorkerLike } from '../worker/protocol.js'
 
 export type StdioMode = 'pipe' | 'ignore' | 'inherit'
 
@@ -74,7 +75,8 @@ class OutputStream extends Readable {
   }
 
   deliver (data: Uint8Array, ack: () => void): void {
-    if (this.push(Buffer.from(data))) ack()
+    // One nobody reads any more holds nothing back.
+    if (this.destroyed || this.push(Buffer.from(data))) ack()
     else this.#ack = ack
   }
 
@@ -82,6 +84,11 @@ class OutputStream extends Readable {
     const ack = this.#ack
     this.#ack = undefined
     ack?.()
+  }
+
+  override _destroy (error: Error | null, callback: (error?: Error | null) => void): void {
+    this._read()
+    callback(error)
   }
 }
 
@@ -170,7 +177,8 @@ export class ChildProcess extends EventEmitter {
   #openPipe (fd: number, redirect: Redirect | undefined): void {
     const pipe = new PipeEnd({
       data: (data) => { this.#post(data === undefined ? { type: 'pipe', fd } : { type: 'pipe', fd, data }) },
-      ack: (bytes) => { this.#post({ type: 'pipe-ack', fd, bytes }) }
+      ack: (bytes) => { this.#post({ type: 'pipe-ack', fd, bytes }) },
+      closed: () => { this.#post({ type: 'pipe-closed', fd }) }
     })
     this.#pipes.set(fd, pipe)
     if (redirect === undefined) {
@@ -205,8 +213,7 @@ export class ChildProcess extends EventEmitter {
       // Before 'started', the Worker never ran the child: a spawn failure, with its reason.
       this.#frame.call(() => {
         if (!this.#started) {
-          this.emit('error', Object.assign(new Error(failedStart(event.message, this.#options.script)), { code: 'ENOEXEC' }))
-          this.#finish(-8, null, false)
+          this.#neverStarted(Object.assign(new Error(failedStart(event.message, this.#options.script)), { code: 'ENOEXEC' }), -8)
         } else this.#finish(null, 'SIGABRT')
       })
     }
@@ -214,13 +221,19 @@ export class ChildProcess extends EventEmitter {
     this.#queued = []
   }
 
-  /** The child never started: Node's order is 'error', then 'close'. */
+  /** Node's order for a child that never started: the exit code, then 'error', then 'close'. A listener of 'error' that asks whether the child is over finds that it is. */
+  #neverStarted (error: Error, code: number): void {
+    this.exitCode = code
+    this.emit('error', error)
+    this.#finish(code, null, false)
+  }
+
+  /** The child never started. */
   fail (error: Error): void {
     queueFromEventLoop(() => {
       this.#frame.run(() => {
         if (this.#ended) return
-        this.emit('error', error)
-        this.#finish((error as { errno?: number }).errno ?? -1, null, false)
+        this.#neverStarted(error, (error as { errno?: number }).errno ?? -1)
       })
     })
   }
@@ -360,6 +373,7 @@ export class ChildProcess extends EventEmitter {
     else if (message.type === 'output') this.#output(message.stream, message.data)
     else if (message.type === 'pipe') this.#pipes.get(message.fd)?.receive(message.data)
     else if (message.type === 'pipe-ack') this.#pipes.get(message.fd)?.acked(message.bytes)
+    else if (message.type === 'pipe-closed') this.#pipes.get(message.fd)?.broken()
     else if (message.type === 'ipc') {
       const report = message.message
       if (this.#passing.receive(report, (msg, handle) => { this.emit('message', msg, handle) })) return
@@ -378,16 +392,16 @@ export class ChildProcess extends EventEmitter {
       // read `undefined` where the local path (and Node) has the real
       // value, and every host-routed failure reported -8 even for one
       // Node (and the local path) report as ENOENT's -2.
-      this.emit('error', Object.assign(
+      this.#neverStarted(Object.assign(
         new Error(err.message),
         { code: err.code ?? 'ENOEXEC' },
         err.reason === undefined ? {} : { reason: err.reason },
+        err.orivonCode === undefined ? {} : { orivonCode: err.orivonCode },
         err.errno === undefined ? {} : { errno: err.errno },
         err.syscall === undefined ? {} : { syscall: err.syscall },
         err.path === undefined ? {} : { path: err.path },
         err.spawnargs === undefined ? {} : { spawnargs: err.spawnargs }
-      ))
-      this.#finish(err.errno ?? -8, null, false)
+      ), err.errno ?? -8)
     } else if (message.type === 'exit') {
       // As 'crash': only worker_threads.Worker listens, which then waits for the thread's last message.
       if (message.endMarked === true) this.emit('endmarked')
@@ -413,9 +427,7 @@ export class ChildProcess extends EventEmitter {
   /** Ends the Worker and what served it. */
   #release (): void {
     const worker = this.#worker
-    // A WASIX program's Worker closes itself once the Workers of its threads are gone (worker/runtime-wasix.ts); ending
-    // it here at once would leave them running.
-    if (this.#takesSignals && this.#options.thread !== true) setTimeout(() => { worker?.terminate() }, ENDED_WORKER_MS)
+    if (this.#takesSignals && this.#options.thread !== true) endLater(worker)
     else worker?.terminate()
     void this.#server?.dispose()
     this.#picks?.dispose()

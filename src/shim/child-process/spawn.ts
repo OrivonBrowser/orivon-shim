@@ -16,7 +16,7 @@ import { argsAndOptions, validateArguments, validateCommand, validateSpawnOption
 
 export { validateCommand }
 import { getOrivon } from '../orivon-global.js'
-import { VIRTUAL_ROOT } from '../virtual-root.js'
+import { programPreopens, VIRTUAL_ROOT } from '../virtual-root.js'
 import { createChildWorker, loadChildRuntime } from '../worker/launch.js'
 import { childThreads, type HostedWorker } from '../worker/hosted-workers.js'
 import type { LinkedWorker } from '../worker/linked-worker.js'
@@ -30,6 +30,7 @@ import { readStdio } from './stdio.js'
 import { leadsGroup } from './pids.js'
 import { shellStart } from './shell.js'
 import { start, startNode, startShellCommand } from './start-program.js'
+import { inPageOption, type InPageOption, startInPage } from './in-page.js'
 import { createRemoteWorker, hasChildHost } from './host-client.js'
 import { carriedWorker } from '../worker/origin-link.js'
 import { answeringPicks } from '../worker/picked-link.js'
@@ -67,6 +68,11 @@ export interface SpawnOptions {
    * asks for where the site ships none of its own. `/orivon-programs/` where left out, which the bundler plugins fill.
    */
   readonly programs?: string
+  /**
+   * Not Node's: runs the site's WebAssembly program in this page, on the host this package carries, and ends it with the
+   * page. Without it a child runs in the app's child host, on the browser's host, until the app's last page closes.
+   */
+  readonly inPage?: InPageOption
 }
 
 /** Node's `uid` and `gid`: the program's own user is one a child may run as, any other is refused at the call, `EPERM`, as Linux refuses it to an ordinary user. */
@@ -174,7 +180,9 @@ export async function launchChild (
   extraTransfer: readonly Transferable[] = [],
   viaHost = true,
   createWorker: (name: string) => Worker | LinkedWorker | HostedWorker = createChildWorker,
-  immediate = false
+  immediate = false,
+  /** The Worker reads descriptor 0 from the shared pipe, as the shared runtime does. */
+  readsPipe: boolean = createWorker === createChildWorker
 ): Promise<void> {
   if (child.stopped) return
   if (viaHost && hasChildHost()) {
@@ -223,7 +231,7 @@ export async function launchChild (
   }
   // Only the shared runtime reads the pipe; a thread's own start already names what its descriptor 0 reads (thread.ts).
   let stdinPipe: SharedArrayBuffer | undefined
-  if (createWorker === createChildWorker && (base as ToWorker).type !== 'thread') stdinPipe = child.input.share()
+  if (readsPipe && (base as ToWorker).type !== 'thread') stdinPipe = child.input.share()
   else child.input.useMessages()
   if (stdinPipe !== undefined) base = { ...base, stdinPipe } as typeof base
 
@@ -253,7 +261,7 @@ export function preopensFor (cwd: string | undefined): Record<string, string> {
   const dir = cwd ?? VIRTUAL_ROOT
   // What the person picked is beside the app's files, and a program may start there.
   if (!isPickedFolder(dir)) toConfinedPath(dir, 'spawn')
-  return { '/': VIRTUAL_ROOT, [VIRTUAL_ROOT]: VIRTUAL_ROOT, '.': dir }
+  return programPreopens(dir)
 }
 
 export function spawn (command: string, argsOrOptions?: readonly string[] | SpawnOptions, maybeOptions?: SpawnOptions): ChildProcess {
@@ -264,12 +272,13 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
   checkUser(options)
   const terminal = terminalOption(options.terminal)
   const programs = programsOption(options.programs)
+  const inPage = inPageOption(options.inPage)
   const cwd = childDirectory(options.cwd)
   const stdio = readStdio(options.stdio)
-  let shell = shellStart(command, texts, options.shell)
+  let shell = inPage === undefined ? shellStart(command, texts, options.shell) : undefined
   // `sh -c` with no name after the script has `argv0` for `$0`.
   if (shell !== undefined && options.argv0 !== undefined && shell.argv0 === command) shell = { ...shell, argv0: options.argv0 }
-  const node = shell === undefined ? nodeCommand(command, texts) : undefined
+  const node = shell === undefined && inPage === undefined ? nodeCommand(command, texts) : undefined
   const invocation = node === undefined ? undefined : parseNodeArguments(node.args)
   const spawnargs = shell !== undefined && options.shell !== undefined && options.shell !== false
     ? [options.argv0 ?? shell.spelled, '-c', shell.script]
@@ -282,7 +291,8 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
   }
   applyLifetime(child, options)
   const request = { command, args: texts, options: { ...options, ...(terminal === undefined ? {} : { terminal }), ...(programs === undefined ? {} : { programs }) }, cwd, stdio }
-  if (shell !== undefined) void startShellCommand(child, shell, request)
+  if (inPage !== undefined) startInPage(child, inPage, request, options.shell)
+  else if (shell !== undefined) void startShellCommand(child, shell, request)
   else if (node === undefined || invocation === undefined) void start(child, request)
   else void startNode(child, request, node, invocation)
   return child

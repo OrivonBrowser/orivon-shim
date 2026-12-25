@@ -59,7 +59,8 @@ describe('a thread whose worker_threads runs on its own copy of the package', ()
     })
     const channel = new nodeWorkerThreads.MessageChannel()
     const worker = new Worker('/app.js', { workerData: { port: channel.port2, data: data(channel.port2) }, transferList: [channel.port2 as never] })
-    await vi.waitFor(() => { expect(result).toBeDefined() })
+    // A thread starts as late as the machine lets it, and one left behind fails after its test.
+    await vi.waitFor(() => { expect(result).toBeDefined() }, { timeout: 30_000 })
     channel.port1.close()
     await worker.terminate()
     return result

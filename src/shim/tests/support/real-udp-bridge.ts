@@ -8,6 +8,7 @@
 
 import { createSocket as createRealDgramSocket } from 'node:dgram'
 import type { Datagram, SendRefusal, UdpSocket } from '../../../contracts/handles.js'
+import { LIMITS } from '../../../contracts/limits.js'
 import type { UdpBindFn } from '../../net/dgram-socket.js'
 
 export function bindViaRealUdp (): UdpBindFn {
@@ -33,13 +34,21 @@ export function bindViaRealUdp (): UdpBindFn {
     })
     raw.on('error', (error) => readableController.error(error))
 
+    // As in the browser: a write waits only while as many sends as the window holds are with the system.
+    let underWay = 0
+    let room: (() => void) | undefined
     const writable = new WritableStream<Datagram>({
-      write (datagram) {
-        return new Promise<void>((resolve, reject) => {
-          raw.send(datagram.data, datagram.port, datagram.address, (error) => (error !== null ? reject(error) : resolve()))
+      async write (datagram, controller) {
+        if (underWay >= LIMITS.outboundDatagramWindow) await new Promise<void>((resolve) => { room = resolve })
+        underWay++
+        raw.send(datagram.data, datagram.port, datagram.address, (error) => {
+          underWay--
+          if (error !== null) controller.error(error)
+          room?.()
+          room = undefined
         })
       }
-    })
+    }, new CountQueuingStrategy({ highWaterMark: LIMITS.outboundDatagramWindow }))
 
     const refusals = new ReadableStream<SendRefusal>({ start () {} })
 

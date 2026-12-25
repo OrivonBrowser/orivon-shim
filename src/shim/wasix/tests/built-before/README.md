@@ -11,7 +11,9 @@ What they stand for:
 | `files` | the library took Linux's `O_*` numbers and `d_type` | open's flags and `struct dirent` of the earlier numbering |
 | `waiting` | the same, and `<sys/epoll.h>` followed `<poll.h>` through calls of its own | the plain `epoll_*` symbols and WASI's event bits |
 | `sockets` | the same | the earlier socket flag and option answers |
-| `linux-programs` | the same | the arena from the start, by the export `__orivon_shared`, with `vfork` and signals |
+| `fd-three` | the library took a program's folders out of its sight | the stream at descriptor 3 over the folder that has its number (`../fd-three.test.ts` runs it) |
+| `fd-three-types` | the library passed the mark that asks for Linux's `S_IF*` numbers, which it had already | those numbers for the stream at descriptor 3 (`../fd-three.test.ts` runs it) |
+| `linux-programs` | as `files` | the arena from the start, by the export `__orivon_shared`, with `vfork` and signals |
 | `filetypes` | the library took Linux's `S_IF*` numbers | the types `stat`, `fstat` and `statx` answer a named pipe and a socket, and `mknod` of a named pipe |
 
 A line that changes here changes what a published program does: it is right only where Linux answers the new line.

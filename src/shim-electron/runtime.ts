@@ -25,7 +25,7 @@ import { getOrivon } from './get-orivon.js'
 import { tabOf } from './hidden-frame.js'
 import { crossingOf } from './realm-crossing.js'
 import { addRemote, createRemoteMain, REMOTE_MAIN_SPECIFIER, REMOTE_SPECIFIERS } from './remote.js'
-import { createModuleTable } from './require.js'
+import { createModuleTable, createResolver, placeIn, type ModuleTable, type SourceFiles } from './require.js'
 import { notConsidered, refusingProxy, unimplementedMember } from './unimplemented.js'
 import {
   RUNTIME_GLOBAL,
@@ -96,11 +96,16 @@ export function createElectronRuntime (seed: RuntimeSeed, factories: RuntimeFact
   for (const specifier of ELECTRON_SPECIFIERS) table.define(specifier, composed)
   table.define(REMOTE_MAIN_SPECIFIER, createRemoteMain())
 
+  const resolveFrom = createResolver(table, sourceFiles(parts, table))
+  // The page's own `require`, which cannot know the folder of the script that calls it.
+  Object.assign(table.require, { resolve: resolveFrom(undefined) })
   const api: RuntimeApi = {
     parts,
+    resolveFrom,
     require: table.require,
     define: table.define,
     process: roleProcesses(parts),
+    console: roleConsoles(table, parts.global),
     expects: (global) => parts.windows.expects?.(global) === true,
     adopt: (frame) => {
       if (parts.config === null) throw refuse('BrowserWindow', 'invalid-usage', 'A hidden frame joins the runtime a boot started, and this page has no boot.')
@@ -109,6 +114,24 @@ export function createElectronRuntime (seed: RuntimeSeed, factories: RuntimeFact
     }
   }
   return api
+}
+
+/**
+ * What `require.resolve` may answer a path for: a file the config names in `sources`, which the site holds in another
+ * form and the page's files do not, and a file the page's `fs` finds at that path (one the app packed). The `fs` is the
+ * table's, asked at the call; where it cannot answer synchronously, the path is no file.
+ */
+function sourceFiles (parts: RuntimeParts, table: ModuleTable): SourceFiles {
+  const root = parts.config?.appPath ?? '/'
+  const entries = new Set((parts.config?.sources ?? []).map((entry) => placeIn(root, entry)))
+  return (path) => {
+    if (entries.has(path)) return true
+    try {
+      return (table.require('fs') as { statSync (path: string): { isFile (): boolean } }).statSync(path).isFile()
+    } catch {
+      return false
+    }
+  }
 }
 
 /** The module over `members`, given its own `remote`. A name not among them reads as a function that throws by name. */
@@ -150,6 +173,26 @@ function roleProcesses (parts: RuntimeParts): RuntimeApi['process'] {
     }
     return main
   }
+}
+
+/** `RuntimeApi.console`: the realm's own `console` for every role but main, whose own is made at main's first use of it, before a page's script runs. */
+function roleConsoles (table: { readonly require: (specifier: string) => unknown }, global: RealmGlobal): RuntimeApi['console'] {
+  let main: Console | undefined
+  const realm = (): Console => {
+    try { return table.require('console') as Console } catch { return (global as { console?: Console }).console ?? console }
+  }
+  return (role) => role === 'main' ? (main ??= ownConsole(realm())) : realm()
+}
+
+/** A console that prints through `shared`'s methods as they are now. A class it holds (`console.Console`) and what is added to `shared` later are read off it. */
+function ownConsole (shared: Console): Console {
+  const own = Object.create(shared) as Record<string, unknown>
+  for (const [name, member] of Object.entries(Object.getOwnPropertyDescriptors(shared))) {
+    if (typeof member.value !== 'function' || /^[A-Z]/.test(name)) continue
+    // orivon:locked-global -- `own` is main's console, made above, never a page global
+    Object.defineProperty(own, name, { value: (member.value as (...args: unknown[]) => unknown).bind(shared), writable: true, configurable: true, enumerable: true })
+  }
+  return own as unknown as Console
 }
 
 function realmProcess (global: RealmGlobal): ProcessLike {
@@ -235,7 +278,9 @@ function joinTab (env: BootEnv, tab: RuntimeApi): RuntimeApi {
   table.define(REMOTE_MAIN_SPECIFIER, createRemoteMain())
   const { ipc, app, windows } = tab.parts
   const parts: RuntimeParts = { ...env, orivon: global.orivon ?? env.orivon, electron: electronOf(() => electron), ipc, app, windows }
-  return { parts, require: table.require, define: table.define, process: roleProcesses(parts), adopt: tab.adopt, expects: tab.expects ?? (() => false) }
+  const resolveFrom = createResolver(table, sourceFiles(parts, table))
+  Object.assign(table.require, { resolve: resolveFrom(undefined) })
+  return { parts, resolveFrom, require: table.require, define: table.define, process: roleProcesses(parts), console: roleConsoles(table, parts.global), adopt: tab.adopt, expects: tab.expects ?? (() => false) }
 }
 
 /**

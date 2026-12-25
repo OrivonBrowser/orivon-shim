@@ -1,7 +1,8 @@
 // The Web Worker that makes the threads of a page that waits (page-wait.ts). A Web Worker starts only through the event
 // loop of the realm that made it, which a waiting page never turns. This one's loop is never held, so a thread it makes
-// runs while the page spins, however many the page makes in one turn and however soon after its last wait. It keeps one
-// Worker started ahead, so a new thread has only its own module left to load. The page holds each as a `LinkedWorker`
+// runs while the page spins, however many the page makes in one turn and however soon after its last wait. From the first
+// thread on it keeps one Worker started ahead, so the next has only its own module left to load; not before, since that
+// takes a processor from a page that starts, and most pages that may wait never start a thread. The page holds each as a `LinkedWorker`
 // (linked-worker.ts).
 //
 // It is a script of a few lines and not the runtime, which would be read and compiled once more to relay messages.
@@ -15,7 +16,7 @@ const prepare = () => {
   const made = {}
   try {
     made.worker = new Worker(url, { type: 'module', name: 'WorkerThread' })
-    made.worker.onerror = (event) => { event.preventDefault(); made.failed = event.message || missing || 'its Worker did not start' }
+    made.worker.onerror = (event) => { event.preventDefault(); made.failed = event.message || missing || '' }
   } catch (error) {
     made.failed = String((error && error.message) || error)
   }
@@ -25,11 +26,10 @@ self.onmessage = ({ data }) => {
   if (data.url !== undefined) {
     url = data.url
     missing = data.missing
-    ahead = prepare()
     self.postMessage('ready')
     return
   }
-  const { worker, failed } = ahead
+  const { worker, failed } = ahead ?? prepare()
   const { link } = data
   ahead = prepare()
   const report = (message) => { link.postMessage({ type: 'error', message }) }

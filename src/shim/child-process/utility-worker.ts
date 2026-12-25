@@ -18,7 +18,7 @@ import '../v8/v8.js'
 import { registerBuiltin } from '../polyfills/cjs-builtins.js'
 import workerThreads from '../polyfills/worker-threads.js'
 import wasi from '../wasi/node-wasi.js'
-import type { ParentChannel } from '../worker/parent.js'
+import { parentOf } from '../worker/parent.js'
 import type { ToWorker } from '../worker/protocol.js'
 import childProcess from './index.js'
 import { type UtilityProcessStart, type UtilityScope, runUtility } from './utility-runtime.js'
@@ -35,10 +35,7 @@ const scope = globalThis as unknown as UtilityScope & {
   onmessage: ((event: MessageEvent<ToWorker | UtilityProcessStart>) => void) | null
 }
 const handlers: Array<(message: ToWorker) => void> = []
-const parent: ParentChannel = {
-  post: (message, transfer = []) => { scope.postMessage(message, transfer) },
-  onMessage: (handler) => { handlers.push(handler) }
-}
+const parent = parentOf((message, transfer) => { scope.postMessage(message, transfer) }, (handler) => { handlers.push(handler) })
 
 scope.onmessage = (event) => {
   const message = event.data

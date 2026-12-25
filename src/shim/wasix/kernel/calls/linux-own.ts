@@ -2,9 +2,9 @@
 
 import type { LinuxCalls } from './linux.js'
 
-/** What the module `orivon_32v1` has beside `syscall`, a bit for each function: 2 is `preempt`
- *  (guest/local/preempt.ts), 4 the three `dl_` ones (guest/local/modules.ts). */
-const FUNCTIONS = 2 | 4
+/** What the module `orivon_32v1` has beside `syscall`, a bit for each function: 1 is `intl` (guest/local/intl.ts), 2
+ *  `preempt` (guest/local/preempt.ts), 4 the three `dl_` ones (guest/local/modules.ts). */
+const FUNCTIONS = 1 | 2 | 4
 
 export const linuxOwn: LinuxCalls = {
   /**

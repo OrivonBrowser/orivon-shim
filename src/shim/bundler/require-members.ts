@@ -1,7 +1,8 @@
 // What a CommonJS file does with `require` beside calling a literal request, which esbuild leaves to a stand-in that
 // throws: a request made at run time, `require.resolve`, `resolve.paths`, `cache` and `extensions`. Each becomes a
 // member of the file's own `require` (polyfills/bundle-require.ts), and a `require.resolve` of one string carries the
-// file it names, so that `require` of the path it answers is the bundled module.
+// file it names, so that `require` of the path it answers is the bundled module. A file that runs apart from the page
+// (apart.ts) is named and not carried.
 //
 // A program that reads `require.cache` needs more: an entry it deletes has to run again, which esbuild's one-time
 // wrapper cannot do. In a build whose files read it, each CommonJS file is wrapped in a factory the cache runs, and a
@@ -20,6 +21,7 @@ import type { PluginBuild } from 'esbuild'
 import { entryFiles, isEsm, OWN_MODULE } from './program-identity.ts'
 import type { PlaceOf } from './program-identity.ts'
 import { esbuildBundles } from './runtime-imports.ts'
+import type { ReplacedPackages } from './replace.ts'
 import { maskSource } from './source-mask.ts'
 import { afterPrologue, nodesOf, parseJavaScript, toJavaScript } from './source-pass.ts'
 import type { AnyNode, SourceStep } from './source-pass.ts'
@@ -44,6 +46,8 @@ const READS_CACHE = /(?<![\w$.])require\s*(?:\.\s*cache(?![\w$])|\[\s*['"]cache[
 const REQUESTS = /(?:(?<![\w$.])(?:require(?:\s*\.\s*resolve)?|import)\s*\(\s*|(?<![\w$.])(?:from|import)\s+)(['"])([^'"\\\n]+)\1/g
 /** A `require` made by `createRequire`, whose `resolve` of one string is bundled as the file's own is. */
 const CREATED_RESOLVE = /createRequire[\s\S]*?\.\s*resolve\s*\(/
+/** A package, a file of one, or a file beside the one that asks, as `require` names it. */
+const REQUEST_NAME = /^(?:\.{1,2}\/|@[a-z0-9~-][\w.~-]*\/)?[a-z0-9~-][\w.~-]*(?:\/[\w.~-]+)*$/i
 /** What esbuild loads as code or data, so that a `require` of it can be written into the bundle. */
 const LOADABLE = new Set(['.js', '.cjs', '.json', '.ts', '.cts', '.jsx', '.tsx'])
 
@@ -67,7 +71,7 @@ function nodeResolve (request: string, file: string): string | undefined {
 }
 
 /** Whether a file the program is made of reads `require.cache`: the files its strings name, from the entry points. */
-function programReadsCache (entries: ReadonlySet<string>, shimTree: (file: string) => boolean): boolean {
+function programReadsCache (entries: ReadonlySet<string>, shimTree: (file: string) => boolean, apart: (file: string) => boolean): boolean {
   const seen = new Set(entries)
   for (const file of seen) {
     let source: string
@@ -79,13 +83,16 @@ function programReadsCache (entries: ReadonlySet<string>, shimTree: (file: strin
     }
     for (const match of source.matchAll(REQUESTS)) {
       const found = BUILTINS.has(match[2] as string) || (match[2] as string).startsWith('node:') ? undefined : nodeResolve(match[2] as string, file)
-      if (found !== undefined && /\.[cm]?[jt]sx?$/.test(found) && !shimTree(found)) seen.add(found)
+      if (found !== undefined && /\.[cm]?[jt]sx?$/.test(found) && !shimTree(found) && !apart(found)) seen.add(found)
     }
   }
   return false
 }
 
 interface Change { readonly start: number, readonly end: number, readonly text: string }
+
+/** What a file is made of beside its changes: `head` is run before it. */
+interface Rewritten { readonly changes: Change[], readonly head: string }
 
 const stringOf = (node: AnyNode | undefined): string | undefined =>
   node?.type === 'Literal' && typeof node.value === 'string'
@@ -111,10 +118,12 @@ function declaresRequire (nodes: readonly AnyNode[]): boolean {
     ((node.type === 'ImportSpecifier' || node.type === 'ImportDefaultSpecifier') && names(node.local as AnyNode)))
 }
 
-export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packageSources: string, shimTree: (file: string) => boolean): SourceStep {
+export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packageSources: string, shimTree: (file: string) => boolean, replaced: ReplacedPackages, apart: (file: string) => boolean): SourceStep {
+  /** A module that stands in for a package: the shim's, or one the build gave. */
+  const own = (file: string): boolean => shimTree(file) || replaced.holds(file)
   let cached = false
   build.onStart(() => {
-    cached = build.initialOptions.bundle === true && programReadsCache(entryFiles(build, packageSources), shimTree)
+    cached = build.initialOptions.bundle === true && programReadsCache(entryFiles(build, packageSources), shimTree, apart)
   })
 
   /** The file the build bundles for `request` made from `file`, if it is one it can write a `require` of. */
@@ -124,6 +133,13 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
     return found.errors.length === 0 && !found.external && found.namespace === 'file' && isFile(found.path) ? found.path : undefined
   }
 
+  /**
+   * The file whose path `request` is known by, for the bundled file `target`: itself, but for a package a module of the
+   * shim's or of the build's answers, where it is the installed package's, as in Node, and nothing where none is installed.
+   */
+  const namedFile = (target: string, request: string, file: string): string | undefined =>
+    own(target) && !own(file) ? nodeResolve(request, file) : target
+
   /** `import.meta.resolve` of a builtin or a package, which the page's own cannot answer. */
   const metaChanges = async (source: string, mask: string, file: string): Promise<Change[]> => {
     const changes: Change[] = []
@@ -132,7 +148,8 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
       const request = call?.[2]
       if (call === null || request === undefined || /^(?:\.{0,2}\/|[a-z][a-z0-9+.-]+:)/i.test(request)) continue
       const builtin = BUILTINS.has(request)
-      const target = builtin ? undefined : await bundledFile(request, file, 'require-resolve')
+      const held = builtin ? undefined : await bundledFile(request, file, 'require-resolve')
+      const target = held === undefined ? undefined : namedFile(held, request, file)
       if (!builtin && target === undefined) continue
       const end = match.index + match[0].length + call[0].length
       const lines = source.slice(match.index, end).replace(/[^\n]/g, '')
@@ -147,18 +164,52 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
    */
   const resolvedChanges = async (call: AnyNode, request: string, source: string, file: string): Promise<Change[]> => {
     const target = await bundledFile(request, file, 'require-resolve')
-    if (target === undefined) return []
-    const path = placeOf(target).filename
+    const named = target === undefined ? undefined : namedFile(target, request, file)
+    if (target === undefined || named === undefined) return []
+    const path = placeOf(named).filename
     const given = (call.arguments as AnyNode[])[1]
     const lines = (from: number, to: number): string => source.slice(from, to).replace(/[^\n]/g, '')
-    const answer = LOADABLE.has(extname(target))
+    const answer = LOADABLE.has(extname(target)) && !apart(target)
       ? `${HELPER}.known(${path}, () => require(${JSON.stringify(request)})${lines(call.start, given?.start ?? call.end)})`
-      : `(${path}${lines(call.start, given?.start ?? call.end)})`
+      : `${apart(target) ? 'String' : ''}(${path}${lines(call.start, given?.start ?? call.end)})`
     if (given === undefined) return [{ start: call.start, end: call.end, text: answer }]
     return [
       { start: call.start, end: given.start, text: `${HELPER}.within(${answer}, ${JSON.stringify(request)}, ` },
       { start: given.end, end: call.end, text: `${lines(given.end, call.end)})` }
     ]
+  }
+
+  /**
+   * What a file that hands `require.resolve` on may ask it for, as the members of an object: each request the file gives a
+   * call as its first argument that the build finds a file for. Its path is answered, and nothing of it is bundled.
+   */
+  const requestsNamed = async (nodes: readonly AnyNode[], file: string): Promise<string> => {
+    const members = new Map<string, string>()
+    for (const node of nodes) {
+      const request = node.type === 'CallExpression' ? stringOf((node.arguments as AnyNode[])[0]) : undefined
+      if (request === undefined || members.has(request) || !REQUEST_NAME.test(request)) continue
+      const target = await bundledFile(request, file, 'require-resolve')
+      const named = target === undefined ? undefined : namedFile(target, request, file)
+      if (named !== undefined) members.set(request, placeOf(named).filename)
+    }
+    return [...members].map(([request, path]) => `${JSON.stringify(request)}: ${path}`).join(', ')
+  }
+
+  /**
+   * Statements that hand the bundle the modules a file with a computed `require` names in its data, such as the list a loop
+   * requires one by one: each relative path that is no argument of a call, since a call may name the script of a child.
+   */
+  const listedModules = async (nodes: readonly AnyNode[], source: string, file: string): Promise<string> => {
+    const given = new Set(nodes.flatMap((node) => node.type === 'CallExpression' || node.type === 'NewExpression' ? node.arguments as AnyNode[] : []))
+    const listed = new Map<string, string>()
+    for (const node of nodes) {
+      const request = given.has(node) ? undefined : stringOf(node)
+      if (request === undefined || !/^\.{1,2}\//.test(request)) continue
+      const target = await bundledFile(request, file, 'require-call')
+      if (target === undefined || target === file || !LOADABLE.has(extname(target)) || own(target) || apart(target)) continue
+      listed.set(placeOf(target).filename, request)
+    }
+    return [...listed].map(([path, request]) => `${HELPER}.known(${path}, () => require(${JSON.stringify(request)}));`).join('')
   }
 
   /** The `resolve` calls of the `require`s a file makes with `createRequire`, by any name but `require` itself. */
@@ -179,13 +230,14 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
     return changes
   }
 
-  const requireChanges = async (source: string, file: string, wrap: boolean, ownModule: boolean): Promise<Change[] | undefined> => {
+  const requireChanges = async (source: string, file: string, wrap: boolean, ownModule: boolean): Promise<Rewritten | undefined> => {
     const program = parseJavaScript(source)
     if (program === undefined) return undefined
     const nodes = [...nodesOf(program)]
     if (declaresRequire(nodes)) return undefined
     const changes: Change[] = []
     const handled = new Set<AnyNode>()
+    let computed = false
     const isRequire = (node: AnyNode): boolean => node.type === 'Identifier' && node.name === 'require'
     const member = (node: AnyNode): string | undefined =>
       node.type === 'MemberExpression' && isRequire(node.object as AnyNode) ? (node.computed === true ? stringOf(node.property as AnyNode) : node.property.name as string) : undefined
@@ -216,7 +268,10 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
         const ofModule = !ownModule && callee.type === 'MemberExpression' && callee.computed !== true && callee.object.name === 'module' && callee.property.name === 'require'
         if ((isRequire(callee) || ofModule) && argument !== undefined) {
           if (request === undefined) {
-            if (ofModule || !esbuildBundles(argument)) replace(callee, `${HELPER}.require`)
+            if (ofModule || !esbuildBundles(argument)) {
+              computed = true
+              replace(callee, `${HELPER}.require`)
+            }
           } else {
             if (ofModule) replace(callee, 'require')
             await child(node, request)
@@ -239,10 +294,11 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
           changes.push(...found)
         }
       } else if (!handled.has(node) && ['resolve', 'cache', 'extensions'].includes(member(node) ?? '')) {
-        replace(node.object as AnyNode, `${HELPER}.require`)
+        const requests = member(node) === 'resolve' ? await requestsNamed(nodes, file) : ''
+        replace(node.object as AnyNode, requests === '' ? `${HELPER}.require` : `${HELPER}.naming({ ${requests} })`)
       }
     }
-    return changes
+    return { changes, head: computed ? await listedModules(nodes, source, file) : '' }
   }
 
   return {
@@ -255,16 +311,17 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
       const ownModule = OWN_MODULE.test(mask)
       const wrap = !esm && (cached || namesModuleFields(compiled, mask) || EVAL_MAIN.test(compiled)) && !ownModule && !/\b(?:const|let|class)\s+exports(?![\w$])/.test(mask)
       const changes = await metaChanges(compiled, mask, file)
-      if (!esm && (wrap || WANTS.test(compiled) || EVAL_REQUIRE.test(compiled) || EVAL_FILE.test(compiled))) changes.push(...await requireChanges(compiled, file, wrap, ownModule) ?? [])
+      const own = !esm && (wrap || WANTS.test(compiled) || EVAL_REQUIRE.test(compiled) || EVAL_FILE.test(compiled)) ? await requireChanges(compiled, file, wrap, ownModule) : undefined
+      changes.push(...own?.changes ?? [])
       if (CREATED_RESOLVE.test(compiled)) changes.push(...await createdChanges(compiled, file))
       const usesHelper = changes.some((change) => change.text.includes(HELPER))
       const wraps = wrap && parseJavaScript(compiled) !== undefined
       if (changes.length === 0 && !wraps) return undefined
       let contents = compiled
       for (const change of changes.sort((a, b) => b.start - a.start || b.end - a.end)) contents = contents.slice(0, change.start) + change.text + contents.slice(change.end)
-      const own = placeOf(file).filename
-      const head = `var ${HELPER} = require(${JSON.stringify(RUNTIME)}).bundleRequire(${own});`
-      if (wraps) contents = `${head}module.exports = ${HELPER}.define(${own}, module, function (exports, module) {${contents.replace(/^#!/, '//')}\n})`
+      const path = placeOf(file).filename
+      const head = `var ${HELPER} = require(${JSON.stringify(RUNTIME)}).bundleRequire(${path});${own?.head ?? ''}`
+      if (wraps) contents = `${head}module.exports = ${HELPER}.define(${path}, module, function (exports, module) {${contents.replace(/^#!/, '//')}\n})`
       else if (usesHelper) contents = afterPrologue(contents, head)
       return { contents, loader: 'js' }
     }

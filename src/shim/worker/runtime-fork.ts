@@ -314,7 +314,8 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
 
   const pipes = new Map((start.pipes ?? []).map((fd) => [fd, new PipeEnd({
     data: (data) => { parent.post(data === undefined ? { type: 'pipe', fd } : { type: 'pipe', fd, data }) },
-    ack: (bytes) => { parent.post({ type: 'pipe-ack', fd, bytes }) }
+    ack: (bytes) => { parent.post({ type: 'pipe-ack', fd, bytes }) },
+    closed: () => { parent.post({ type: 'pipe-closed', fd }) }
   }, liveness)]))
   ;(scope as unknown as Record<symbol, unknown>)[PROCESS_PIPES] = pipes
 
@@ -325,6 +326,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
     else if (message.type === 'stdin-end') proc.stdin.push(null)
     else if (message.type === 'pipe') pipes.get(message.fd)?.receive(message.data)
     else if (message.type === 'pipe-ack') pipes.get(message.fd)?.acked(message.bytes)
+    else if (message.type === 'pipe-closed') pipes.get(message.fd)?.broken()
     else if (message.type === 'disconnect') closeChannel()
   }
   // IPC is held until the module has run, or until it listens for 'message', which a
@@ -337,7 +339,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
     for (const message of early ?? []) deliver(message)
   }
   // Input is a pipe the program reads when it likes, so it is never held: a module may await it at its top.
-  parent.onMessage((message) => { if (held === undefined || message.type === 'stdin' || message.type === 'stdin-end' || message.type === 'pipe' || message.type === 'pipe-ack') deliver(message); else held.push(message) })
+  parent.onMessage((message) => { if (held === undefined || message.type === 'stdin' || message.type === 'stdin-end' || message.type === 'pipe' || message.type === 'pipe-ack' || message.type === 'pipe-closed') deliver(message); else held.push(message) })
   for (const method of ['on', 'addListener', 'once', 'prependListener', 'prependOnceListener', 'off', 'removeListener', 'removeAllListeners'] as const) {
     const register = (proc as unknown as Record<string, unknown>)[method] as ((event: string, ...rest: unknown[]) => unknown) | undefined
     if (register === undefined) continue

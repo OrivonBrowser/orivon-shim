@@ -13,7 +13,7 @@ afterEach(() => { vi.unstubAllGlobals() })
 it('hands a kernel a module it takes as its own, compiling nothing', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(SHARED)))
   const program = await loadProgram('/bin/prepared.wasm', [], ORIGIN)
-  if (program.kind !== 'threaded' || program.prepared === undefined) throw new Error(`not prepared: ${program.kind}`)
+  if (program.kind !== 'threaded' || program.prepared === undefined || program.bytes === undefined) throw new Error(`not prepared: ${program.kind}`)
 
   const compile = vi.fn(WebAssembly.compile)
   const compiler = new Compiler({ ...WebAssembly, compile }, true)

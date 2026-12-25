@@ -17,7 +17,9 @@ import { decode, Mailbox } from './port-mailbox.js'
 import { type WireError, toWireError } from './protocol.js'
 import { servePicked } from './served-picks.js'
 import type { PickCalls } from './symbols.js'
-import { isWritableDescriptor, type Relayed, relayWritable, type WritableDescriptor } from './relayed-writable.js'
+import { isWritableDescriptor, relayWritable, type Relayed, type WritableDescriptor, type Written } from './relayed-writable.js'
+import { pageLane } from './datagram-lane.js'
+import type { UdpSocket } from '../../contracts/handles.js'
 import { CALL_BY, LATE, NOTICES, ReplyWriter, STORE_CHANGE, STORE_SHARED, type SharesNames, encodeReply } from './sync-channel.js'
 
 /** The `orivon.fs` calls the page's blocking twin has a form of. */
@@ -78,6 +80,8 @@ export interface HandleDescriptor {
   readonly data: Readonly<Record<string, unknown>>
   /** Property name to pumped-stream number. */
   readonly pumped: Readonly<Record<string, number>>
+  /** A UDP socket's `readable` and `writable`, on a port of their own (datagram-lane.ts); `writable` is the number `written` names. */
+  readonly datagrams?: { readonly port: MessagePort, readonly writable: number }
 }
 
 export type ServerMessage =
@@ -92,7 +96,7 @@ export type ServerMessage =
 interface LiveHandle {
   readonly handle: Record<string, unknown>
   /** Its writable streams. */
-  readonly writing?: readonly Relayed[]
+  readonly writing?: readonly Written[]
   /** What a page that waits opens in the handle's place (by-name.ts). */
   named?: { readonly path: string, readonly flags: string }
 }
@@ -117,13 +121,19 @@ function exactly (file: BlockingFile, method: string, args: unknown[]): unknown 
 
 /** Whether a call only reads, so that it can be made twice. */
 function onlyLooks (request: CallRequest): boolean {
-  if ('handle' in request) return request.method === 'read' || request.method === 'stat'
+  if ('method' in request) return request.method === 'read' || request.method === 'stat'
   return 'path' in request && request.path[0] === 'fs' && ['stat', 'readFile', 'readdir'].includes(request.path[1] ?? '')
 }
 
 function isHandle (value: unknown): value is Record<string, unknown> & { close: () => Promise<void> } {
   return typeof value === 'object' && value !== null &&
     typeof (value as { id?: unknown }).id === 'string' && typeof (value as { close?: unknown }).close === 'function'
+}
+
+/** A handle whose streams carry datagrams: the only kind that says which it could not send. */
+function isUdpSocket (handle: object): handle is UdpSocket {
+  const { readable, writable, refusals } = handle as Partial<UdpSocket>
+  return refusals instanceof ReadableStream && readable instanceof ReadableStream && writable instanceof WritableStream
 }
 
 function isStream (value: unknown): value is ReadableStream | WritableStream {
@@ -221,7 +231,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
   const handles = new Map<number, LiveHandle>()
   const readers = new Map<number, ReadableStreamDefaultReader<unknown>>()
   /** The writable streams a Worker holds, until each is over. */
-  const writables = new Map<number, Relayed>()
+  const writables = new Map<number, Written>()
   /** Every spawnSync grandchild currently running on this server's behalf -- killed by dispose(), never otherwise (each entry removes itself once its own call finishes, win or lose). */
   const liveSpawnSync = new Set<() => void>()
   /** The calls a Worker may still abandon, by call id. */
@@ -242,26 +252,38 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
     return Object.fromEntries(Object.entries(value as object).map(([key, item]) => [key, encode(item, transfer)]))
   }
 
+  const writableOver = (id: number) => (error?: unknown): void => {
+    writables.delete(id)
+    if (!disposed) post({ written: id, ...(error === undefined ? {} : { error: wireErrorOf(error) }) })
+  }
+
   const relay = (stream: WritableStream<unknown>, transfer: Transferable[]): WritableDescriptor => {
     const id = nextId++
-    const relayed = relayWritable(stream, (error) => {
-      writables.delete(id)
-      if (!disposed) post({ written: id, ...(error === undefined ? {} : { error: wireErrorOf(error) }) })
-    })
-    writables.set(id, relayed)
+    const relayed = relayWritable(stream, writableOver(id))
+    writables.set(id, relayed.written)
     transfer.push(relayed.stream as unknown as Transferable)
     return { __orivonWritable: id, stream: relayed.stream }
   }
 
+  const laneFor = (socket: UdpSocket, writing: Written[], transfer: Transferable[]): NonNullable<HandleDescriptor['datagrams']> => {
+    const id = nextId++
+    const { port, written } = pageLane(socket.readable, socket.writable, wireErrorOf, writableOver(id))
+    writables.set(id, written)
+    writing.push(written)
+    transfer.push(port)
+    return { port, writable: id }
+  }
+
   const describe = (handle: Record<string, unknown>, transfer: Transferable[]): HandleDescriptor => {
     const id = nextId++
-    const writing: Relayed[] = []
+    const writing: Written[] = []
     handles.set(id, { handle, writing })
     const methods: string[] = []
     const data: Record<string, unknown> = {}
     const pumped: Record<string, number> = {}
+    const datagrams = isUdpSocket(handle) ? laneFor(handle, writing, transfer) : undefined
     for (const name of propertyNames(handle)) {
-      if (name === 'closed') continue
+      if (name === 'closed' || (datagrams !== undefined && (name === 'readable' || name === 'writable'))) continue
       const value = handle[name]
       if (typeof value === 'function') methods.push(name)
       else if (value instanceof ReadableStream && HANDLE_STREAMS.has(name)) pumped[name] = pump(value)
@@ -276,7 +298,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
       () => { handles.delete(id); post({ closed: id }) },
       (error: unknown) => { handles.delete(id); post({ closed: id, error: wireErrorOf(error) }) }
     )
-    return { __orivonHandle: id, methods, data, pumped }
+    return { __orivonHandle: id, methods, data, pumped, ...(datagrams === undefined ? {} : { datagrams }) }
   }
 
   const pump = (stream: ReadableStream<unknown>): number => {
@@ -564,7 +586,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
       handles.clear()
       await Promise.allSettled(open.map(async ({ handle, writing = [] }) => {
         // In this turn unless something the Worker wrote is still being written: what it held may be asked for at once.
-        const before = writing.flatMap((relayed) => relayed.written(relayed.arrived()) ?? [])
+        const before = writing.flatMap((relayed) => relayed.written(relayed.arrived) ?? [])
         if (before.length > 0) await Promise.all(before)
         await (handle.close as () => Promise<void>)()
       }))

@@ -1,8 +1,8 @@
 // The esbuild plugin a port bundles its app with, so `import 'fs'` or
 // `require('net')` resolves to this shim. Loaded from another repository
 // under Node's type stripping, or as index.js, its generated plain-JavaScript
-// form: erasable TypeScript only, node: imports only but for plugin-options.ts
-// beside it (named with its `.ts`, as type stripping needs), and the alias
+// form: erasable TypeScript only, node: imports only but for the files of this
+// folder (named with their `.ts`, as type stripping needs), and the alias
 // table read as JSON beside this file (README.md).
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
@@ -29,6 +29,8 @@ import { escapeFilter, exactly, registerBareHooks } from './resolve-filters.ts'
 import { registerSyncHold } from './sync-agent.ts'
 import { registerWorkerRuntimeFile } from './worker-runtime-file.ts'
 import { listPackaged, holdsChildProcess } from './packaged-programs.ts'
+import { replacedPackages } from './replace.ts'
+import { apartFiles } from './apart.ts'
 
 interface AliasTable {
   readonly virtualRoot: string
@@ -167,9 +169,9 @@ function wrapperName (file: string): string {
   return relative(PACKAGE_ROOT, file).split(sep).join('/')
 }
 
-/** A resolved path of this package, answered as `require()` gets it: through a wrapper that exports the module's default. */
-function requireWrapper (file: string): OnResolveResult {
-  return { path: wrapperName(file), namespace: REQUIRE_NAMESPACE, pluginData: file }
+/** A resolved path, answered as `require()` gets it: through a wrapper that exports the module's default. */
+function requireWrapper (file: string, name = wrapperName(file)): OnResolveResult {
+  return { path: name, namespace: REQUIRE_NAMESPACE, pluginData: file }
 }
 
 /** The namespace of the empty module `inject` gets where nothing names `Atomics.wait`. */
@@ -182,10 +184,9 @@ const SHIM_SUBPATHS: Readonly<Record<string, string>> = {
   'orivon-node-shim/sync-ready': join(SHIM_DIR, 'fs', 'sync-ready.ts')
 }
 
-/** npm packages whose API the shim provides in a module of its own, so code written for the package runs unchanged. */
-const PACKAGE_REPLACEMENTS: Readonly<Record<string, string>> = {
-  'better-sqlite3': join(SHIM_DIR, 'sqlite', 'better-sqlite3.ts')
-}
+/** The one npm package the shim provides in a module of its own (sqlite/), so code written for it runs unchanged. */
+const BETTER_SQLITE3 = join(SHIM_DIR, 'sqlite', 'better-sqlite3.ts')
+const ADDON_NAMESPACE = 'orivon-shim-addon'
 
 /**
  * Files a port copies next to its bundle and lists in its manifest's `assets`: the SQLite engine fetches `sqlite3.wasm`
@@ -225,7 +226,7 @@ function packageRequest (name: string): string {
 }
 
 type BrowserEntries = readonly (readonly [string, string | false])[]
-export interface PackageInfo { readonly dir: string, readonly main: string, readonly browser: BrowserEntries }
+export interface PackageInfo { readonly dir: string, readonly name: string, readonly main: string, readonly browser: BrowserEntries }
 const packages = new Map<string, PackageInfo | undefined>()
 
 /**
@@ -246,7 +247,7 @@ export function packageOf (file: string): PackageInfo | undefined {
         const main: string = typeof json.main === 'string' ? json.main : 'index.js'
         const field = json.browser
         const browser: BrowserEntries = typeof field === 'string' ? [[main, field]] : (typeof field === 'object' && field !== null ? Object.entries(field) : [])
-        const info: PackageInfo = { dir, main, browser }
+        const info: PackageInfo = { dir, name: json.name, main, browser }
         for (const seen of visited) packages.set(seen, info)
         return info
       }
@@ -483,6 +484,9 @@ export interface StandIn {
   readonly line: number
 }
 
+/** `since`: only where the version of the package installed for the importing file has this major version or a later one. */
+export interface Replacement { readonly file: string, readonly since?: number }
+
 /** Each option but `asyncContext` is off where it is left out; README.md says what each is for, and what the plugin does with none. */
 export interface ShimPluginOptions {
   /**
@@ -538,6 +542,19 @@ export interface ShimPluginOptions {
   readonly workerRuntimeUse?: { found: boolean } | undefined
   /** Set by the plugin on the build of a child, never by its caller. */
   readonly shared?: { readonly found: Map<string, { readonly path: string, readonly file: string, guessed: boolean, held?: boolean }>, readonly from: string }
+  /**
+   * npm packages answered by a module of the build's own, beside the ones this package stands in for: by the name code
+   * imports, the module's file. A `require()` of one answers the module's default export where that is a function or an
+   * object. A name the shim answers itself is an error.
+   */
+  readonly replace?: Readonly<Record<string, string | Replacement>>
+  /** Native add-on packages whose binding throws when it is called and not when it is required (`addon/deferred.ts`). */
+  readonly deferAddons?: readonly string[]
+  /**
+   * Files of the app that run apart from the page: a `require.resolve` that names one answers its path, and no bundle
+   * holds it. A relative one is taken from the build's working folder.
+   */
+  readonly apart?: readonly string[]
   /** Given a list, the plugin fills it with each child bundle it wrote: its name below the output, and its path. */
   readonly children?: Array<{ readonly name: string, readonly path: string }> | undefined
 }
@@ -552,6 +569,22 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
         const file = dir === undefined ? undefined : nodeExportOf(dir)
         return file === undefined ? undefined : { path: file }
       })
+      const replaced = replacedPackages(options.replace, {
+        workingDir: build.initialOptions.absWorkingDir ?? process.cwd(),
+        reserved: (name) => name.startsWith('node:') || NODE_BUILTINS.has(name) || TABLE.entries.some((entry) => entry.specifier === name) || name === 'better-sqlite3' || name === REMOTE_MAIN || name === '@sqlite.org/sqlite-wasm' || name.startsWith('orivon-node-shim/'),
+        packageOf,
+        shimTree: isShimTree
+      })
+      const apart = apartFiles(options.apart, build.initialOptions.absWorkingDir ?? process.cwd())
+      // Before every other hook that answers a package's name, so the caller's module is the answer whatever the package ships.
+      if (replaced.names.length > 0) {
+        build.onResolve({ filter: exactly(replaced.names) }, (args) => {
+          if (args.kind === 'entry-point') return undefined
+          const file = replaced.answer(args.path, args.resolveDir, args.importer)
+          if (file === undefined) return undefined
+          return args.kind === 'require-call' ? requireWrapper(file, replaced.nameOf(file)) : { path: file }
+        })
+      }
       // Where this plugin builds the threads' scripts, for Node, beside a page that would take its browser builds.
       const pooled = options.builds === undefined && options.dirname === undefined && options.forks !== false && !takesNodeBuilds(options.builds, options.role) && build.initialOptions.platform !== 'node'
       const pools = pooled ? [registerThreadPools(build)] : []
@@ -565,13 +598,14 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       const requireEsm = registerRequireEsm(build, isShimTree)
       registerBareHooks(build, [absent, requireEsm.bare, registerNodeDefaultExport(build)])
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))
-      const context = registerContext(build, options.asyncContext ?? (options.modules === 'shared' ? true : 'auto'), PACKAGE_SOURCES, specifiers, (plugin) => plugin.name === 'orivon-shim')
+      const context = registerContext(build, options.asyncContext ?? (options.modules === 'shared' ? true : 'auto'), PACKAGE_SOURCES, specifiers, (plugin) => plugin.name === 'orivon-shim', replaced, apart)
       const optional = registerOptions(build, options, isShimTree, PACKAGE_SOURCES, TABLE.virtualRoot)
       // Before the source pass, whose `onLoad` would otherwise answer for the entry the hold stands in for.
       registerSyncHold(build, {
         shared: options.modules === 'shared',
         skip: options.role === 'preload' || options.role === 'process',
         isShimTree,
+        apart,
         // The module the helper loads to run a synchronous child is built with the same plugin.
         plugin: () => orivonShimPlugin()
       })
@@ -614,9 +648,9 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       // Every change to an app's own files is a step of this one pass, in the order given.
       // An Electron app's processes are listed in its manifest and built by their own builds (`dirname`).
       const workerRuntimeUse = options.workerRuntimeUse ?? { found: false }
-      const forked = options.dirname === undefined ? [registerChildModules(build, { ...options, workerRuntimeUse }, TABLE.virtualRoot, join(SHIM_DIR, 'child-signals-install.ts'), (each) => [orivonShimPlugin(each)]).step] : []
+      const forked = options.dirname === undefined ? [registerChildModules(build, { ...options, workerRuntimeUse }, TABLE.virtualRoot, join(SHIM_DIR, 'child-signals-install.ts'), (each) => [orivonShimPlugin(each)], apart).step] : []
       const warned = options.builds === undefined && !takesNodeBuilds(options.builds, options.role) ? [registerBrowserBuildsWarning(build, isShimTree, pooled ? THREAD_POOLS : undefined)] : []
-      registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...(options.dirname === undefined && options.role !== 'preload' ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : []), namedFeaturesStep(build, options.modules === 'shared', isShimTree), globalBindingsStep(build, isShimTree), ...(bare ? [bareGlobalsStep(build, isShimTree, options.shared === undefined)] : []), requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree), ...(context.step === undefined ? [] : [context.step]), ...pools, requireEsm.step])
+      registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...(options.dirname === undefined && options.role !== 'preload' ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : []), namedFeaturesStep(build, options.modules === 'shared', isShimTree), globalBindingsStep(build, isShimTree), ...(bare ? [bareGlobalsStep(build, isShimTree, options.shared === undefined)] : []), requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree, replaced, apart), ...(context.step === undefined ? [] : [context.step]), ...pools, requireEsm.step])
       // After the children's `onEnd`: a child's bundle may be the only one that starts a Worker.
       if (options.workerRuntime === 'file' && options.modules !== 'shared') {
         build.initialOptions.metafile = true
@@ -641,10 +675,21 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       build.onResolve({ filter: /^vm$/ }, (args) => /[\\/]node_modules[\\/]asn1\.js[\\/]/.test(args.importer) ? { path: 'vm', namespace: 'orivon-unanswered' } : undefined)
       build.onLoad({ filter: /^vm$/, namespace: 'orivon-unanswered' }, () => ({ contents: '', loader: 'js' }))
       build.onResolve({ filter: /^better-sqlite3$/ }, (args) => {
-        const path = PACKAGE_REPLACEMENTS[args.path] as string
         // The package is `module.exports = Database`: a require() gets the default export, not a namespace copy.
-        return args.kind === 'require-call' ? requireWrapper(path) : { path }
+        return args.kind === 'require-call' ? requireWrapper(BETTER_SQLITE3) : { path: BETTER_SQLITE3 }
       })
+      const deferred = new Set(options.deferAddons)
+      if (deferred.size > 0) {
+        build.onResolve({ filter: /^require-addon$/ }, (args) => {
+          const name = packageOf(args.importer)?.name
+          return name !== undefined && deferred.has(name) ? { path: name, namespace: ADDON_NAMESPACE } : undefined
+        })
+        build.onLoad({ filter: /.*/, namespace: ADDON_NAMESPACE }, (args) => ({
+          contents: `import { deferredAddon } from ${JSON.stringify(join(SHIM_DIR, 'addon', 'deferred.ts'))}\nmodule.exports = () => deferredAddon(${JSON.stringify(args.path)})\n`,
+          loader: 'js',
+          resolveDir: SHIM_DIR
+        }))
+      }
       build.onResolve({ filter: /^@electron\/remote\/main$/ }, (args) => optional.shared?.(REMOTE_MAIN, args) ?? { path: REMOTE_MAIN_MODULE })
       // A site that asks for `child_process` gets the programs a WASIX one may need beside its output (packaged-programs.ts).
       let startsChildren = false

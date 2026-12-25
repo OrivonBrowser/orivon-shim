@@ -267,7 +267,7 @@ export interface ChildModules {
  * then, under the path the program names: a pool's worker loads the program's handler by that path, with `require` or
  * `import()`, and a page has no file to read it from.
  */
-export function registerChildModules (build: PluginBuild, options: ShimPluginOptions, virtualRoot: string, signals: string, plugin: (options: ShimPluginOptions) => BuildOptions['plugins']): ChildModules {
+export function registerChildModules (build: PluginBuild, options: ShimPluginOptions, virtualRoot: string, signals: string, plugin: (options: ShimPluginOptions) => BuildOptions['plugins'], apart: (file: string) => boolean): ChildModules {
   const root = rootOf(build, options.appRoot)
   const shared = options.shared
   const children = shared?.found ?? new Map<string, Child>()
@@ -275,7 +275,7 @@ export function registerChildModules (build: PluginBuild, options: ShimPluginOpt
   const listed = (options.forks || []).map((name) => listedFile(name, root))
   const add = (path: string, guessed = false, held = false): Child | undefined => {
     const file = fileAt(path)
-    if (file === undefined || !/\.[cm]?[jt]sx?$/.test(file)) return undefined
+    if (file === undefined || !/\.[cm]?[jt]sx?$/.test(file) || apart(file)) return undefined
     const known = children.get(path)
     const child = known ?? { path, file, guessed }
     if (!guessed) child.guessed = false

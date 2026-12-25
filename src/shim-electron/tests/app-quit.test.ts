@@ -189,6 +189,19 @@ describe('a page that goes', () => {
     expect(log).toEqual(['closed', 'will-quit', 'quit'])
   })
 
+  it('beforeunload asks as a quit does, so an app that hides its window on close unless it quits is left without a question', async () => {
+    const { app, BrowserWindow, log, page, watch } = await start()
+    const window = new BrowserWindow()
+    let quitting = false
+    app.on('before-quit', () => { quitting = true })
+    window.on('close', (event: { preventDefault: () => void }) => { if (!quitting) event.preventDefault() })
+    watch(window)
+    expect(page.dispatch('beforeunload').defaultPrevented).toBe(false)
+    expect(log).toEqual(['before-quit', 'close'])
+    page.dispatch('pagehide', { persisted: false })
+    expect(log).toEqual(['before-quit', 'close', 'closed', 'will-quit', 'quit'])
+  })
+
   it('beforeunload asks nothing of an app with no listener to ask', async () => {
     const { BrowserWindow, page } = await start()
     new BrowserWindow()

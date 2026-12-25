@@ -5,7 +5,7 @@
 import type { SpawnProgram } from '../worker/protocol.js'
 import { readModuleInfo } from '../wasix/module-info.js'
 
-const KERNEL_ONLY: ReadonlySet<string> = new Set(['wasix_32v1', 'wasix_64v1', 'wasi_unstable'])
+const KERNEL_ONLY: ReadonlySet<string> = new Set(['wasix_32v1', 'wasix_64v1', 'orivon_32v1', 'wasi_unstable'])
 
 export function threadedProgram (url: string, bytes: Uint8Array): Extract<SpawnProgram, { kind: 'threaded' }> | undefined {
   let info

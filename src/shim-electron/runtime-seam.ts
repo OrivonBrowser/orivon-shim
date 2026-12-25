@@ -5,6 +5,7 @@
 import type { BootConfig } from './boot-contract.js'
 import type { Orivon } from '../contracts/capability-api.js'
 import type { IpcBus } from './ipc-seam.js'
+import type { AheadFile, HeldStart } from '../shim/worker/protocol.js'
 import type { AppCore, BundleRole, PageHost, ProcessLike, RealmGlobal } from './seams.js'
 import type { FrameJoin, FrameSeat, WindowModel } from './window-seam.js'
 
@@ -36,6 +37,16 @@ export interface RuntimeEnv {
    * fills it once the parts and the modules are composed; a call made before that, while a factory runs, throws by name.
    */
   electron (): Record<string, unknown>
+  /** The program the boot is starting before the app asks (`program-step.ts`), where its config names one. */
+  readonly early?: EarlyFacts
+}
+
+/** The answer of the boot's `program` step. */
+export interface EarlyFacts {
+  /** The Worker the program's first start runs in. Gone once that start took it, after a minute, or if it failed. */
+  worker?: Worker
+  /** What that Worker was told (`prepare`), once it was: a start that says the same takes it. */
+  told?: { readonly held: HeldStart, readonly files: readonly AheadFile[] }
 }
 
 /**
@@ -83,6 +94,8 @@ export type BootEnv = RuntimeSeed & { readonly config: BootConfig }
  * identity's runs. A rejection stops the boot, which shows it with `page.showError`.
  */
 export type BootStep = (env: BootEnv) => void | Promise<void>
+/** The boot's step for the program the app starts first. Runs between the identity and the runtime script; `undefined` where there is none to start. Never throws. */
+export type ProgramStep = (env: BootEnv) => EarlyFacts | undefined
 
 // ---- The two globals
 
@@ -134,6 +147,22 @@ export interface RuntimeApi {
    * and `node:process`, to `globalThis.__orivonElectron.runtime.process('<role>')`.
    */
   process (role: BundleRole): ProcessLike
+  /**
+   * The `console` of a role. For `main`, an object of its own over the realm's: what it is told is printed by the page's
+   * console as it was before the app ran, and a method the app replaces on either is not replaced on the other, as in
+   * Electron, where each is the console of a process. An app that forwards main's lines to its window, whose page prints
+   * them, would otherwise hear each again. For every other role, the realm's own. The plugin binds main's free name
+   * `console`, and the specifiers `console` and `node:console`, to it; `globalThis.console` stays the realm's.
+   */
+  console (role: BundleRole): Console
+  /**
+   * `require.resolve` for the code of one module: a bundle's `require.resolve(...)` asks this for a path the bundle does
+   * not hold, with the folder the module stands in (`src/shim/polyfills/bundle-require.ts`). The answer is Node's `require.resolve`: a built-in by the name it was asked for, and a relative or absolute path as the
+   * absolute path of the file it names, for a file of the app's source tree that the page can name (an entry of the
+   * file the boot config names in `sources`, or a file the app packed). Anything else throws an error whose `code` is
+   * `MODULE_NOT_FOUND`; a path that names no such file is never answered. With no folder, a relative path throws.
+   */
+  resolveFrom (folder: string | undefined): (request: string) => string
   /**
    * Seats a hidden frame in the app: called by the runtime script as it is evaluated in the frame, on the tab's
    * runtime (`parent.__orivonElectron.runtime`), before the frame's runtime is written. The window model finds the

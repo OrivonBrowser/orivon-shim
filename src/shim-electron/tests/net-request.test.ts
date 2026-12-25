@@ -36,14 +36,20 @@ function page (granted: readonly Served[]): ElectronModule {
 
 interface Ran { events: string[], status?: number, headers?: Record<string, unknown>, data: any }
 
-async function run (electron: ElectronModule, options: unknown, write: (sent: any) => void): Promise<Ran> {
+/** `of`: the events Electron told of this request, all of which are waited for; 300 ms more then show one too many. */
+async function run (electron: ElectronModule, options: unknown, write: (sent: any) => void, of: readonly string[] = []): Promise<Ran> {
   return await new Promise((resolve) => {
     const ran: Ran = { events: [], data: '' }
     const sent = electron.net.request(options)
     let data = ''
     let closed = false
     let ended = false
-    const settle = (): void => { if (closed) setTimeout(() => { ran.data = data === '' || data === 'no' ? data : JSON.parse(data); resolve(ran) }, 300) }
+    // 'response' and 'end' may follow 'close', as late as the server is.
+    const settle = (): void => {
+      if (!closed) return
+      if (ran.events.length < of.length) { setTimeout(settle, 10); return }
+      setTimeout(() => { ran.data = data === '' || data === 'no' ? data : JSON.parse(data); resolve(ran) }, 300)
+    }
     for (const name of ['redirect', 'finish', 'abort', 'close']) {
       sent.on(name, (...args: unknown[]) => {
         ran.events.push(name === 'redirect' ? `redirect ${String(args[0])} ${String(args[1])}` : name)
@@ -68,7 +74,7 @@ const expected = (fact: any): Record<string, unknown> => Object.fromEntries(Obje
 describe('net.request, as Electron answers', () => {
   it('a GET: the events, the status and the joined headers', async () => {
     const other = await server()
-    const ran = await run(page([other]), `${other.origin}/echo`, (sent) => sent.end())
+    const ran = await run(page([other]), `${other.origin}/echo`, (sent) => sent.end(), recorded.plain.events)
     expect(ran.events).toEqual(recorded.plain.events)
     expect(ran.status).toBe(200)
     expect(headersOf(ran)).toEqual(expected(recorded.plain))
@@ -83,11 +89,11 @@ describe('net.request, as Electron answers', () => {
   it('redirects: followed, refused and, without followRedirect, cancelled', async () => {
     const other = await server()
     const electron = page([other])
-    const follow = await run(electron, `${other.origin}/redirect`, (sent) => sent.end())
+    const follow = await run(electron, `${other.origin}/redirect`, (sent) => sent.end(), recorded.follow.events)
     expect(follow.events).toEqual(recorded.follow.events)
-    const refused = await run(electron, { url: `${other.origin}/redirect`, redirect: 'error' }, (sent) => sent.end())
+    const refused = await run(electron, { url: `${other.origin}/redirect`, redirect: 'error' }, (sent) => sent.end(), recorded.error.events)
     expect(refused.events).toEqual(recorded.error.events)
-    const manual = await run(electron, { url: `${other.origin}/redirect`, redirect: 'manual' }, (sent) => sent.end())
+    const manual = await run(electron, { url: `${other.origin}/redirect`, redirect: 'manual' }, (sent) => sent.end(), recorded.manualNotFollowed.events)
     expect(manual.events).toEqual(recorded.manualNotFollowed.events)
     const followed = await run(electron, { url: `${other.origin}/redirect`, redirect: 'manual' }, (sent) => { sent.on('redirect', () => sent.followRedirect()); sent.end() })
     expect(followed.status).toBe(200)
