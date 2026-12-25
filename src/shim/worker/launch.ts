@@ -9,10 +9,11 @@ import wasixRuntime from './runtime-wasix.generated.json'
 // The licence notices of the code inside the packed scripts, which a reader of a bundle must still find.
 import './runtime-notices.generated.js'
 
-interface Script { readonly packed: string, url?: string, loading?: Promise<void> | undefined }
+/** `packed` is a function, so that a bundle that starts no child leaves the script out: read here, it would stay in all of them. */
+interface Script { readonly packed: () => string, url?: string, loading?: Promise<void> | undefined }
 
-const full: Script = { packed: runtime.packed }
-const wasixOnly: Script = { packed: wasixRuntime.packed }
+const full: Script = { packed: () => runtime.packed }
+const wasixOnly: Script = { packed: () => wasixRuntime.packed }
 
 const TYPE = 'text/javascript'
 
@@ -27,12 +28,12 @@ function bytesOf (packed: string): Uint8Array<ArrayBuffer> {
 
 /** The script's address, unpacked here and now where no start before this one has done it. */
 function urlOf (script: Script): string {
-  return (script.url ??= URL.createObjectURL(new Blob([inflateRaw(bytesOf(script.packed)) as Uint8Array<ArrayBuffer>], { type: TYPE })))
+  return (script.url ??= URL.createObjectURL(new Blob([inflateRaw(bytesOf(script.packed())) as Uint8Array<ArrayBuffer>], { type: TYPE })))
 }
 
 /** Unpacks off the thread, for a start that can wait. */
 async function load (script: Script): Promise<void> {
-  const bytes = bytesOf(script.packed)
+  const bytes = bytesOf(script.packed())
   // One chunk handed over as it is: a Blob's stream would first copy the bytes out to the browser's blob store.
   const packed = new ReadableStream<Uint8Array<ArrayBuffer>>({ start (controller) { controller.enqueue(bytes); controller.close() } })
   const unpacked = packed.pipeThrough(new DecompressionStream('deflate-raw'))
