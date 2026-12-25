@@ -158,7 +158,7 @@ describe('the callbacks of a handle, beside Node', () => {
   })
 
   it('a one-shot call answers in its caller\'s context', async () => {
-    await besideNode(async ({ fs, zlib, crypto, folder, run, log, wait }) => {
+    await besideNode(async ({ fs, zlib, crypto, folder, run, log, until }) => {
       const file = join(folder, 'f')
       await fs.promises.writeFile(file, 'a')
       run('gzip', () => zlib.gzip('abc', log('gzip')))
@@ -173,7 +173,7 @@ describe('the callbacks of a handle, beside Node', () => {
       run('check', () => crypto.checkPrime(7n, log('checkPrime')))
       run('int', () => crypto.randomInt(5, log('randomInt')))
       run('key', () => crypto.generateKey('hmac', { length: 64 }, log('generateKey')))
-      await wait(400)
+      await until(['gzip', 'brotli', 'stat', 'readFile', 'exists', 'pbkdf2', 'scrypt', 'hkdf', 'generatePrime', 'checkPrime', 'randomInt', 'generateKey'], () => {})
     })
   })
 

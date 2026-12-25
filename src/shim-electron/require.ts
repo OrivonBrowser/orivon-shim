@@ -6,6 +6,8 @@
 // shared-runtime script carries, each given to `RuntimeApi.define` by the script, never imported here. A built-in is
 // defined by its bare name (`fs`), which answers `node:fs` too; one Node offers only with the prefix (`node:sqlite`)
 // is defined with it, so the bare name stays free for the npm package of that name.
+//
+// `require.resolve` is the second half: `createResolver` answers it for a module that knows the folder it stands in.
 
 import { refuse, type ElectronShimError } from './errors.js'
 import type { RealmGlobal, RuntimeApi } from './seams.js'
@@ -57,4 +59,58 @@ export function moduleNotFound (specifier: string): ElectronShimError & { readon
  */
 export function installPageRequire (global: RealmGlobal, runtime: Pick<RuntimeApi, 'require'>): void {
   global.require = runtime.require
+}
+
+// ---- require.resolve
+
+/** Whether the app's source tree holds a file at this absolute path, as far as the page can tell. */
+export type SourceFiles = (path: string) => boolean
+
+/** What Node tries after a request, in its order: the file as named, the extensions, then a folder's index. */
+const SUFFIXES = ['', '.js', '.json', '.node', '/index.js', '/index.json', '/index.node'] as const
+
+/** A request Node reads as a path and not as a package: `.`, `..`, or one that starts `./`, `../` or `/`. */
+function isPath (request: string): boolean {
+  return request === '.' || request === '..' || request.startsWith('./') || request.startsWith('../') || request.startsWith('/')
+}
+
+/** `request` placed in `folder`, as an absolute POSIX path with its `.` and `..` segments folded; a request that starts `/` ignores the folder. */
+export function placeIn (folder: string, request: string): string {
+  const parts: string[] = []
+  for (const part of (request.startsWith('/') ? request : `${folder}/${request}`).split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') parts.pop()
+    else parts.push(part)
+  }
+  return `/${parts.join('/')}`
+}
+
+function resolveNotFound (request: string, detail: string): ElectronShimError & { readonly code: 'MODULE_NOT_FOUND' } {
+  const error = refuse(`require.resolve('${request}')`, 'unimplemented',
+    `Cannot find module '${request}'\n${detail} In an Orivon tab, require.resolve answers a Node built-in module by its name, ` +
+      "and a path to a file of the app's source tree that the page can name: a file the build names as one of the app's own, or a file the app packed.")
+  return Object.assign(error, { code: 'MODULE_NOT_FOUND' as const, requireStack: [] as string[] })
+}
+
+/**
+ * `require.resolve`, for the code of a module that stands in `folder`, as the build gives it. A built-in answers the name it was asked for. A relative request answers the absolute path of the file it
+ * names from `folder`, and an absolute one the path itself, each only where `isFile` says the source tree holds a file
+ * there (after the suffixes Node tries); the answer is never a path nothing is at. A package name, a request of a
+ * relative path with no `folder`, and anything the tree lacks throw `MODULE_NOT_FOUND`: a tab has no `node_modules` to
+ * search, the build having bundled the packages the code requires.
+ */
+export function createResolver (table: Pick<ModuleTable, 'has'>, isFile: SourceFiles): (folder: string | undefined) => (request: string) => string {
+  return (folder) => (request) => {
+    if (typeof request !== 'string') {
+      throw Object.assign(new TypeError(`The "request" argument must be of type string. Received ${request === null ? 'null' : typeof request}`), { code: 'ERR_INVALID_ARG_TYPE' })
+    }
+    if (table.has(request)) return request
+    if (!isPath(request)) throw resolveNotFound(request, 'A package is not searched for: the build bundles the packages the code requires.')
+    if (folder === undefined && !request.startsWith('/')) throw resolveNotFound(request, "The page's own `require` does not know which folder a script stands in.")
+    const target = placeIn(folder ?? '/', request)
+    for (const suffix of SUFFIXES) {
+      if (isFile(`${target}${suffix}`)) return `${target}${suffix}`
+    }
+    throw resolveNotFound(request, `No file of the source tree is at ${target}.`)
+  }
 }

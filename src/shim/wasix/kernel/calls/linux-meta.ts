@@ -4,7 +4,7 @@ import { USER } from '../../../user.js'
 import { E, refuse } from '../errno.js'
 import { allows, MAY, modeOf } from '../meta/access.js'
 import { willCreate } from '../meta/create.js'
-import { NO_TYPE, writeStat, writeStatx } from '../meta/statbuf.js'
+import { NO_TYPE, typesAsked, writeStat, writeStatx } from '../meta/statbuf.js'
 import { fdSubject, pathSubject, type Subject } from '../meta/subject.js'
 import type { Call } from '../types.js'
 import { Filetypes, type FullFilestat } from '../vfs/filestat.js'
@@ -50,19 +50,19 @@ async function statOf (call: Call, dirfd: bigint, pathPtr: bigint, flags: number
 
 const newfstatat: LinuxHandler = async (call, dirfd, pathPtr, buf, flags, types) => {
   if ((int(flags) & ~(AT.NOFOLLOW | AT.EMPTY_PATH | AT.NO_AUTOMOUNT)) !== 0) return -E.INVAL
-  writeStat(call.memory, pointer(buf), await statOf(call, dirfd, pathPtr, int(flags)), types)
+  writeStat(call.memory, pointer(buf), await statOf(call, dirfd, pathPtr, int(flags)), typesAsked(call.process, types))
   return 0
 }
 
 const fstat: LinuxHandler = async (call, fd, buf, types) => {
-  writeStat(call.memory, pointer(buf), await openStat(call, int(fd)), types)
+  writeStat(call.memory, pointer(buf), await openStat(call, int(fd)), typesAsked(call.process, types))
   return 0
 }
 
 const statx: LinuxHandler = async (call, dirfd, pathPtr, flags, mask, buf, types) => {
   if ((int(flags) & ~(AT.NOFOLLOW | AT.EMPTY_PATH | AT.NO_AUTOMOUNT | AT.STATX_SYNC)) !== 0) return -E.INVAL
   if ((int(flags) & AT.STATX_SYNC) === AT.STATX_SYNC || (pointer(mask) & 0x80000000) !== 0) return -E.INVAL
-  writeStatx(call.memory, pointer(buf), await statOf(call, dirfd, pathPtr, int(flags)), types)
+  writeStatx(call.memory, pointer(buf), await statOf(call, dirfd, pathPtr, int(flags)), typesAsked(call.process, types))
   return 0
 }
 

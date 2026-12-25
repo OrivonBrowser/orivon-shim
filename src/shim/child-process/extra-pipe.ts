@@ -1,7 +1,8 @@
 // A pipe past stderr: `stdio[3]` and up. Both ends are a `PipeEnd`, and what one writes travels to the other as messages
 // of the child's channel, so it keeps its order with output and the end of the child. A write waits once more than a
-// window of it is unread. The parent's end is a `net.Socket`, as Node's is; the child reads and writes the descriptor
-// with `fs`, or makes a `net.Socket` over it (`new Socket({ fd })`).
+// window of it is unread, and fails once the other end was closed. The parent's end is a `net.Socket`, as Node's is; the
+// child reads and writes the descriptor with `fs`, or makes a `net.Socket` over it (`new Socket({ fd })`), and a WASIX
+// program has it at the number asked (../worker/wasix-descriptors.ts).
 
 import type { TcpSocket } from '../../contracts/handles.js'
 import { kHandleRef, trackHandle } from '../net/handle-ref.js'
@@ -18,7 +19,11 @@ export interface PipeFrames {
   data (data?: Uint8Array): void
   /** This end has taken `bytes`, so the other may send more. */
   ack (bytes: number): void
+  /** This end takes no more: what the other writes from now on fails. */
+  closed (): void
 }
+
+const brokenPipe = (): Error => Object.assign(new Error('write EPIPE'), { code: 'EPIPE', errno: -32, syscall: 'write' })
 
 export class PipeEnd {
   readonly #frames: PipeFrames
@@ -28,6 +33,8 @@ export class PipeEnd {
   readonly #writers: Array<() => void> = []
   #ended = false
   #finished = false
+  /** The other end was closed, which fails a write here; its process may go on. */
+  #broken = false
   #unread = 0
 
   constructor (frames: PipeFrames, liveness?: Liveness) {
@@ -46,12 +53,31 @@ export class PipeEnd {
     for (const wake of this.#writers.splice(0)) wake()
   }
 
-  /** The other end is gone: what waits to be written is dropped. */
+  /** The other end was closed: a write that waits, and every later one, fails. */
+  broken (): void {
+    if (this.#finished) return
+    this.#broken = true
+    this.#finished = true
+    this.acked(this.#unread)
+  }
+
+  /** Reads no more: what the other end writes from now on fails. */
+  refuse (): void {
+    if (this.#ended) return
+    this.#inbox.length = 0
+    this.receive()
+    this.#frames.closed()
+  }
+
+  /** The other end's process is gone: what waits to be written is dropped. */
   close (): void {
     this.#finished = true
     this.receive()
     this.acked(this.#unread)
   }
+
+  /** Nobody waits for the other end to read: a write never waits again. */
+  unpaced (): void { this.acked(Infinity) }
 
   /** Up to `length` bytes that are here: empty at the end, `undefined` when there are none yet. */
   readNow (length = Infinity): Uint8Array | undefined {
@@ -77,10 +103,12 @@ export class PipeEnd {
 
   /** Sends `bytes` at once; the promise ends once the other end has room again. */
   async write (bytes: Uint8Array): Promise<void> {
-    if (this.#finished) throw Object.assign(new Error('write EPIPE'), { code: 'EPIPE', errno: -32, syscall: 'write' })
+    if (this.#finished) throw brokenPipe()
+    if (bytes.length === 0) return
     this.#unread += bytes.length
     this.#frames.data(bytes.slice())
     while (this.#unread > WINDOW && !this.#finished) await new Promise<void>((resolve) => { this.#writers.push(resolve) })
+    if (this.#broken) throw brokenPipe()
   }
 
   end (): void {
@@ -110,7 +138,7 @@ export class PipeEnd {
       [kHandleRef]: reference.set,
       id: 'orivon-pipe',
       closed,
-      close: async () => { this.end(); reference.release(); settle() },
+      close: async () => { this.end(); this.refuse(); reference.release(); settle() },
       readable,
       writable,
       setNoDelay: async () => {},

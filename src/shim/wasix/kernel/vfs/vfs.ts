@@ -93,6 +93,9 @@ export function parentOf (path: string): string {
 export const HIDDEN_PREFIX = '.#orivon-tmp-'
 const shown = (name: string): boolean => !name.startsWith(HIDDEN_PREFIX)
 
+/** A device, or a descriptor by its path: on the way to one there is no file of the site's, so no link of its either. */
+const meetsNoFile = (path: string): boolean => path.startsWith('/dev/') && ['device', 'descriptor'].includes(placeOf(path).kind)
+
 export class Vfs {
   readonly fs: WasiFs
   readonly nodes = new Nodes(fileAt)
@@ -190,7 +193,7 @@ export class Vfs {
   }
 
   async resolve (base: string, path: string, followLast: boolean, call?: Call): Promise<Found> {
-    await loadLinks()
+    if (!meetsNoFile(path)) await loadLinks()
     // A link followed may have been changed, and a folder passed through may be a link made since: then walked again.
     for (let round = 0; ; round++) {
       const followed = new Set<string>()

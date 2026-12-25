@@ -10,3 +10,8 @@ export const VIRTUAL_ROOT = '/orivon/app'
 
 /** os.tmpdir() and $TMPDIR. A folder inside the root, created on first use. */
 export const VIRTUAL_TMPDIR = `${VIRTUAL_ROOT}/tmp`
+
+/** What a program the app starts finds open: the app's files at `/` and at their own path, and `dir` as where it stands. */
+export function programPreopens (dir: string): Record<string, string> {
+  return { '/': VIRTUAL_ROOT, [VIRTUAL_ROOT]: VIRTUAL_ROOT, '.': dir }
+}

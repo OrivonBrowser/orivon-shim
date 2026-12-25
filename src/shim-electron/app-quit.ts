@@ -3,7 +3,7 @@
 // `app.relaunch()`). The last window the app closes gives `window-all-closed`, which quits where nothing listens.
 //
 // A page that goes by itself (a reload, a navigation that unloads it) is the person closing the app: its `pagehide` runs
-// the events in one task, and `beforeunload` asks first where a `close` or `before-quit` listener would refuse. A tab,
+// the events in one task, and `beforeunload` asks first, as `quit` does, where a `before-quit` or `close` listener would refuse. A tab,
 // window or browser that is closed runs no script at all, so none of these fire then.
 
 import type { EventEmitter } from './emitter.js'
@@ -216,7 +216,8 @@ export function createAppQuit (deps: AppQuitDeps): AppQuit {
     const listens = deps.app().listenerCount('before-quit') > 0 || live().some((window) => window.listenerCount('close') > 0)
     if (!listens) return
     asked = true
-    const allowed = [...live().map(askClose), emit('before-quit')].every(Boolean)
+    // As `quit` asks: an app that hides its window on `close` lets it go once it has heard that it quits.
+    const allowed = emit('before-quit') && live().every(askClose)
     if (allowed) return
     event.preventDefault()
     event.returnValue = ''

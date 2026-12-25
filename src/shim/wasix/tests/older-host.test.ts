@@ -10,13 +10,13 @@ import { runProgram } from './support/run-program.js'
 
 vi.mock('../kernel/calls/linux-own.js', () => ({ linuxOwn: {} }))
 
-/** The guest of such a host: it answers no `preempt` and nothing about the modules a program has loaded. */
+/** The guest of such a host: it answers no `preempt`, no `intl` and nothing about the modules a program has loaded. */
 const oldGuest = {
   name: 'older-host',
   setup (build: esbuild.PluginBuild) {
     build.onLoad({ filter: /guest[\\/]local[\\/]index\.ts$/ }, async ({ path }) => {
       const source = await readFile(path, 'utf8')
-      const contents = source.replace(/^(\s*librariesFunctions, )modulesFunctions, (signalsFunctions), preemptFunctions$/m, '$1$2')
+      const contents = source.replace(/^(\s*librariesFunctions, )modulesFunctions, (signalsFunctions), intlFunctions, preemptFunctions$/m, '$1$2')
       if (contents === source) throw new Error('the list of the guest\'s functions is no longer what this test takes from')
       return { contents, loader: 'ts' }
     })

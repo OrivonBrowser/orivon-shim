@@ -1,0 +1,74 @@
+// The Worker of a WASIX program's kernel in plain Node: the shipped script (worker/runtime-wasix.generated.json) in a
+// `node:worker_threads` thread dressed as a Web Worker, whose own guests are threads of the same kind. It reads `data:` URLs
+// and the addresses of `served`; one that ends in `/never` is never answered.
+
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { inflateRawSync } from 'node:zlib'
+import { Worker } from 'node:worker_threads'
+import runtime from '../../runtime-wasix.generated.json'
+import type { FromWorker, ToWorker } from '../../protocol.js'
+
+const DRESS = `import { parentPort, workerData, Worker as NodeWorker } from 'node:worker_threads'
+globalThis.self = globalThis
+globalThis.location = new URL(workerData.origin)
+globalThis.postMessage = (message, transfer) => parentPort.postMessage(message, transfer)
+globalThis.close = () => {}
+const read = globalThis.fetch
+globalThis.fetch = async (url) => {
+  if (String(url).endsWith('/never')) return await new Promise(() => {})
+  if (String(url).startsWith('data:')) return await read(url)
+  const body = workerData.served[String(url)]
+  return body === undefined ? new Response('', { status: 404 }) : new Response(body)
+}
+globalThis.Worker = class {
+  onmessage = null
+  onerror = null
+  #worker = new NodeWorker(workerData.guest)
+  constructor () {
+    this.#worker.on('message', (data) => this.onmessage?.({ data }))
+    this.#worker.on('error', (error) => this.onerror?.({ message: String(error.stack ?? error) }))
+  }
+  postMessage (message) { this.#worker.postMessage(message) }
+  terminate () { void this.#worker.terminate() }
+}
+parentPort.on('message', (data) => globalThis.onmessage?.({ data }))
+`
+
+let script: string | undefined
+
+function scriptFile (): string {
+  if (script !== undefined) return script
+  const folder = join(tmpdir(), 'orivon-wasix-kernel')
+  mkdirSync(folder, { recursive: true })
+  const source = DRESS + inflateRawSync(Buffer.from(runtime.packed, 'base64')).toString('utf8')
+  const file = join(folder, `${createHash('sha256').update(source).digest('hex').slice(0, 16)}.mjs`)
+  if (!existsSync(file)) {
+    const writing = `${file}.${String(process.pid)}`
+    writeFileSync(writing, source)
+    try { renameSync(writing, file) } catch { rmSync(writing, { force: true }) }
+  }
+  script = file
+  return file
+}
+
+export class NodeKernelWorker {
+  onmessage: ((event: { readonly data: FromWorker }) => void) | null = null
+  onerror: ((event: { readonly message?: string, preventDefault?: () => void }) => void) | null = null
+  readonly #worker: Worker
+
+  /** `served`: what the site answers, by the whole address. */
+  constructor (origin: string, guest: string, served: Readonly<Record<string, Uint8Array>> = {}) {
+    this.#worker = new Worker(scriptFile(), { workerData: { origin, guest, served } })
+    this.#worker.on('message', (data: FromWorker) => { this.onmessage?.({ data }) })
+    this.#worker.on('error', (error) => { this.onerror?.({ message: String(error.stack ?? error) }) })
+  }
+
+  postMessage (message: ToWorker, transfer?: Transferable[]): void {
+    this.#worker.postMessage(message, transfer as never)
+  }
+
+  terminate (): void { void this.#worker.terminate() }
+}

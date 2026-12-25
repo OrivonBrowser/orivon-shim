@@ -50,15 +50,20 @@ function packageFolders (inputs: readonly string[]): string[] {
 }
 
 /**
- * The WASIX Worker runs the kernel and a WebAssembly program, no code of an app, so nothing there can ask `path` to match a
- * glob, and the library that does it stays out of a script the Worker parses before it runs.
+ * The WASIX Worker runs the kernel and a WebAssembly program, no code of an app, so nothing there asks `path` to match a
+ * glob or reads how Node itself was built (`process.config`, `process.moduleLoadList`, the flags `NODE_OPTIONS` may hold):
+ * both stay out of a script the Worker parses before it runs.
  */
-function noGlobMatching (): Plugin {
+function kernelAlone (): Plugin {
   return {
-    name: 'worker-runtime-no-glob',
+    name: 'worker-runtime-kernel-alone',
     setup (build) {
       build.onResolve({ filter: /(^|\/)path-glob\.js$/ }, () => ({ path: 'path-glob', namespace: 'no-glob' }))
       build.onLoad({ filter: /.*/, namespace: 'no-glob' }, () => ({ contents: 'export function matchGlobPattern () { throw new Error("no glob matching in the WASIX runtime") }', loader: 'js' }))
+      build.onLoad({ filter: /[\\/]process-identity\.generated\.json$/ }, ({ path }) => {
+        const recorded = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+        return { contents: JSON.stringify({ ...recorded, config: { target_defaults: {}, variables: {} }, moduleLoadList: [], allowedNodeEnvironmentFlags: [] }), loader: 'json' }
+      })
     }
   }
 }
@@ -75,7 +80,7 @@ async function bundle (entry: string = ENTRY): Promise<{ source: string, package
     legalComments: 'eof',
     write: false,
     absWorkingDir: REPO_ROOT,
-    plugins: [selfLaunch(), ...entry === WASIX_ENTRY ? [noGlobMatching()] : [], orivonShimPlugin({ asyncContext: true })],
+    plugins: [selfLaunch(), ...entry === WASIX_ENTRY ? [kernelAlone()] : [], orivonShimPlugin({ asyncContext: true })],
     logLevel: 'silent',
     metafile: true
   })

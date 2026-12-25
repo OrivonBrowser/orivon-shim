@@ -2,6 +2,7 @@
 
 import { ARENA_IMPORT } from '../../arena/layout.js'
 import { linuxShared } from '../../kernel/calls/linux-shared.js'
+import { UNDECLARED } from '../../kernel/limits.js'
 import { mappingsFor } from '../../kernel/shared/mappings.js'
 import type { Kernel, Process, Program } from '../../kernel/types.js'
 import { RegularFile, type OpenHandle } from '../../kernel/vfs/file.js'
@@ -62,7 +63,7 @@ export function store (initial: string) {
 export const program = { info: { imports: [{ kind: 'memory', module: ARENA_IMPORT.module, name: ARENA_IMPORT.name }] } } as unknown as Program
 
 export function world (file: RegularFile) {
-  const kernel = { options: { wasm: WebAssembly }, whenStopped: (_: Process, work: () => void) => { work() } } as unknown as Kernel
+  const kernel = { options: { wasm: WebAssembly }, resources: UNDECLARED, whenStopped: (_: Process, work: () => void) => { work() } } as unknown as Kernel
   const process = { pid: 1, program, status: undefined, cleanups: new Set<() => void>() } as unknown as Process
   const thread = { ended: false }
   const call = { kernel, process, thread, fds: { need: () => ({ file }) } }

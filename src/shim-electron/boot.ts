@@ -16,7 +16,8 @@
 //    at the gate fetches nothing it cannot use yet. From here each fetches its file, and so does each the parser adds
 //    while the page is held.
 // 4. The Electron identity, a step another file owns, when it is there.
-// 5. The env is left at `globalThis.__orivonElectron.env`, and the one shared runtime is loaded from it.
+// 5. The env is left at `globalThis.__orivonElectron.env`, and the one shared runtime is loaded from it. For a site that
+//    names a program to start early (`program-step.ts`), the env carries its Worker too.
 //    A page whose config says its scripts call `require` is given the runtime's as its global `require` here.
 // 6. The files the app packed are written under the app path (`install-files.ts`), where the config lists any:
 //    they are written through the `fs` the runtime carries, and main is the first code that may read one.
@@ -37,17 +38,18 @@
 // own and seats it in the tab's window model; then the identity, and the frame's `require` for a page that calls it.
 // The window's load may release the frame's page only once these are done.
 
+import { askForProgram, programStep } from './program-step.js'
 import { drawNotice } from './error-overlay.js'
 import { tabOf, type TabOf } from './hidden-frame.js'
 import { identityStep } from './identity.js'
 import { installFiles } from './install-files.js'
-import { createPageHost, loadBundle } from './page-hold.js'
+import { createPageHost, fetchScript, loadBundle } from './page-hold.js'
 import { drawQuit, takeQuit } from './quit-screen.js'
 import { installPageRequire } from './require.js'
 import { openSafeStorage } from './safe-storage.js'
 import {
   BOOT_GLOBAL, HELD_LINK_REL, HELD_LINK_REL_ATTRIBUTE, RUNTIME_GLOBAL, type BootConfig, type BootEnv, type BootFunction,
-  type BootStep, type PageHost, type RealmGlobal
+  type BootStep, type ProgramStep, type PageHost, type RealmGlobal
 } from './seams.js'
 import { matchPage } from './window-load.js'
 import type { Orivon } from '../contracts/capability-api.js'
@@ -61,6 +63,8 @@ export interface BootSteps {
   readonly secrets?: BootStep
   /** Sets the Electron identity. Always called, between the gate and the runtime script: the step reads `config.identity` for whether to. */
   readonly identity?: BootStep
+  /** Starts the Worker of the program the config names, after the identity and before the runtime script. */
+  readonly program?: ProgramStep
 }
 
 /** A boot that has started: the env it built, and a promise of its own work being over, which nothing rejects. */
@@ -78,7 +82,7 @@ const NO_WINDOW = 'Ten seconds after `ready`, main has loaded no window, so this
 /** The line a built page is held under from then until a window loads it: the visitor did nothing wrong, and the app may only be slow. */
 export const STILL_STARTING = 'This Web3site is still starting'
 
-const STEPS: BootSteps = { identity: identityStep, install: installFiles, secrets: openSafeStorage }
+const STEPS: BootSteps = { identity: identityStep, install: installFiles, secrets: openSafeStorage, program: programStep }
 const booted = new WeakMap<object, Booted>()
 
 const AFTER_GRANT = 'It starts over when the page is reloaded after the grant.'
@@ -200,6 +204,12 @@ function callsRequire (config: BootConfig, global: RealmGlobal, frame: boolean):
   return page?.require === true
 }
 
+/** Leaves the env where the runtime script reads it, with the Worker of the program the config names, where the step made one. */
+function leaveEnv (global: RealmGlobal, env: BootEnv, steps: BootSteps): void {
+  const early = steps.program?.(env)
+  global[RUNTIME_GLOBAL] = { env: early === undefined ? env : { ...env, early }, runtime: null }
+}
+
 /**
  * Starts the boot in `global`'s realm: holds the page before it returns, and does the rest in later tasks. A second
  * call for the same realm answers the first one's result and starts nothing.
@@ -274,7 +284,7 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
       releaseLinks(global, page)
       // Read before the window model gives this window a `close` of the app's.
       if (frame.apart) closeWithTab(global, frame)
-      global[RUNTIME_GLOBAL] = { env, runtime: null }
+      leaveEnv(global, env, steps)
       await loadBundle(global, { url: config.runtime, format: 'iife' })
       const runtime = global[RUNTIME_GLOBAL]?.runtime
       if (runtime === undefined || runtime === null) throw new Error(`${config.runtime} was evaluated in a hidden frame and left no runtime at globalThis.${RUNTIME_GLOBAL}.runtime.`)
@@ -302,8 +312,10 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
     releaseLinks(global, page)
     await steps.identity?.(env)
 
-    global[RUNTIME_GLOBAL] = { env, runtime: null }
+    leaveEnv(global, env, steps)
     watch()
+    // Asked for beside the runtime script they would hold it up, whose arrival is what the page waits for; while it is evaluated nothing else is on its way.
+    await askForProgram(global[RUNTIME_GLOBAL]?.env.early, async () => { await fetchScript(global, config.runtime) })
     await loadBundle(global, { url: config.runtime, format: 'iife' })
     const runtime = global[RUNTIME_GLOBAL]?.runtime
     if (runtime === undefined || runtime === null) throw new Error(`${config.runtime} was evaluated and left no runtime at globalThis.${RUNTIME_GLOBAL}.runtime.`)

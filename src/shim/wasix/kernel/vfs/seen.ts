@@ -6,9 +6,10 @@
 import type { FileStat } from '../../../../contracts/handles.js'
 import type { DirectoryEntry } from '../browser-members.js'
 import { LIMITS } from '../limits.js'
-import { MAX_AGE_MS } from './fresh.js'
 
 export const LIFE_MS = 500
+/** How long a file's content is good for a program that goes by the clock alone (fresh.ts). Here, since fresh.ts reads this module. */
+export const MAX_AGE_MS = 20
 /**
  * What may be a link (an empty file) is kept only as long as a file's content is (fresh.ts):
  * to follow a link that has been pointed elsewhere is to read or write another file.

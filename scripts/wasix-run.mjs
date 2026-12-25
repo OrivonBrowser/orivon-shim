@@ -194,5 +194,7 @@ if (toldToEnd !== undefined) process.exitCode = toldToEnd
 // already ended: seconds of nothing. Replacing this process drops them.
 if (replaces) {
   process.removeAllListeners('warning')
-  process.execve('/bin/sh', ['sh', '-c', `exit ${(process.exitCode ?? 0) & 255}`], {})
+  // Node clears a flag on the three standard descriptors first, and throws where one was closed with stdin above:
+  // this process then ends by itself, with the same status.
+  try { process.execve('/bin/sh', ['sh', '-c', `exit ${(process.exitCode ?? 0) & 255}`], {}) } catch {}
 }

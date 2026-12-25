@@ -309,6 +309,8 @@ export interface KernelOptions {
   readonly preempt?: boolean | undefined
   /** The origin's Web Locks, which a file's locks are held under; `navigator.locks` where not given. */
   readonly locks?: Pick<LockManager, 'request'>
+  /** Set where the program starts with a two-way stream to the page at descriptor 3 (ipc.ts). */
+  readonly ipc?: boolean
   /** What the family may hold, as the page read it from the site's grants (./limits.ts). */
   readonly resources?: Resources
   /** What `navigator.storage.estimate()` says of the site's room, for `statfs`; the page's own where not given. */
@@ -342,6 +344,8 @@ export interface NewProcess {
 
 export interface Kernel {
   readonly options: KernelOptions
+  /** What the family may hold now: the start's `resources`, or what `allow` gave since. Read at each use, never kept. */
+  readonly resources: Resources
   readonly processes: ReadonlyMap<number, Process>
   /** The family's process group, numbered by its first program. */
   readonly group: number

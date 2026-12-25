@@ -5,11 +5,14 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
+import { installGlobals } from '../../globals.js'
+import type { GlobalsTarget } from '../../globals-types.js'
+import { NODE_IDENTITY } from '../../node-identity.js'
+import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../../virtual-root.js'
 import type { BootConfig } from '../../../shim-electron/boot-contract.js'
 import { MessageChannelMain, type MessagePortMain } from '../../../shim-electron/ipc.js'
 import { registerUtilityLaunch } from '../../../shim-electron/utility-process.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
-import { VIRTUAL_ROOT } from '../../virtual-root.js'
 import { createUtilityLaunch, launchUtilityProcess } from '../utility.js'
 import type { ParentPort, UtilityScope } from '../utility-runtime.js'
 import { InProcessUtilityWorker, refused, scripts, unavailable, utilityWorkers } from './support/in-process-utility.js'
@@ -89,6 +92,21 @@ afterEach(async () => {
 })
 
 describe('utilityProcess.fork', () => {
+  it('answers the process\'s own require.resolve with its loader, a built-in by the name it was asked for', async () => {
+    scripts.set(SERVER, (scope) => {
+      const { resolve } = scope.require as unknown as { resolve: (request: string) => string }
+      // Only built-ins: a file is looked up synchronously, which blocks this test's one thread.
+      processOf(scope).parentPort.postMessage([resolve('fs'), resolve('node:path')])
+      processOf(scope).exit(0)
+    })
+    const { utilityProcess } = await started()
+    const child = utilityProcess.fork(`${APP}/server.ts`)
+    const exit = once(child, 'exit')
+
+    expect(await once(child, 'message')).toEqual([['fs', 'node:path']])
+    await exit
+  })
+
   it('returns before anything runs; then spawn, a message each way, and exit with the code of process.exit', async () => {
     scripts.set(SERVER, (scope) => {
       const process = processOf(scope)

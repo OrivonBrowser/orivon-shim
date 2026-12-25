@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { buildAliasEntries } from '../../module-map.js'
 import { ROOT_CERTIFICATE_BODIES } from '../../net/root-certificates.generated.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
+import type { ShimPluginOptions } from '../esbuild-plugin.js'
 import { browserRule, orivonShimPlugin, packageOf, shimAssets, virtualRoot } from '../esbuild-plugin.js'
 import { installShim } from './installed-layout.js'
 
@@ -141,6 +142,32 @@ describe('orivonShimPlugin', () => {
     const result = spawnNode(file)
     expect(result.stderr).toBe('')
     expect(JSON.parse(result.stdout)).toEqual(['function', 'function', 'function'])
+  }, 60_000)
+
+  /** A project with `packages` installed (name to version and source files), whose `source` is bundled and run by Node: what it printed. */
+  const runProject = async (name: string, packages: Record<string, { version: string, files: Record<string, string> }>, source: string, options: ShimPluginOptions = {}): Promise<{ printed: unknown, inputs: string[] }> => {
+    const project = join(dir, name)
+    for (const [installed, { version, files }] of Object.entries(packages)) {
+      mkdirSync(join(project, 'node_modules', installed), { recursive: true })
+      writeFileSync(join(project, 'node_modules', installed, 'package.json'), JSON.stringify({ name: installed, version, main: 'index.js' }))
+      for (const [file, text] of Object.entries(files)) writeFileSync(join(project, 'node_modules', installed, file), text)
+    }
+    writeFileSync(join(project, 'app.js'), source)
+    const built = await esbuild.build({ entryPoints: [join(project, 'app.js')], absWorkingDir: project, bundle: true, platform: 'node', format: 'cjs', outfile: join(project, 'out.cjs'), metafile: true, logLevel: 'silent', plugins: [orivonShimPlugin(options)], nodePaths: [fileURLToPath(new URL('../../../../node_modules', import.meta.url))] })
+    const ran = spawnNode(join(project, 'out.cjs'))
+    expect(ran.stderr).toBe('')
+    return { printed: JSON.parse(ran.stdout) as unknown, inputs: Object.keys(built.metafile.inputs) }
+  }
+  const tell = 'const told = (run) => { try { return typeof run() } catch (error) { return error.message } }\n'
+
+  it('gives made-up-crypto a binding that throws when it is called, and leaves the error of an add-on whose users catch it', async () => {
+    const binding = "require.addon = require('require-addon')\n\nmodule.exports = require.addon('.', __filename)\n"
+    const { printed } = await runProject('addons', {
+      'require-addon': { version: '1.2.0', files: { 'index.js': "module.exports = () => { throw new Error('no add-on') }\n" } },
+      'made-up-crypto': { version: '5.2.2', files: { 'binding.js': binding, 'index.js': "const binding = require('./binding')\nmodule.exports = exports = { ...binding }\nexports.fill_random = (buffer) => binding.fill_random(buffer)\n" } },
+      'made-up-bits': { version: '2.4.9', files: { 'binding.js': binding, 'index.js': "module.exports = require('./binding')\n" } }
+    }, `${tell}const crypto = require('made-up-crypto')\nconsole.log(JSON.stringify([typeof crypto.SEED_BYTES, told(() => crypto.fill_random(Buffer.alloc(1))), told(() => require('made-up-bits'))]))\n`, { deferAddons: ['made-up-crypto'] })
+    expect(printed).toEqual(['undefined', expect.stringMatching(/fill_random of made-up-crypto is not available: it is a native add-on/), 'no add-on'])
   }, 60_000)
 
   it('bundles the SQLite engine\'s browser build under platform node, and lists the wasm it fetches', async () => {

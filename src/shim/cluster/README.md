@@ -18,7 +18,7 @@ when an app imports it, and evaluating it does nothing in a page.
 `MessagePort`. The primary listens for real, through the shim's `net`; each accepted connection
 gets a link of its own, a channel of the app ([`../origin-channel.ts`](../origin-channel.ts), which reaches a worker the browser runs apart from the
 page) named with random bytes and the connection's number (every context of the origin that opens a name hears its frames, so only the two ends may
-know it), with a credit window so a slow reader holds the sender back; a worker's `net.Server` emits `connection` with a `net.Socket`
+know it), with a credit window so a slow reader holds the sender back (an end, and a close without a reset, go behind the bytes still waiting for room); a worker's `net.Server` emits `connection` with a `net.Socket`
 whose bytes ride that link. The worker is picked round robin (`SCHED_RR`) or by fewest open
 connections (`SCHED_NONE`: the system's own choice has no counterpart here). A relayed socket has no
 `_handle`, and the primary holds the connection's descriptor, not the worker. A worker that closes a

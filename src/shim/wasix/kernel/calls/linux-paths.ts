@@ -19,7 +19,7 @@ import { baseOf } from './files-args.js'
 import { from, pathAt } from './linux-files.js'
 import type { LinuxCalls, LinuxHandler } from './linux.js'
 import { bytesOfText } from '../../../fs/name-bytes.js'
-import { typeBits } from '../meta/statbuf.js'
+import { typeBits, typesAsked } from '../meta/statbuf.js'
 
 /** The bits of the C library's `fcntl.h` that `openat` here reads. */
 const O = { CREAT: 0x1000, DIRECTORY: 0x2000, EXCL: 0x4000, PATH: 0x10000, TMPFILE: 0x20000, NOFOLLOW: 0x01000000, RDONLY: 0x04000000, WRONLY: 0x10000000, CLOEXEC: 0x40000000, FDFLAGS: 0xfff }
@@ -79,7 +79,7 @@ const openat: LinuxHandler = async (call, dirfd, pathPtr, flagsArg) => {
 
 /** A FIFO or a plain file; a device node is root's to make. */
 const mknodat: LinuxHandler = async (call, dirfd, pathPtr, modeArg, _dev, types) => {
-  const S_IF = typeBits(types)
+  const S_IF = typeBits(typesAsked(call.process, types))
   const kind = int(modeArg) & S_IF.MASK
   if (kind === S_IF.CHR || kind === S_IF.BLK || kind === S_IF.SOCK) return -E.PERM
   if (kind !== 0 && kind !== S_IF.REG && kind !== S_IF.FIFO) return -E.INVAL

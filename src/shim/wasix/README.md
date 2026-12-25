@@ -16,8 +16,9 @@ the preview1 host (`../wasi/`). It translates; it holds no authority.
 | `call-casts.ts`, `casts-stubs.ts`, `casts-table.ts`, `casts-choice.ts` | A module rewritten so that a call through a pointer of another type runs as on Linux, unless its first program is started with `ORIVON_CALL_CASTS=0` |
 | `arena/null-checks.ts` | A module rewritten, when its first program is started with `ORIVON_NULL_CHECKS=1`, so that a read or write below address 1024 is SIGSEGV; its handler may leave by `siglongjmp`, which a handler of an engine trap can only in a build with fork |
 | `preempt-checks.ts`, `preempt-marked.ts`, `counted-loops.ts` | A module rewritten, when it arms a timer, or its first program is started in a terminal or with `ORIVON_PREEMPT=1`, so that a thread that only computes takes its signals at the head of its loops |
-| `programs/` | The files a site gets when a program asks for what it does not ship: dash, toybox and DejaVu Sans, compressed, with their licences and `commands.json` (which names they answer to). The C library's repository builds them |
+| `programs/` | The files a site gets when a program asks for what it does not ship: dash, toybox and DejaVu Sans, compressed, with their licences and `commands.json` (which names they answer to). `NOTICE` says which versions they are, where their source is and what differs from it |
 | `errno.ts`, `signal-names.ts` | The errno numbers, and the signal names `child_process` reports |
+| `ipc-descriptor.ts` | The number of a program's stream to who runs it, below |
 | `collect.ts` | The allocation that makes an isolate collect, which the kernel and a guest both use |
 | `kernel/browser-members.ts` | The one place a member only a newer browser has is asked for |
 | `kernel/` | The kernel of one program and every program it starts: processes, threads, descriptors, waiting, signals. `calls/` answers the calls by area, `events/` holds inotify, timers, signalfd, `SIGIO` and leases |
@@ -28,13 +29,17 @@ the preview1 host (`../wasi/`). It translates; it holds no authority.
 | `guest.generated.json` | `guest/entry.ts`, bundled; `tests/guest-bundle.test.ts` keeps it current (`ORIVON_WRITE_WASIX_GUEST=1`) |
 | `tests/` | Real programs (`fixtures/*.c`, built by `scripts/wasix-fixtures.mjs`, whose header says with which library) on the host; `built-before/` holds programs of earlier libraries, never rebuilt |
 
-## Beside WASIX: the `orivon_32v1` call
+## Beside WASIX: the `orivon_32v1` calls
 
 | Import | What it is |
 |---|---|
 | `orivon_32v1.syscall(number: i32, a .. f: i64) -> i64` | What a program asks of Linux that WASIX has no function for, by Linux's asm-generic number. Answers 0 or more, or minus an errno as `errno.h` numbers it; an unknown number is `-ENOSYS`, told once for each program |
+| `orivon_32v1.intl(op: i32, handle: i32, in: i32, in_length: i32, out: i32, out_length: i32) -> i32` | The `Intl` of the engine that runs the program, for one that brings a JavaScript engine without its own. Answered in the thread that asks (`guest/local/intl.ts`, which says how a text and an error come back); what can be asked is a fixed list of numbers (`intl-services.ts`), never a name. It also gives the local time of a `Date`: the C library here knows no time zone |
 
-`kernel/calls/linux.ts` holds the table. A part adds numbers in a file of its own, a `LinuxCalls` it lists in `TABLES`.
+A program that imports a function this host lacks still starts, and ends if it calls it. So it asks the number 1000000 first, Orivon's own and not
+Linux's: a bit for each function beside `syscall`, 1 for `intl`.
+
+`kernel/calls/linux.ts` holds the table of numbers. A part adds numbers in a file of its own, a `LinuxCalls` it lists in `TABLES`.
 
 | Numbers | What answers them |
 |---|---|
@@ -259,6 +264,10 @@ other way) or a `node:` module outside `tests/`.
   again by its path when next used (`kernel/vfs/handles.ts`). A file removed or replaced while open keeps its handle;
   one another writer replaced while its handle was given back answers ESTALE; an `open` with nothing left to give back
   answers EMFILE.
+- **A stream to the page at descriptor 3**, where the kernel is made with `ipc` (`kernel/ipc.ts`): a socket pair as
+  `sock_pair` makes one, so it reads and writes both ways with back-pressure and `F_GETFL` says `O_RDWR`. It is put on
+  number 3 after the folders are on theirs, so paths go on resolving in them. A program whose
+  library shows it its folders gets that folder back with `close(3)`; one whose library hides them has nothing there then.
 - **Links and the names of the top folder** are the ones `../fs/` keeps for the site's Node code: a symbolic link
   is followed by the kernel (`kernel/vfs/links.ts`), a hard link's names all lead to one file and one inode
   (`../fs/named-fs.ts`, `kernel/vfs/nodes.ts`), and every change to them goes through the store's one change at a time.
@@ -302,8 +311,11 @@ other way) or a `node:` module outside `tests/`.
 - **Run it in plain Node**: `node scripts/wasix-run.mjs program.wasm` (`ORIVON_WASIX_TRACE=1` prints each call, `ORIVON_WASIX_COUNT=1` says how many of each there were).
 - **Publish it rewritten**: `node scripts/wasix-runnable.mjs program.wasm` does this host's rewriting (`kernel/programs/prepare.ts`)
   once, calls of another type included, and marks the module, which a start then compiles as it is. A program of 16 MB starts 0.15 to 0.45 s sooner.
+  A program run with `inPage` is compiled while it arrives, so one marked before that rewriting was part of it runs without it.
 - **See where a start's time goes**: the Worker of the kernel and each guest mark its stages (`stamp.ts`), which the Performance
   panel shows on their timelines as `orivon program: ...`.
+  `node scripts/program-start.mjs <site> <program.wasm>` starts a site's program many times in headless Chrome, or with `--node` in Node, and prints
+  the middle and the spread of each stage, for one build of this package or several in turn.
 
 ## Measured
 

@@ -232,8 +232,9 @@ and the connection has a channel of its own, with credit that holds a fast write
 each other's locks, so between them a server is there while a channel named after its path is open, and an end while its own is. A path in the app's files has an entry there
 ([`../fs/socket-entries.ts`](../fs/socket-entries.ts)), a file holding a mark that `fs` reads as a socket. A stream listener of a
 WASIX program is in the same table, and its connects ask it ([`../wasix/kernel/sockets/site-names.ts`](../wasix/kernel/sockets/site-names.ts)). A Worker
-that is ended without closing is noticed through its locks. That is what the platform specifies and Node's own locks
-do not do for a waiting request, so no test here covers it: *provisional* until a run in the browser shows it.
+that is ended without closing is noticed through its locks. Node tells a waiting lock request of an ended thread only at the
+next request, so no test here covers it: in a tab the page's socket closed 0.1 s after its Worker was terminated, and a connect
+after that was refused.
 
 **A `udp6` socket is an IPv6 socket where the browser opens one** (`family`), of both versions unless `ipv6Only` or bound
 to `::1`. The browser names an IPv4 sender in the plain form and takes an IPv4 destination in it, so the socket writes

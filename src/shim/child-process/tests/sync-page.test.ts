@@ -66,7 +66,9 @@ describe.runIf(HOST_IS_LINUX)('execSync beside Node', () => {
     'echo out; echo err >&2', 'exit 3', 'echo part; exit 2', 'cat missing.txt', 'no-such-program'
   ]
   for (const line of lines) {
-    it(line, () => {
+    it(line, ({ skip }) => {
+      // `sh` words it otherwise where its search meets a folder this user may not look in.
+      skip(line === 'no-such-program' && String(nodeSpawnSync('/bin/sh', ['-c', line]).stderr).includes('Permission denied'), 'the search path holds a folder this user cannot read')
       stderr = []
       const mine = outcome(() => cp.execSync(line, { encoding: 'utf8' }))
       const written: string[] = []
@@ -134,9 +136,11 @@ describe.runIf(HOST_IS_LINUX)('spawnSync and execFileSync beside Node', () => {
     expect(stderr.join('')).toBe('e\n')
   })
 
-  it('reports a program that is not there as Node does', () => {
-    const mine = cp.spawnSync('no-such-program', ['x'])
+  it('reports a program that is not there as Node does', ({ skip }) => {
     const theirs = nodeSpawnSync('no-such-program', ['x'])
+    // Node answers EACCES, not ENOENT, where its search meets a folder this user may not look in.
+    skip((theirs.error as NodeJS.ErrnoException | undefined)?.code === 'EACCES', 'the search path holds a folder this user cannot read')
+    const mine = cp.spawnSync('no-such-program', ['x'])
     expect(mine.error).toMatchObject({ code: theirs.error && (theirs.error as NodeJS.ErrnoException).code, syscall: (theirs.error as NodeJS.ErrnoException).syscall, spawnargs: ['x'] })
     expect([mine.status, mine.signal]).toEqual([theirs.status, theirs.signal])
   })

@@ -57,6 +57,26 @@ export interface BootConfig {
   /** `/orivon/app/.orivon/install/app`. */
   appPath: string
   mainDirname: string
+  /** Files of the app's source tree, from `appPath`, that `require.resolve` answers though the page's files hold none of them. */
+  sources?: string[]
+  /** The program the app starts first, started while the page loads. */
+  early?: {
+    /** `orivon-electron/program-kernel.<hash>.js`: the script its Worker starts from, `orivon-shim/electron/program-kernel`. */
+    kernel: string
+    /** The program, from the site's root. */
+    command: string
+    argv0: string
+    /** The arguments known before the app asks: the first is the file the program is to run. */
+    args: string[]
+    env: Record<string, string>
+    cwd: string
+    /** The descriptors past stderr that are pipes. */
+    pipes: number[]
+    /** The SHA-256 of the program's bytes, in hex. */
+    sha256: string
+    /** Files the program sees among the app's: `path` absolute, below `/orivon/app`; `url` from the site's root. */
+    files: { path: string, url: string, sha256: string }[]
+  }
 }
 
 /**

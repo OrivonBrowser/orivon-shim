@@ -5,7 +5,7 @@
 // real one. `support/held-page.ts` is the page and the browser around it.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createAppCore } from '../app.js'
+import { createAppCore, type ElectronApp } from '../app.js'
 import { NO_WINDOW_MS, STILL_STARTING, WAITING, startBoot, type BootSteps } from '../boot.js'
 import type { BootConfig } from '../boot-contract.js'
 import { createWindowModel } from '../browser-window.js'
@@ -524,6 +524,72 @@ describe('an app that stops before its first window', () => {
     expect(log).toEqual(['runtime: env=object readyState=loading'])
     expect(runtime().parts.app.app.isReady()).toBe(false)
     expect(booted.env.page.held).toBe(true)
+  })
+})
+
+describe('a site whose app starts a program first', () => {
+  const SOURCE = 'workers/main.js'
+  const early = { kernel: 'orivon-electron/program-kernel.js', command: '/tool.wasm', argv0: 'tool', args: [], env: {}, cwd: '/orivon/app', pipes: [3], sha256: '0'.repeat(64), files: [] }
+
+  /** An isolated page of such a site, with the Workers it makes noted. */
+  async function withProgram (): Promise<Site> {
+    const made = await site()
+    const global = made.held.global as unknown as { crossOriginIsolated: boolean, Worker: unknown }
+    global.crossOriginIsolated = true
+    global.Worker = class {
+      onerror: unknown = null
+      constructor (url: URL) { made.log.push(`worker: ${url.pathname}`) }
+      postMessage (message: { type: string }): void { made.log.push(`told: ${message.type}`) }
+      terminate (): void {}
+    }
+    // The test DOM never settles the preload of the runtime script, which the program waits for.
+    const { head } = made.held.document
+    const append = head.appendChild.bind(head) as (node: HTMLLinkElement) => HTMLLinkElement
+    head.appendChild = ((node: HTMLLinkElement) => {
+      const added = append(node)
+      if (node.rel === 'preload') setTimeout(() => { node.dispatchEvent(new (made.held.view as unknown as { Event: typeof Event }).Event('load')) }, 0)
+      return added
+    }) as typeof head.appendChild
+    return made
+  }
+
+  async function start (made: Site, config: BootConfig, steps?: BootSteps): Promise<ReturnType<typeof startBoot>> {
+    const booted = startBoot(made.held.global, config, steps)
+    made.held.parsed()
+    made.held.loaded()
+    await until('the load', () => made.log.includes('main: loadURL resolved'))
+    return booted
+  }
+
+  it('makes its Worker after the identity and before the runtime, and tells it the program', async () => {
+    const made = await withProgram()
+    const identity = vi.fn(() => { made.log.push('identity') })
+    const { programStep } = await import('../program-step.js')
+    await start(made, { ...CONFIG, early }, { identity, program: programStep })
+    expect(made.log.filter((line) => line === 'identity' || line.startsWith('worker:') || line.startsWith('told:') || line.startsWith('runtime:'))).toEqual(['identity', 'worker: /orivon-electron/program-kernel.js', 'told: prepare', 'runtime: env=object readyState=loading'])
+    expect(made.held.global[RUNTIME_GLOBAL]?.env.early?.told?.held.path).toBe('/tool.wasm')
+  })
+
+  it('answers require.resolve of a source the config names or a packed file, for a module that stands in its folder', async () => {
+    const made = await withProgram()
+    await start(made, { ...CONFIG, sources: [SOURCE] })
+    const runtime = made.runtime()
+    const packed = `${CONFIG.appPath}/electron/preload.js`
+    runtime.define('fs', { statSync: (path: string) => { if (path !== packed) throw new Error('ENOENT'); return { isFile: () => true } } })
+    const resolve = runtime.resolveFrom(`${CONFIG.appPath}/electron`)
+    expect(resolve('../workers/main.js')).toBe(`${CONFIG.appPath}/workers/main.js`)
+    expect(resolve('./preload')).toBe(packed)
+    expect(() => resolve('../workers/missing.js')).toThrow(/Cannot find module '..\/workers\/missing.js'/)
+    expect(() => runtime.resolveFrom(undefined)('../workers/main.js')).toThrow(/does not know which folder/)
+    expect((runtime.require as unknown as { resolve: (request: string) => string }).resolve('fs')).toBe('fs')
+  })
+
+  it('leaves the env as it was where the config names no program', async () => {
+    const made = await withProgram()
+    const booted = await start(made, CONFIG)
+    expect(made.held.global[RUNTIME_GLOBAL]?.env).toBe(booted.env)
+    expect(booted.env.early).toBeUndefined()
+    expect(made.log.filter((line) => line.startsWith('worker:'))).toEqual([])
   })
 })
 

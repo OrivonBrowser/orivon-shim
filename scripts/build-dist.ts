@@ -23,7 +23,8 @@
 // - ssr/electron.cjs: what a server render loads for `electron`, a stub whose members throw when called.
 // - electron/boot.js and the other classic scripts of CLASSIC_ENTRIES, each bundled whole into one script with no
 //   import or export, which defines its global when a <script> tag runs it. electron/utility-process.js is the one a
-//   Worker starts from, not a page. electron/runtime.js and electron/utility-process.js, the two the SDK copies into
+//   Worker starts from, not a page; electron/program-kernel.js, a module, is what the Worker of the program a site's
+//   app starts first starts from. The runtime scripts and electron/utility-process.js, which the SDK copies into
 //   every build of an Electron app, are minified (CLASSIC_ENTRIES says how far), with their names kept.
 // - aliases.json: every specifier a site's bundler maps, and the builtins it must refuse: those src/shim/support.json
 //   lists as missing, so the file is the same whichever Node builds it.
@@ -38,6 +39,7 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import hostPath, { dirname, join, posix, resolve, type PlatformPath } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { inflateRawSync } from 'node:zlib'
 import { build, transform, type Metafile, type Plugin } from 'esbuild'
 import { orivonShimPlugin, shimAssets, shimTsconfigRaw } from '../src/shim/bundler/index.js'
 import { COMPILED_FOLDER, COMPILED_SUFFIX, COMPILED_TABLE, sourceHash } from '../src/shim/bundler/precompiled.ts'
@@ -437,6 +439,9 @@ export async function buildDist (outDir: string = join(ROOT, 'dist')): Promise<D
     })
     written.push(entry.out)
   }
+
+  // The Worker of the program an app starts first, as a file of its own: the runtime script above carries the same script packed (src/shim/worker/launch.ts) for a build that places none.
+  write(outDir, 'electron/program-kernel.js', inflateRawSync(Buffer.from(readJson<{ packed: string }>('src/shim/worker/runtime-wasix.generated.json').packed, 'base64')).toString(), written)
 
   // The engine fetches sqlite3.wasm relative to the file that holds its code.
   const engine = outputHolding(modules.metafile, (input) => input.includes('@sqlite.org/sqlite-wasm/'))

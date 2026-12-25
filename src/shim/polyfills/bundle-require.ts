@@ -113,6 +113,17 @@ function servedAt (request: string): string | undefined {
   return served.has(path) ? path : undefined
 }
 
+/**
+ * The path of `request` as the runtime of an Electron app's page knows it (../../shim-electron/require.ts): a file the boot config
+ * names in `sources`, which neither the bundle nor the app's files hold.
+ */
+function entryAt (request: string, directory: string): string | undefined {
+  if (!isAbsolute(request) && !/^\.\.?(?:\/|$)/.test(request)) return undefined
+  const { runtime } = (globalThis as { __orivonElectron?: { runtime?: { resolveFrom?: (folder: string) => (request: string) => string } | null } }).__orivonElectron ?? {}
+  if (runtime?.resolveFrom === undefined) return undefined
+  try { return runtime.resolveFrom(directory)(request) } catch { return undefined }
+}
+
 /** The module at a path the bundle holds, run at first use. */
 function held (path: string, parent?: BundledModule): unknown {
   return factories.has(path) ? record(path, parent).exports : (loader._cache[path]?.exports ?? (known.get(path) as () => unknown)())
@@ -142,6 +153,7 @@ function hookLoader (): void {
  */
 export function bundleRequire (filename: string): {
   require: RuntimeRequire & { cache: Loader['_cache'], extensions: Loader['_extensions'] }
+  naming: (requests: Readonly<Record<string, string>>) => RuntimeRequire
   known: (path: string, take: () => unknown) => string
   within: (path: string, request: string, options: unknown) => string
   define: (path: string, wrapper: { exports: unknown }, factory: Factory) => unknown
@@ -151,6 +163,7 @@ export function bundleRequire (filename: string): {
   let runtime: RuntimeRequire | undefined
   const own = (): RuntimeRequire => (runtime ??= loader.createRequire(filename))
   const directory = dirname(filename)
+  const named = new Map<string, string>()
 
   const require = function require (request: unknown): unknown {
     const path = typeof request === 'string' ? heldAt(request, directory) : undefined
@@ -158,7 +171,7 @@ export function bundleRequire (filename: string): {
   } as unknown as RuntimeRequire & { cache: Loader['_cache'], extensions: Loader['_extensions'] }
 
   const resolver = function resolve (request: string, options?: unknown): string {
-    const path = options === undefined && typeof request === 'string' ? heldAt(request, directory) ?? servedAt(request) : undefined
+    const path = options === undefined && typeof request === 'string' ? heldAt(request, directory) ?? servedAt(request) ?? entryAt(request, directory) ?? named.get(request) : undefined
     return path ?? own().resolve(request, options)
   } as RuntimeRequire['resolve']
   resolver.paths = (request) => own().resolve.paths(request)
@@ -169,6 +182,11 @@ export function bundleRequire (filename: string): {
 
   return {
     require,
+    // For a file that hands `require.resolve` on: what it may ask for, which no folder of the site holds.
+    naming (found) {
+      for (const [request, path] of Object.entries(found)) named.set(request, path)
+      return require
+    },
     known (path, take) {
       hookLoader()
       known.set(path, take)

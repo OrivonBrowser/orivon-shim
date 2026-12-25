@@ -1,61 +1,44 @@
 // What a WASIX child has past stderr: the pipes `stdio` asked for and Node's IPC channel. Each is one end of a socket
-// pair inside the program's family, as Node on Linux makes them, so read, poll, fork, exec and dup need nothing more.
-// This side holds the other end and carries it to the parent: a pipe as the messages of `../child-process/extra-pipe.ts`,
-// the channel as Node's JSON lines.
+// pair inside the program's family (../wasix/kernel/ipc.ts), as Node on Linux makes them, so read, poll, fork, exec and
+// dup need nothing more. This side holds the other end and carries it to the parent: a pipe as the messages of
+// `../child-process/extra-pipe.ts`, the channel as Node's JSON lines.
 
 import { PipeEnd } from '../child-process/extra-pipe.js'
-import { budgetOf } from '../wasix/kernel/budget.js'
-import { waitFor, type Waiter } from '../wasix/kernel/call.js'
-import { createSocketPair, type UnixSocket } from '../wasix/kernel/sockets/unix.js'
-import type { Call, Kernel, Process } from '../wasix/kernel/types.js'
+import { createProgramIpc, type ProgramIpc } from '../wasix/kernel/ipc.js'
+import type { Kernel, Process } from '../wasix/kernel/types.js'
 import type { ParentChannel } from './parent.js'
 import type { ToWorker } from './protocol.js'
 
+/** The most taken from either side at once. */
 const READ_SIZE = 64 * 1024
 
-interface End { readonly socket: UnixSocket, readonly call: Call }
-
-/** What the socket layer asks of whoever calls it, for a caller that is no thread of the program: it only waits. */
-function hostCall (kernel: Kernel, process: Process): Call {
-  const waiter: Waiter = { ended: false, channel: { hasFlag: () => false }, waits: new Set() }
-  const call = { kernel, process, thread: waiter, wait: async <T>(...args: Parameters<Call['wait']>) => await waitFor<T>(waiter, ...args as [Parameters<Call['wait']>[0], () => T | undefined, Parameters<Call['wait']>[2]]) }
-  return call as unknown as Call
-}
-
-async function send ({ socket, call }: End, data: Uint8Array): Promise<void> {
-  for (let at = 0; at < data.length;) at += await socket.send(call, data.subarray(at), { noSignal: true })
-}
-
 /** Reads until the program's last descriptor of the other end closes. */
-async function receive ({ socket, call }: End, take: (data: Uint8Array) => void | Promise<void>): Promise<void> {
+async function receive (end: ProgramIpc, take: (data: Uint8Array) => void | Promise<void>): Promise<void> {
   for (;;) {
-    let data: Uint8Array
-    try {
-      const got = await socket.recv(call, READ_SIZE, {})
-      data = got.data
-      // The parent has no descriptor to put a sent file at, so it is let go.
-      got.attached?.drop()
-    } catch {
-      return
-    }
+    const data = await end.read(READ_SIZE)
     if (data.length === 0) return
     await take(data)
   }
 }
 
+interface Pipe {
+  readonly page: PipeEnd
+  /** The program's side, once it runs. */
+  program?: ProgramIpc
+  /** The parent reads no more. */
+  closed: boolean
+}
+
 export class ChildDescriptors {
   readonly #parent: ParentChannel
-  readonly #pipes = new Map<number, PipeEnd>()
+  readonly #pipes = new Map<number, Pipe>()
   readonly #ipc: number | undefined
   /** What the parent sent on the channel, written in its order once the channel is there. */
   #writing: Promise<unknown>
-  #ready: (end: End) => void = () => {}
-  readonly #channel: Promise<End>
+  #ready: (end: ProgramIpc) => void = () => {}
+  readonly #channel: Promise<ProgramIpc>
   #disconnected = false
   readonly #reading: Array<Promise<void>> = []
-  /** Resolves once the program is over: nothing then waits for the parent to read. */
-  #over: () => void = () => {}
-  readonly #ended = new Promise<void>((resolve) => { this.#over = resolve })
 
   constructor (parent: ParentChannel, pipes: readonly number[], ipc: number | undefined) {
     this.#parent = parent
@@ -63,43 +46,58 @@ export class ChildDescriptors {
     this.#channel = new Promise((resolve) => { this.#ready = resolve })
     this.#writing = this.#channel
     for (const fd of pipes) {
-      this.#pipes.set(fd, new PipeEnd({
+      const page = new PipeEnd({
+        // What is sent is a copy the pipe made, so it can be transferred.
         data: (data) => { parent.post(data === undefined ? { type: 'pipe', fd } : { type: 'pipe', fd, data }, data === undefined ? [] : [data.buffer as ArrayBuffer]) },
-        ack: (bytes) => { parent.post({ type: 'pipe-ack', fd, bytes }) }
-      }))
+        ack: (bytes) => { parent.post({ type: 'pipe-ack', fd, bytes }) },
+        closed: () => { parent.post({ type: 'pipe-closed', fd }) }
+      })
+      this.#pipes.set(fd, { page, closed: false })
     }
   }
 
   /** True for a message that was for one of these descriptors. */
   receive (message: ToWorker): boolean {
-    if (message.type === 'pipe') this.#pipes.get(message.fd)?.receive(message.data)
-    else if (message.type === 'pipe-ack') this.#pipes.get(message.fd)?.acked(message.bytes)
+    if (message.type === 'pipe') this.#pipes.get(message.fd)?.page.receive(message.data)
+    else if (message.type === 'pipe-ack') this.#pipes.get(message.fd)?.page.acked(message.bytes)
+    else if (message.type === 'pipe-closed') this.#shut(message.fd)
     else if (message.type === 'ipc') this.#say(message.message)
     else if (message.type === 'disconnect') this.#hangUp()
     else return false
     return true
   }
 
+  /** The parent closed its end: the program's next write fails, as it does on Linux. */
+  #shut (fd: number): void {
+    const pipe = this.#pipes.get(fd)
+    if (pipe === undefined) return
+    pipe.closed = true
+    pipe.page.broken()
+    pipe.program?.cancel()
+  }
+
   #say (message: unknown): void {
     if (this.#ipc === undefined) return
     const line = new TextEncoder().encode(`${JSON.stringify(message)}\n`)
-    this.#writing = this.#writing.then(async () => { await send(await this.#channel, line) }).catch(() => {})
+    this.#writing = this.#writing.then(async () => { await (await this.#channel).write(line) }).catch(() => {})
   }
 
   #hangUp (): void {
     this.#writing = this.#writing.then(async () => {
       this.#disconnected = true
-      ;(await this.#channel).socket.shutdown(true, true)
+      const channel = await this.#channel
+      channel.end()
+      channel.cancel()
     }).catch(() => {})
   }
 
   /** Puts the program's ends at their numbers; called before it has run a call. */
   attach (kernel: Kernel, process: Process): void {
-    const open = (fd: number): End => {
-      const [theirs, ours] = createSocketPair('stream', budgetOf(kernel), { pid: process.pid, uid: process.credentials.uid, gid: process.credentials.gid })
+    const open = (fd: number): ProgramIpc => {
+      const { file, page } = createProgramIpc(kernel, process)
       // A folder the program starts with keeps its number for paths; the descriptor itself is now the pipe.
-      void process.fds.set(fd, theirs)
-      return { socket: ours, call: hostCall(kernel, process) }
+      void process.fds.set(fd, file)
+      return page
     }
     for (const [fd, pipe] of this.#pipes) this.#carry(open(fd), pipe)
     if (this.#ipc !== undefined) {
@@ -109,24 +107,28 @@ export class ChildDescriptors {
     }
   }
 
-  #carry (end: End, pipe: PipeEnd): void {
-    this.#reading.push(receive(end, async (data) => {
-      // Posted at once; the wait is for the parent to make room, which an ended program no longer needs.
-      await Promise.race([pipe.write(data).catch(() => {}), this.#ended])
-    }).then(() => { pipe.end() }))
-    void (async () => {
-      let broken = false
+  #carry (program: ProgramIpc, pipe: Pipe): void {
+    const { page } = pipe
+    pipe.program = program
+    if (pipe.closed) program.cancel()
+    this.#reading.push((async () => {
       for (;;) {
-        const data = await pipe.read()
-        if (data.length === 0) break
-        // A program that closed its end drops what still comes, so that the parent's writes go on finishing.
-        if (!broken) await send(end, data).catch(() => { broken = true })
+        const data = await program.read(READ_SIZE)
+        if (data.length === 0) { page.end(); return }
+        try { await page.write(data) } catch { program.cancel(); return }
       }
-      if (!broken) end.socket.shutdown(false, true)
-    })().catch(() => {})
+    })())
+    void (async () => {
+      for (;;) {
+        const data = await page.read(READ_SIZE, false)
+        if (data.length === 0) { program.end(); return }
+        // A program that reads no more: its parent's next write fails.
+        try { await program.write(data) } catch { page.refuse(); return }
+      }
+    })()
   }
 
-  #listen (end: End): void {
+  #listen (end: ProgramIpc): void {
     const decoder = new TextDecoder()
     let pending = ''
     this.#reading.push(receive(end, (data) => {
@@ -146,9 +148,9 @@ export class ChildDescriptors {
     }).then(() => { if (!this.#disconnected) this.#parent.post({ type: 'disconnect' }) }))
   }
 
-  /** Once the family is over: all it wrote is with the parent when this resolves. */
+  /** Once the family is over: all it wrote is with the parent when this resolves, which nothing then waits to read. */
   async drained (): Promise<void> {
-    this.#over()
+    for (const { page } of this.#pipes.values()) page.unpaced()
     await Promise.all(this.#reading)
   }
 }

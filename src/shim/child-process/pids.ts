@@ -23,10 +23,18 @@ const resources = (): ResourceRegistry | undefined => (globalThis as Record<symb
 const children = new Map<number, PidTarget>()
 let nextPid: number | undefined
 
+/** This realm's own number: its children's parent. */
+export const ownPid = (): number => (globalThis as { process?: { pid?: number } }).process?.pid ?? 1
+
+/** A number no child of this realm has. */
+export function newPid (): number {
+  nextPid ??= ownPid() + 1
+  return nextPid++
+}
+
 /** The pid of a child that is starting. */
 export function registerChild (child: PidTarget): number {
-  nextPid ??= ((globalThis as { process?: { pid?: number } }).process?.pid ?? 1) + 1
-  const pid = nextPid++
+  const pid = newPid()
   children.set(pid, child)
   resources()?.add('ProcessWrap', child)
   return pid

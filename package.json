@@ -53,6 +53,7 @@
     "./electron/runtime": "./dist/electron/runtime.js",
     "./aliases": "./dist/aliases.json",
     "./electron/utility-process": "./dist/electron/utility-process.js",
+    "./electron/program-kernel": "./dist/electron/program-kernel.js",
     "./electron/remote-main": "./dist/electron/remote-main.js",
     "./electron/*.js": "./src/shim-electron/*.ts",
     "./*.js": "./src/shim/*.ts",

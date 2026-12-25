@@ -2,6 +2,7 @@
 
 import { USER } from '../../../user.js'
 import type { GuestMemory } from '../../../wasi/memory.js'
+import type { ModuleInfo } from '../../module-info.js'
 import { Filetypes, type FullFilestat, shownSize } from '../vfs/filestat.js'
 import { modeOf } from './access.js'
 
@@ -10,9 +11,29 @@ export const NO_TYPE = -1
 
 /**
  * What a program passes in the argument after a call's last, to be told a file's type in Linux's `S_IF*`, which the sysroot's
- * `__mode_t.h` gives. A program of an earlier library passes 0 there and reads that library's two other numbers.
+ * `__mode_t.h` gives. A program of an earlier library passes 0 there.
  */
 export const LINUX_TYPES = 1n
+
+/** By program: whether a call that passes 0 is told Linux's numbers all the same. */
+const unsaid = new WeakMap<ModuleInfo, bigint>()
+
+/**
+ * What `passed` asks for. Between the library that had two numbers of its own and the one that passes the mark came one
+ * with Linux's numbers and no mark. Its programs are known by `__orivon_preempt`, and those built with it before
+ * that by `intl`, which only they ask for, without the `__orivon_shared` that every program before them exports.
+ */
+export function typesAsked (by: { readonly program: { readonly info: ModuleInfo } }, passed: bigint): bigint {
+  if (passed === LINUX_TYPES) return passed
+  const { info } = by.program
+  let types = unsaid.get(info)
+  if (types === undefined) {
+    const exported = (name: string): boolean => info.exports.some((entry) => entry.name === name)
+    types = exported('__orivon_preempt') || (info.imports.some(({ module, name }) => module === 'orivon_32v1' && name === 'intl') && !exported('__orivon_shared')) ? LINUX_TYPES : 0n
+    unsaid.set(info, types)
+  }
+  return types
+}
 
 /** `S_IF*`, with a named pipe's and a socket's as the program's library numbers them. */
 export function typeBits (types: bigint): { readonly BLK: number, readonly CHR: number, readonly DIR: number, readonly LNK: number, readonly REG: number, readonly FIFO: number, readonly SOCK: number, readonly MASK: number } {

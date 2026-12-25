@@ -129,8 +129,9 @@ const CASES: Record<string, string> = {
   'what is made outside a domain does not carry one, and a nested timer keeps the innermost': `
     const a = domain.create(), b = domain.create()
     setTimeout(() => log('outside', domain.active), 1)
-    a.run(() => { setTimeout(() => { log('a', domain.active === a); b.run(() => setTimeout(() => log('b', domain.active === b), 1)) }, 1) })
-    setTimeout(() => log('end', domain.active, domain._stack.length), 20)`,
+    let nested = false
+    a.run(() => { setTimeout(() => { log('a', domain.active === a); b.run(() => setTimeout(() => { log('b', domain.active === b); nested = true }, 1)) }, 1) })
+    const end = setInterval(() => { if (nested) { clearInterval(end); log('end', domain.active, domain._stack.length) } }, 1)`,
   'an error event of an emitter in a domain with no listener goes to the domain': `${E}
     const d = domain.create()
     d.on('error', (e) => log('ERROR', ...er(e), 'active', domain.active, 'stack', domain._stack.length))

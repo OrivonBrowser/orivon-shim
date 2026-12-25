@@ -9,7 +9,7 @@
 // missing was removed, so its entry goes; the one exception is the file whose bytes were being moved to the hidden file.
 
 import { dirname } from 'path/posix'
-import { announceStore, madeElsewhere, onStore } from './notices.js'
+import { announceStore, onStore } from './notices.js'
 import { flushRecords, flushRecordsSync, loadRecords, setRecord } from './records.js'
 import { moveTimes } from './times.js'
 import { dataIdOf, dataKeyOf, LINK_DIR, under } from './store-keys.js'
@@ -612,7 +612,6 @@ adoptWith({ ask: async () => { await change(['adopting']) }, block: () => { chan
 
 export async function change (order: Order): Promise<Outcome> {
   const there = await changingThere(order)
-  if (there !== undefined) madeElsewhere()
   // The change is made: a table that cannot be read now is read at the next call.
   if (there !== undefined && !arrived(there.state)) await refresh().catch(() => {})
   const outcome = there === undefined ? withPutBack(await changing(bodyOf(order))) : there.outcome as Outcome
@@ -624,7 +623,6 @@ export async function change (order: Order): Promise<Outcome> {
 /** `change`, blocking. */
 export function changeSync (api: string, order: Order): Outcome {
   const there = changingThereSync(order)
-  if (there !== undefined) madeElsewhere()
   if (there !== undefined && !arrived(there.state)) refreshSync()
   const outcome = there === undefined ? withPutBack(changingSync(api, bodyOf(order))) : there.outcome as Outcome
   if (followRecords(outcome)) {

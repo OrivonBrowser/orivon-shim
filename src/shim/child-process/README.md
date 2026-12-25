@@ -136,6 +136,19 @@ a utility spawned by name where the app ships no program of that name (`shell.ts
 start (`'error'`, then `'close'`, and the callback first). A `uid` or `gid` other than the program's own throws Node's `EPERM`
 at the call.
 
+## A program of the site's own, in the page
+
+`spawn(path, args, { inPage: { sha256, files } })`, which Node does not have, runs a WASIX program the site serves in the
+page and ends it with the page (`in-page.ts`); without it a child runs in the app's child host until the app's last page
+closes. The child is an ordinary `ChildProcess`, on the Worker of a WASIX program's kernel. The program and its `files`
+are fetched from the site's own origin and checked against their SHA-256 before anything runs; `files` are read-only at
+their paths under `/orivon/app`, and only those of the start itself. The page reads the program once, and the first
+start's Worker compiles it and hands the result back for the next, so this thread neither compiles nor rewrites it. A start
+the boot made early (`BootConfig.early`) is taken by the first `spawn` that says the same hash, command, `argv0`, known
+arguments, `env`, `cwd`, pipes and files. A refused start is `'error'` (`ENOENT`, the reason after Node's words,
+`orivonCode` where Orivon refused), then `'close'`; a forked child, a worker, `shell` and the synchronous calls refuse the
+option by name.
+
 ## A handle sent with a message
 
 `send(message, handle)` keeps the handle where it is, since a page has none to give away, and makes a `net.Socket`,
@@ -180,7 +193,8 @@ that size: its descriptors 0, 1 and 2 are one terminal, whose whole output arriv
 rows)` tells it of a new size. Every other program, a shell's included, has none and ignores it.
 
 A pipe past stderr (`stdio[3]` and up, for `fork` and a spawned `node`) is carried as messages between the two ends,
-with a window of 256K; the child reaches it through `fs` or `new net.Socket({ fd })`.
+with a window of 256K; the child reaches it through `fs` or `new net.Socket({ fd })`. An end that is closed fails what
+the other writes from then on, `EPIPE`. A WASIX program has them too, below.
 
 **A WASIX program** has every entry of `stdio` (`start-program.ts`, [`../worker/wasix-descriptors.ts`](../worker/wasix-descriptors.ts)):
 a pipe past stderr is a socket pair inside the program's family, as Node makes it on Linux, and `'ipc'` is Node's JSON lines over

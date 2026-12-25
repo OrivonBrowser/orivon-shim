@@ -17,8 +17,10 @@ export type SpawnProgram =
   | { readonly kind: 'core', readonly module: WebAssembly.Module }
   /** `glue` is the output's JavaScript, `base` the URL its core modules are named against. */
   | { readonly kind: 'component', readonly glue: string, readonly base: string }
-  /** A WASIX program, which imports a shared memory and runs on the kernel (../wasix/); `bytes` are the module's own, `prepared` what the kernel would make of them. */
-  | { readonly kind: 'threaded', readonly bytes: Uint8Array, readonly path: string, readonly prepared?: Prepared }
+  /** A WASIX program, which imports a shared memory and runs on the kernel (../wasix/); `bytes` are the module's own, or what the `prepare` before this names, whose SHA-256 in hex is `key`; `prepared` is what the kernel would make of them. */
+  | { readonly kind: 'threaded', readonly bytes?: Uint8Array, readonly path: string, readonly key?: string, readonly prepared?: Prepared }
+
+export interface ServedFile { readonly path: string, readonly bytes: Uint8Array }
 
 /** Runs a WASI program: a preview1 module compiled on the page, or a component's jco output the Worker imports. */
 export interface SpawnStart {
@@ -40,14 +42,34 @@ export interface SpawnStart {
   readonly programs?: string
   /** What the site's `resources` grant lets a WASIX family hold, read by the page (../wasix/kernel/limits.ts). */
   readonly resources?: { readonly programs: number, readonly threads: number, readonly sharedMemoryBytes: number }
+  /** The page answers what a WASIX family asks of the person's picks (../child-process/picked-serve.ts). Unsaid, `orivon.fs` answers for them itself. */
+  readonly picks?: true
   /** Set when the page shows the program in a terminal. */
   readonly terminal?: { readonly columns: number, readonly rows: number }
-  /** The descriptors past stderr that are pipes to the parent, for a WASIX program. */
+  /** The descriptors past stderr that are pipes to the parent, for a WASIX program (./wasix-descriptors.ts). */
   readonly pipes?: readonly number[]
   /** The descriptor of Node's IPC channel, which a WASIX program speaks as JSON lines. */
   readonly ipc?: number
   /** A WASIX program that leads a session of its own. */
   readonly detached?: true
+  /** A WASIX program sent unprepared: 'started' carries what the Worker made of it, now or since a `prepare` before this, for the next start. */
+  readonly returnPrepared?: boolean
+  /** Files the program sees among the app's, read-only; `path` is from their root. */
+  readonly files?: readonly ServedFile[]
+  /** The files the `prepare` before this named are among `files` too. */
+  readonly filesAhead?: true
+}
+
+/** A file a `prepare` names, which nothing reads unless its SHA-256, in hex, is this; `path` as in `files`. */
+export interface AheadFile { readonly url: string, readonly sha256: string, readonly path: string }
+
+/** What a program is started as before the page asks for it (wasix-held.ts): what the `spawn` it is for will say, but for its command line. */
+export interface HeldStart extends Pick<SpawnStart, 'env' | 'preopens' | 'pid' | 'ppid' | 'pipes'> {
+  /** The program's own, as `SpawnProgram` has them: another is not started. */
+  readonly path: string
+  readonly key: string
+  /** The first of its arguments: its name, the file it is to run, and what else is known before the page asks. */
+  readonly args: readonly string[]
 }
 
 /** Imports an app module as a child with Node's `process` around it. */
@@ -147,6 +169,8 @@ export type ToWorker =
   | SpawnStart
   | ForkStart
   | ThreadStart
+  /** Sent before the `spawn` of the WASIX program at `url`, which then names it by its hash: the Worker reads it and makes it ready to run meanwhile, with `held` up to where it would read its command line. */
+  | { readonly type: 'prepare', readonly url: string, readonly files?: readonly AheadFile[], readonly held?: HeldStart }
   | { readonly type: 'stdin', readonly data: Uint8Array }
   | { readonly type: 'stdin-end' }
   /** The page has taken the last chunk of `stream`: the Worker may send the next. */
@@ -165,6 +189,8 @@ export type ToWorker =
 export type PipeMessage =
   | { readonly type: 'pipe', readonly fd: number, readonly data?: Uint8Array }
   | { readonly type: 'pipe-ack', readonly fd: number, readonly bytes: number }
+  /** The end takes no more: what the other writes from now on fails. */
+  | { readonly type: 'pipe-closed', readonly fd: number }
 
 export interface WireError {
   readonly name: string
@@ -174,6 +200,8 @@ export interface WireError {
    * reads off a spawn failure (`ENOEXEC` for a native program names `'excluded'`) -- carried
    * across the wire so a host-routed spawn's refusal reads the same as a local one's. */
   readonly reason?: string
+  /** The code of Orivon's refusal, where it was Orivon that refused. */
+  readonly orivonCode?: string
   /** Node's own `errno`, `syscall`, `path` and `spawnargs` (shim finding 14) -- without these a
    * host-routed spawn failure's `catch (e) { e.errno }` reads `undefined` where the local path
    * (and Node) has the real value, and `ChildProcess.#finish` had nothing but a fixed -8 to
@@ -187,7 +215,7 @@ export interface WireError {
 export type FromWorker =
   | PickedAsk
   /** `takesSignals` is set when the program can be sent a `signal` message: a WASIX one, which may also be `resize`d. */
-  | { readonly type: 'started', readonly takesSignals?: boolean }
+  | { readonly type: 'started', readonly takesSignals?: boolean, readonly prepared?: Prepared }
   | { readonly type: 'output', readonly stream: StreamName, readonly data: Uint8Array }
   /** `signal` is set when the child did not end by returning or calling exit. */
   /** `endMarked`: a thread's runtime posted its end mark, so its last message is still on the way if it has not arrived. */
@@ -245,6 +273,3 @@ export function toWireError (error: unknown): WireError {
     ...(Array.isArray(spawnargs) ? { spawnargs: spawnargs.map(String) } : {})
   }
 }
-
-/** How long an ended WASIX program's Worker has to close itself, its threads' Workers gone, before it is terminated. */
-export const ENDED_WORKER_MS = 1000

@@ -12,6 +12,8 @@ import { createPickedServer, type PickedServer } from '../../child-process/picke
 import type { StoreFs } from '../../fs/link-store.js'
 import { Nodes } from '../kernel/vfs/nodes.js'
 import { createPickedChannel, type PickedChannel } from '../../worker/picked-client.js'
+import { createRealDiskFs } from '../../tests/support/real-disk-fs.js'
+import { Vfs } from '../kernel/vfs/vfs.js'
 
 let folder = ''
 let asked: string[] = []
@@ -118,5 +120,63 @@ describe('a kernel\'s calls on what the person picked', () => {
     await expect(waiting).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(file.stat()).rejects.toMatchObject({ code: 'EIO' })
     await expect(fs.readdir(key)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+})
+
+describe('what a program sees of the picks beside the app\'s own files', () => {
+  let app = ''
+  beforeEach(async () => {
+    app = mkdtempSync(join(tmpdir(), 'picked-app-'))
+    writeFileSync(join(app, 'own.txt'), 'own')
+    fs = channel.fs((await createRealDiskFs(app)).orivon.fs as StoreFs)
+  })
+  afterEach(() => { rmSync(app, { recursive: true, force: true }) })
+
+  const text = (bytes: Uint8Array): string => new TextDecoder().decode(bytes)
+
+  it('reads a picked file at the path the page has for it, as often as it is opened', async () => {
+    const path = registerPickedFile(fileHandle(join(folder, 'inner', 'a.txt')), 'a.txt').slice(1)
+    expect(await fs.stat(path)).toMatchObject({ size: 5, isFile: true })
+    for (let time = 0; time < 2; time++) {
+      const handle = await fs.open(path, 'r')
+      expect(text(await handle.read({ position: 2, length: 3 }))).toBe('pha')
+      await handle.close()
+    }
+    expect(text(await fs.readFile(path))).toBe('alpha')
+  })
+
+  it('is no other file or id of a picked file, and nothing to remove or move', async () => {
+    const path = registerPickedFile(fileHandle(join(folder, 'inner', 'a.txt')), 'a.txt').slice(1)
+    const above = path.slice(0, path.lastIndexOf('/'))
+    expect(await fs.readdir(above)).toEqual(['a.txt'])
+    expect(await fs.stat(above)).toMatchObject({ isDirectory: true })
+    await expect(fs.stat(`${above}/other.txt`)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(fs.rm(path)).rejects.toThrow()
+    await expect(fs.rename(path, 'mine.txt')).rejects.toMatchObject({ code: 'EXDEV' })
+    await expect(fs.rename('own.txt', path)).rejects.toMatchObject({ code: 'EXDEV' })
+    expect(readFileSync(join(folder, 'inner', 'a.txt'), 'utf8')).toBe('alpha')
+  })
+
+  it('makes and removes inside a picked folder, and neither removes it nor leaves it', async () => {
+    const { key } = pick()
+    await fs.mkdir(`${key}/new`)
+    await fs.writeFile(`${key}/new/b.txt`, new TextEncoder().encode('b'))
+    expect(readFileSync(join(folder, 'new', 'b.txt'), 'utf8')).toBe('b')
+    await fs.rm(`${key}/inner`, { recursive: true })
+    expect([...await fs.readdir(key)]).toEqual(['new'])
+    await expect(fs.stat(`${key}/../own.txt`)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(fs.rm(key, { recursive: true })).rejects.toThrow()
+  })
+
+  it('has the folders above every pick in the kernel, and leaves every other path the app\'s own', async () => {
+    const path = registerPickedFile(fileHandle(join(folder, 'inner', 'a.txt')), 'a.txt')
+    const vfs = new Vfs(fs)
+    for (const above of ['/orivon/picked', path.slice(0, path.lastIndexOf('/'))]) expect((await vfs.stat('/', above, true)).size).toBe(0n)
+    expect((await vfs.stat('/', path, true)).size).toBe(5n)
+    expect(text(await fs.readFile('own.txt'))).toBe('own')
+    await fs.mkdir('orivon/kept', { recursive: true })
+    await fs.writeFile('orivon/kept/made.txt', new TextEncoder().encode('made'))
+    await fs.rename('orivon/kept/made.txt', 'orivon/kept/moved.txt')
+    expect(readFileSync(join(app, 'orivon/kept/moved.txt'), 'utf8')).toBe('made')
   })
 })

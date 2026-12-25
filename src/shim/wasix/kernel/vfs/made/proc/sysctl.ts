@@ -2,14 +2,14 @@
 
 import { ARENA_PAGES, PAGE } from '../../../../arena/layout.js'
 import { threadCeiling } from '../../../family-resources.js'
-import { LIMITS, UNDECLARED } from '../../../limits.js'
+import { LIMITS } from '../../../limits.js'
 import { MOST_SEGMENTS } from '../../../shared/sysv.js'
 import type { Kernel } from '../../../types.js'
 import { machineOf, running } from '../machine.js'
 import { file, folder, text, type MadeNode } from '../node.js'
 import { kernelIdentity, UNAME } from './system.js'
 
-const sharedBytes = (kernel: Kernel): number => Math.min(ARENA_PAGES * PAGE, (kernel.options.resources ?? UNDECLARED).sharedMemoryBytes)
+const sharedBytes = (kernel: Kernel): number => Math.min(ARENA_PAGES * PAGE, kernel.resources.sharedMemoryBytes)
 const value = (of: string | number): MadeNode => text(`${of}\n`)
 const values = (entries: Record<string, string | number>): MadeNode => folder(Object.fromEntries(Object.entries(entries).map(([name, of]) => [name, value(of)])))
 
@@ -22,7 +22,7 @@ export function sysctlTree (): MadeNode {
       osrelease: value(UNAME.release),
       version: value(UNAME.version),
       pid_max: value(4194304),
-      'threads-max': file((a) => `${Math.min((a.kernel.options.resources ?? UNDECLARED).threads, threadCeiling())}\n`),
+      'threads-max': file((a) => `${Math.min(a.kernel.resources.threads, threadCeiling())}\n`),
       random: folder({
         uuid: file(() => `${crypto.randomUUID()}\n`),
         boot_id: file((a) => `${kernelIdentity(a.kernel)}\n`),

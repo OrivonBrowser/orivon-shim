@@ -22,14 +22,16 @@
 import type { Orivon } from '../../contracts/capability-api.js'
 import { loadProgram } from '../child-process/program.js'
 import { spawn } from '../child-process/spawn.js'
+import { checkDescriptors } from '../child-process/start-program.js'
 import { runSpawnSync, type SpawnSyncRequest } from '../child-process/spawn-sync.js'
 import { setOrivon } from '../orivon-global.js'
+import { endLater } from './end-later.js'
 import { familyResources } from '../wasix/kernel/family-resources.js'
 import { childThreads } from './hosted-workers.js'
 import { createChildWorker, loadChildRuntime } from './launch.js'
 import { serveOrivon } from './orivon-server.js'
 import { picksOfThePage } from './picked-link.js'
-import { ENDED_WORKER_MS, toWireError } from './protocol.js'
+import { toWireError } from './protocol.js'
 import { PipeWriter } from './stdin-pipe.js'
 import { hasSharedMemory } from './sync-channel.js'
 import type { FromWorker, SpawnStart, StreamName, ToWorker } from './protocol.js'
@@ -98,6 +100,7 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
       // mismatch, unique to the host path, used to hand a spawned program
       // one extra leading argument the local path never did).
       program = await loadProgram(start.command, start.args.slice(1))
+      checkDescriptors(program, start)
     } catch (error) {
       port.postMessage(failedMessage(error))
       port.close()
@@ -169,7 +172,7 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
       disposeOnce()
       // The port is closed below, so the page's own `terminate` would never arrive: without this the Worker, and the
       // memory of the program it ran, stay for as long as the host does.
-      if (closesItself) setTimeout(() => { worker.terminate() }, ENDED_WORKER_MS)
+      if (closesItself) endLater(worker)
       else worker.terminate()
       input?.close()
     }
@@ -221,7 +224,12 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
     // What the page picked goes with the page.
     if (start.type === 'spawn') worker.postMessage({ type: 'kernel-picks-gone' })
     // A program has no channel to close, but its end of the page's link does (origin-link.ts).
-    if (start.type === 'fork' || start.origin !== undefined) worker.postMessage({ type: 'disconnect' })
+    if (start.type === 'fork' || start.ipc !== undefined || start.origin !== undefined) worker.postMessage({ type: 'disconnect' })
+    // What the page wrote to a pipe past stderr is over, and nothing the child writes there waits for a reader.
+    for (const fd of start.pipes ?? []) {
+      worker.postMessage({ type: 'pipe', fd })
+      worker.postMessage({ type: 'pipe-ack', fd, bytes: Infinity })
+    }
     // Unblocks a write already waiting on an ack the page can no longer send.
     ackOutput('stdout')
     ackOutput('stderr')

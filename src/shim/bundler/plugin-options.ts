@@ -72,10 +72,10 @@ export function registerOptions (build: PluginBuild, options: ShimPluginOptions,
  * A module of the runtime, in place of the module itself: `require()` gets the very object the runtime holds, and an
  * `import` reads each name that object owns off it when the name is used. It is CommonJS, which esbuild evaluates at
  * the first `require()` or at the importing module's start, not when the bundle loads. The `process` module is the
- * bundle's own `process`: the free name below.
+ * bundle's own `process`, and main's `console` module main's own `console`: the free names below.
  */
-function stubSource (specifier: string): string {
-  return specifier === 'process' ? 'module.exports = process\n' : `module.exports = ${RUNTIME_GLOBAL}.runtime.require(${JSON.stringify(specifier)})\n`
+function stubSource (specifier: string, role: BundleRole): string {
+  return specifier === 'process' || (specifier === 'console' && role === 'main') ? `module.exports = ${specifier}\n` : `module.exports = ${RUNTIME_GLOBAL}.runtime.require(${JSON.stringify(specifier)})\n`
 }
 
 /**
@@ -114,12 +114,16 @@ function namesSource (specifier: string, read: readonly string[], none: readonly
 function registerShared (build: PluginBuild, role: BundleRole): NonNullable<OptionHooks['shared']> {
   // The free name `process`, in every file of the bundle: esbuild's `inject` binds it to this module's export. The
   // call is marked pure and the module free of side effects, so a bundle that never names `process` asks the runtime
-  // for none. The build's options are the caller's own object, kept as it was but for this one entry.
+  // for none. The build's options are the caller's own object, kept as it was but for this one entry. Main's module
+  // exports a `console` beside it: in Electron main's is not the page's, and an app may wrap it.
   const inject = build.initialOptions.inject ?? []
   if (!inject.includes(FREE_PROCESS)) build.initialOptions.inject = [...inject, FREE_PROCESS]
   build.onResolve({ filter: new RegExp(`(?:^|[\\\\/])${FREE_PROCESS}$`) }, () => ({ path: 'process', namespace: FREE_NAMESPACE, sideEffects: false }))
-  build.onLoad({ filter: /.*/, namespace: FREE_NAMESPACE }, () => ({ contents: `export const process = /* @__PURE__ */ ${RUNTIME_GLOBAL}.runtime.process(${JSON.stringify(role)})\n`, loader: 'js' }))
-  build.onLoad({ filter: /.*/, namespace: SHARED_NAMESPACE }, (args) => ({ contents: stubSource(args.path), loader: 'js' }))
+  build.onLoad({ filter: /.*/, namespace: FREE_NAMESPACE }, () => ({
+    contents: ['process', ...(role === 'main' ? ['console'] : [])].map((name) => `export const ${name} = /* @__PURE__ */ ${RUNTIME_GLOBAL}.runtime.${name}(${JSON.stringify(role)})\n`).join(''),
+    loader: 'js'
+  }))
+  build.onLoad({ filter: /.*/, namespace: SHARED_NAMESPACE }, (args) => ({ contents: stubSource(args.path, role), loader: 'js' }))
   const listed: SharedNames = JSON.parse(readFileSync(SHARED_NAMES, 'utf8'))
   build.onLoad({ filter: /.*/, namespace: NAMES_NAMESPACE }, (args) => ({ contents: namesSource(args.path, listed.read[args.path] ?? [], listed.none[args.path] ?? []), loader: 'js' }))
   return (specifier, args) => {

@@ -22,6 +22,13 @@ before the module initializes. A napi-rs 3 build linked against emnapi 2's archi
 stable emnapi runtime this loader uses: plain calls, strings, async work and file reads pass
 against a real one ([`tests/napi-rs.test.ts`](tests/napi-rs.test.ts), opt-in).
 
+**A native add-on a page cannot load** (`deferred.ts`). Some packages load their add-on as they are required, and throw
+where none is found. For each package a build names (`deferAddons` of the esbuild plugin), a require of its binding answers
+one whose every function throws when it is called, naming the package, so a program that requires the package at its top and
+calls it only in some case starts. A constant of such a binding is `undefined`. A package whose users catch the failed
+`require` and take another way is not named, so it keeps the error. The shim names no package itself, and a bundle made
+without this plugin holds the real add-ons.
+
 **Where a build is looked for** (`resolve.ts`): beside the `.node` path on the app's origin, as
 `<file>.node.wasm`, `<file>.wasm` (emnapi) or `<file>.wasm32-wasi.wasm` (napi-rs). None found is
 `ERR_DLOPEN_FAILED` with `reason: 'excluded'`, naming the three paths.

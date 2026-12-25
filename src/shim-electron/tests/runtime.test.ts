@@ -146,6 +146,28 @@ describe('createElectronRuntime', () => {
     expect(thrown(() => runtime.require('cluster'))).toMatchObject({ name: 'ElectronShimError', code: 'MODULE_NOT_FOUND' })
   })
 
+  it("answers each role's console: the realm's own, and for main one the page's does not hear", () => {
+    const printed: string[] = []
+    const page = { log: (...args: unknown[]) => { printed.push(args.join(' ')) }, warn: () => {}, Console: class {} } as unknown as Console
+    const runtime = createElectronRuntime(boot().env, FAKE_FACTORIES)
+    runtime.define('console', page)
+    expect(runtime.console('page')).toBe(page)
+    expect(runtime.console('preload')).toBe(page)
+    const main = runtime.console('main')
+    expect(runtime.console('main')).toBe(main)
+    expect(main.Console).toBe(page.Console)
+
+    // An app that forwards each line of main's to its window, whose page prints it.
+    const direct = main.log
+    main.log = (...args: unknown[]) => { direct(...args); page.log('[main]', ...args) }
+    const heard: string[] = []
+    const own = page.log
+    page.log = (...args: unknown[]) => { heard.push(args.join(' ')); own(...args) }
+    main.log('started')
+    expect(printed).toEqual(['started', '[main] started'])
+    expect(heard).toEqual(['[main] started'])
+  })
+
   it("answers each role's process: the realm's own for page and preload, and main's own object over it", () => {
     const { env } = boot()
     const own = env.global.process as ProcessLike

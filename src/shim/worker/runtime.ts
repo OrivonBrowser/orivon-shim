@@ -4,7 +4,7 @@
 // which works whatever bundler an app uses and whatever its served CSP.
 
 import './early-globals.js'
-import type { ParentChannel } from './parent.js'
+import { parentOf } from './parent.js'
 import type { ToWorker } from './protocol.js'
 import { type ForkScope, runFork } from './runtime-fork.js'
 import { runThread, type LoadThreadBuiltins } from './runtime-thread.js'
@@ -17,10 +17,7 @@ const scope = globalThis as unknown as ForkScope & {
 }
 const handlers: Array<(message: ToWorker) => void> = []
 const post = scope.postMessage.bind(scope)
-const parent: ParentChannel = {
-  post: (message, transfer = []) => { post(message, transfer) },
-  onMessage: (handler) => { handlers.push(handler) }
-}
+const parent = parentOf(post, (handler) => { handlers.push(handler) })
 
 // Imported where the thread starts, not here: `worker_threads` reads the thread's identity as it evaluates, which the
 // runtime publishes only once a thread's start has arrived.

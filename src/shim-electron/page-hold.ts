@@ -77,6 +77,22 @@ export function siteUrl (global: RealmGlobal, url: string): string {
  * the file does not load and when an `esm` bundle throws. What a classic script throws is the browser's to report:
  * it reaches the window's `error` event, and the promise resolves.
  */
+/** Settles once the script at `url`, from the site's root, is there or cannot be had: `loadBundle` then runs it without asking again. */
+export async function fetchScript (global: RealmGlobal, url: string): Promise<void> {
+  const document = global.document
+  if (document === undefined) return
+  await new Promise<void>((resolve) => {
+    const link = document.createElement('link')
+    link.rel = 'preload'
+    link.as = 'script'
+    link.href = siteUrl(global, url)
+    const done = (): void => { link.remove(); resolve() }
+    link.addEventListener('load', done, { once: true })
+    link.addEventListener('error', done, { once: true })
+    ;(document.head ?? document.documentElement).appendChild(link)
+  })
+}
+
 export async function loadBundle (global: RealmGlobal, bundle: BundleRef): Promise<void> {
   const address = siteUrl(global, bundle.url)
   if (bundle.format === 'esm') {

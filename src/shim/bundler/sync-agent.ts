@@ -75,6 +75,8 @@ export interface SyncHoldOptions {
   readonly skip: boolean
   /** True for a file of the shim or of a package it stands on, whose names are not the program's. */
   readonly isShimTree: (file: string) => boolean
+  /** A file that runs apart from the page (apart.ts), whose names are not this program's. */
+  readonly apart: (file: string) => boolean
   /** This plugin, which builds the module that runs a child. */
   readonly plugin: () => Plugin
 }
@@ -115,7 +117,7 @@ async function readSource (build: PluginBuild, file: string): Promise<Source> {
  * What the program that starts at `entry` needs: its files and its packages' are followed through their imports, as
  * the build resolves them. Only `onResolve` hooks run, so no other plugin's loading is done twice.
  */
-async function needOfEntry (build: PluginBuild, entry: string, isShimTree: (file: string) => boolean, sources: Map<string, Promise<Source>>): Promise<Entry | undefined> {
+async function needOfEntry (build: PluginBuild, entry: string, isShimTree: (file: string) => boolean, sources: Map<string, Promise<Source>>, apart: (file: string) => boolean): Promise<Entry | undefined> {
   const read = (file: string): Promise<Source> => {
     let source = sources.get(file)
     if (source === undefined) sources.set(file, source = readSource(build, file))
@@ -144,7 +146,7 @@ async function needOfEntry (build: PluginBuild, entry: string, isShimTree: (file
         if (specifier.startsWith('node:') || BUILTINS.has(specifier)) return
         const found = await build.resolve(specifier, { kind, resolveDir: dirname(file), importer: file, namespace: 'file' })
         const path = found.path
-        if (found.errors.length > 0 || found.external || found.namespace !== 'file' || seen.has(path) || !SCRIPT.test(path) || !existsSync(path) || isShimTree(path)) return
+        if (found.errors.length > 0 || found.external || found.namespace !== 'file' || seen.has(path) || !SCRIPT.test(path) || !existsSync(path) || isShimTree(path) || apart(path)) return
         seen.add(path)
         next.push(path)
       }))
@@ -230,7 +232,7 @@ export function registerSyncHold (build: PluginBuild, options: SyncHoldOptions):
     if (args.kind !== 'entry-point') return undefined
     const file = entryFile(build, args.path)
     if (file === undefined || !SCRIPT.test(file) || file.startsWith(`${SHIM_DIR}${sep}`) || options.isShimTree(file)) return undefined
-    const entry = await needOfEntry(build, file, options.isShimTree, sources)
+    const entry = await needOfEntry(build, file, options.isShimTree, sources, options.apart)
     if (entry === undefined) return undefined
     held.set(file, entry)
     return { path: file, suffix: ENTRY_SUFFIX }

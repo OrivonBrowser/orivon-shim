@@ -131,6 +131,8 @@ export interface RunOptions {
   readonly counted?: (name: string) => void
   /** The Web Locks the kernel holds file locks under; this process's own otherwise. */
   readonly locks?: KernelOptions['locks']
+  /** Gives the program a stream to the caller at descriptor 3: `kernel.ipc` in `onStart`. */
+  readonly ipc?: boolean
   /** Told of the changes made to the files outside the family, as the site's page tells them. */
   readonly watch?: KernelOptions['watch']
   /** What the computer is, instead of what this one says. */
@@ -216,6 +218,7 @@ export async function runProgram (bytes: Uint8Array, options: RunOptions): Promi
     stackLimit: 8n << 20n,
     ...(options.parentPid === undefined ? {} : { parentPid: options.parentPid }),
     wasm: options.wasm ?? WebAssembly,
+    ipc: options.ipc === true,
     casts: asksForCasts(options.env ?? []),
     nullChecks: asksForNullChecks(options.env ?? []),
     preempt: asksForPreemption(options.env ?? [], options.terminal !== undefined),

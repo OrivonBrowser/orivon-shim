@@ -5,9 +5,9 @@
 // (nodes.ts).
 
 import type { Call } from '../types.js'
-import { heardOutside } from './seen.js'
+import { heardOutside, MAX_AGE_MS } from './seen.js'
 
-export const MAX_AGE_MS = 20
+export { MAX_AGE_MS }
 
 export interface Stamp {
   readonly heard: number

@@ -101,6 +101,18 @@ function put (folder: string, name: string, text: string): void {
   nodeFs.renameSync(join(folder, `.${name}.tmp`), join(folder, name))
 }
 
+/** Until `list` holds `count` entries, and then a few polls more, so an entry too many is seen. A loaded machine takes its time over each poll. */
+async function heardAll (list: readonly unknown[], count: number): Promise<void> {
+  await vi.waitFor(() => { expect(list.length).toBeGreaterThanOrEqual(count) }, { timeout: 30_000, interval: 10 })
+  await sleep(100)
+}
+
+/** Until the first poll is over, which is what a later change is told apart from. Node says nothing of it: it is given a while. */
+async function firstPolled (side: Side): Promise<void> {
+  if (side.name === 'shim') await vi.waitFor(() => { expect(timers.length).toBeGreaterThan(0) }, { timeout: 30_000, interval: 10 })
+  else await sleep(500)
+}
+
 const shown = (stats: Stats): string => `${String(stats.size)}${stats.isFile() ? 'f' : ''}${stats.isDirectory() ? 'd' : ''}${Number(stats.mtimeMs) === 0 ? '0' : ''}`
 
 describe('watchFile of a path that is created, grown and removed', () => {
@@ -108,13 +120,13 @@ describe('watchFile of a path that is created, grown and removed', () => {
     const answers = await both(async (side) => {
       const heard: string[] = []
       side.watchFile(side.at('a.txt'), { interval: 20, persistent: false }, (curr: Stats, prev: Stats) => { heard.push(`${shown(curr)}<-${shown(prev)}`) })
-      await sleep(100)
+      await heardAll(heard, 1)
       put(side.folder, 'a.txt', 'hi')
-      await sleep(150)
+      await heardAll(heard, 2)
       nodeFs.appendFileSync(join(side.folder, 'a.txt'), 'llo')
-      await sleep(150)
+      await heardAll(heard, 3)
       nodeFs.rmSync(join(side.folder, 'a.txt'))
-      await sleep(150)
+      await heardAll(heard, 4)
       side.unwatchFile(side.at('a.txt'))
       return heard
     })
@@ -127,13 +139,13 @@ describe('watchFile of a path that is created, grown and removed', () => {
       put(side.folder, 'b.txt', 'abc')
       const heard: string[] = []
       side.watchFile(side.at('b.txt'), { interval: 20, persistent: false }, (curr: Stats, prev: Stats) => { heard.push(`${shown(curr)}<-${shown(prev)}`) })
-      await sleep(100)
+      await firstPolled(side)
       heard.push('-')
       nodeFs.appendFileSync(join(side.folder, 'b.txt'), 'def')
-      await sleep(150)
+      await heardAll(heard, 2)
       heard.push('-')
       nodeFs.utimesSync(join(side.folder, 'b.txt'), new Date(2020, 0, 1), new Date(2020, 0, 1))
-      await sleep(150)
+      await heardAll(heard, 4)
       side.unwatchFile(side.at('b.txt'))
       return heard
     })
@@ -146,9 +158,9 @@ describe('watchFile of a path that is created, grown and removed', () => {
       nodeFs.mkdirSync(join(side.folder, 'dir'))
       const heard: boolean[] = []
       side.watchFile(side.at('dir'), { interval: 20, persistent: false }, (curr: Stats, prev: Stats) => { heard.push(curr.isDirectory() && prev.isDirectory() && curr.mtimeMs > prev.mtimeMs) })
-      await sleep(100)
+      await firstPolled(side)
       put(join(side.folder, 'dir'), 'x', 'x')
-      await sleep(150)
+      await heardAll(heard, 1)
       side.unwatchFile(side.at('dir'))
       return heard
     })
@@ -165,7 +177,7 @@ describe('watchFile of a path that is created, grown and removed', () => {
           keys: Object.keys(curr), date: curr.mtime.toISOString(), file: curr.isFile(), prevJson: JSON.stringify(prev)
         })
       })
-      await sleep(80)
+      await heardAll(heard, 1)
       side.unwatchFile(side.at('missing.txt'))
       return heard
     })
@@ -180,9 +192,9 @@ describe('watchFile of a path that is created, grown and removed', () => {
       side.watchFile(side.at('big.txt'), { interval: 20, persistent: false, bigint: true }, (curr: nodeFs.BigIntStats, prev: nodeFs.BigIntStats) => {
         heard.push(`${curr.constructor.name} ${typeof curr.size} ${String(curr.size)} ${String(curr.atimeNs)} / ${prev.constructor.name} ${String(prev.size)}`)
       })
-      await sleep(80)
+      await heardAll(heard, 1)
       put(side.folder, 'big.txt', 'four')
-      await sleep(150)
+      await heardAll(heard, 2)
       side.unwatchFile(side.at('big.txt'))
       return heard.map((line) => line.replace(/ \d+ \/ /, ' N / '))
     })
