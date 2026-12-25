@@ -26,7 +26,7 @@ const KERNEL_HELD_WHEN_FULL = 4
 const CROWDED = 48
 /** Enough to bring on a collection in an isolate that holds little else. The engine does it in steps, between other tasks. */
 const ENOUGH_TO_COLLECT = 1024 * 1024 * 1024
-/** Above half of the largest heap an isolate may have, where the engine collects at once instead. */
+/** Above half of the largest heap an isolate may have, where the engine collects at once: steps stand still once nothing goes on. */
 const ENOUGH_TO_COLLECT_AT_ONCE = 3 * ENOUGH_TO_COLLECT
 
 /** The pauses before a memory that could not be had is asked for again, about a second in all. */
@@ -91,7 +91,7 @@ export class Reclaimer {
     this.#ownHeld = 0
     this.#ownBytes = 0
     // In a later task, when what still names the memory here has been dropped.
-    setTimeout(() => { dropBuffer(ENOUGH_TO_COLLECT) }, 0)
+    setTimeout(() => { dropBuffer(ENOUGH_TO_COLLECT_AT_ONCE) }, 0)
   }
 
   /**

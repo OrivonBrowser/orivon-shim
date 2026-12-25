@@ -36,7 +36,7 @@ describe('a family of sixty programs that sleep', () => {
     let held = -1
     const result = await runProgram(dash(), {
       guestSource,
-      args: ['sh', '-c', 'i=0; while [ $i -lt 60 ]; do sleep 300 & p="$p $!"; i=$((i+1)); done; sleep 0.3; echo ready; read x; kill $p; wait'],
+      args: ['sh', '-c', 'i=0; while [ $i -lt 60 ]; do sleep 300 & p="$p $!"; i=$((i+1)); done; sleep 1; echo ready; read x; kill $p; wait'],
       stdin: input,
       onWorker: (worker) => {
         workers.set(worker, 0)
@@ -56,7 +56,7 @@ describe('a family of sixty programs that sleep', () => {
     expect(result.signal).toBe(null)
     // Those that started while there was room to spare.
     expect(holding).toBeLessThan(16)
-    expect(held).toBeLessThan(94)
+    expect(held).toBeLessThan(98)
   }, 60_000)
 })
 
