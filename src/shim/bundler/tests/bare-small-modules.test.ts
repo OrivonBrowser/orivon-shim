@@ -67,6 +67,14 @@ describe.each(MODULES)('a bundle of %s alone', (_name, imported, asked, answer) 
 })
 
 describe('the size of a page that asks for path alone', () => {
+  it('carries the script a child starts from only where the page can start one', async () => {
+    // `node:sqlite` waits with a module that can start a child, and starts none.
+    const sqlite = await bundled("import { DatabaseSync } from 'node:sqlite'\nglobalThis.open = () => new DatabaseSync(':memory:')\n", true)
+    expect(sqlite.text.length).toBeLessThan(700_000)
+    const forks = await bundled("import { fork } from 'child_process'\nglobalThis.start = () => fork('./x.js')\n", true, { 'x.js': '' })
+    expect(forks.text.length).toBeGreaterThan(5_000_000)
+  }, 60_000)
+
   it('stays under 50 kB minified', async () => {
     expect((await bundled("import * as path from 'path'\nglobalThis.path = path\n", true)).text.length).toBeLessThan(50_000)
   }, 120_000)

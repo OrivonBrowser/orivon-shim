@@ -135,16 +135,19 @@ describe('two renames at once', () => {
     expect(on.rules.heldOpen()).toEqual([])
   })
 
-  it('of one folder, one after the other, leave the open file readable under its last name', async () => {
+  it('of a folder and of the one it is in, leave the open file whole and readable, whichever is carried out first', async () => {
     const on = await windows()
     await on.fs.promises.mkdir('a/b', { recursive: true })
     await on.fs.promises.writeFile('a/b/f', 'old')
     const handle = await on.fs.promises.open('a/b/f', 'r')
-    const both = Promise.all([on.fs.promises.rename('a/b', 'a/c'), on.fs.promises.rename('a', 'z')])
+    const both = Promise.allSettled([on.fs.promises.rename('a/b', 'a/c'), on.fs.promises.rename('a', 'z')])
     const read = text(handle)
-    await both
+    const [inner, outer] = await both
     expect(await read).toBe('old')
-    expect(await onDisk(on)).toEqual({ 'z/c/f': 'old' })
+    // Node promises no order between two calls made at once: with the outer one first, the inner has nothing to rename.
+    expect(outer.status).toBe('fulfilled')
+    if (inner.status === 'rejected') expect(inner.reason).toMatchObject({ code: 'ENOENT' })
+    expect(await onDisk(on)).toEqual({ [inner.status === 'fulfilled' ? 'z/c/f' : 'z/b/f']: 'old' })
     expect(await text(handle)).toBe('old')
     await handle.close()
     expect(on.rules.heldOpen()).toEqual([])
