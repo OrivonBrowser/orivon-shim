@@ -35,7 +35,7 @@ describe('unresolvedBuiltins', () => {
 
 describe('noticeProblem', () => {
   const license = 'MIT License\n\nCopyright (c) 2026 Someone\n\nPermission is hereby granted'
-  const notice = '@orivon/shim, MIT License. Copyright (c) 2026 Someone. The full licence text: https://example.test/LICENSE'
+  const notice = 'orivon-shim, MIT License. Copyright (c) 2026 Someone. The full licence text: https://example.test/LICENSE'
 
   it('accepts a bundle that carries the notice once, as a comment or as a line of esbuild\'s license block', () => {
     expect(noticeProblem(`var x = 1;\n/*! ${notice} */\n`, license)).toBeUndefined()
@@ -116,7 +116,7 @@ describe('devDependenciesBeneath', () => {
 
 describe('missingExports', () => {
   const manifest = {
-    name: '@orivon/shim',
+    name: 'orivon-shim',
     exports: {
       '.': { types: './src/shim/bundler/index.d.ts', default: './src/shim/bundler/index.js' },
       './node/*': { types: './dist/types/*.d.ts', import: './dist/node/*.js', require: './dist/cjs/*.cjs' },
@@ -125,7 +125,7 @@ describe('missingExports', () => {
       './*.js': './src/shim/*.ts'
     }
   }
-  const aliases = { schema: 1, modules: { fs: '@orivon/shim/node/fs', 'node:fs/promises': '@orivon/shim/node/fs/promises', electron: '@orivon/shim/electron' }, unmapped: [] }
+  const aliases = { schema: 1, modules: { fs: 'orivon-shim/node/fs', 'node:fs/promises': 'orivon-shim/node/fs/promises', electron: 'orivon-shim/electron' }, unmapped: [] }
   const complete = [
     'dist/types/fs.d.ts', 'dist/node/fs.js', 'dist/cjs/fs.cjs',
     'dist/types/fs/promises.d.ts', 'dist/node/fs/promises.js', 'dist/cjs/fs/promises.cjs',

@@ -1,4 +1,4 @@
-# `@orivon/shim`
+# `orivon-shim`
 
 Node's builtins and `electron`, rebuilt on `window.orivon`, for apps that run in the
 [Orivon browser](https://github.com/OrivonBrowser/orivon-mvp). An ordinary Node server or
@@ -14,7 +14,7 @@ compiled, for every other bundler (`dist/`); a hash-checked copy of Orivon's `sr
 ## Install
 
 ```sh
-npm install --save-dev @orivon/shim esbuild
+npm install --save-dev orivon-shim esbuild
 ```
 
 `esbuild` 0.25 or later is the one bundler with a plugin here; [`esbuild@0.25.12`](package.json) is the
@@ -28,7 +28,7 @@ versions of the shim's dependencies, and an install brings the shim's `dependenc
 
 ```js
 import { build } from 'esbuild'
-import { orivonShimPlugin, shimAssets, virtualRoot } from '@orivon/shim'
+import { orivonShimPlugin, shimAssets, virtualRoot } from 'orivon-shim'
 
 await build({
   entryPoints: ['server/index.ts'],
@@ -80,15 +80,15 @@ is Orivon's Electron table. Bundle with the plugin as above.
 
 ## Other bundlers
 
-Every module of the shim also ships compiled: `@orivon/shim/node/<name>` is Node's `<name>` (`fs`, `fs/promises`,
+Every module of the shim also ships compiled: `orivon-shim/node/<name>` is Node's `<name>` (`fs`, `fs/promises`,
 `sqlite` for `node:sqlite`), an ES module that shares its code with the others, so a page holds one instance of each
 module however many of them it imports. Under the `require` condition it is the module itself, as `require()` answers
-in Node. A bundler needs no plugin of this package, only an alias per name, and `@orivon/shim/aliases`
+in Node. A bundler needs no plugin of this package, only an alias per name, and `orivon-shim/aliases`
 (`dist/aliases.json`) is the table:
 
 ```json
 { "schema": 1,
-  "modules": { "fs": "@orivon/shim/node/fs", "node:fs": "@orivon/shim/node/fs", "node:sqlite": "@orivon/shim/node/sqlite", "electron": "@orivon/shim/electron" },
+  "modules": { "fs": "orivon-shim/node/fs", "node:fs": "orivon-shim/node/fs", "node:sqlite": "orivon-shim/node/sqlite", "electron": "orivon-shim/electron" },
   "unmapped": [] }
 ```
 
@@ -111,10 +111,10 @@ No engine carries `AsyncLocalStorage`'s store, or the ids of `async_hooks`, acro
 has to. The esbuild plugin rewrites it (its `asyncContext` option). A site that uses either with another bundler adds
 one line, and a site that adds none reads an empty store after an `await`:
 
-- **Vite 7 and 8**: `plugins: [orivonShim()]`, from `@orivon/shim/vite`. It rewrites the app and its packages in a
+- **Vite 7 and 8**: `plugins: [orivonShim()]`, from `orivon-shim/vite`. It rewrites the app and its packages in a
   build, in the dev server, its pre-bundled dependencies included, and in Workers. A site that sets its own
   `worker.plugins` lists it there too.
-- **webpack 5**: `module.rules: [{ test: /\.[cm]?[jt]sx?$/, enforce: 'post', use: '@orivon/shim/webpack' }]`.
+- **webpack 5**: `module.rules: [{ test: /\.[cm]?[jt]sx?$/, enforce: 'post', use: 'orivon-shim/webpack' }]`.
 
 Each names, in a warning, a file it could not read and a function it left as it was written, since the calls would change
 what it does ([`src/shim/async-context/`](src/shim/async-context/README.md) lists those).
@@ -122,26 +122,26 @@ what it does ([`src/shim/async-context/`](src/shim/async-context/README.md) list
 program with each and reads the stores Node reads. Code run at run time (`require`, `import()`, `vm`) is rewritten
 where the shim loads it; the page's own `eval` and `new Function` are not, and lose the store across an `await`.
 
-`@orivon/shim/electron` is the Electron module under the `browser` condition; under `node`, where a framework renders
+`orivon-shim/electron` is the Electron module under the `browser` condition; under `node`, where a framework renders
 the page on a server, it is a stub whose members throw an `ElectronShimError` when called. `@electron/remote/main` maps
-to `@orivon/shim/electron/remote-main`, whose `initialize` and `enable` do nothing: main and the page share one realm. `node:sqlite` fetches
+to `orivon-shim/electron/remote-main`, whose `initialize` and `enable` do nothing: main and the page share one realm. `node:sqlite` fetches
 `sqlite3.wasm` beside its module, and each of these bundlers copies the file into the build; a page that opens a
-database imports `@orivon/shim/node/sqlite/ready` first, an ES module whose top-level `await` is the engine's start (the
+database imports `orivon-shim/node/sqlite/ready` first, an ES module whose top-level `await` is the engine's start (the
 plugin's name for it is `orivon-node-shim/sqlite-ready`). A TypeScript project
-that imports `@orivon/shim/node/<name>` by name gets `@types/node`'s types for it (`dist/types/`).
+that imports `orivon-shim/node/<name>` by name gets `@types/node`'s types for it (`dist/types/`).
 
 `node scripts/plugin-bench.mjs` measures what a build with the esbuild plugin costs: the seconds under `esbuild-wasm`
 and `esbuild`, and how often esbuild has to ask the plugin something, for each `modules` and `role`.
 
 `dist/` is built by `npm run build:dist` ([`scripts/build-dist.ts`](scripts/build-dist.ts)) and at pack; it is never
-committed. The source exports stay: `@orivon/shim/polyfills/util.js` is `src/shim/polyfills/util.ts`.
+committed. The source exports stay: `orivon-shim/polyfills/util.js` is `src/shim/polyfills/util.ts`.
 
 ## What is supported
 
 [`src/shim/support.json`](src/shim/support.json) is the one table of what works: every member of every Node
 module and every export of `electron`, each with its level (full, partial, different, security or
 unsupported), a note and the short line a build prints beside a use. The package serves it as
-`@orivon/shim/support.json`, and `src/shim/tests/support-table.test.ts` holds every row to the real module.
+`orivon-shim/support.json`, and `src/shim/tests/support-table.test.ts` holds every row to the real module.
 [`docs/compatibility/`](docs/compatibility/) keeps the reasons and the measurements behind a row. Start at
 [`table-2a-node-modules.md`](docs/compatibility/table-2a-node-modules.md), which has a row for each
 of Node's modules and points to the table of its topic: files, network, crypto and compression,
@@ -149,7 +149,7 @@ streams and events, running code (`child_process`, `worker_threads`, WebAssembly
 globals and `process`. A member the shim does not build throws a named `OrivonShimError` when
 called, never when read, so feature detection keeps working.
 
-[`src/shim/wasi/support.json`](src/shim/wasi/support.json), served as `@orivon/shim/wasi/support.json`, is the same
+[`src/shim/wasi/support.json`](src/shim/wasi/support.json), served as `orivon-shim/wasi/support.json`, is the same
 table for WebAssembly programs: the 140 functions a WASIX program can import, 46 of which are WASI preview 1's.
 `src/shim/wasi/tests/support.test.ts` holds it to the host and to the recorded list of functions.
 
@@ -159,12 +159,12 @@ table for WebAssembly programs: the 140 functions a WASIX program can import, 46
 starts run beside it ([`src/shim/wasix/`](src/shim/wasix/README.md)). Any other preview 1 program `spawn`
 starts has files and standard streams only ([`src/shim/wasi/`](src/shim/wasi/README.md)).
 
-The same host runs such a program on this computer, with Node 24 or later: `npx --package=@orivon/shim wasix-run
-[--dir <folder>] <program.wasm> [args]`, or `wasix-run` after `npm install --global @orivon/shim`.
+The same host runs such a program on this computer, with Node 24 or later: `npx --package=orivon-shim wasix-run
+[--dir <folder>] <program.wasm> [args]`, or `wasix-run` after `npm install --global orivon-shim`.
 
 ## This repository and Orivon
 
-This repository is the shim's source of truth. Orivon pins a version of `@orivon/shim`, and an app
+This repository is the shim's source of truth. Orivon pins a version of `orivon-shim`, and an app
 behaviour that works there is proven there, by end-to-end specs that run the Orivon browser against
 that pin. A change here reaches Orivon through a pull request that bumps the pin, with the
 catalogue row and the spec that name the behaviour.

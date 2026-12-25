@@ -64,7 +64,7 @@ jobs:
       # `npm publish` runs `prepack`, which builds dist/ with the development dependencies (esbuild).
       - run: npm ci
 
-      # A prerelease version (1.2.0-rc.1) goes to the `next` dist-tag, so `npm install @orivon/shim` never gets it.
+      # A prerelease version (1.2.0-rc.1) goes to the `next` dist-tag, so `npm install orivon-shim` never gets it.
       - name: Publish with provenance
         env:
           TAG: ${{ github.event.release.tag_name }}

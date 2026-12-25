@@ -32,14 +32,14 @@ describe('the carried programs', () => {
   }, 60_000)
 
   it('are told apart by the module a Vite or webpack site maps child_process to', () => {
-    expect(startsPrograms('/site/node_modules/@orivon/shim/dist/node/child_process.js')).toBe(true)
-    expect(startsPrograms('/site/node_modules/@orivon/shim/dist/node/fs.js')).toBe(false)
+    expect(startsPrograms('/site/node_modules/orivon-shim/dist/node/child_process.js')).toBe(true)
+    expect(startsPrograms('/site/node_modules/orivon-shim/dist/node/fs.js')).toBe(false)
     const emitted: string[] = []
     const plugin = orivonShim() as unknown as { generateBundle: () => void }
     const bundle = (ids: string[]): void => { plugin.generateBundle.call({ getModuleIds: () => ids, emitFile: (file: { fileName: string }) => { emitted.push(file.fileName) } }) }
     bundle(['/site/src/main.js'])
     expect(emitted).toEqual([])
-    bundle(['/site/node_modules/@orivon/shim/dist/node/child_process.js'])
+    bundle(['/site/node_modules/orivon-shim/dist/node/child_process.js'])
     expect(emitted).toEqual(packagedPrograms().map((file) => file.name))
   })
 })

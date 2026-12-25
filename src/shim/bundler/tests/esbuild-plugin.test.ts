@@ -184,7 +184,7 @@ function installedConsumer (): string {
 }
 
 describe('installed as a dependency', () => {
-  // npm puts the package at node_modules/@orivon/shim/ and hoists its dependencies up beside it, so none of them is below the package.
+  // npm puts the package at node_modules/orivon-shim/ and hoists its dependencies up beside it, so none of them is below the package.
   it('bundles fs, crypto and node:sqlite for a port with the shim\'s packages hoisted beside it', () => {
     const consumer = installedConsumer()
     const modules = join(consumer, 'node_modules')
@@ -194,7 +194,7 @@ describe('installed as a dependency', () => {
     writeFileSync(join(consumer, 'build.mjs'), `
       import { writeFileSync } from 'node:fs'
       import { build } from 'esbuild'
-      import { orivonShimPlugin, shimAssets } from '@orivon/shim'
+      import { orivonShimPlugin, shimAssets } from 'orivon-shim'
       const options = { bundle: true, platform: 'node', format: 'esm', write: false, metafile: true, logLevel: 'silent', plugins: [orivonShimPlugin()] }
       const everything = await build({ ...options, entryPoints: ['entry.js'] })
       const hash = await build({ ...options, entryPoints: ['hash.js'] })
@@ -207,7 +207,7 @@ describe('installed as a dependency', () => {
     const { inputs, assets } = JSON.parse(build.stdout) as { inputs: string[], assets: { name: string, path: string }[] }
     const slashed = inputs.map((input) => input.replaceAll('\\', '/'))
     expect(slashed.filter((input) => input.startsWith('../')), 'files outside the consumer').toEqual([])
-    for (const expected of ['node_modules/@orivon/shim/src/shim/fs/fs.ts', 'node_modules/@orivon/shim/src/shim/sqlite/index.ts', 'node_modules/@sqlite.org/sqlite-wasm/dist/index.mjs', 'node_modules/crypto-browserify/index.js']) {
+    for (const expected of ['node_modules/orivon-shim/src/shim/fs/fs.ts', 'node_modules/orivon-shim/src/shim/sqlite/index.ts', 'node_modules/@sqlite.org/sqlite-wasm/dist/index.mjs', 'node_modules/crypto-browserify/index.js']) {
       expect(slashed, expected).toContain(expected)
     }
     expect(assets.map((asset) => asset.name)).toEqual(['sqlite3.wasm', 'orivon-node.js', 'orivon-shim-sync-agent.js'])

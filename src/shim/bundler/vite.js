@@ -1,4 +1,4 @@
-// `@orivon/shim/vite`: the plugin a Vite site adds beside the aliases of dist/aliases.json, so that
+// `orivon-shim/vite`: the plugin a Vite site adds beside the aliases of dist/aliases.json, so that
 // `AsyncLocalStorage`'s store and the ids of async_hooks follow an `await` in the site's code and its packages'. It
 // rewrites each module after Vite's own steps (`enforce: 'post'`), in a build, in the dev server, in the dev server's
 // pre-bundled dependencies and in Workers. A file it cannot read is named in a warning and left as written, and so is

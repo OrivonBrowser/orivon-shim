@@ -5,7 +5,7 @@ name: Orivon e2e
 # (without saving it), and Orivon's e2e build runs the specs on Linux, as Orivon's own CI does.
 #
 # The specs are those Orivon's own selector (scripts/ci/select-e2e.mjs) picks for a pull request that moves its pin of
-# @orivon/shim and nothing else: the `core` entry of its test/impact-map.json, which holds the folders whose specs run
+# orivon-shim and nothing else: the `core` entry of its test/impact-map.json, which holds the folders whose specs run
 # the shim and every spec that proves a row of its app-behaviour catalogue. This commit is held to the bar its bump in
 # Orivon would be, and the set follows Orivon as it adds specs, without a list here. ci.yml runs the checks that need
 # no Orivon.
@@ -71,7 +71,7 @@ jobs:
             shimMovedOnly: true
           })
           if (picked.files.length === 0) {
-            console.error("::error::Orivon's selector picked no spec for a new version of @orivon/shim, so nothing would be checked.")
+            console.error("::error::Orivon's selector picked no spec for a new version of orivon-shim, so nothing would be checked.")
             process.exit(1)
           }
           const shards = select.packShards(picked.files, read(select.WEIGHTS), { targetSeconds: 450, maxShards: 6 })
@@ -145,7 +145,7 @@ jobs:
         run: |
           git -C orivon diff --exit-code -- package.json package-lock.json
           jq -r '.[0].files[].path' "$RUNNER_TEMP/pack.json" | while IFS= read -r file; do
-            cmp -s "shim/$file" "orivon/node_modules/@orivon/shim/$file" || { echo "::error::$file of this commit is not what Orivon installed"; exit 1; }
+            cmp -s "shim/$file" "orivon/node_modules/orivon-shim/$file" || { echo "::error::$file of this commit is not what Orivon installed"; exit 1; }
           done
 
       # ubuntu-latest has no display server, and Electron's window needs one.

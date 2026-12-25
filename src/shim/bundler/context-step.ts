@@ -181,7 +181,7 @@ export function registerContext (build: PluginBuild, asked: boolean | 'auto', pa
       if (places.length > 0) functions.push(`${input} (${places.join('; ')})`)
     }
     const warnings: PartialMessage[] = []
-    if (missed.length > 0) warnings.push({ text: `AsyncLocalStorage does not follow an await in these files, which another plugin loaded or the shim could not parse (hand them to carryContext from @orivon/shim/plugin): ${missed.sort().join(', ')}` })
+    if (missed.length > 0) warnings.push({ text: `AsyncLocalStorage does not follow an await in these files, which another plugin loaded or the shim could not parse (hand them to carryContext from orivon-shim/plugin): ${missed.sort().join(', ')}` })
     if (functions.length > 0) warnings.push({ text: `AsyncLocalStorage does not follow an await in these functions, which are left as they were written since carrying it would change what they do: ${functions.sort().join(', ')}` })
     if (warnings.length === 0) return undefined
     await tell(build, warnings)

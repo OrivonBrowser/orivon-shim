@@ -65,7 +65,7 @@ wait for. Both start from `REAL_FACTORIES`, so the two hold the same `electron`.
 `process.versions.electron` and `.chrome`, `process.type`, an `Electron/` token in `navigator.userAgent`. In a page
 with a boot, the boot sets them from `BootConfig.identity` before the runtime script; main's own `process` inherits
 the versions and answers `type` `'browser'` (`runtime.ts`). A page that only imports `electron` starts with the
-identity script instead (`identity-script.ts`, `@orivon/shim/electron/identity`), which reads its versions off its
+identity script instead (`identity-script.ts`, `orivon-shim/electron/identity`), which reads its versions off its
 own tag (`IdentityScriptAttributes` of `boot-contract.ts`). Only what the page reads changes: the `User-Agent` header
 a server receives is the browser's own. A tab with no `process` yet (its site not granted its permissions) gets the
 user agent token alone.

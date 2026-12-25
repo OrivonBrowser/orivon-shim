@@ -203,7 +203,7 @@ describe('the Electron module under each condition', () => {
     writeFileSync(page, "import { app } from 'electron'\nexport const kind = typeof app\n")
     for (const [platform, file] of [['browser', 'dist/electron/index.js'], ['node', 'dist/ssr/electron.cjs']] as const) {
       const built = await esbuild({ entryPoints: [page], bundle: true, write: false, format: 'esm', platform, alias: aliases, absWorkingDir: project, metafile: true, logLevel: 'silent' })
-      expect(Object.keys(built.metafile.inputs), platform).toContain(`node_modules/@orivon/shim/${file}`)
+      expect(Object.keys(built.metafile.inputs), platform).toContain(`node_modules/orivon-shim/${file}`)
     }
   })
 

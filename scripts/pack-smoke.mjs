@@ -60,14 +60,14 @@ export function unresolvedBuiltins (code) {
 export function noticeProblem (code, license) {
   const copyright = /^Copyright .+$/m.exec(license)?.[0]
   if (copyright === undefined) return 'the installed LICENSE has no copyright line'
-  const found = code.split(`@orivon/shim, MIT License. ${copyright}.`).length - 1
+  const found = code.split(`orivon-shim, MIT License. ${copyright}.`).length - 1
   return found === 1 ? undefined : `the bundle carries the MIT notice ${found} times, not once`
 }
 
 /**
  * What is wrong with the files a package ships, or undefined when it holds no `npm-shrinkwrap.json`. npm installs every entry of a
  * dependency's shrinkwrap, dev dependencies included, so one in the package puts the repository's whole development tree under
- * `node_modules/@orivon/shim/node_modules` in every project that installs it.
+ * `node_modules/orivon-shim/node_modules` in every project that installs it.
  *
  * @param {string[]} paths the files of the package, relative to its root
  * @returns {string | undefined}
@@ -150,7 +150,7 @@ async function npmInstall (args, cwd) {
 }
 
 /**
- * A registry that serves `@orivon/shim` and nothing else, the way npm's would after the tarball is published: its metadata
+ * A registry that serves `orivon-shim` and nothing else, the way npm's would after the tarball is published: its metadata
  * says `_hasShrinkwrap` of the tarball, as the real registry's does, and npm applies a dependency's shrinkwrap only when that is
  * true. A package that ships one therefore installs its whole development tree here, for `devDependenciesBeneath` to find.
  */
@@ -169,7 +169,7 @@ async function serveAsRegistry (tarball, manifest, hasShrinkwrap) {
     }
     const { port } = server.address()
     const dist = {
-      tarball: `http://127.0.0.1:${port}/@orivon/shim/-/shim-${manifest.version}.tgz`,
+      tarball: `http://127.0.0.1:${port}/orivon-shim/-/shim-${manifest.version}.tgz`,
       integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
       shasum: createHash('sha1').update(bytes).digest('hex')
     }
@@ -212,7 +212,7 @@ export async function packSmoke (options = {}) {
       const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
       packedPaths = packed.files.map((file) => file.path)
       registry = await serveAsRegistry(join(scratch, packed.filename), manifest, packedPaths.includes('npm-shrinkwrap.json'))
-      await npmInstall([`--@orivon:registry=${registry.url}`, `@orivon/shim@${manifest.version}`, ESBUILD], project)
+      await npmInstall([`--@orivon:registry=${registry.url}`, `orivon-shim@${manifest.version}`, ESBUILD], project)
     } else {
       await npmInstall([`git+${pathToFileURL(ROOT).href.replace(/\/$/, '')}#${options.git}`, ESBUILD], project)
     }
@@ -231,7 +231,7 @@ export async function packSmoke (options = {}) {
       if (missing.length > 0) problems.push(`exports name files the package does not hold: ${missing.join(', ')}`)
     }
     const beneath = devDependenciesBeneath(installed, installedManifest)
-    if (beneath.length > 0) problems.push(`devDependencies installed beneath @orivon/shim: ${beneath.join(', ')}`)
+    if (beneath.length > 0) problems.push(`devDependencies installed beneath orivon-shim: ${beneath.join(', ')}`)
     const bundle = join(example, 'dist', 'server.mjs')
     if (!existsSync(bundle)) problems.push('the bundle dist/server.mjs was not written')
     else {

@@ -82,8 +82,8 @@ describe('support.json', () => {
     expect(table.node).toBe(nodeVersion)
   })
 
-  it('is served as @orivon/shim/support.json', () => {
-    expect(createRequire(import.meta.url).resolve('@orivon/shim/support.json')).toBe(FILE)
+  it('is served as orivon-shim/support.json', () => {
+    expect(createRequire(import.meta.url).resolve('orivon-shim/support.json')).toBe(FILE)
   })
 
   it('the check itself tells a wrong table from a right one', () => {

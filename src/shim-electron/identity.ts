@@ -7,7 +7,7 @@
 //   script, from `config.identity`. Main's `process` inherits the page's, so it reads the same versions; the
 //   runtime gives it `type` `'browser'` of its own.
 // - In a page that imports `electron` and has no main, the build places the identity script first instead
-//   (`identity-script.ts`, `@orivon/shim/electron/identity`), which reads its versions off its own tag
+//   (`identity-script.ts`, `orivon-shim/electron/identity`), which reads its versions off its own tag
 //   (`IdentityScriptAttributes` of `boot-contract.ts`).
 //
 // Only what the page's code reads changes. The `User-Agent` request header a server receives is the browser's own,

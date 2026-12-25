@@ -1,4 +1,4 @@
-@orivon/shim: third-party notices
+orivon-shim: third-party notices
 
 The package's own licence is LICENSE (MIT). This file holds the notices of the
 third-party code that the package's own source ships. Each section names the

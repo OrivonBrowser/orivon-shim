@@ -13,7 +13,7 @@
 
 | Folder | Holds |
 |---|---|
-| (top level) | `globals.ts`, `virtual-root.ts`, `module-map.ts` (the alias table), `node-errors.ts`, `errors.ts`, `uncaught.ts`, `unimplemented.ts`, `pin-names.ts` (the names a bundle keeps), `orivon-global.ts`, `bind-scope.ts`, `origin-channel.ts` (a channel every realm of the app hears, a forked child too), `port-releases.ts`, `stream-bytes.ts`, `encoding.ts`, `warn-once.ts`, `untransferable.ts` (what `markAsUntransferable` marks, and the `DataCloneError` a transfer list naming it gets), `transferable-signal.ts` (the signals `util.transferableAbortSignal` marks), `uncloneable.ts` (`markAsUncloneable`), `arg-errors.ts` (Node's argument errors), `callable-class.ts` (classes called without `new`), `child-signals.ts` and `child-signals-install.ts` (signals across a fork), `expose-gc.ts`, `is-shim-source.ts`, `limit-retry.ts` (asks again when the per-origin limiter refuses), `system-programs.ts` (where a program finds the programs the shim runs), `support.json` (the table of what works, member by member, served as `@orivon/shim/support.json`; `support-table.ts` is its type) |
+| (top level) | `globals.ts`, `virtual-root.ts`, `module-map.ts` (the alias table), `node-errors.ts`, `errors.ts`, `uncaught.ts`, `unimplemented.ts`, `pin-names.ts` (the names a bundle keeps), `orivon-global.ts`, `bind-scope.ts`, `origin-channel.ts` (a channel every realm of the app hears, a forked child too), `port-releases.ts`, `stream-bytes.ts`, `encoding.ts`, `warn-once.ts`, `untransferable.ts` (what `markAsUntransferable` marks, and the `DataCloneError` a transfer list naming it gets), `transferable-signal.ts` (the signals `util.transferableAbortSignal` marks), `uncloneable.ts` (`markAsUncloneable`), `arg-errors.ts` (Node's argument errors), `callable-class.ts` (classes called without `new`), `child-signals.ts` and `child-signals-install.ts` (signals across a fork), `expose-gc.ts`, `is-shim-source.ts`, `limit-retry.ts` (asks again when the per-origin limiter refuses), `system-programs.ts` (where a program finds the programs the shim runs), `support.json` (the table of what works, member by member, served as `orivon-shim/support.json`; `support-table.ts` is its type) |
 | [`node-globals/`](node-globals/) | What Node has on `globalThis` and a page lacks, loaded by a bundle that names it |
 | [`fs/`](fs/) | Node's `fs` over `orivon.fs` |
 | [`net/`](net/) | `net`, `tls`, `dgram` and `dns` over `orivon.net` |
@@ -26,7 +26,7 @@
 | [`shell/`](shell/) | The shell a child process's command line runs in: `just-bash`, built into one engine |
 | [`async-context/`](async-context/) | The rewrite that carries `AsyncLocalStorage`'s store and `async_hooks` ids across an `await` |
 | [`bundler/`](bundler/) | The esbuild plugin a port bundles with: build tooling, not shim code |
-| [`wasi/`](wasi/) | A WASI preview1 host over `orivon.fs`, and Node's `wasi` module over it; `support.json` there is the table of what works for a WASI or WASIX program, served as `@orivon/shim/wasi/support.json` |
+| [`wasi/`](wasi/) | A WASI preview1 host over `orivon.fs`, and Node's `wasi` module over it; `support.json` there is the table of what works for a WASI or WASIX program, served as `orivon-shim/wasi/support.json` |
 | [`wasix/`](wasix/) | A WASIX host for a program that imports a shared memory, WASIX calls or `wasi_unstable`, which `spawn` runs: processes, threads, sockets, signals and a terminal |
 | [`wasi-p2/`](wasi-p2/) | A WASI 0.2 host over `orivon.fs` and `orivon.net`, for a component `spawn` runs from jco's output |
 | [`worker/`](worker/) | What a child needs to run in a Web Worker, its `orivon.*` calls carried to the page |
@@ -63,7 +63,7 @@ polyfill package was chosen: [`shim-dependency-review.md`](https://github.com/Or
 
 **Breaking an app.** What a working app relies on is a row of Orivon's
 [`test/app-behaviours/catalogue.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/test/app-behaviours/catalogue.md),
-proven there by an end-to-end spec that runs against the `@orivon/shim` version Orivon pins. The catalogue and the specs live
+proven there by an end-to-end spec that runs against the `orivon-shim` version Orivon pins. The catalogue and the specs live
 in Orivon, not here. A change of behaviour reaches Orivon through a pull request there that bumps the pin, with its
 catalogue row and spec ([how they are written](https://github.com/OrivonBrowser/orivon-mvp/blob/main/test/app-behaviours/README.md));
 the specs of the new pin are what show whether it breaks an app.

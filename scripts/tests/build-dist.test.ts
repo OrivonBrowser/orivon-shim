@@ -111,7 +111,7 @@ describe('the Node modules', () => {
     for (const file of filesUnder(out).filter((name) => name.endsWith('.js'))) {
       const code = readFileSync(join(out, file), 'utf8')
       // esbuild names each module it bundles in a comment above its code; a `require()` wrapper the plugin writes is not one of the package's files.
-      if (/^\/\/ src\/shim(?:-electron)?\/\S+\.ts$/m.test(code)) expect(code, file).toContain('@orivon/shim, MIT License.')
+      if (/^\/\/ src\/shim(?:-electron)?\/\S+\.ts$/m.test(code)) expect(code, file).toContain('orivon-shim, MIT License.')
     }
   })
 
@@ -202,16 +202,16 @@ describe('the types', () => {
     symlinkSync(join(ROOT, 'node_modules', '@types', 'node'), join(project, 'node_modules', '@types', 'node'), 'junction')
     writeFileSync(join(project, 'package.json'), '{ "type": "module" }\n')
     const lines = nodeRows.flatMap((row, at) => [
-      `import d${String(at)} from '@orivon/shim/node/${row.specifier}'`,
-      `import * as n${String(at)} from '@orivon/shim/node/${row.specifier}'`,
+      `import d${String(at)} from 'orivon-shim/node/${row.specifier}'`,
+      `import * as n${String(at)} from 'orivon-shim/node/${row.specifier}'`,
       `export const x${String(at)} = [d${String(at)}, n${String(at)}]`
     ])
     lines.push(
-      "import { EventEmitter, once } from '@orivon/shim/node/events'",
-      "import { join } from '@orivon/shim/node/path'",
-      "import { readFileSync } from '@orivon/shim/node/fs'",
-      "import { Readable } from '@orivon/shim/node/stream'",
-      "import * as ready from '@orivon/shim/node/sqlite/ready'",
+      "import { EventEmitter, once } from 'orivon-shim/node/events'",
+      "import { join } from 'orivon-shim/node/path'",
+      "import { readFileSync } from 'orivon-shim/node/fs'",
+      "import { Readable } from 'orivon-shim/node/stream'",
+      "import * as ready from 'orivon-shim/node/sqlite/ready'",
       'const emitter: EventEmitter = new EventEmitter()',
       'const readable: Readable = Readable.from([])',
       "export const named = [emitter, readable, once, join('a'), readFileSync, ready]"
@@ -232,13 +232,13 @@ describe('aliases.json', () => {
   it('maps each Node row bare and node:-prefixed, a prefix-only row by its node: form alone, and electron to the Electron module', () => {
     const aliases = JSON.parse(readFileSync(join(out, 'aliases.json'), 'utf8')) as ReturnType<typeof aliasesFor>
     expect(aliases.schema).toBe(1)
-    expect(aliases.modules.fs).toBe('@orivon/shim/node/fs')
-    expect(aliases.modules['node:fs']).toBe('@orivon/shim/node/fs')
-    expect(aliases.modules['fs/promises']).toBe('@orivon/shim/node/fs/promises')
-    expect(aliases.modules['node:fs/promises']).toBe('@orivon/shim/node/fs/promises')
-    expect(aliases.modules['node:sqlite']).toBe('@orivon/shim/node/sqlite')
+    expect(aliases.modules.fs).toBe('orivon-shim/node/fs')
+    expect(aliases.modules['node:fs']).toBe('orivon-shim/node/fs')
+    expect(aliases.modules['fs/promises']).toBe('orivon-shim/node/fs/promises')
+    expect(aliases.modules['node:fs/promises']).toBe('orivon-shim/node/fs/promises')
+    expect(aliases.modules['node:sqlite']).toBe('orivon-shim/node/sqlite')
     expect(aliases.modules.sqlite).toBeUndefined()
-    expect(aliases.modules.electron).toBe('@orivon/shim/electron')
+    expect(aliases.modules.electron).toBe('orivon-shim/electron')
     expect(aliases.modules['node:electron']).toBeUndefined()
     for (const row of nodeRows) expect(existsSync(join(out, 'node', `${row.specifier}.js`)), row.specifier).toBe(true)
   })
@@ -259,8 +259,8 @@ describe('aliases.json', () => {
 
   it('points an alias of electron (a row whose module is in src/shim-electron/) at the Electron module, and the main side of @electron/remote at its own', () => {
     const { modules } = aliasesFor([{ specifier: '@electron/remote', kind: 'local', implementation: '../shim-electron/index.js' }], [])
-    expect(modules).toEqual({ '@electron/remote': '@orivon/shim/electron', '@electron/remote/main': '@orivon/shim/electron/remote-main' })
-    expect(aliasesFor([{ specifier: 'electron', kind: 'local', implementation: '../shim-electron/index.js' }], []).modules).toEqual({ electron: '@orivon/shim/electron' })
+    expect(modules).toEqual({ '@electron/remote': 'orivon-shim/electron', '@electron/remote/main': 'orivon-shim/electron/remote-main' })
+    expect(aliasesFor([{ specifier: 'electron', kind: 'local', implementation: '../shim-electron/index.js' }], []).modules).toEqual({ electron: 'orivon-shim/electron' })
   })
 })
 
@@ -292,7 +292,7 @@ describe('the Electron files', () => {
     const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { exports: Record<string, unknown> }
     expect(manifest.exports['./electron/remote-main']).toBe('./dist/electron/remote-main.js')
     const aliases = JSON.parse(readFileSync(join(out, 'aliases.json'), 'utf8')) as ReturnType<typeof aliasesFor>
-    expect(aliases.modules['@electron/remote/main']).toBe('@orivon/shim/electron/remote-main')
+    expect(aliases.modules['@electron/remote/main']).toBe('orivon-shim/electron/remote-main')
   })
 
   it('writes the boot as a classic script that defines its global', () => {
@@ -301,7 +301,7 @@ describe('the Electron files', () => {
     const realm: Record<string, unknown> = {}
     runInNewContext(code, realm)
     expect(typeof realm.__orivonElectronBoot).toBe('function')
-    expect(code).toContain('@orivon/shim, MIT License.')
+    expect(code).toContain('orivon-shim, MIT License.')
     // The name of the attribute that keeps a held link's `rel`, as text: a build tool reads it to know that this boot
     // puts held links back, and holds them only then.
     expect(code).toContain('data-orivon-rel')
@@ -311,7 +311,7 @@ describe('the Electron files', () => {
     const code = readFileSync(join(out, 'electron', 'identity.js'), 'utf8')
     // A script compiles only where the file has no import and no export.
     expect(() => new Script(code)).not.toThrow()
-    expect(code).toContain('@orivon/shim, MIT License.')
+    expect(code).toContain('orivon-shim, MIT License.')
     const agent = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.7680.31 Safari/537.36'
     const window = new DomWindow({
       url: 'http://site.test/index.html',
@@ -345,7 +345,7 @@ describe('the Electron files', () => {
     expect(code).toContain('__orivonElectron')
     expect(code).toContain('ElectronShimError')
     expect(code).toContain('orivon.net.connectSecure')
-    expect(code).toContain('@orivon/shim, MIT License.')
+    expect(code).toContain('orivon-shim, MIT License.')
   })
 
   // The SDK copies these two scripts into every build of an Electron app, so their size is the app's. The shared runtime
@@ -386,7 +386,7 @@ describe('the Electron files', () => {
       const code = read(file)
       expect(code).toMatch(/"TLSSocket"/)
       expect(code).toMatch(/"readFile"/)
-      expect(code).toContain('@orivon/shim, MIT License.')
+      expect(code).toContain('orivon-shim, MIT License.')
     })
 
     it.each(['runtime.js', 'utility-process.js'])('%s still runs: it compiles as a script with no import and no export', (file) => {
@@ -441,7 +441,7 @@ describe('the Electron files', () => {
     // The Node layer a child runs on, and the half of a utility process that runs in its Worker.
     expect(code).toContain('// src/shim/worker/early-globals.ts')
     expect(code).toContain('// src/shim/child-process/utility-runtime.ts')
-    expect(code).toContain('@orivon/shim, MIT License.')
+    expect(code).toContain('orivon-shim, MIT License.')
     const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { exports: Record<string, unknown> }
     expect(manifest.exports['./electron/utility-process']).toBe('./dist/electron/utility-process.js')
   })

@@ -1,4 +1,4 @@
-// The package as npm lays it out in a consumer: `node_modules/@orivon/shim/` holding the shipped files, and every
+// The package as npm lays it out in a consumer: `node_modules/orivon-shim/` holding the shipped files, and every
 // package the shim depends on hoisted up beside it. The plugin's tests build their "installed" cases on it.
 
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
