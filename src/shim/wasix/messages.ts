@@ -52,8 +52,8 @@ export interface RunMessage {
 
 export type ToGuest =
   | RunMessage
-  /** Make and drop a buffer of this size, so that the memory of a program that has ended is collected (kernel/reclaim.ts). */
-  | { readonly type: 'collect', readonly bytes: number }
+  /** The memory of a program that has ended is to be collected (kernel/reclaim.ts), `now` before the next message is read. */
+  | { readonly type: 'collect', readonly now: boolean }
 
 export type FromGuest =
   /** The Worker's script has loaded. */

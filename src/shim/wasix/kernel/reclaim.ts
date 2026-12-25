@@ -3,7 +3,7 @@
 // of them, however small, before the next one cannot be had. An ordinary ArrayBuffer does count, so each side makes and
 // drops one, and the collection that causes takes the memories too.
 
-import { dropBuffer } from '../collect.js'
+import { collectNow, collectSoon } from '../collect.js'
 import type { GuestWorker } from '../messages.js'
 
 /** A memory this large is given back as soon as its program has ended. */
@@ -16,8 +16,13 @@ const HELD_BEFORE_COLLECTING = 4
  */
 const KERNEL_HELD_BEFORE_COLLECTING = 24
 const KERNEL_BYTES_BEFORE_COLLECTING = 256 * 1024 * 1024
-/** Enough to bring on a collection in an isolate that holds little else. */
-const ENOUGH_TO_COLLECT = 1024 * 1024 * 1024
+/**
+ * With this many memories in all, those of the programs that run and the ended ones their Workers hold, a Worker gives back what
+ * it holds before it runs the next program, and the kernel its own sooner, both at once instead of in steps. That takes some forty
+ * milliseconds each time, so a smaller family does not pay it.
+ */
+const CROWDED = 48
+const KERNEL_HELD_WHEN_CROWDED = 8
 
 /** The pauses before a memory that could not be had is asked for again, about a second in all. */
 const RETRY_MS = [5, 20, 50, 100, 200, 300, 300]
@@ -38,13 +43,24 @@ export class Reclaimer {
     this.#workers.add(worker)
   }
 
+  /**
+   * The Worker is given a thread next. Until that thread has left it, it can neither be asked to collect nor go on with a
+   * collection it has begun: what it still holds goes first, and at once.
+   */
+  running (worker: GuestWorker, programs: number): void {
+    if ((this.#held.get(worker) ?? 0) === 0) return
+    let memories = programs
+    for (const one of this.#workers) memories += this.#held.get(one) ?? 0
+    if (memories >= CROWDED) this.#collect(worker, true)
+  }
+
   /** The Worker was terminated, so it holds nothing. */
   gone (worker: GuestWorker): void {
     this.#workers.delete(worker)
   }
 
-  /** No thread and no program uses this memory any more. */
-  ended (memory: WebAssembly.Memory): void {
+  /** No thread and no program uses this memory any more, and `programs` go on. */
+  ended (memory: WebAssembly.Memory, programs: number): void {
     const workers = this.#ran.get(memory)
     if (workers === undefined) return
     this.#ran.delete(memory)
@@ -58,19 +74,22 @@ export class Reclaimer {
       else this.#held.set(worker, held)
     }
     this.#ownBytes += bytes
-    if (large || ++this.#ownHeld >= KERNEL_HELD_BEFORE_COLLECTING || this.#ownBytes >= KERNEL_BYTES_BEFORE_COLLECTING) this.#collectHere()
+    const crowded = programs >= CROWDED
+    if (large || ++this.#ownHeld >= (crowded ? KERNEL_HELD_WHEN_CROWDED : KERNEL_HELD_BEFORE_COLLECTING) || this.#ownBytes >= KERNEL_BYTES_BEFORE_COLLECTING) {
+      this.#collectHere(crowded)
+    }
   }
 
-  #collect (worker: GuestWorker): void {
+  #collect (worker: GuestWorker, now = false): void {
     this.#held.set(worker, 0)
-    worker.postMessage({ type: 'collect', bytes: ENOUGH_TO_COLLECT })
+    worker.postMessage({ type: 'collect', now })
   }
 
-  #collectHere (): void {
+  #collectHere (now = false): void {
     this.#ownHeld = 0
     this.#ownBytes = 0
     // In a later task, when what still names the memory here has been dropped.
-    setTimeout(() => { dropBuffer(ENOUGH_TO_COLLECT) }, 0)
+    setTimeout(now ? collectNow : collectSoon, 0)
   }
 
   /**
