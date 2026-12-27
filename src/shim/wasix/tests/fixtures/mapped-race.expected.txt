@@ -1,0 +1,2 @@
+lost now and then 0, all over 0, written 0, after a new length 0
+the file is what is stored, the other mapping the same

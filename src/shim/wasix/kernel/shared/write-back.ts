@@ -17,7 +17,7 @@ export async function writeChanged (file: Positioned, size: number, bytes: () =>
     let end = at + BLOCK
     while (end < size && end - at < MAX_READ && changed(end)) end += BLOCK
     const piece = live.slice(at, Math.min(end, size))
-    await file.writeBack(at, piece)
+    await file.writeBack(at, piece, seen.slice(at, at + piece.length))
     seen.set(piece, at)
     live = bytes()
     at = end - BLOCK

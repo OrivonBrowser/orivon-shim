@@ -110,8 +110,8 @@ export abstract class Positioned implements OpenFile {
   /** The bytes there without what a program stored in a copy of its own and the file has not got yet. */
   async unstored (offset: number, max: number): Promise<Uint8Array> { return await this.#wholeAt(offset, max) }
 
-  /** Writes what a program stored in `from`, a copy of its own: at `offset` even on an appending file, and out of turn, since a read in turn may wait for it. */
-  async put (offset: number, data: Uint8Array, from: StoredCopies): Promise<void> { await this.#placed(offset, data, false, from) }
+  /** Writes what a program stored in `from`, a copy of its own, over what was there `before`: at `offset` even on an appending file, and out of turn, since a read in turn may wait for it. */
+  async put (offset: number, data: Uint8Array, before: Uint8Array, from: StoredCopies): Promise<void> { await this.#placed(offset, data, false, { before, from }) }
 
   async #wholeAt (offset: number, max: number): Promise<Uint8Array> {
     const first = await this.#bytesAt(offset, Math.min(max, MAX_READ))
@@ -147,17 +147,16 @@ export abstract class Positioned implements OpenFile {
   get #mapped (): Mapped | undefined { return this.node?.mapped }
 
   async #stored (offset: number, data: Uint8Array, append: boolean): Promise<{ readonly written: number, readonly end: number }> {
-    if (this.node?.copies === undefined) return await this.#placed(offset, data, append)
     // What is appended lies where no copy has bytes.
     return await afterStores(this.node, offset, append ? offset : offset + data.length, async () => await this.#placed(offset, data, append))
   }
 
   /** Stores, and tells a mapping of the file what is there now. */
-  async #placed (offset: number, data: Uint8Array, append: boolean, from?: StoredCopies): Promise<{ readonly written: number, readonly end: number }> {
+  async #placed (offset: number, data: Uint8Array, append: boolean, stored?: { readonly before: Uint8Array, readonly from: StoredCopies }): Promise<{ readonly written: number, readonly end: number }> {
     const mapped = this.#mapped
-    const told = <T extends { readonly written: number, readonly end: number }>(stored: T): T => {
-      toldWritten(this.node, stored.end - stored.written, data.subarray(0, stored.written), from)
-      return stored
+    const told = <T extends { readonly written: number, readonly end: number }>(done: T): T => {
+      toldWritten(this.node, done.end - done.written, data.subarray(0, done.written), stored?.before, stored?.from)
+      return done
     }
     if (mapped === undefined || (!append && offset >= mapped.end)) return told(await this.calling(this.store(offset, data, append)))
     return await this.calling(mapped.ordered(async () => told(await this.store(offset, data, append))))
@@ -169,10 +168,10 @@ export abstract class Positioned implements OpenFile {
     await this.sync()
   }
 
-  /** Writes what a mapping of the file holds back to it. */
-  async writeBack (offset: number, data: Uint8Array): Promise<void> {
+  /** Writes what a mapping of the file holds back to it, over what was there `before`. */
+  async writeBack (offset: number, data: Uint8Array, before: Uint8Array): Promise<void> {
     await this.calling(this.store(offset, data, false))
-    for (const copy of this.node?.copies ?? []) copy.wrote?.(offset, data)
+    for (const copy of this.node?.copies ?? []) copy.wrote?.(offset, data, before)
   }
 
   async write (call: Call | undefined, data: Uint8Array): Promise<number> {

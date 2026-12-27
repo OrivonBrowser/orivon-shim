@@ -245,7 +245,13 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
   if (exclusive) {
     handle = await create(read ? 'wx+' : 'wx')
   } else if (creat && trunc) {
-    handle = await afterStores(vfs.nodes.find(key), 0, Infinity, async () => await create(read ? 'w+' : 'w'))
+    handle = await afterStores(vfs.nodes.find(key), 0, Infinity, async () => {
+      const made = await create(read ? 'w+' : 'w')
+      // `w` empties what another program may have made meanwhile, which a mapping of it has to hear: now, for a thread may make
+      // the file long again and store in it before this open has answered.
+      toldResized(vfs.nodes.find(key), 0)
+      return made
+    })
   } else {
     existed = true
     try {
@@ -288,11 +294,7 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
     // Not where another made the file between the look and the create.
     if (keepMode && !existed) await keepCreated(key, mode)
     handle.adopt(vfs.nodes.of(key))
-    if (trunc && !existed) {
-      // `w` empties what another program may have made meanwhile, which a mapping of it has to hear.
-      toldResized(vfs.nodes.of(key), 0)
-      vfs.nodes.of(key).changes++
-    }
+    if (trunc && !existed) vfs.nodes.of(key).changes++
     if (existed) {
       if (trunc) {
         await inOrder(vfs.nodes.find(key), async () => {

@@ -40,6 +40,9 @@ export interface Mapping {
   inherit?: boolean
 }
 
+/** How often what a program stored in a mapped file reaches the file by itself: once a second, but where a test says otherwise. */
+export const writeBackMs = (kernel: Kernel): number => kernel.options.writeBackMs ?? 1000
+
 export const pagesOf = (bytes: number): number => Math.ceil(bytes / PAGE)
 
 export class Mappings {
@@ -54,6 +57,8 @@ export class Mappings {
     this.#kernel = kernel
     this.arena = arenaFor(kernel)
   }
+
+  get writeBackMs (): number { return writeBackMs(this.#kernel) }
 
   track (work: void | Promise<void>): Promise<void> | undefined {
     if (work === undefined) return undefined

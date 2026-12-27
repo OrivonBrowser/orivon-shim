@@ -19,6 +19,18 @@ typedef struct { unsigned s; int who, steps; char *out; size_t len; uint32_t h; 
 static unsigned rnd(unsigned *s) { *s = *s * 1103515245u + 12345u; return (*s >> 16) & 0x7fff; }
 static uint32_t sum(uint32_t h, const void *p, size_t n) { const unsigned char *c = p; while (n--) h = (h ^ *c++) * 16777619u; return h; }
 static int verbose;
+/* mremap. The C library gives a mapping the address of what is mapped of the file already, which may be two mappings that lie side by side
+   as other threads' calls had it, and mremap refuses one over two with EFAULT: such a mapping is made anew at its new length. */
+static char *resized(const map_t *c, int to, int fd) {
+  char *p = mremap(c->at, c->pages * P, to * P, MREMAP_MAYMOVE);
+#ifdef __orivon__
+  if (p == MAP_FAILED && errno == EFAULT) {
+    p = mmap(0, to * P, c->write ? 3 : PROT_READ, MAP_SHARED, fd, c->off * P);
+    if (p != MAP_FAILED) munmap(c->at, c->pages * P);
+  }
+#endif
+  return p;
+}
 static void *work(void *a) {
   job *j = a; unsigned *s = &j->s; map_t m[64]; int n = 0, fd[2]; char nm[64]; long size[2]; static _Thread_local char buf[N * P + 9];
   FILE *o = open_memstream(&j->out, &j->len);
@@ -43,7 +55,7 @@ static void *work(void *a) {
     else if (op == 10 || op == 11) { int from = rnd(s) % c->pages, len = 1 + rnd(s) % (c->pages - from); r = munmap(c->at + from * P, len * P); map_t q = *c; m[k] = m[--n];
       if (from) m[n++] = (map_t){ q.at, from, q.f, q.off, q.write }; if (from + len < q.pages) m[n++] = (map_t){ q.at + (from + len) * P, q.pages - from - len, q.f, q.off + from + len, q.write }; }
     else if (op == 12) { r = munmap(c->at, c->pages * P); m[k] = m[--n]; }
-    else if (op == 13) { int to = 1 + rnd(s) % (N - c->off); char *p = mremap(c->at, c->pages * P, to * P, MREMAP_MAYMOVE); r = p == MAP_FAILED; if (!r) c->at = p, c->pages = to; }
+    else if (op == 13) { int to = 1 + rnd(s) % (N - c->off); char *p = resized(c, to, fd[c->f]); r = p == MAP_FAILED; if (!r) c->at = p, c->pages = to; }
     else if (op == 14) { /* over memory of no file, kept for it */
       char *z = mmap(0, 4 * P, 3, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); int f = rnd(s) % 2; char *p = mmap(z + P, 2 * P, 3, MAP_SHARED | MAP_FIXED, fd[f], P); r = p != z + P;
       munmap(z, P); munmap(z + 3 * P, P); if (!r) m[n++] = (map_t){ p, 2, f, 1, 1 }; }

@@ -22,10 +22,9 @@ import type { Call, Kernel, Process } from '../types.js'
 import { Positioned } from '../vfs/positioned.js'
 import { giveSeen, ownerOf, takeSeen } from './copies-of.js'
 import { Copy, filled, type Place } from './copy.js'
-import { mappingsFor } from './mappings.js'
+import { mappingsFor, writeBackMs } from './mappings.js'
 
-/** How often what is stored reaches the file for those who are not of the family, and how many times longer a pass may not come than it takes. */
-const WRITE_BACK_MS = 1000
+/** How many times what a pass took goes by, at least, before the next. */
 const REST = 20
 /** The unit `mprotect` works in. */
 const SMALL = 4096
@@ -59,7 +58,7 @@ export class Followed {
         const began = performance.now()
         for (const copy of [...this.#copies]) await copy.flush(0, Infinity, true).catch((error: unknown) => { console.error('orivon WASIX host: a mapped file was not written back', error) })
         this.#timer = undefined
-        if (this.#process.followed === this) this.#tick(Math.max(WRITE_BACK_MS, REST * (performance.now() - began)))
+        if (this.#process.followed === this) this.#tick(Math.max(writeBackMs(this.#kernel), REST * (performance.now() - began)))
       })()
     }, delay)
   }
@@ -77,7 +76,7 @@ export class Followed {
       throw error
     }
     if (this.#over) throw new Gone()
-    if (place.write) this.#tick(WRITE_BACK_MS)
+    if (place.write) this.#tick(writeBackMs(this.#kernel))
   }
 
   #remove (copy: Copy, gone: Promise<void>): void {
@@ -134,7 +133,7 @@ export class Followed {
       if (!write) await copy.write(offset + from, offset + to)
       else for (const [low, high] of copy.closed(from, to)) await filled(copy, low, high, true)
       copy.allow(from, to, write)
-      if (write) this.#tick(WRITE_BACK_MS)
+      if (write) this.#tick(writeBackMs(this.#kernel))
     }
     return 0
   }
@@ -183,7 +182,7 @@ export class Followed {
         followed.#copies.push(new Copy({ memory, address, length, offset: place.offset + from, file: place.file, writer, write: copy.one.closed(from, to).length === 0 }, seen))
       }
     }
-    followed.#tick(WRITE_BACK_MS)
+    followed.#tick(writeBackMs(this.#kernel))
   }
 }
 

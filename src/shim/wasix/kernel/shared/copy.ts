@@ -10,6 +10,7 @@ import { holdFile } from '../descriptors.js'
 import { E } from '../errno.js'
 import { storesOf, storingAlone, type Mappable, type StoredCopies } from '../vfs/mapped.js'
 import { MAX_READ, type Positioned } from '../vfs/positioned.js'
+import { exchange } from './exchange.js'
 
 /** The unit a change is looked for in. */
 const BLOCK = 4096
@@ -191,7 +192,8 @@ export class Copy implements StoredCopies {
       }
       while (stop < end && stop - at < MAX_READ && this.#isSure(at, Math.min(end, stop + BLOCK)) && this.#changed(stop, Math.min(end, stop + BLOCK))) stop = Math.min(end, stop + BLOCK)
       // Another writer's bytes beside the ones stored here stay: only those go into what the file holds now.
-      const there = (await this.place.file.unstored(offset + at, stop - at)).slice()
+      const before = await this.place.file.unstored(offset + at, stop - at)
+      const there = before.slice()
       if (!this.#isSure(at, stop)) return
       const live = this.#bytes(at, there.length)
       const { seen } = this
@@ -203,24 +205,27 @@ export class Copy implements StoredCopies {
         if (seen !== undefined) seen[at + index] = byte
         some = true
       }
-      if (some) await file.put(offset + at, there, this)
+      if (some) await file.put(offset + at, there, before, this)
       at = stop
     }
   }
 
-  /** The file was given these bytes, by a call or from another copy: the program sees them, but for what it stored there and nobody has yet. */
-  wrote (offset: number, data: Uint8Array): void {
+  /**
+   * The file was given these bytes, by a call or, where it is said what they were `before`, by another copy, which changed
+   * only some: the program sees them, but for what it stored there and nobody has yet.
+   */
+  wrote (offset: number, data: Uint8Array, before?: Uint8Array): void {
     if (this.#loading) this.#told++
     const { seen } = this
     const start = offset - this.place.offset
     for (const [from, to] of within(this.#mapped, start, start + data.length)) {
       const given = data.subarray(from - start, to - start)
       const live = this.#bytes(from, to - from)
-      if (seen === undefined) { live.set(given); continue }
-      const held = seen.subarray(from, to)
-      if (!differ(live, held)) live.set(given)
-      else for (let index = 0; index < given.length; index++) if (given[index] !== held[index] && live[index] === held[index]) live[index] = given[index] as number
-      held.set(given)
+      const held = seen?.subarray(from, to) ?? before?.subarray(from - start, to - start)
+      // Every byte a call wrote is as new as what a thread stored while it did.
+      if (held === undefined) live.set(given)
+      else exchange(live, held, given)
+      seen?.set(given, from)
     }
   }
 

@@ -202,7 +202,10 @@ other way) or a `node:` module outside `tests/`.
   What the program stored is in the file for every read and before every change by the family, once a second for the page and
   other tabs, and once the program has ended, however it did. What the family writes to the file is in the copy when the write
   answers. Two programs that map one file, or two mappings of it in one program that share a part and are not one within the
-  other, are two copies, and what is stored in one is in the other at those moments, not at once. A program that maps no file pays
+  other, are two copies, and what is stored in one is in the other at those moments, not at once. Where both are stored in before
+  that (on Linux they are one memory), the later exchange wins, byte by byte. A byte that nobody else stored in, by memory or by a
+  call, keeps what was stored in it, whenever that was: bytes reach memory by atomic exchange (`kernel/shared/exchange.ts`), and no
+  thread of the program waits for it. A store of what the byte already holds is not seen as one. A program that maps no file pays
   nothing; one that does, the comparison of what is read with the copy.
 - **The same, by an earlier library**, which says nothing and writes a copy to the file at `msync` and `munmap`: the kernel
   recognises the copy by the calls (`kernel/shared/copies.ts`). A page is followed until the library first writes it back, which it

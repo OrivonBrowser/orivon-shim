@@ -321,6 +321,8 @@ export interface KernelOptions {
   readonly resources?: Resources
   /** What `navigator.storage.estimate()` says of the site's room, for `statfs`; the page's own where not given. */
   readonly storage?: () => Promise<{ quota?: number, usage?: number } | undefined>
+  /** How often what is stored in a mapped file reaches the file by itself; once a second where not given: a test has it come oftener. */
+  readonly writeBackMs?: number
   /** Hears each call a thread makes, with its arguments and what it answered: for finding out what a program did. */
   readonly trace?: (line: string) => void
   /** Hears the name of each call a thread makes, by its number where Linux has one: for finding out what a program's time went on. */
