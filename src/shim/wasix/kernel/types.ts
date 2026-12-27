@@ -4,6 +4,8 @@
 // files its options hand it, and a process number or a signal reaches only a process of the same family.
 
 import type { Resources } from './limits.js'
+import type { Copies } from './shared/copies.js'
+import type { Followed } from './shared/followed.js'
 import type { CpuTimes } from '../cpu-time.js'
 import type { StoreFs } from '../../fs/link-store.js'
 import type { Filestat, GuestMemory } from '../../wasi/memory.js'
@@ -188,6 +190,10 @@ export interface Process extends Waitable {
   readonly threads: Map<number, Thread>
   libraries: PlacedLibrary[]
   readonly signals: ProcessSignals
+  /** The files its C library maps as copies in its memory, once it has asked for one. */
+  copies?: Copies | undefined
+  /** The same, as a library that says what it maps tells of them. */
+  followed?: Followed | undefined
   /** Set when it has ended; it stays in the parent's `children` until the parent collects it. */
   status: ExitStatus | undefined
   /** Runs when the process ends or is replaced, before its files are closed: state a part of the kernel keeps for the process goes here. */

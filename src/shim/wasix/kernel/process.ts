@@ -13,6 +13,8 @@ import type { Waiter } from './call.js'
 import { E, fail } from './errno.js'
 import { createAttributes, type Attributes } from './jobs/attributes.js'
 import { createJob, type Job } from './jobs/state.js'
+import type { Copies } from './shared/copies.js'
+import type { Followed } from './shared/followed.js'
 import { notAProgram } from './programs/compile.js'
 import type { Credentials, DescriptorTable, ExitStatus, NewProcess, Process, ProcessSignals, Program, Thread } from './types.js'
 
@@ -46,6 +48,8 @@ export class KernelProcess extends Changes implements Process {
   readonly signals: ProcessSignals
   status: ExitStatus | undefined = undefined
   readonly cleanups = new Set<() => void>()
+  copies: Copies | undefined = undefined
+  followed: Followed | undefined = undefined
   startedAt = Date.now()
   readonly job: Job
   readonly attributes: Attributes

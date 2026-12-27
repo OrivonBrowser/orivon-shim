@@ -3,9 +3,18 @@
 // themselves). The pointer can reach it at once, through a lock or a queue. So each such instruction is turned into a
 // call of a small function appended to the module, which first brings the thread's size up to date: `memory.grow 0`
 // when the address is past the size the thread knows, and then the instruction. Nothing else moves: no index changes.
+//
+// The one for `memory.fill` also leaves the pages it is to clear alone where they are clear, in a fill of ZEROS_FROM bytes or
+// more: written, they would be the computer's memory. A C library clears what it hands out again without knowing what was
+// used of it, so that half a gigabyte reserved, given back and reserved again would else be half a gigabyte.
 
 import { Reader } from './module-info.js'
 import { type Access, type Bulk, BULK, constant, extended, FUNC_TYPE, HEADER_BYTES, importedFunctions, instruction, joined, leb, type MemoryInstruction, PREFIX, ATOMIC_FENCE, SECTION, type Section, sections, typeCount, blockType } from './wasm-code.js'
+
+/** A fill below this is done as it is: looking first costs a small one more than it can save. */
+const ZEROS_FROM = 1 << 20
+/** The unit an operating system gives memory in. */
+const SYSTEM_PAGE = 4096
 
 /** One rewritten instruction: its bytes, its operands, its result, and how far it reaches from which operand. */
 interface Shape {
@@ -16,16 +25,17 @@ interface Shape {
   readonly reach: ReadonlyArray<readonly [number, number]>
   readonly offset: number
   readonly size: number
+  readonly fills: boolean
 }
 
 /** The atomics, and the bulk operations, of memory 0: what another thread's growth can fault. */
 function shapeOf (found: MemoryInstruction | undefined): Omit<Shape, 'bytes'> | undefined {
   if (found === undefined || found.kind === 'load' || found.kind === 'store') return undefined
   const { params, results } = found
-  if (found.kind === 'atomic') return (found as Access).memory === 0 ? { params, results, offset: found.offset, size: found.size, reach: [[0, -1]] } : undefined
+  if (found.kind === 'atomic') return (found as Access).memory === 0 ? { params, results, offset: found.offset, size: found.size, reach: [[0, -1]], fills: false } : undefined
   const bulk = found as Bulk
   if (bulk.memories.some((memory) => memory !== 0)) return undefined
-  return { params, results, offset: 0, size: 0, reach: bulk.code === BULK.COPY ? [[0, 2], [1, 2]] : [[0, 2]] }
+  return { params, results, offset: 0, size: 0, reach: bulk.code === BULK.COPY ? [[0, 2], [1, 2]] : [[0, 2]], fills: bulk.code === BULK.FILL }
 }
 
 /**
@@ -44,10 +54,53 @@ function mayReach (bytes: Uint8Array, start: number, end: number): boolean {
   return false
 }
 
-/** The function that stands in for one instruction: no locals but its operands. */
-function helper ({ bytes, params, reach, offset, size }: Shape): Uint8Array {
-  const get = (index: number): number[] => [0x20, index]
-  const code: number[] = [0]
+const get = (index: number): number[] => [0x20, index]
+const set = (index: number): number[] => [0x21, index]
+const number = (value: number): number[] => [0x41, ...constant(value)]
+
+/**
+ * Takes the whole pages off the front of a large fill with zeros (address 0, value 1, length 2, and 3 to count with): each
+ * is written only where it holds something else. Skipped where the fill is to trap, which it does before it writes anything.
+ */
+function clearPages (): number[] {
+  const [BLOCK, LOOP, END, BR, BR_IF, VOID] = [0x02, 0x03, 0x0b, 0x0c, 0x0d, 0x40]
+  const [ADD, SUB, AND, SHR_U, LT_U, GE_U] = [0x6a, 0x6b, 0x71, 0x76, 0x49, 0x4f]
+  // v128.load, v128.or and v128.any_true.
+  const [LOAD, OR, ANY] = [[0xfd, 0, 4], [0xfd, 0x50], [0xfd, 0x53]]
+  const [at, value, length, count] = [0, 1, 2, 3]
+  const fill = [PREFIX.MISC, BULK.FILL, 0]
+  const last = [...get(at), ...get(length), ADD, ...number(1), SUB]
+  const word = (offset: number): number[] => [...get(count), ...LOAD, offset]
+  return [
+    BLOCK, VOID,
+    ...get(value), ...number(0xff), AND, BR_IF, 0,
+    ...get(length), ...number(ZEROS_FROM), LT_U, BR_IF, 0,
+    ...last, ...number(16), SHR_U, 0x3f, 0, GE_U, BR_IF, 0,
+    ...last, ...get(at), LT_U, BR_IF, 0,
+    // Up to the first whole page.
+    ...number(0), ...get(at), SUB, ...number(SYSTEM_PAGE - 1), AND, ...set(count),
+    ...get(at), ...number(0), ...get(count), ...fill,
+    ...get(at), ...get(count), ADD, ...set(at), ...get(length), ...get(count), SUB, ...set(length),
+    LOOP, VOID,
+    ...get(at), ...set(count),
+    BLOCK, VOID, BLOCK, VOID,
+    LOOP, VOID,
+    ...word(0), ...[16, 32, 48].flatMap((offset) => [...word(offset), ...OR]), ...ANY, BR_IF, 1,
+    ...get(count), ...number(64), ADD, ...set(count),
+    ...get(count), ...number(SYSTEM_PAGE - 1), AND, BR_IF, 0,
+    END, BR, 1, END,
+    ...get(at), ...number(0), ...number(SYSTEM_PAGE), ...fill,
+    END,
+    ...get(at), ...number(SYSTEM_PAGE), ADD, ...set(at), ...get(length), ...number(SYSTEM_PAGE), SUB, ...set(length),
+    ...get(length), ...number(SYSTEM_PAGE), GE_U, BR_IF, 0,
+    END,
+    END
+  ]
+}
+
+/** The function that stands in for one instruction: no locals but its operands, and one to clear pages with. */
+function helper ({ bytes, params, reach, offset, size, fills }: Shape): Uint8Array {
+  const code: number[] = fills ? [1, 1, 0x7f] : [0]
   for (const [address, length] of reach) {
     // The page of the last byte reached, against the size in pages this thread knows.
     code.push(...get(address))
@@ -55,6 +108,7 @@ function helper ({ bytes, params, reach, offset, size }: Shape): Uint8Array {
     else code.push(...get(length), 0x6a, 0x41, 1, 0x6b)
     code.push(0x41, 16, 0x76, 0x3f, 0, 0x4f, 0x04, 0x40, 0x41, 0, 0x40, 0, 0x1a, 0x0b)
   }
+  if (fills) code.push(...clearPages())
   params.forEach((_, index) => code.push(...get(index)))
   const body = joined([code, bytes, [0x0b]])
   return joined([leb(body.length), body])
@@ -97,12 +151,12 @@ function rewrite (bytes: Uint8Array): Uint8Array {
       if (shape === undefined) continue
       const instructionBytes = bytes.subarray(at, body.at)
       const key = instructionBytes.join()
-      let number = numbers.get(key)
-      if (number === undefined) {
-        number = helpers.push({ ...shape, bytes: instructionBytes }) - 1
-        numbers.set(key, number)
+      let helperAt = numbers.get(key)
+      if (helperAt === undefined) {
+        helperAt = helpers.push({ ...shape, bytes: instructionBytes }) - 1
+        numbers.set(key, helperAt)
       }
-      parts.push(bytes.subarray(copied, at), [0x10, ...leb(firstHelper + number)])
+      parts.push(bytes.subarray(copied, at), [0x10, ...leb(firstHelper + helperAt)])
       copied = body.at
     }
     reader.at = end

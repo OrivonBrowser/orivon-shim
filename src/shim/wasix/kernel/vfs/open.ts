@@ -23,7 +23,7 @@ import { noteOpenedAt } from './made/opened.js'
 import { MemoryFile } from './memory.js'
 import type { PooledHandle } from './handles.js'
 import { ask, statIfPresent } from './host.js'
-import { inOrder } from './mapped.js'
+import { afterStores, inOrder, toldResized } from './mapped.js'
 import { intoExpected } from './names.js'
 import { eventPath, DEVICE_LINKS } from './places.js'
 import { Positioned, Right } from './positioned.js'
@@ -173,8 +173,7 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
         if (node.mode !== undefined && !allows({ mode: node.mode, filetype: Filetypes.REGULAR_FILE }, asked())) fail('EACCES')
         if (trunc) {
           const emptied = node
-          if (emptied.mapped === undefined) memory.resize(emptied, 0)
-          else await emptied.mapped.ordered(async () => { memory.resize(emptied, 0); emptied.mapped?.resized(0) })
+          await inOrder(emptied, async () => { memory.resize(emptied, 0); toldResized(emptied, 0) })
         }
       }
       return memory.open(node, fdflags, rights)
@@ -246,7 +245,7 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
   if (exclusive) {
     handle = await create(read ? 'wx+' : 'wx')
   } else if (creat && trunc) {
-    handle = await create(read ? 'w+' : 'w')
+    handle = await afterStores(vfs.nodes.find(key), 0, Infinity, async () => await create(read ? 'w+' : 'w'))
   } else {
     existed = true
     try {
@@ -291,14 +290,14 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
     handle.adopt(vfs.nodes.of(key))
     if (trunc && !existed) {
       // `w` empties what another program may have made meanwhile, which a mapping of it has to hear.
-      vfs.nodes.of(key).mapped?.resized(0)
+      toldResized(vfs.nodes.of(key), 0)
       vfs.nodes.of(key).changes++
     }
     if (existed) {
       if (trunc) {
-        await inOrder(vfs.nodes.find(key)?.mapped, async () => {
+        await inOrder(vfs.nodes.find(key), async () => {
           await ask(async () => { await handle.truncate(0) })
-          vfs.nodes.find(key)?.mapped?.resized(0)
+          toldResized(vfs.nodes.find(key), 0)
         })
         vfs.nodes.of(key).changes++
         seen = undefined

@@ -206,7 +206,7 @@ const memfdCreate: LinuxHandler = (call, namePtr, flagsArg) => {
 }
 
 async function syncFile (file: OpenFile): Promise<void> {
-  if (file instanceof Positioned) await file.sync()
+  if (file instanceof Positioned) await file.syncStored()
 }
 
 /** `sync` and `syncfs`: what this family has open is written through; the rest of the computer is not ours. */

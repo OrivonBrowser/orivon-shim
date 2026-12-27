@@ -4,7 +4,10 @@
 import { ARENA_PAGES, PAGE } from '../../arena/layout.js'
 import { Gone } from '../call.js'
 import { E } from '../errno.js'
+import { copiesMadeBy } from '../shared/copies.js'
+import { ownerOf } from '../shared/copies-of.js'
 import { fileRegion } from '../shared/files.js'
+import { followedBy } from '../shared/followed.js'
 import { keepRobustList } from '../shared/robust.js'
 import { usesArena } from '../shared/program.js'
 import { inArena, mappingsFor, pagesOf } from '../shared/mappings.js'
@@ -87,7 +90,13 @@ function control (call: Call, id: number, command: number, at: number): number {
 
 /** `mmap(MAP_SHARED)` of memory with no file (`fd` -1) or of an open file. Answers the address. */
 async function map (call: Call, fd: number, length: number, offset: number, flags: number, prot: number): Promise<number> {
-  if (!usesArena(call.process.program)) return -E.NOSYS
+  if (!usesArena(call.process.program)) {
+    const file = (flags & MAP_ANON) !== 0 ? undefined : call.fds.get(fd)?.file
+    if (file instanceof Positioned && file.node !== undefined && length > 0 && ownerOf(call.process).followed === undefined) {
+      await copiesMadeBy(call.kernel, call.process)?.refused(call.thread, fd, file, offset, length, (prot & PROT_WRITE) !== 0)
+    }
+    return -E.NOSYS
+  }
   if (length === 0) return -E.INVAL
   const mappings = mappingsFor(call.kernel)
   const anonymous = (flags & MAP_ANON) !== 0
@@ -163,5 +172,20 @@ export const linuxShared: LinuxCalls = {
       for (const mapping of found) mappings.forks(mapping, int(advice) === MADV.DOFORK)
     }
     return 0
-  }
+  },
+  // What the library maps in the program's own memory (shared/followed.ts).
+  10025: async (call, at, length, fd, offset, prot, again) => {
+    if (offset < 0n || address(at) % PAGE !== 0 || length === 0n) return -E.INVAL
+    call.memory.bytes(address(at), address(length))
+    return await followedBy(call).map(call, address(at), address(length), int(fd), Number(offset), int(prot), again !== 0n)
+  },
+  10026: async (call, at, length, to, newLength, offset) => {
+    // Where it is, it can only grow: what a mapping loses at its end is given back (10027).
+    if (newLength === 0n || (address(to) === address(at) && offset < 0n && address(newLength) <= address(length))) return -E.INVAL
+    call.memory.bytes(address(to), address(newLength))
+    return await followedBy(call).move(call, address(at), address(length), address(to), address(newLength), Number(offset))
+  },
+  10027: async (call, at, length) => await followedBy(call).unmap(address(at), address(length)),
+  10028: async (call, at, length) => await followedBy(call).sync(address(at), address(length)),
+  10029: async (call, at, length, prot) => await followedBy(call).protect(address(at), address(length), int(prot))
 }

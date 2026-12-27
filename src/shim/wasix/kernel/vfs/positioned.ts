@@ -7,7 +7,7 @@ import { IN } from '../events/masks.js'
 import type { Call, OpenFile, Readiness } from '../types.js'
 import { fail } from './errno.js'
 import type { FullFilestat } from './filestat.js'
-import type { Mappable, Mapped } from './mapped.js'
+import { afterStores, storesOf, toldWritten, type Mappable, type Mapped, type StoredCopies } from './mapped.js'
 
 export const Right = { FD_READ: 2n, FD_SEEK: 4n, FD_TELL: 32n, FD_WRITE: 64n } as const
 
@@ -101,10 +101,17 @@ export abstract class Positioned implements OpenFile {
   async readAt (offset: number, max: number): Promise<Uint8Array> {
     if (!this.readable) fail('EBADF')
     if (max === 0) return new Uint8Array()
+    if (this.node?.copies !== undefined) await storesOf(this.node, offset, offset + max)
     const data = await this.#wholeAt(offset, max)
     if (data.length > 0) this.onUse?.(IN.ACCESS)
     return data
   }
+
+  /** The bytes there without what a program stored in a copy of its own and the file has not got yet. */
+  async unstored (offset: number, max: number): Promise<Uint8Array> { return await this.#wholeAt(offset, max) }
+
+  /** Writes what a program stored in `from`, a copy of its own: at `offset` even on an appending file, and out of turn, since a read in turn may wait for it. */
+  async put (offset: number, data: Uint8Array, from: StoredCopies): Promise<void> { await this.#placed(offset, data, false, from) }
 
   async #wholeAt (offset: number, max: number): Promise<Uint8Array> {
     const first = await this.#bytesAt(offset, Math.min(max, MAX_READ))
@@ -139,20 +146,33 @@ export abstract class Positioned implements OpenFile {
 
   get #mapped (): Mapped | undefined { return this.node?.mapped }
 
-  /** Stores, and tells a mapping of the file what is there now. */
   async #stored (offset: number, data: Uint8Array, append: boolean): Promise<{ readonly written: number, readonly end: number }> {
+    if (this.node?.copies === undefined) return await this.#placed(offset, data, append)
+    // What is appended lies where no copy has bytes.
+    return await afterStores(this.node, offset, append ? offset : offset + data.length, async () => await this.#placed(offset, data, append))
+  }
+
+  /** Stores, and tells a mapping of the file what is there now. */
+  async #placed (offset: number, data: Uint8Array, append: boolean, from?: StoredCopies): Promise<{ readonly written: number, readonly end: number }> {
     const mapped = this.#mapped
     const told = <T extends { readonly written: number, readonly end: number }>(stored: T): T => {
-      this.#mapped?.wrote(stored.end - stored.written, data.subarray(0, stored.written))
+      toldWritten(this.node, stored.end - stored.written, data.subarray(0, stored.written), from)
       return stored
     }
     if (mapped === undefined || (!append && offset >= mapped.end)) return told(await this.calling(this.store(offset, data, append)))
     return await this.calling(mapped.ordered(async () => told(await this.store(offset, data, append))))
   }
 
+  /** `fsync`: what is stored in mappings of the file goes with it, as on Linux. */
+  async syncStored (): Promise<void> {
+    if (this.node?.copies !== undefined) await storesOf(this.node)
+    await this.sync()
+  }
+
   /** Writes what a mapping of the file holds back to it. */
   async writeBack (offset: number, data: Uint8Array): Promise<void> {
     await this.calling(this.store(offset, data, false))
+    for (const copy of this.node?.copies ?? []) copy.wrote?.(offset, data)
   }
 
   async write (call: Call | undefined, data: Uint8Array): Promise<number> {

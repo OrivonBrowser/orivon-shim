@@ -16,7 +16,7 @@ import { PathError } from '../../../wasi/fds.js'
 import { ARENA, PAGE } from '../../arena/layout.js'
 import { holdFile } from '../descriptors.js'
 import { E, fail } from '../errno.js'
-import type { Mappable, Mapped } from '../vfs/mapped.js'
+import { storesOf, type Mappable, type Mapped } from '../vfs/mapped.js'
 import { openedPath } from '../vfs/made/opened.js'
 import { MAX_READ, type Positioned } from '../vfs/positioned.js'
 import { zero } from './arena.js'
@@ -122,7 +122,7 @@ class FileRegion implements Region, Mapped {
       to = Math.max(from, Math.min(size, this.pages * PAGE))
       this.#charge(pagesOf(to))
       for (let at = from; at < to;) {
-        const data = await file.readAt(at, Math.min(to - at, MAX_READ))
+        const data = await file.unstored(at, Math.min(to - at, MAX_READ))
         if (data.length === 0) break
         this.#bytes(at, data.length).set(data)
         at += data.length
@@ -288,6 +288,8 @@ function failed (error: unknown): void {
  * many ask at once. `map` is called with nothing in between, so the region cannot be given back before it has it.
  */
 export async function fileRegion (mappings: Mappings, node: Mappable, file: Positioned, end: number, write: boolean, map: (region: Region) => number): Promise<number> {
+  // Now, for what fills a region runs in its chain, which waits for no store and which a store waits for.
+  await storesOf(node)
   let region = node.mapped as FileRegion | undefined
   if (region === undefined) {
     region = new FileRegion(mappings, node)

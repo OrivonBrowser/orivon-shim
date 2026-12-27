@@ -55,6 +55,7 @@ async function duplicate (call: Call, fd: number, minimum: number, closeOnExec: 
   const copy = call.fds.add(source.file, { closeOnExec, minimum })
   if (source.rights !== undefined) call.fds.need(copy).rights = source.rights
   call.memory.u32(resultPtr, copy)
+  call.process.copies?.duplicated(call, fd, minimum, copy)
   return E.SUCCESS
 }
 
@@ -109,6 +110,7 @@ export const ioCalls: CallFamily = {
   fd_close: async (call, fd: number) => {
     // A folder the program started with stays open, as under Wasmer.
     if (call.fds.need(fd).preopenName !== undefined) return E.SUCCESS
+    await call.process.copies?.closing(fd)
     await call.fds.close(fd)
     return E.SUCCESS
   },

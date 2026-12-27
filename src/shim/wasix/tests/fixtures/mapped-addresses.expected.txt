@@ -1,0 +1,56 @@
+-- stream, server at 127.0.0.1, asked at 127.0.0.1
+server: bind 0 at 127.0.0.1, port given
+listen 0
+the same port, by the other family: bind EADDRINUSE
+connect 0
+the client is 127.0.0.1, its peer 127.0.0.1, the port right
+accept ok from 127.0.0.1, size right, the port right
+the server's end is 127.0.0.1, its peer 127.0.0.1
+heard ask, and answer
+connect once it is closed ECONNREFUSED
+-- stream, server at 0.0.0.0, asked at 127.0.0.1
+server: bind 0 at 0.0.0.0, port given
+listen 0
+the same port, by the other family: bind EADDRINUSE
+connect 0
+the client is 127.0.0.1, its peer 127.0.0.1, the port right
+accept ok from 127.0.0.1, size right, the port right
+the server's end is 127.0.0.1, its peer 127.0.0.1
+heard ask, and answer
+connect once it is closed ECONNREFUSED
+-- stream, server at 0.0.0.0, asked at 0.0.0.0
+server: bind 0 at 0.0.0.0, port given
+listen 0
+the same port, by the other family: bind EADDRINUSE
+connect 0
+the client is 127.0.0.1, its peer 127.0.0.1, the port right
+accept ok from 127.0.0.1, size right, the port right
+the server's end is 127.0.0.1, its peer 127.0.0.1
+heard ask, and answer
+connect once it is closed ECONNREFUSED
+-- datagrams, server at 127.0.0.1, asked at 127.0.0.1
+server: bind 0 at 127.0.0.1, port given
+the same port, by the other family: bind EADDRINUSE
+client: bind 0 at 127.0.0.1, port given
+sendto 3
+heard 3: ask from 127.0.0.1, sent to 127.0.0.1 on card 1
+sendto 6
+heard 6: answer from 127.0.0.1, the port right
+connect 0
+the client is 127.0.0.1, its peer 127.0.0.1
+send 4
+heard 4: more from 127.0.0.1, sent to 127.0.0.1 on card 1
+heard 5: again
+-- datagrams, server at 0.0.0.0, asked at 127.0.0.1
+server: bind 0 at 0.0.0.0, port given
+the same port, by the other family: bind EADDRINUSE
+client: bind 0 at 127.0.0.1, port given
+sendto 3
+heard 3: ask from 127.0.0.1, sent to 127.0.0.1 on card 1
+sendto 6
+heard 6: answer from 127.0.0.1, the port right
+connect 0
+the client is 127.0.0.1, its peer 127.0.0.1
+send 4
+heard 4: more from 127.0.0.1, sent to 127.0.0.1 on card 1
+heard 5: again

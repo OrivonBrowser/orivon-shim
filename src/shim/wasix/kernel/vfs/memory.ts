@@ -2,7 +2,7 @@
 // has what orivon.fs lacks (inodes, hard links, times that are kept) and stops at a fixed number of bytes, and at a fixed
 // amount of names, as a tmpfs does. `/dev/shm` is one: the C library makes a named semaphore there by linking a temporary file to its name.
 
-import type { Mappable } from './mapped.js'
+import { inOrder, toldResized, type Mappable } from './mapped.js'
 import { IN } from '../events/masks.js'
 import { fail } from './errno.js'
 import { Filetypes, type FullFilestat } from './filestat.js'
@@ -372,12 +372,10 @@ export class MemoryFile extends Positioned {
   async setSize (length: number): Promise<void> {
     const seals = this.node.seals ?? 0
     if (((seals & SEAL_SHRINK) !== 0 && length < this.node.size) || ((seals & SEAL_GROW) !== 0 && length > this.node.size)) fail('EPERM')
-    const resize = (): void => {
+    await inOrder(this.node, async () => {
       this.#fs.resize(this.node, length)
-      this.node.mapped?.resized(length)
-    }
-    if (this.node.mapped === undefined) resize()
-    else await this.node.mapped.ordered(async () => { resize() })
+      toldResized(this.node, length)
+    })
     this.onUse?.(IN.MODIFY)
   }
   async sync (): Promise<void> {}

@@ -12,7 +12,7 @@ import { connectFromPort } from '../../../from-port.js'
 import { portReleased } from '../../../port-releases.js'
 import type { Call, Readiness } from '../types.js'
 import { AcceptQueue } from './accept-queue.js'
-import { type Endpoint, anyAddress, bytesOfAddress, familyOf, isHere, isStandIn, loopbackAddress, mapped, unmapped } from './address.js'
+import { type Endpoint, anyAddress, bytesOfAddress, familyOf, isHere, isStandIn, loopbackAddress, seenBy, unmapped } from './address.js'
 import { Connection } from './connection.js'
 import { TcpOutside } from './outside.js'
 import { HeldOutput } from './held-output.js'
@@ -33,9 +33,6 @@ function joined (parts: readonly Uint8Array[], length: number): Uint8Array {
   }
   return out
 }
-
-/** The browser reports an IPv4 peer as plain IPv4; a socket of the IPv6 family names it `::ffff:a.b.c.d`, as Linux does. */
-const seenBy = (family: 4 | 6, address: Endpoint['address']): Endpoint['address'] => family === 6 ? mapped(address) : address
 
 type State = 'idle' | 'bound' | 'listening' | 'connecting' | 'connected'
 
@@ -125,7 +122,7 @@ export class TcpSocket extends Socket {
 
   override pathMtu (): number | undefined {
     const remote = this.#state === 'connected' ? this.#remote : undefined
-    return remote === undefined ? undefined : isLoopback(remote.address) ? 65_535 : 1500
+    return remote === undefined ? undefined : isLoopback(unmapped(remote.address)) ? 65_535 : 1500
   }
 
   override unsent (): number { return this.#connection?.unsent ?? 0 }
@@ -161,6 +158,7 @@ export class TcpSocket extends Socket {
     const family = this.#ip()
     if (this.#state !== 'idle' || this.#binding !== undefined) fail('INVAL')
     if (familyOf(at.address) !== family) fail('INVAL')
+    if (family === 6 && this.options.flag(Option.ONLY_V6) && unmapped(at.address).tag === 'ipv4') fail('INVAL')
     if (!await isOwn(this.net, at.address)) fail('ADDRNOTAVAIL')
     await this.#exclusive(async () => { await this.#openPort(at) })
   }
@@ -216,7 +214,7 @@ export class TcpSocket extends Socket {
     }
     this.#outside = found
     this.net.tellOfWiderReach(at.address, found.server.localPort, found.server.localAddress)
-    return { address: addressGot(at.address, found.server.localAddress), port: found.server.localPort }
+    return { address: seenBy(this.#ip(), addressGot(unmapped(at.address), found.server.localAddress)), port: found.server.localPort }
   }
 
   /** The family's listener on the port, joined, or a new one; undefined where the port may not be listened on outside. */
@@ -234,7 +232,7 @@ export class TcpSocket extends Socket {
     let server: TcpServer
     try {
       await portReleased('tcp', at.port)
-      const place = isStandIn(at.address) || (at.address.tag === 'ipv6' && ip === 'ipv4') ? {} : bindPlace(unmapped(at.address))
+      const place = isStandIn(at.address) || (unmapped(at.address).tag === 'ipv6' && ip === 'ipv4') ? {} : bindPlace(unmapped(at.address))
       // A site with the local grant alone is given the loopback, which names no other address.
       server = await openAtScope((s) => listenOn(net, at.port, s, ip, s === 'local' && scope === 'network' ? {} : place), scope)
     } catch (error) {
@@ -267,7 +265,7 @@ export class TcpSocket extends Socket {
     const other = this.net.find<Listener>('tcp', { address: local.address, port: local.port })
     if (other !== undefined && other.fallback !== true && !(other.reusePort && this.options.flag(Option.REUSE_PORT))) fail('ADDRINUSE')
     // A listener only the family reaches stands for a loopback one; a server meant for others must be told no.
-    if (this.#outside === undefined && this.#refused !== 0 && !isLoopback(local.address)) fail(this.#refused === E.ACCES ? 'ACCES' : 'NETUNREACH')
+    if (this.#outside === undefined && this.#refused !== 0 && !isLoopback(unmapped(local.address))) fail(this.#refused === E.ACCES ? 'ACCES' : 'NETUNREACH')
     if (this.#outside === undefined && this.#refused !== 0) this.net.tellOfOwnReach(local.port)
     const queue = new AcceptQueue(() => { this.newInput() })
     queue.backlog = backlog
@@ -321,9 +319,10 @@ export class TcpSocket extends Socket {
     if (this.#state === 'connecting') fail('ALREADY')
     if (this.#state === 'listening') fail('ISCONN')
     if (familyOf(to.address) !== family) fail('AFNOSUPPORT')
+    const real = unmapped(to.address)
+    if (family === 6 && real.tag === 'ipv4' && this.options.flag(Option.ONLY_V6)) fail('NETUNREACH')
     if (to.port === 0) fail('CONNREFUSED')
     // No stream reaches a broadcast or multicast address, which Linux says at once.
-    const real = unmapped(to.address)
     const first = bytesOfAddress(real)[0] as number
     if (real.tag === 'ipv4' ? first >= 224 : first === 0xff) fail('NETUNREACH')
     if (this.#failed) {
@@ -342,11 +341,11 @@ export class TcpSocket extends Socket {
     const dialing = new AbortController()
     this.#dialing = dialing
     const started = performance.now()
-    this.#dial(to, dialing.signal).then((joined) => {
+    this.#dial({ address: real, port: to.port }, dialing.signal).then((joined) => {
       this.connectMs = performance.now() - started
       if (this.released || dialing.signal.aborted) { joined.handle.close().catch(() => {}); return }
-      this.#local = joined.local
-      this.#remote = joined.remote
+      this.#local = { address: seenBy(family, joined.local.address), port: joined.local.port }
+      this.#remote = { address: seenBy(family, joined.remote.address), port: joined.remote.port }
       this.#attach(joined.handle)
     }, (error: unknown) => {
       if (this.released) return
@@ -371,6 +370,11 @@ export class TcpSocket extends Socket {
     }
   }
 
+  /**
+   * Makes the connection to `to`, and names both ends by the address family of that. An IPv4 address is never given to it
+   * mapped: the browser decides what a site may reach by the address it is asked for, and a computer without IPv6 reaches
+   * the mapped one no other way.
+   */
   async #dial (to: Endpoint, signal: AbortSignal): Promise<{ handle: NetSocket, local: Endpoint, remote: Endpoint }> {
     const family = familyOf(to.address)
     const own = this.net.find<Listener>('tcp', to)

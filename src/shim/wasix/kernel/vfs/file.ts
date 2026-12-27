@@ -14,7 +14,7 @@ import type { Freshness, Stamp } from './fresh.js'
 import type { PooledHandle } from './handles.js'
 import { ask } from './host.js'
 import { linkCount } from './links.js'
-import { inOrder } from './mapped.js'
+import { inOrder, toldResized, toldWritten } from './mapped.js'
 import { type Node, timesOf } from './nodes.js'
 import { Positioned } from './positioned.js'
 import { appendingAlone, appendsWhereTold } from './system.js'
@@ -175,7 +175,7 @@ export class RegularFile extends Positioned {
       const last = new Uint8Array(1)
       if (await this.#send(end - 1, last) === 0) fail('EIO')
       if ((this.flags & (SYNC_FDFLAGS | Fdflags.DSYNC)) !== 0) await this.sync()
-      node.mapped?.wrote(end - 1, last)
+      toldWritten(node, end - 1, last)
       this.onUse?.(IN.MODIFY)
     } finally {
       free?.()
@@ -204,11 +204,11 @@ export class RegularFile extends Positioned {
   }
 
   async setSize (length: number): Promise<void> {
-    await this.calling(inOrder(this.node.mapped, async () => {
+    await this.calling(inOrder(this.node, async () => {
       this.node.changes++
       await ask(async () => { await this.#handle.truncate(length) })
       this.node.changes++
-      this.node.mapped?.resized(length)
+      toldResized(this.node, length)
     }))
     this.onUse?.(IN.MODIFY)
   }

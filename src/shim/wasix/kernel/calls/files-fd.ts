@@ -8,6 +8,7 @@ import { fileRoom } from '../jobs/limits.js'
 import { inodeFor } from '../../../wasi/fds.js'
 import { Filetype, encodeDirent, unsigned } from '../../../wasi/memory.js'
 import type { Call, CallFamily } from '../types.js'
+import { copiesAround } from '../shared/copies.js'
 import { DirectoryFile, type ListingEntry } from '../vfs/directory.js'
 import { fail, isErrno } from '../vfs/errno.js'
 import { RegularFile } from '../vfs/file.js'
@@ -47,7 +48,7 @@ async function seek (call: Call, fd: number, offset: bigint, whence: number): Pr
 async function sync (call: Call, fd: number): Promise<number> {
   const file = fileOf(call, fd)
   await flushRecords()
-  if (file instanceof Positioned) await file.sync()
+  if (file instanceof Positioned) await file.syncStored()
   else if (!(file instanceof DirectoryFile)) fail('EINVAL')
   return SUCCESS
 }
@@ -176,13 +177,18 @@ export const fileDescriptorCalls: CallFamily = {
     // Wasmer refuses this one with EACCES, which is what a C library's `mmap` of a write-only file answers with.
     if (!file.readable) fail('EACCES')
     const iovecs = iovecsOf(call.memory, iovsPtr, iovsLen)
+    const { copies } = call.process
+    await copies?.reading(fd)
     const data = await file.readAt(offsetOf(offset), iovecs.reduce((sum, iov) => sum + iov.len, 0))
     call.memory.u32(nreadPtr, call.memory.scatter(iovecs, data))
+    copies?.read(call.thread, fd, offsetOf(offset), iovecs, data)
     return SUCCESS
   },
   async fd_pwrite (call: Call, fd: number, iovsPtr: number, iovsLen: number, offset: bigint, nwrittenPtr: number) {
+    const iovecs = iovecsOf(call.memory, iovsPtr, iovsLen)
+    copiesAround(call.process)?.writing(call.thread, fd, iovecs)
     const file = positioned(call, fd)
-    const data = call.memory.gather(iovecsOf(call.memory, iovsPtr, iovsLen))
+    const data = call.memory.gather(iovecs)
     const at = offsetOf(offset)
     call.memory.u32(nwrittenPtr, await file.writeAt(at, data.subarray(0, fileRoom(call, at, data.length))))
     return SUCCESS

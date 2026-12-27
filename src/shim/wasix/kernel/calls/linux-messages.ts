@@ -6,7 +6,7 @@ import type { Iovec } from '../../../wasi/memory.js'
 import { gatherAt, writeInPieces } from '../pieces.js'
 import { LIMITS } from '../limits.js'
 import type { Call, OpenFile } from '../types.js'
-import { familyOf, loopbackAddress, bytesOfAddress } from '../sockets/address.js'
+import { bytesOfAddress, familyOf, loopbackAddress, mapped, unmapped } from '../sockets/address.js'
 import { Ancillary, credentialsOf } from '../sockets/ancillary.js'
 import { ControlWriter, ints, readControl, type Sent } from '../sockets/control.js'
 import { E, fail, failWith } from '../sockets/errnos.js'
@@ -141,15 +141,18 @@ const has = (socket: Socket, level: number, name: number): boolean => {
   return typeof value === 'number' && value !== 0
 }
 
-/** Where a datagram from outside was sent: the bound address, or the first of this computer's that is not loopback. */
+/**
+ * Where a datagram was sent: for one from outside the bound address, or the first of this computer's that is not loopback.
+ * An IPv4 one is itself, whatever the socket's family.
+ */
 async function sentTo (call: Call, socket: Socket, got: Received): Promise<IpAddress> {
-  if (got.packet?.to !== undefined) return got.packet.to
-  const local = socket.localEndpoint().address
+  if (got.packet?.to !== undefined) return unmapped(got.packet.to)
+  const local = unmapped(socket.localEndpoint().address)
   if (!isUnspecified(local)) return local
-  const from = got.from?.address
-  if (from !== undefined && isLoopback(from)) return loopbackAddress(familyOf(from))
+  const from = unmapped(got.from?.address ?? local)
+  if (isLoopback(from)) return loopbackAddress(familyOf(from))
   const own = await localAddresses(familyNet(call.kernel))
-  return own.find((a) => !isLoopback(a.address) && familyOf(a.address) === familyOf(local))?.address ?? loopbackAddress(familyOf(local))
+  return own.find((a) => !isLoopback(a.address) && familyOf(a.address) === familyOf(from))?.address ?? loopbackAddress(familyOf(from))
 }
 
 /** What the socket's options ask to be told about what it received, in Linux's order. */
@@ -172,8 +175,9 @@ async function writeInfo (call: Call, socket: Socket, got: Received, writer: Con
   const wantInfo = six ? has(socket, IPV6, IP6.RECVPKTINFO) : has(socket, IP, IPO.PKTINFO)
   const wantDest = six ? has(socket, IPV6, IP6.ORIGDSTADDR) : has(socket, IP, IPO.ORIGDSTADDR)
   if (wantInfo || wantDest) {
-    const to = await sentTo(call, socket, got)
-    const index = isLoopback(to) ? 1 : 2
+    const sent = await sentTo(call, socket, got)
+    const index = isLoopback(sent) ? 1 : 2
+    const to = six ? mapped(sent) : sent
     if (wantInfo) {
       // `in_pktinfo` is the card's index, the local address and the header's destination; `in6_pktinfo` the address, then the index.
       if (six) writer.add(IPV6, IP6.PKTINFO, Uint8Array.from([...bytesOfAddress(to), ...ints(index)]))

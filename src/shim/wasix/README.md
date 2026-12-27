@@ -37,13 +37,24 @@ the preview1 host (`../wasi/`). It translates; it holds no authority.
 | `orivon_32v1.intl(op: i32, handle: i32, in: i32, in_length: i32, out: i32, out_length: i32) -> i32` | The `Intl` of the engine that runs the program, for one that brings a JavaScript engine without its own. Answered in the thread that asks (`guest/local/intl.ts`, which says how a text and an error come back); what can be asked is a fixed list of numbers (`intl-services.ts`), never a name. It also gives the local time of a `Date`: the C library here knows no time zone |
 
 A program that imports a function this host lacks still starts, and ends if it calls it. So it asks the number 1000000 first, Orivon's own and not
-Linux's: a bit for each function beside `syscall`, 1 for `intl`.
+Linux's: the sum of the bits of what the host has (`kernel/calls/linux-own.ts`). This table is the one place where a bit is given out, and
+`tests/own-bits.test.ts` holds it to the host; a bit is never used again for something else.
+
+| Bit | What a host that answers it has |
+|---|---|
+| 1 | `intl` |
+| 2 | `preempt` |
+| 4 | `dl_modules`, `dl_address`, `dl_next` |
+| 8 | Taken, and never answered by this host |
+| 16 | Taken, and never answered by this host |
+| 32 | The calls 10025 to 10029: it follows the files a program maps in its own memory |
 
 `kernel/calls/linux.ts` holds the table of numbers. A part adds numbers in a file of its own, a `LinuxCalls` it lists in `TABLES`.
 
 | Numbers | What answers them |
 |---|---|
 | 99, 194 to 197, 10020 to 10024 | Robust lists, `shmget` and its kind, and the C library's shared `mmap` |
+| 10025 to 10029 | What the C library maps of a file in a program's own memory: mapped, moved, given back, `msync`, `mprotect` (`kernel/shared/followed.ts`) |
 | 25 `fcntl` | `F_GETLK`, `F_SETLK`, `F_SETLKW` (5, 6, 7) and `F_OFD_*` (36, 37, 38), with the sysroot's `struct flock`; the signal owner commands, leases, `F_NOTIFY`, pipe sizes and write-life hints |
 | 26 to 28, inotify | Every change made through the family; through the `watch` option, those the page, its Workers and the site's other tabs make; and in what the person picked, by looking every two seconds (`kernel/events/`) |
 | 73 `ppoll` | With the C library's poll bits; it swaps signal masks itself |
@@ -149,6 +160,7 @@ the kernel does what it did before. Their names are provisional.
 | What a program does | What is asked of the browser |
 |---|---|
 | Listens or binds on `::` or `::1` | `family` (`'both'`, `'ipv6'`) on `listen` and `udpBind`; without it, IPv4 under any address, and UDP over IPv6 stays in the family |
+| Names an IPv4 address on an IPv6 socket (`::ffff:a.b.c.d`) | The IPv4 address, always: a site may reach it, and is refused it, exactly as when it is written short, and no IPv6 is needed |
 | Sets a TTL or hop limit and sends a datagram | `ttl` on that datagram, as it was at the send, applied where the socket says `datagramTtl` |
 | `getifaddrs`, netlink, `/proc/net` | `net.localAddresses()`; loopback alone where the page lacks it or the site may not ask, and one stand-in private address beside it where the page tells none though the computer is online (a tunnel, a proxy), so that a program does not take itself for offline. It gives no card names or prefix lengths, so every other address is on `eth0`, alone (32 or 128) |
 | Lists a folder | `readdir` with `kinds: true`, which spares a look at each entry for its type |
@@ -185,11 +197,25 @@ other way) or a `node:` module outside `tests/`.
   build with fork, a first shared mapping unwinds the stack and the thread goes on in the rewritten module over the same
   memory. A file mapped shared is one region for all who map it (`kernel/shared/files.ts`). Cost against the unchanged
   module, Chromium 159: SQLite's speedtest 1.5 to 1.8 times, zstd 1.1 to 1.3, a hash map loop 1.11, a byte-by-byte copy 3.
+- **A file mapped shared without the arena** (the build with exceptions, unless it is marked) is a copy in the program's own
+  memory, which its C library tells the kernel of (`kernel/shared/followed.ts`; bit 32 of number 1000000 says the kernel listens).
+  What the program stored is in the file for every read and before every change by the family, once a second for the page and
+  other tabs, and once the program has ended, however it did. What the family writes to the file is in the copy when the write
+  answers. Two programs that map one file, or two mappings of it in one program that share a part and are not one within the
+  other, are two copies, and what is stored in one is in the other at those moments, not at once. A program that maps no file pays
+  nothing; one that does, the comparison of what is read with the copy.
+- **The same, by an earlier library**, which says nothing and writes a copy to the file at `msync` and `munmap`: the kernel
+  recognises the copy by the calls (`kernel/shared/copies.ts`). A page is followed until the library first writes it back, which it
+  does for `msync` and before it gives the page to something else, and does not say which: from then on what is stored there
+  reaches the file at the next `msync` or `munmap` alone, as for both mappings once the program maps the same file a second time.
 - **Memory another thread grew.** An engine tells a thread of a shared memory's new size only when it next gets to it,
   so for a moment its atomic and bulk instructions, and the length of `memory.buffer` in JavaScript, are out of date
   while plain loads and stores work. Every module is compiled with each such instruction turned into a call that brings
   the size up to date first (`memory-bounds.ts`), and `GuestMemory` does the same before it says a pointer is bad.
   `memory.size` is left as it is, so it can answer the size from before.
+- **Memory cleared again.** A `memory.fill` of 1 MiB or more with zeros writes only the pages that hold something else
+  (`memory-bounds.ts`): a program that reserves half a gigabyte twice, which its C library clears the second time, takes none of the
+  computer's memory for it. Clearing zeros takes no longer than writing them, and clearing what was used a little longer.
 - **The starting folders** are at 3, 4 and 5 when a program begins. A C library that asks `fd_prestat_get` for
   `HIDDEN_FOLDERS` first has them moved there, out of the program's sight, and 3 is its first file's number; `exec` and
   `posix_spawn` put them back for the next program. Where they stay, the number stays the folder's for paths when the
