@@ -200,7 +200,15 @@ export class Copy implements StoredCopies {
       let some = false
       for (let index = 0; index < there.length; index++) {
         const byte = live[index] as number
-        if (byte === (seen === undefined ? there[index] : seen[at + index])) continue
+        const [held, file] = [seen === undefined ? there[index] as number : seen[at + index] as number, there[index] as number]
+        if (byte === held) {
+          // Another's store, which is in the file by now and which nobody tells of again.
+          if (seen !== undefined && file !== held) {
+            Atomics.compareExchange(live, index, held, file)
+            seen[at + index] = file
+          }
+          continue
+        }
         there[index] = byte
         if (seen !== undefined) seen[at + index] = byte
         some = true

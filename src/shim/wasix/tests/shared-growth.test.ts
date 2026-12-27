@@ -35,9 +35,9 @@ describe('a later mapping of more of a file that grew', () => {
 
   it('answers a read of the file with the file while the new part loads', async () => {
     const { disk, w } = await grown()
-    disk.hold('read')
+    const loading = disk.hold('read')
     const mapping = w.mmap(3 * MB)
-    await settle()
+    await loading
     const read = await disk.file.readAt(FAR, 8)
     disk.release('read')
     await mapping
@@ -46,9 +46,9 @@ describe('a later mapping of more of a file that grew', () => {
 
   it('has what was written while the new part loaded', async () => {
     const { disk, w } = await grown()
-    disk.hold('read')
+    const loading = disk.hold('read')
     const mapping = w.mmap(3 * MB)
-    await settle()
+    await loading
     const written = disk.file.writeAt(FAR, encode('new'))
     await settle()
     disk.release('read')
@@ -59,9 +59,9 @@ describe('a later mapping of more of a file that grew', () => {
 
   it('shows nobody the new part before it is loaded', async () => {
     const { disk, w } = await grown()
-    disk.hold('read')
+    const loading = disk.hold('read')
     const first = w.mmap(3 * MB)
-    await settle()
+    await loading
     let early: string | undefined
     const second = w.mmap(3 * MB).then((at) => { early = w.seen(at + FAR, 8); return at })
     await settle()
@@ -72,9 +72,9 @@ describe('a later mapping of more of a file that grew', () => {
 
   it('is not given back while it waits for the new part, however the other mappings go', async () => {
     const { disk, w, at } = await grown()
-    disk.hold('read')
+    const loading = disk.hold('read')
     const mapping = w.mmap(3 * MB)
-    await settle()
+    await loading
     const gone = w.munmap(at, 4096)
     await settle()
     disk.release('read')

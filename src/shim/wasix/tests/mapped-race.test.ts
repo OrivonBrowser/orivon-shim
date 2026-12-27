@@ -62,9 +62,9 @@ describe('what comes while a mapping is written to its file', () => {
     const at = await sharing.mmap(PAGE)
     expect(await copying.map(PAGE, PAGE, 0, 0, WRITE)).toBe(0)
     copying.put(PAGE + 10, 'copy')
-    disk.hold('write')
+    const writing = disk.hold('write')
     const written = copying.msync(PAGE, PAGE)
-    await settle()
+    await writing
     sharing.put(at + 20, 'shared')
     disk.release('write')
     await written
@@ -72,6 +72,18 @@ describe('what comes while a mapping is written to its file', () => {
     await sharing.msync(at, PAGE)
     expect(disk.text(28).slice(8)).toBe('..copy......shared..')
     expect(copying.seen(PAGE + 8, 20)).toBe('..copy......shared..')
+    sharing.exit()
+  })
+
+  it('from a program that shares its memory is seen by the one that writes', async () => {
+    const disk = store(page)
+    const [copying, sharing] = [program(disk.file), world(disk.file)]
+    const at = await sharing.mmap(PAGE)
+    expect(await copying.map(PAGE, PAGE, 0, 0, WRITE)).toBe(0)
+    copying.put(PAGE + 10, 'copy')
+    sharing.put(at + 20, 'shared')
+    await copying.msync(PAGE, PAGE)
+    for (const seen of [copying.seen(PAGE + 8, 20), sharing.seen(at + 8, 20), disk.text(28).slice(8)]) expect(seen).toBe('..copy......shared..')
     sharing.exit()
   })
 
@@ -90,22 +102,22 @@ describe('what comes while a mapping is written to its file', () => {
 
   it('from a call that began before the file was mapped is in the file', async () => {
     const disk = store(page)
-    disk.hold('write')
+    const writing = disk.hold('write')
     const written = disk.file.writeAt(20, new TextEncoder().encode('before'))
-    await settle()
+    await writing
     const { map, msync, put, seen } = program(disk.file)
     const mapped = map(PAGE, PAGE, 0, 0, WRITE).then(async () => {
       put(PAGE + 10, 'after')
-      disk.hold('read')
+      const reading = disk.hold('read')
       const stored = msync(PAGE, PAGE)
-      await settle()
-      return stored
+      await reading
+      disk.release('read')
+      return await stored
     })
+    // The mapping waits for the write; a while, to see that it does.
     await settle()
     disk.release('write')
     await written
-    await settle()
-    disk.release('read')
     await mapped
     expect(disk.text(28).slice(8)).toBe('..after.....before..')
     expect(seen(PAGE + 8, 20)).toBe('..after.....before..')

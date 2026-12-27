@@ -19,11 +19,13 @@ export const settle = async (): Promise<void> => { await new Promise((resolve) =
 export function store (initial: string) {
   let bytes = new TextEncoder().encode(initial)
   const log: string[] = []
-  const held = new Map<string, Array<() => void>>()
-  const holding = new Set<string>()
+  const held = new Map<string, () => void>()
+  const holding = new Map<string, () => void>()
   const pass = async (operation: string): Promise<void> => {
-    if (holding.delete(operation)) await new Promise<void>((resolve) => { held.set(operation, [resolve]) })
-    else await new Promise((resolve) => { setTimeout(resolve, 2) })
+    const came = holding.get(operation)
+    if (came === undefined) { await new Promise((resolve) => { setTimeout(resolve, 2) }); return }
+    holding.delete(operation)
+    await new Promise<void>((resolve) => { held.set(operation, resolve); came() })
   }
   const resize = (length: number): void => {
     const next = new Uint8Array(length)
@@ -52,9 +54,9 @@ export function store (initial: string) {
   return {
     file,
     log,
-    /** The next call of `operation` waits until it is let through. */
-    hold: (operation: string) => { holding.add(operation) },
-    release: (operation: string) => { held.get(operation)?.shift()?.() },
+    /** The next call of `operation` waits until it is let through. Resolves once that call has come. */
+    hold: async (operation: string): Promise<void> => { await new Promise<void>((resolve) => { holding.set(operation, resolve) }) },
+    release: (operation: string) => { held.get(operation)?.(); held.delete(operation) },
     text: (length = bytes.length) => new TextDecoder().decode(bytes.subarray(0, length)),
     size: () => bytes.length
   }

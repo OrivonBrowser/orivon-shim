@@ -218,7 +218,7 @@ other way) or a `node:` module outside `tests/`.
   `memory.size` is left as it is, so it can answer the size from before.
 - **Memory cleared again.** A `memory.fill` of 1 MiB or more with zeros writes only the pages that hold something else
   (`memory-bounds.ts`): a program that reserves half a gigabyte twice, which its C library clears the second time, takes none of the
-  computer's memory for it on Linux and macOS (Windows takes a page that is only read as well). Clearing zeros takes no longer than writing them, and clearing what was used a little longer.
+  computer's memory for it on Linux (Windows and macOS take a page that is only read as well). Clearing zeros takes no longer than writing them, and clearing what was used a little longer.
 - **The starting folders** are at 3, 4 and 5 when a program begins. A C library that asks `fd_prestat_get` for
   `HIDDEN_FOLDERS` first has them moved there, out of the program's sight, and 3 is its first file's number; `exec` and
   `posix_spawn` put them back for the next program. Where they stay, the number stays the folder's for paths when the
