@@ -31,7 +31,8 @@ function made (): { memory: WebAssembly.Memory, bytes: Uint8Array, fill: (at: nu
 }
 
 describe('a memory filled', () => {
-  it('takes none of the computer for zeros over zeros', () => {
+  // Windows gives a page of its own to memory that is only read, so there it is taken either way.
+  it.skipIf(process.platform === 'win32')('takes none of the computer for zeros over zeros', () => {
     const { fill } = made()
     const before = process.memoryUsage.rss()
     fill(3, 0, PAGES * PAGE - 5)
