@@ -16,15 +16,14 @@ import { PathError } from '../../../wasi/fds.js'
 import { ARENA, PAGE } from '../../arena/layout.js'
 import { holdFile } from '../descriptors.js'
 import { E, fail } from '../errno.js'
-import type { Mappable, Mapped } from '../vfs/mapped.js'
+import { storesOf, type Mappable, type Mapped } from '../vfs/mapped.js'
 import { openedPath } from '../vfs/made/opened.js'
 import { MAX_READ, type Positioned } from '../vfs/positioned.js'
 import { zero } from './arena.js'
+import { exchange } from './exchange.js'
 import { writeChanged } from './write-back.js'
 import { pagesOf, type Mappings, type Region } from './mappings.js'
 
-/** How often what was written through memory reaches the file. */
-export const WRITE_BACK_MS = 1000
 /** A region starts at least this long, so that a file that grows a little stays where it is. */
 const LEAST_PAGES = 16
 
@@ -122,7 +121,7 @@ class FileRegion implements Region, Mapped {
       to = Math.max(from, Math.min(size, this.pages * PAGE))
       this.#charge(pagesOf(to))
       for (let at = from; at < to;) {
-        const data = await file.readAt(at, Math.min(to - at, MAX_READ))
+        const data = await file.unstored(at, Math.min(to - at, MAX_READ))
         if (data.length === 0) break
         this.#bytes(at, data.length).set(data)
         at += data.length
@@ -155,7 +154,7 @@ class FileRegion implements Region, Mapped {
       if (this.#ticking) return
       this.#ticking = true
       this.sync().catch(failed).finally(() => { this.#ticking = false })
-    }, WRITE_BACK_MS)
+    }, this.#mappings.writeBackMs)
   }
 
   /**
@@ -202,15 +201,18 @@ class FileRegion implements Region, Mapped {
     this.#seen = seen
   }
 
-  wrote (offset: number, data: Uint8Array): void {
+  wrote (offset: number, data: Uint8Array, before?: Uint8Array): void {
     if (!this.#loaded || this.#growing > 0) this.#told++
     if (!this.#loaded || this.#gone) return
     const end = Math.min(offset + data.length, this.#filled)
     this.#size = Math.max(this.#size, offset + data.length)
     if (end <= offset) return
-    this.#bytes(offset, end - offset).set(data.subarray(0, end - offset))
+    const [live, given] = [this.#bytes(offset, end - offset), data.subarray(0, end - offset)]
+    // From a copy, which changed only some of them: what a program stored here since is not undone.
+    if (before === undefined) live.set(given)
+    else exchange(live, before.subarray(0, end - offset), given)
     this.#saw(end)
-    this.#seen.set(data.subarray(0, end - offset), offset)
+    this.#seen.set(given, offset)
     this.#holds(Math.max(this.#counted, pagesOf(end)))
   }
 
@@ -288,6 +290,8 @@ function failed (error: unknown): void {
  * many ask at once. `map` is called with nothing in between, so the region cannot be given back before it has it.
  */
 export async function fileRegion (mappings: Mappings, node: Mappable, file: Positioned, end: number, write: boolean, map: (region: Region) => number): Promise<number> {
+  // Now, for what fills a region runs in its chain, which waits for no store and which a store waits for.
+  await storesOf(node)
   let region = node.mapped as FileRegion | undefined
   if (region === undefined) {
     region = new FileRegion(mappings, node)

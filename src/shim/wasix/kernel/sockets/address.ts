@@ -45,10 +45,17 @@ export const STAND_IN: IpAddress = { tag: 'ipv4', val: [10, 213, 77, 2] }
 
 export const isStandIn = (address: IpAddress): boolean => sameAddress(unmapped(address), STAND_IN)
 
+/** `0.0.0.0` or `::`, also as an IPv6 socket names the first. */
+export const isAny = (address: IpAddress): boolean => isUnspecified(unmapped(address))
+
 /** A connect or a datagram to the unspecified address reaches this computer, as Linux sends it to loopback. */
-export function isHere (address: IpAddress): boolean {
+export function isHere (named: IpAddress): boolean {
+  const address = unmapped(named)
   return isLoopback(address) || isUnspecified(address) || isStandIn(address)
 }
+
+/** `address` as a socket of `family` names it: Linux tells an IPv6 socket of an IPv4 peer as `::ffff:a.b.c.d`. */
+export const seenBy = (family: Family, address: IpAddress): IpAddress => family === 6 ? mapped(address) : address
 
 /** An IPv4 address as a socket that speaks both families names it: `::ffff:a.b.c.d`. An IPv6 address is itself. */
 export function mapped (address: IpAddress): IpAddress {

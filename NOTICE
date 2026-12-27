@@ -874,13 +874,13 @@ License, v. 2.0. If a copy of the MPL was not distributed with this
 file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 ------------------------------------------------------------------------------
-23. dash 0.5.13.6: the shell a WASIX program runs where the site ships none
+23. dash 0.5.13.5: the shell a WASIX program runs where the site ships none
 
 Covers:
   src/shim/wasix/programs/dash.wasm.gz
   src/shim/wasix/programs/LICENSE.dash.txt
 
-Source: http://gondor.apana.org.au/~herbert/dash/files/dash-0.5.13.6.tar.gz
+Source: http://archive.ubuntu.com/ubuntu/pool/main/d/dash/dash_0.5.13.5.orig.tar.gz
 
 Its source is unchanged. It is compiled for size (-Os, then wasm-opt -Oz) with wasix-libc linked in (section 26). Its text:
 
@@ -948,11 +948,11 @@ Covers:
   src/shim/wasix/programs/toybox.wasm.gz
   src/shim/wasix/programs/LICENSE.toybox.txt
 
-Source: https://landley.net/toybox/downloads/toybox-0.8.12.tar.gz
+Source: https://codeload.github.com/landley/toybox/tar.gz/refs/tags/0.8.12
 
 It holds the utilities commands.json beside it names, compiled as dash is, with the same C library linked in (section
-26). Two things in its source differ: lib/portability.h and lib/portability.c take WASI for Linux where they ask for
-Linux, and env and which search /usr/local/bin:/bin:/usr/bin when PATH is not set. Its text:
+26). Two things in its source differ: env and which search /usr/local/bin:/bin:/usr/bin when PATH is not set, and three
+signal and exit handlers (dd.c, ps.c, lib/lib.c) are declared with the signal's number they are called with. Its text:
 
 Copyright (C) 2006, 2019 by Rob Landley <rob@landley.net>
 

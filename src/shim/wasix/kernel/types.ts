@@ -4,6 +4,8 @@
 // files its options hand it, and a process number or a signal reaches only a process of the same family.
 
 import type { Resources } from './limits.js'
+import type { Copies } from './shared/copies.js'
+import type { Followed } from './shared/followed.js'
 import type { CpuTimes } from '../cpu-time.js'
 import type { StoreFs } from '../../fs/link-store.js'
 import type { Filestat, GuestMemory } from '../../wasi/memory.js'
@@ -188,6 +190,10 @@ export interface Process extends Waitable {
   readonly threads: Map<number, Thread>
   libraries: PlacedLibrary[]
   readonly signals: ProcessSignals
+  /** The files its C library maps as copies in its memory, once it has asked for one. */
+  copies?: Copies | undefined
+  /** The same, as a library that says what it maps tells of them. */
+  followed?: Followed | undefined
   /** Set when it has ended; it stays in the parent's `children` until the parent collects it. */
   status: ExitStatus | undefined
   /** Runs when the process ends or is replaced, before its files are closed: state a part of the kernel keeps for the process goes here. */
@@ -315,6 +321,8 @@ export interface KernelOptions {
   readonly resources?: Resources
   /** What `navigator.storage.estimate()` says of the site's room, for `statfs`; the page's own where not given. */
   readonly storage?: () => Promise<{ quota?: number, usage?: number } | undefined>
+  /** How often what is stored in a mapped file reaches the file by itself; once a second where not given: a test has it come oftener. */
+  readonly writeBackMs?: number
   /** Hears each call a thread makes, with its arguments and what it answered: for finding out what a program did. */
   readonly trace?: (line: string) => void
   /** Hears the name of each call a thread makes, by its number where Linux has one: for finding out what a program's time went on. */

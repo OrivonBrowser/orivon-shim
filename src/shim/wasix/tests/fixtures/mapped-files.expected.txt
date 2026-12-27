@@ -1,0 +1,37 @@
+pread: stored
+read: again
+another descriptor: other
+sendfile: copied
+another program reads: for others
+in memory after pwrite: WRITTENers
+and in the file: WRITTENers
+status 0, read: [WRITTENers] [first] [] [] .. [], 262144 bytes
+status 3, exit: [stored] [first] [] [] .. [end], 262144 bytes
+status 5, return: [stored] [first] [] [] .. [], 262144 bytes
+status 6, _exit: [stored] [first] [] [] .. [], 262144 bytes
+status 0, closed: [stored] [after close] [] [] .. [], 262144 bytes
+signal 9, killed: [stored] [first] [] [] .. [], 262144 bytes
+signal 6, aborted: [stored] [first] [] [] .. [], 262144 bytes
+signal 15, terminated: [stored] [first] [] [] .. [], 262144 bytes
+status 4, thread: [stored] [by a thread] [] [] .. [], 262144 bytes
+status 7, exec: [stored] [first] [] [] .. [], 262144 bytes
+status 0, synced: [after msync] [first] [] [] .. [], 262144 bytes
+status 0, synced in part: [after part] [first] [] [third] .. [], 262144 bytes
+status 0, unmapped in part: [after munmap] [first] [second] [] .. [], 262144 bytes
+status 0, unmapped: [stored] [first] [] [] .. [], 262144 bytes
+status 0, unmapped, one of two: [stored] [window] [] [] .. [], 262144 bytes
+status 0, grown: [stored] [first] [] [] .. [], 262144 bytes
+status 0, shrunk: [short] [] [] [] .. [], 10 bytes
+status 0, synced, the rest unmapped: [stored] [first] [] [] .. [], 262144 bytes
+status 0, unmapped, the rest synced: [stored] [first] [] [] .. [], 262144 bytes
+status 0, moved: [stored] [first] [] [] .. [], 262144 bytes
+status 0, unmapped past a limit: [stored] [first] [] [] .. [], 262144 bytes
+status 0, mapped over: [stored] [first] [] [] .. [], 262144 bytes
+status 0, unmapped by a vfork child: [stored] [first] [] [] .. [], 262144 bytes
+status 0, cut and longer: [stored] [] [] [] .. [], 262144 bytes
+status 0, emptied and longer: [] [] [] [] .. [], 262144 bytes
+both programs' bytes: mitheirs more
+status 0, written over: [stored] [first] [] [] .. [], 262144 bytes
+status 0, private: [stored] [first] [] [] .. [], 262144 bytes
+status 0, beside another: [mine] [first] [] [] .. [], 262144 bytes
+the other program's bytes: theirs

@@ -85,7 +85,8 @@ async function mayJoin (net: FamilyNet, membership: Membership): Promise<boolean
 
 export async function changeGroups (net: FamilyNet, groups: Groups, change: Change, bound: Bound): Promise<void> {
   const { what, group, source } = change
-  if (!isMulticast(group)) fail('INVAL')
+  // A mapped address is no group to Linux, and the browser is given no address written that way.
+  if (!isMulticast(group) || unmapped(group) !== group) fail('INVAL')
   if (source !== undefined && isMulticast(source)) fail('INVAL')
   const { card, on } = await cardOf(net, change)
   if (what === 'block' || what === 'unblock') {
@@ -98,7 +99,7 @@ export async function changeGroups (net: FamilyNet, groups: Groups, change: Chan
     return
   }
   const made = groups.join(group, card, on, source)
-  if (made === undefined || card === 1 || (bound.local !== undefined && isLoopback(bound.local))) return
+  if (made === undefined || card === 1 || (bound.local !== undefined && isLoopback(unmapped(bound.local)))) return
   if (bound.outside !== undefined) return await joinOutside(net, groups, made, bound.outside)
   if (bound.local === undefined && await mayJoin(net, made)) return
   groups.forget(made)

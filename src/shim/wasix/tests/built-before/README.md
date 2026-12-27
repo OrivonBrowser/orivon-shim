@@ -15,5 +15,6 @@ What they stand for:
 | `fd-three-types` | the library passed the mark that asks for Linux's `S_IF*` numbers, which it had already | those numbers for the stream at descriptor 3 (`../fd-three.test.ts` runs it) |
 | `linux-programs` | as `files` | the arena from the start, by the export `__orivon_shared`, with `vfork` and signals |
 | `filetypes` | the library took Linux's `S_IF*` numbers | the types `stat`, `fstat` and `statx` answer a named pipe and a socket, and `mknod` of a named pipe |
+| `mapped-files` | the library told the host what it maps | following a copy by the calls the library makes for it (`../mapped-files.test.ts` runs it) |
 
 A line that changes here changes what a published program does: it is right only where Linux answers the new line.

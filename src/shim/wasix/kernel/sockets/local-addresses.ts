@@ -7,7 +7,7 @@ import { isLoopback, isUnspecified, type IpAddress, parseAddress } from '../../.
 import type { GuestMemory } from '../../../wasi/memory.js'
 import type { LookupAddress } from '../../../../contracts/handles.js'
 import { ownAddresses } from '../browser-members.js'
-import { STAND_IN, Tag, bytesOfAddress, loopbackAddress, sameAddress } from './address.js'
+import { STAND_IN, Tag, bytesOfAddress, loopbackAddress, sameAddress, unmapped } from './address.js'
 import { E, failWith, socketErrno } from './errnos.js'
 import type { FamilyNet } from './family.js'
 
@@ -48,7 +48,8 @@ export async function localAddresses (net: FamilyNet): Promise<LocalAddress[]> {
 }
 
 /** Whether a socket may be bound to it: loopback, any, or one of this computer's own. */
-export async function isOwn (net: FamilyNet, address: IpAddress): Promise<boolean> {
+export async function isOwn (net: FamilyNet, named: IpAddress): Promise<boolean> {
+  const address = unmapped(named)
   if (isLoopback(address) || isUnspecified(address)) return true
   return (await localAddresses(net)).some((own) => sameAddress(own.address, address))
 }

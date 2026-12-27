@@ -32,8 +32,9 @@ describe('a region that is given back', () => {
     const w = world(disk.file)
     const at = await w.mmap(4096)
     disk.file.node.changes++
-    disk.hold('stat')
+    const reading = disk.hold('stat')
     const read = disk.file.readAt(0, 21)
+    await reading
     await w.munmap(at, 4096).catch(() => {})
     await settle()
     disk.release('stat')
@@ -73,9 +74,9 @@ describe('the order of write-back, ftruncate and write', () => {
     const w = world(disk.file)
     const at = await w.mmap(4096)
     w.put(at, 'bbbbbbbb')
-    disk.hold('write')
+    const writing = disk.hold('write')
     const synced = w.msync(at, 4096)
-    await settle()
+    await writing
     const written = disk.file.writeAt(0, new TextEncoder().encode('cccc'))
     await settle()
     disk.release('write')
@@ -89,9 +90,9 @@ describe('a mapping being made', () => {
   it('has what was written to the file while it loaded', async () => {
     const disk = store('old bytes')
     const w = world(disk.file)
-    disk.hold('read')
+    const loading = disk.hold('read')
     const mapping = w.mmap(4096)
-    await settle()
+    await loading
     const written = disk.file.writeAt(0, new TextEncoder().encode('new'))
     await settle()
     disk.release('read')
@@ -104,15 +105,14 @@ describe('a mapping being made', () => {
   it('is taken down again when its program ended while the file loaded', async () => {
     const disk = store('bytes')
     const w = world(disk.file)
-    disk.hold('read')
+    const loading = disk.hold('read')
     const mapping = w.mmap(4096)
-    await settle()
+    await loading
     w.thread.ended = true
     disk.release('read')
     await expect(mapping).rejects.toBeInstanceOf(Gone)
-    await settle()
+    await vi.waitFor(() => { expect(disk.log).toEqual(['close']) }, 5000)
     expect(w.mappings.of(w.process)).toEqual([])
-    expect(disk.log).toEqual(['close'])
   })
 })
 

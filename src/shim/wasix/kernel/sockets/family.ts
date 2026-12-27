@@ -70,7 +70,7 @@ export class FamilyNet {
    */
   tellOfWiderReach (asked: IpAddress, port: number, got: string): void {
     const given = parseAddress(got)
-    if (isLoopback(asked) || isUnspecified(asked) || this.#toldOfWiderReach.has(port)) return
+    if (isLoopback(unmapped(asked)) || isUnspecified(unmapped(asked)) || this.#toldOfWiderReach.has(port)) return
     if (given === undefined || isLoopback(given) || sameAddress(unmapped(given), unmapped(asked))) return
     this.#toldOfWiderReach.add(port)
     console.warn(`orivon WASIX host: port ${port} was bound to one address and is open on every address of this computer`)
@@ -130,12 +130,14 @@ export class FamilyNet {
   /** The family's own socket a connection or a datagram to `to` reaches, sharers taking turns. */
   find<T extends Target> (protocol: Protocol, to: Endpoint): T | undefined {
     if (!isHere(to.address)) return undefined
-    const family = familyOf(to.address)
+    const address = unmapped(to.address)
+    const family = familyOf(address)
     const matches = [...this.#targets].filter((target) => {
       if (target.protocol !== protocol || target.local.port !== to.port) return false
-      const own = familyOf(target.local.address)
-      if (own === family) return isUnspecified(target.local.address) || isUnspecified(to.address) || sameAddress(target.local.address, to.address)
-      return own === 6 && !target.onlyV6 && isUnspecified(target.local.address)
+      const at = unmapped(target.local.address)
+      const own = familyOf(at)
+      if (own === family) return isUnspecified(at) || isUnspecified(address) || sameAddress(at, address)
+      return own === 6 && !target.onlyV6 && isUnspecified(at)
     }) as T[]
     const own = matches.filter((target) => target.fallback !== true)
     const first = own[0] ?? matches[0]
@@ -147,9 +149,9 @@ export class FamilyNet {
   }
 }
 
-/** Addresses of one family meet where either is the unspecified one; across families only `::` without V6ONLY does. */
+/** Addresses of one family meet where either is the unspecified one; across families only `::` without V6ONLY does. A mapped one is IPv4. */
 function overlaps (a: Held, b: Held): boolean {
-  const [x, y] = [a.local.address, b.local.address]
+  const [x, y] = [unmapped(a.local.address), unmapped(b.local.address)]
   if (x.tag === y.tag) return isUnspecified(x) || isUnspecified(y) || sameAddress(x, y)
   const six = familyOf(x) === 6 ? a : b
   return isUnspecified(six.local.address) && six.onlyV6 !== true

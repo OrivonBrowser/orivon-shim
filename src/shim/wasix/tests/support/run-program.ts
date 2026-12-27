@@ -139,6 +139,8 @@ export interface RunOptions {
   readonly machine?: KernelOptions['machine']
   /** orivon.fs as the kernel gets it, given the disk's own: a test counts the calls, or changes a file between two. */
   readonly over?: (fs: Orivon['fs']) => Orivon['fs']
+  /** How often what is stored in a mapped file reaches the file by itself, in milliseconds. */
+  readonly writeBackMs?: number
   /** What the family may hold, as the page reads it from the site's grants. */
   readonly resources?: KernelOptions['resources']
   /** False for a site that serves none of the files the package carries. */
@@ -227,6 +229,7 @@ export async function runProgram (bytes: Uint8Array, options: RunOptions): Promi
     ...(options.locks === undefined ? {} : { locks: options.locks }),
     ...(options.watch === undefined ? {} : { watch: options.watch }),
     ...(options.machine === undefined ? {} : { machine: options.machine }),
+    ...(options.writeBackMs === undefined ? {} : { writeBackMs: options.writeBackMs }),
     ...(options.resources === undefined ? {} : { resources: options.resources })
   })
   try {

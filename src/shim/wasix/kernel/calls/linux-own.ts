@@ -2,14 +2,25 @@
 
 import type { LinuxCalls } from './linux.js'
 
-/** What the module `orivon_32v1` has beside `syscall`, a bit for each function: 1 is `intl` (guest/local/intl.ts), 2
- *  `preempt` (guest/local/preempt.ts), 4 the three `dl_` ones (guest/local/modules.ts). */
-const FUNCTIONS = 1 | 2 | 4
+/** What the host has beside `syscall`, a bit for each thing. README.md holds the table of these numbers, those this host never
+ *  answers among them, and tests/own-bits.test.ts holds the two together. A bit is never used again for something else. */
+export const OWN_BITS = {
+  /** guest/local/intl.ts */
+  intl: 1,
+  /** guest/local/preempt.ts */
+  preempt: 2,
+  /** `dl_modules`, `dl_address` and `dl_next`: guest/local/modules.ts */
+  libraries: 4,
+  /** The calls 10025 to 10029: the host follows the files a program maps in its own memory (shared/followed.ts). */
+  mappedFiles: 32
+} as const
+
+const HAS = Object.values(OWN_BITS).reduce((all, bit) => all | bit, 0)
 
 export const linuxOwn: LinuxCalls = {
   /**
-   * Which functions of the module this host answers. A program that imports one starts on a host without it too, where
-   * calling it would end the program: it asks here first, and a host older than a function answers ENOSYS or no bit.
+   * Which of these this host has. A program that imports a function starts on a host without it too, where calling it would
+   * end the program: it asks here first, and a host older than a function answers ENOSYS or no bit.
    */
-  1_000_000: () => FUNCTIONS
+  1_000_000: () => HAS
 }

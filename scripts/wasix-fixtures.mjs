@@ -11,7 +11,8 @@
 // `published` is `exceptions` built with the WASIX C library as released, whose sysroots WASIXCC_PUBLISHED_SYSROOT_PREFIX names.
 //
 // The committed modules are built with Orivon's C library, not with a stock WASIX one: the `orivon-wasix` archive attached to
-// this package's releases. With K the folder it unpacks to, and `$K/bin/orivon-setup` run once:
+// this package's releases, 0.1.1 or later: with 0.1.0 a program with threads can be given the same memory twice. With K the folder
+// it unpacks to, and `$K/bin/orivon-setup` run once:
 //
 //   export WASIXCC=$K/toolchain/bin/wasixcc WASIXCC_SYSROOT_PREFIX=$K/sysroots
 //   export WASIXCC_LLVM_LOCATION=$K/toolchain/llvm WASIXCC_BINARYEN_LOCATION=$K/toolchain/binaryen

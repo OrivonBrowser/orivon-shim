@@ -154,6 +154,7 @@ export const forkCalls: CallFamily = {
     const prepare = (made: Process): void => {
       if (process.signals.handled) holdUntilReady(made, false)
       mappingsFor(call.kernel).fork(process, made)
+      process.followed?.fork(made, made.memory)
       forkLibraries(process, made)
     }
     const memory = await call.kernel.withMemory(() => copyMemory(call, process.program, process.rawMemory))
