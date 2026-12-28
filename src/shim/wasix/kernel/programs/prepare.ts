@@ -8,7 +8,7 @@ import { addNullChecks } from '../../arena/null-checks.js'
 import { addArena } from '../../arena/rewrite.js'
 import { allowCallCasts, engineHasCasts } from '../../call-casts.js'
 import { placedFunctions } from '../../casts-table.js'
-import { followMemoryGrowth } from '../../memory-bounds.js'
+import { followOwnGrowth } from '../../memory-bounds.js'
 import { type ModuleInfo, readModuleInfo } from '../../module-info.js'
 import { addPreemptionChecks } from '../../preempt-checks.js'
 import { armsTimers } from '../../preempt-marked.js'
@@ -37,7 +37,7 @@ export async function digestOf (bytes: Uint8Array): Promise<string> {
 function rewritten (bytes: Uint8Array, shares: boolean, checks: boolean): Uint8Array {
   let own = importOwnMemory(bytes)
   if (checks) own = addNullChecks(own)
-  return followMemoryGrowth(shares || sharesMemory(own, readModuleInfo(own)) ? addArena(own) : own)
+  return followOwnGrowth(shares || sharesMemory(own, readModuleInfo(own)) ? addArena(own) : own)
 }
 
 /**

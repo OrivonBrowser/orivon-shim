@@ -2,6 +2,8 @@
 // imports, the type of each function, which globals can change, and what its dynamic-linking section asks for. Read
 // straight from the module's bytes; code and data are skipped. Plain data, so it crosses to a guest's Worker.
 
+import { SIZE_SECTION } from './memory-size.js'
+
 export type ValueKind = 'i32' | 'i64' | 'f32' | 'f64' | 'v128' | 'ref'
 
 export interface FunctionType {
@@ -51,6 +53,8 @@ export interface ModuleInfo {
   /** Every global, imported ones first. */
   readonly globals: ReadonlyArray<{ readonly value: ValueKind, readonly mutable: boolean }>
   readonly dynamic: DynamicLinking | undefined
+  /** The page that holds the word with the memory's size, in a program rewritten to have one (memory-size.ts). */
+  readonly sizePage?: number
   /**
    * What the module's own segments put in its table, two numbers for each slot: the function's index and its type's, or -1 twice
    * for a slot they leave empty (casts-table.ts). Undefined for a program that loads libraries, whose table others fill too.
@@ -276,6 +280,7 @@ export function readModuleInfo (bytes: Uint8Array): ModuleInfo {
   let own: number[] = []
   let ownGlobals: Array<{ value: ValueKind, mutable: boolean }> = []
   let dynamic: DynamicLinking | undefined
+  let sizePage: number | undefined
   if (HEADER.some((byte, index) => bytes[index] !== byte)) throw new MalformedModule('these bytes are not a WebAssembly module')
   const file = new Reader(bytes, HEADER.length, bytes.length)
   while (file.at < file.end) {
@@ -300,9 +305,13 @@ export function readModuleInfo (bytes: Uint8Array): ModuleInfo {
         if (kind === undefined) throw new MalformedModule(`the export ${name} is of no kind this host knows`)
         return { name, kind, index: reader.unsigned() }
       })
-    } else if (id === SECTION.CUSTOM && reader.name() === 'dylink.0') dynamic = dynamicSection(reader)
+    } else if (id === SECTION.CUSTOM) {
+      const name = reader.name()
+      if (name === 'dylink.0') dynamic = dynamicSection(reader)
+      else if (name === SIZE_SECTION) sizePage = reader.unsigned()
+    }
   }
   const functions = [...imports.flatMap((entry) => entry.kind === 'function' ? [entry.type] : []), ...own]
   const globals = [...imports.flatMap((entry) => entry.kind === 'global' ? [{ value: entry.value, mutable: entry.mutable }] : []), ...ownGlobals]
-  return { types, imports, exports, functions, globals, dynamic }
+  return { types, imports, exports, functions, globals, dynamic, ...(sizePage === undefined ? {} : { sizePage }) }
 }

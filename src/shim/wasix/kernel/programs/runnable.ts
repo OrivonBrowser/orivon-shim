@@ -8,7 +8,7 @@ import { joined, leb } from '../../wasm-code.js'
 
 const NAME = 'orivon.runnable'
 /** Counts up when the rewriting changes, so that a program marked for an earlier one is rewritten at its start. */
-const REWRITING = 1
+const REWRITING = 2
 const HEADER_BYTES = 8
 const CUSTOM = 0
 

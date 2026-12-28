@@ -259,7 +259,7 @@ export class Session {
       // A program with the arena has libraries that reach it too.
       // A library's calls allow another type where the program's do.
       const own = this.#guest.run.arena === undefined ? bytes : addArena(bytes)
-      const followed = followMemoryGrowth(own)
+      const followed = followMemoryGrowth(own, this.#guest.run.info.sizePage)
       const runnable = allowsCasts(this.#guest.run.info) ? allowCallCasts(followed) : followed
       source = { handle: planned.handle, path: planned.path, preload: planned.preload, module: new this.#guest.wasm.Module(runnable as Uint8Array<ArrayBuffer>), info: readModuleInfo(own) }
       this.#sources.set(planned.handle, source)

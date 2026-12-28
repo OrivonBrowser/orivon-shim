@@ -5,6 +5,7 @@
 
 import { Errno } from '../../../wasi/errno.js'
 import { beginRewind, beginUnwind, endUnwind, framesEnd, restoreGlobals, saveGlobals, State, type Asyncify, type Globals, type StackRoom } from '../asyncify.js'
+import { growMemory } from '../../memory-size.js'
 import type { SavedStack } from '../../messages.js'
 import { restoreContexts, saveContexts, type SavedContexts } from './context-fork.js'
 import { linkedStack, stackRoomNow } from './contexts.js'
@@ -132,7 +133,7 @@ export const stackFunctions: LocalFamily = (guest) => {
     if (spare === undefined || spare.size < length) {
       const pages = Math.ceil(length / PAGE)
       try {
-        spare = { at: guest.run.memory.grow(pages) * PAGE, size: pages * PAGE }
+        spare = { at: growMemory(guest.run.memory, pages, guest.run.info.sizePage) * PAGE, size: pages * PAGE }
       } catch {
         return undefined
       }
