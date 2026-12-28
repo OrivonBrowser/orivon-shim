@@ -1,6 +1,6 @@
 {
   "name": "orivon-shim",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "Node's net, fs, http, tls, dns and the core modules rebuilt on orivon.*, so ordinary Node libraries run unmodified in the Orivon browser",
   "license": "MIT",
   "engines": {
@@ -152,7 +152,7 @@
     "esbuild": "0.25.12",
     "esbuild-wasm": "0.25.12",
     "express": "^4.22.3",
-    "happy-dom": "^20.9.0",
+    "happy-dom": "^21.0.4",
     "k-rpc-socket": "1.11.1",
     "socket.io": "^4.8.4",
     "socket.io-client": "^4.8.4",

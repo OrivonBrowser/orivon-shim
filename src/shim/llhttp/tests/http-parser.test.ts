@@ -207,3 +207,14 @@ describe('a host that will not compile the parser synchronously', () => {
     expect(parser.execute(Buffer.from('GET / HTTP/1.1\r\n\r\n'))).toBe(18)
   })
 })
+
+describe('a header value with a long run of blanks', () => {
+  it('loses its trailing ones at a cost that grows with its length, as Node\'s does', async () => {
+    await loadLlhttpEngine()
+    const value = `a${' '.repeat(100_000)}\tb`
+    const started = performance.now()
+    const run = trace(HTTPParser, 'REQUEST', [`GET / HTTP/1.1\r\nx: ${value}  \t\r\n\r\n`], { maxHeaderSize: 200_000 })
+    expect(performance.now() - started).toBeLessThan(2000)
+    expect(run).toEqual(trace(NodeParser, 'REQUEST', [`GET / HTTP/1.1\r\nx: ${value}  \t\r\n\r\n`], { maxHeaderSize: 200_000 }))
+  })
+})

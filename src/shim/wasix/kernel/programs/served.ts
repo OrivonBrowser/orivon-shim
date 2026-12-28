@@ -66,6 +66,11 @@ export class Served {
     return bytes === undefined ? undefined : { path, bytes }
   }
 
+  /** The program the kernel was started with, which the site may serve packed alone: asked for again, it is these bytes. */
+  keep (path: string, bytes: Uint8Array): void {
+    this.#answers.set(confined(path), Promise.resolve(bytes))
+  }
+
   /** What is served at `path`, or at `path` with `.wasm`. */
   async find (path: string): Promise<ServedProgram | undefined> {
     for (const name of path.endsWith('.wasm') ? [path] : [path, `${path}.wasm`]) {

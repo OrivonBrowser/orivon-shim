@@ -107,7 +107,8 @@ async function transmit (call: Call, fd: number, out: Outgoing): Promise<number>
   const slice = (from: number, to: number): Uint8Array => gatherAt(call, buffers.iovecs, from, to - from)
   try {
     // A stream goes in pieces, and what travels with it goes with the first.
-    return stream && buffers.total > 0
+    // What goes to the page's server is one message whatever its length.
+    return stream && buffers.total > 0 && !(unix && (socket as UnixSocket).toPage)
       ? await writeInPieces(buffers.total, slice, async (piece) => {
         const part = await send(piece)
         options = { ...options, attached: undefined }

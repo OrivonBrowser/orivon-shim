@@ -9,6 +9,13 @@ import { kInspect, inspectValue, type Inspect, type InspectOptions } from './ins
 import { SocketAddress, kHandle as kSocketAddressHandle, type SocketAddressHandle } from './socket-address.js'
 import { invalidArgValue, validateInt32, validateString } from './validators.js'
 
+// The IPv6 forms of a rule's text. A dotted tail is read whole, as a list writes an IPv4-mapped address; Node reads
+// only the digits before the first dot, and restores another address or none.
+const IPV6 = String.raw`([0-9a-fA-F:]{1,39}(?:(?<=:\d{1,3})(?:\.\d{1,3}){3})?)`
+const IPV6_SUBNET = new RegExp(String.raw`Subnet: IPv6 ${IPV6}\/([0-9]{1,3})`, 'i')
+const IPV6_ADDRESS = new RegExp(`Address: IPv6 ${IPV6}`, 'i')
+const IPV6_RANGE = new RegExp(`Range: IPv6 ${IPV6}-${IPV6}`, 'i')
+
 const kHandle = Symbol('kHandle')
 
 type Rule =
@@ -150,18 +157,18 @@ export class BlockList {
         }
       }
       if (item.includes('IPv6')) {
-        const subnetMatch = item.match(/Subnet: IPv6 ([0-9a-fA-F:]{1,39})\/([0-9]{1,3})/i)
+        const subnetMatch = item.match(IPV6_SUBNET)
         if (subnetMatch !== null) {
           const { 1: network, 2: prefix } = subnetMatch
           this.addSubnet(network, Number.parseInt(prefix!), 'ipv6')
           continue
         }
-        const addressMatch = item.match(/Address: IPv6 ([0-9a-fA-F:]{1,39})/i)
+        const addressMatch = item.match(IPV6_ADDRESS)
         if (addressMatch !== null) {
           this.addAddress(addressMatch[1], 'ipv6')
           continue
         }
-        const rangeMatch = item.match(/Range: IPv6 ([0-9a-fA-F:]{1,39})-([0-9a-fA-F:]{1,39})/i)
+        const rangeMatch = item.match(IPV6_RANGE)
         if (rangeMatch !== null) {
           const { 1: start, 2: end } = rangeMatch
           this.addRange(start, end, 'ipv6')

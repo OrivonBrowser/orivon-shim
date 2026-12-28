@@ -8,6 +8,7 @@
 // What other files add to `electron` (`session`, `webFrame`) is read off the realm's `electron` module, which the
 // env answers, at each use: a part imports no other file's exports.
 
+import { keepTopTargets } from './top-targets.js'
 import { bindBundledNames } from './preload-file.js'
 import { refuseDestroyed } from './destroyed.js'
 import type { BundleRef } from './boot-contract.js'
@@ -26,7 +27,8 @@ import { createDebugger, type ElectronDebugger } from './web-contents-debugger.j
 import { createPageAudio, type PageAudio } from './page-audio.js'
 import type { CreateWindowModel, EventName, IpcMainLike, IpcSide, Listener, RealmGlobal, WebContentsLike } from './seams.js'
 import { unimplementedMember } from './unimplemented.js'
-import { keepBrowserOpen, OWN_TARGETS, type PageOpens } from './window-open.js'
+import { askAboutWindows } from './window-asks.js'
+import type { PageOpens } from './window-open.js'
 import { APP_ADDRESS, createPageLoad, fileAddress, type LoadFileOptions, type PageLoad, type PageSeat, type PageWindow } from './window-load.js'
 
 /** What the window model's factory is given. */
@@ -70,6 +72,8 @@ interface State {
   preloads: readonly BundleRef[] | undefined
   /** `true`: the page's scripts have nothing of Node and no `orivon`. */
   bare?: boolean | undefined
+  /** `true`: `webPreferences` say `javascript: false`. */
+  noScripts?: boolean | undefined
   /** `webPreferences` leave the preloads out of the sandbox, as Electron decides it. */
   nodeModules: boolean
   /** The session the window's `webPreferences` names: `session` itself, or the `partition` it names; neither for the default one. */
@@ -81,6 +85,7 @@ export interface SessionChoice {
   /** With `nodeIntegration`, whether the preloads are sandboxed. */
   readonly sandbox?: unknown
   readonly nodeIntegration?: unknown
+  readonly javascript?: unknown
   readonly session?: unknown
   readonly partition?: unknown
 }
@@ -126,20 +131,9 @@ function throughWebFrame<T> (state: State, use: (webFrame: WebFrameLike) => T): 
 }
 
 /** The features with which `window.open` asks for a window of its own, where a browser would otherwise open a tab. */
-const POPUP_FEATURE = /(^|,)\s*(popup|width|height|left|top|innerwidth|innerheight|screenx|screeny)\s*(=|,|$)/i
-
-interface ClickLike {
-  readonly defaultPrevented: boolean
-  readonly button: number
-  readonly target: unknown
-  composedPath?: () => unknown[]
-  preventDefault: () => void
-}
-
 /**
- * Puts the windows the page asks for to the handler main set: a `window.open` that names no target of the page's
- * own, and a click on a link whose target is `_blank` that the page's own listeners let through. `deny` opens
- * nothing (`window.open` answers `null`, the click is cancelled). `allow`, as no handler does, opens a page of the
+ * Puts the windows the page asks for, in it and in its frames (`window-asks.ts`), to the handler main set. `deny`
+ * opens nothing (`window.open` answers `null`, the click or the form is cancelled). `allow`, as no handler does, opens a page of the
  * app's own in a `BrowserWindow` (`window-open.ts`) and leaves any other address to the browser, which opens a tab or
  * refuses a popup by its own rule. For a window the handler itself opens while it is being asked
  * (`shell.openExternal(url)`, then `deny`), the browser is asked directly. Installed once per realm: as the page
@@ -147,6 +141,8 @@ interface ClickLike {
  */
 function watchOpens (state: State): void {
   const page = state.seat.realm() as PageWindow | undefined
+  // Before what follows wraps `open`, and whether or not main ever asks about a window.
+  keepTopTargets(page)
   if ((state.opener === undefined && state.env.openPage === undefined) || page === undefined || state.watched === page) return
   state.watched = page
   let asking = false
@@ -174,38 +170,7 @@ function watchOpens (state: State): void {
     return state.env.openPage?.(state.contents, page, { ...request, referrer, answer: answer as object | undefined })
   }
 
-  const own = page.open
-  if (typeof own === 'function') {
-    keepBrowserOpen(page, own)
-    // A plain assignment: the page may replace it, as it may the browser's own.
-    page.open = function (...args: unknown[]): unknown {
-      const [url, target, features] = args
-      const name = target === undefined || target === null ? '' : String(target)
-      if (OWN_TARGETS.has(name.toLowerCase())) return own.apply(page, args)
-      const asked = features === undefined || features === null ? '' : String(features)
-      let address = 'about:blank'
-      if (url !== undefined && url !== null && url !== '') {
-        try { address = new URL(String(url), page.document?.baseURI ?? page.location?.href).href } catch { address = String(url) }
-      }
-      const request: OpenRequest = {
-        url: address,
-        frameName: name.toLowerCase() === '_blank' ? '' : name,
-        features: asked,
-        disposition: POPUP_FEATURE.test(asked) ? 'new-window' : 'foreground-tab'
-      }
-      const decided = decide(request)
-      return decided === null ? null : decided === undefined ? own.apply(page, args) : decided.view
-    }
-  }
-
-  // On the window, in the bubble phase: after every listener of the page, so a click the page handled itself is not asked about.
-  page.addEventListener?.('click', (event: ClickLike) => {
-    if (event.defaultPrevented || event.button !== 0) return
-    const from = (event.composedPath?.()[0] ?? event.target) as { closest?: (selector: string) => { href?: unknown, target?: unknown } | null } | null
-    const link = from?.closest?.('a[href], area[href]')
-    if (link === null || link === undefined || String(link.target).toLowerCase() !== '_blank') return
-    if (decide({ url: String(link.href), frameName: '', features: '', disposition: 'foreground-tab' }) !== undefined) event.preventDefault()
-  })
+  askAboutWindows(page, decide)
 }
 
 /** A session's member for a download one of its pages asks for (`session.ts`). */
@@ -265,7 +230,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       history: createPageHistory(() => seat.realm()),
       audio: createPageAudio(() => seat.realm()),
       events: undefined,
-      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, leave, starting: () => { state.debug?.newDocument(); watchOpens(state); documentStarting(env.app, this) }, before: () => cookieAccess((this.session as { cookies?: unknown } | undefined)?.cookies)?.loading(), ready: () => { state.events?.loaded() }, preloads: () => [...(this.session as { [PRELOADS]?: () => readonly BundleRef[] } | undefined)?.[PRELOADS]?.() ?? [], ...state.preloads ?? []], windowPreload: () => state.preloads === undefined, bare: () => state.bare === true, nodeModules: () => state.nodeModules === true }),
+      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, leave, flush: () => { side.flush() }, starting: () => { state.debug?.newDocument(); watchOpens(state); documentStarting(env.app, this) }, before: () => cookieAccess((this.session as { cookies?: unknown } | undefined)?.cookies)?.loading(), ready: () => { state.events?.loaded() }, preloads: () => [...(this.session as { [PRELOADS]?: () => readonly BundleRef[] } | undefined)?.[PRELOADS]?.() ?? [], ...state.preloads ?? []], windowPreload: () => state.preloads === undefined, bare: () => state.bare === true, noScripts: () => state.noScripts === true, nodeModules: () => state.nodeModules === true }),
       styles: new Map(),
       opener: undefined,
       watched: undefined,
@@ -579,10 +544,14 @@ export function sessionFor (env: WindowEnv, { session, partition }: SessionChoic
 }
 
 /** Puts `contents` in the session its window's `webPreferences` names (`session` or `partition`), as the window is constructed. */
-export function chooseSession (contents: WebContents, preferences: SessionChoice | null | undefined): void {
+export function chooseSession (contents: WebContents, preferences: SessionChoice | null | undefined, sandboxed = false): void {
   contents[STATE].chosen = { session: preferences?.session, partition: preferences?.partition }
-  contents[STATE].nodeModules = preferences?.sandbox === false || (preferences?.nodeIntegration === true && preferences.sandbox !== true)
+  contents[STATE].nodeModules = !sandboxed && (preferences?.sandbox === false || (preferences?.nodeIntegration === true && preferences.sandbox !== true))
+  contents[STATE].noScripts = preferences?.javascript === false
 }
+
+/** `false` where the page of `contents` runs none of its own scripts; its preloads and `executeJavaScript` still run. */
+export const scriptsOf = (contents: unknown): boolean => (contents as Partial<WebContents> | undefined)?.[STATE]?.noScripts !== true
 
 /** Has the page of `contents` run `bundles` before its scripts, and not the preload of the app's windows: a `<webview>`'s guest. A `bare` one's scripts have nothing of Node and no `orivon`. */
 export function choosePreloads (contents: WebContents, bundles: readonly BundleRef[], bare: boolean): void { Object.assign(contents[STATE], { preloads: bundles, bare }) }

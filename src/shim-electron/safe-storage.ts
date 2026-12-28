@@ -48,7 +48,14 @@ export interface SafeStorageNode {
   }
 }
 
+export interface KeyLocks { request: (name: string, run: () => Promise<void>) => Promise<unknown> }
+
+/** The web lock of the site under which the key file is read and made. */
+const KEY_LOCK = 'orivon-electron-safe-storage'
+
 export interface SafeStorageDeps {
+  /** The page's web locks; with none there is no other tab to wait for. */
+  readonly locks?: () => KeyLocks | null | undefined
   /** Read at each use; `undefined` in a page with no Node layer, where only the asynchronous calls work. */
   readonly node: () => SafeStorageNode | undefined
   /** `app.getPath('sessionData')`, where the sealed key is kept. */
@@ -87,6 +94,13 @@ export function createSafeStorage (orivon: Pick<Orivon, 'secrets'>, deps: SafeSt
   let plainText = false
   let opening: Promise<void> | undefined
 
+  /** One tab of the site at a time, so none reads a key file another is still writing. */
+  const alone = async (run: () => Promise<void>): Promise<void> => {
+    const locks = deps.locks?.()
+    if (locks === undefined || locks === null) await run()
+    else await locks.request(KEY_LOCK, run)
+  }
+
   const open = async (): Promise<void> => {
     const node = deps.node()
     if (node === undefined || await orivon.secrets?.available() !== true) return
@@ -108,7 +122,9 @@ export function createSafeStorage (orivon: Pick<Orivon, 'secrets'>, deps: SafeSt
       return { state, key: opened }
     }
 
-    const text = await read()
+    const found = await read()
+    // An empty file is one a tab began to make and did not fill: it holds no key to keep.
+    const text = found === '' ? undefined : found
     const held = text === undefined ? undefined : await unseal(text)
     if (held?.key !== undefined) { key = held.key; return }
     const made = node.crypto.randomBytes(32)
@@ -116,7 +132,7 @@ export function createSafeStorage (orivon: Pick<Orivon, 'secrets'>, deps: SafeSt
     const state = JSON.stringify({ ...held?.state, os_crypt: { encrypted_key: Buffer.from(sealed).toString('base64') } })
     await node.fs.mkdir(folder, { recursive: true })
     try {
-      await node.fs.writeFile(file, state, text === undefined ? { flag: 'wx' } : undefined)
+      await node.fs.writeFile(file, state, found === undefined ? { flag: 'wx' } : undefined)
       key = made
     } catch (error) {
       // Another tab of the site wrote its key first: that one is the site's.
@@ -126,7 +142,7 @@ export function createSafeStorage (orivon: Pick<Orivon, 'secrets'>, deps: SafeSt
   }
 
   const openKey = async (): Promise<void> => {
-    opening ??= open().catch((error: unknown) => {
+    opening ??= alone(open).catch((error: unknown) => {
       deps.warn('safeStorage: the key could not be opened, so isEncryptionAvailable() answers false. The key file is left as it is.', error)
     })
     await opening

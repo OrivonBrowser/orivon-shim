@@ -10,6 +10,8 @@ import type { Server } from '../../net/server.js'
 import type { Socket } from '../../net/socket.js'
 import { kShare } from '../../net/passable.js'
 import { listenViaRealSocket } from '../../tests/support/real-tcp-listen.js'
+import { LINGER_IDLE_MS } from '../../cluster/linger.js'
+import { carrySocket } from '../passed-socket.js'
 import { HandleChannel, sendArguments } from '../send-handle.js'
 
 beforeEach(() => {
@@ -29,10 +31,13 @@ const answer = async (port: number): Promise<string> => await new Promise((resol
 })
 
 /** Two ends of an IPC channel; `take` is what the second does with a handle. */
+/** A channel whose own messages and the app's go the same way, as nothing here tells them apart. */
+const twice = (post: (message: unknown) => void): HandleChannel => new HandleChannel(post, post)
+
 function joined (take: (handle: unknown) => void): HandleChannel {
   let sender: HandleChannel | undefined
-  const receiver = new HandleChannel((message) => { const copy = structuredClone(message); setTimeout(() => { sender!.receive(copy, () => {}) }, 1) })
-  sender = new HandleChannel((message) => { const copy = structuredClone(message); setTimeout(() => { receiver.receive(copy, (_, handle) => { take(handle) }) }, 1) })
+  const receiver = twice((message) => { const copy = structuredClone(message); setTimeout(() => { sender!.receive(copy, () => {}) }, 1) })
+  sender = twice((message) => { const copy = structuredClone(message); setTimeout(() => { receiver.receive(copy, (_, handle) => { take(handle) }) }, 1) })
   return sender
 }
 
@@ -41,13 +46,13 @@ it('tells a receiver of a reset that came before it opened the connection', asyn
   const events: string[] = []
   let received: Socket | undefined
   const server = shimNet.createServer({ pauseOnConnect: true }, (socket: Socket) => {
-    new HandleChannel((message) => { late.push(structuredClone(message)) }).send('m', sendArguments('m', socket, undefined, undefined))
+    twice((message) => { late.push(structuredClone(message)) }).send('m', sendArguments('m', socket, undefined, undefined))
   })
   const port = await listening(server)
   const client = clientNet.connect(port, '127.0.0.1', () => { setTimeout(() => { client.resetAndDestroy() }, 50) })
   client.on('error', () => {})
   await wait(300)
-  const child = new HandleChannel(() => {})
+  const child = twice(() => {})
   for (const message of late) {
     child.receive(message, (_, handle) => {
       received = handle as Socket
@@ -93,4 +98,23 @@ describe('a connection handed over as its receiver closes the shared server', ()
   it('goes to the parent when it listens', async () => { expect(await crossing(true, 0)).toBe('parent') })
   it('goes to another receiver when one listens', async () => { expect(await crossing(false, 1)).toBe('child 1') })
   it('is closed when nobody listens', async () => { expect(await crossing(false, 0)).toBe('') })
+})
+
+it('waits for nothing on a connection that had closed when its receiver goes', async () => {
+  let carried: Socket | undefined
+  const server = shimNet.createServer((socket: Socket) => { carried = socket.resume() })
+  const port = await listening(server)
+  const client = clientNet.connect(port, '127.0.0.1', () => { setTimeout(() => { client.resetAndDestroy() }, 50) })
+  client.on('error', () => {})
+  await wait(30)
+  let closed = false
+  const { held } = carrySocket(carried!, false, () => {})
+  carried!.once("close", () => { closed = true })
+  await wait(300)
+  expect(closed).toBe(true)
+  const timers = vi.spyOn(globalThis, 'setTimeout')
+  held.peerGone()
+  expect(timers.mock.calls.filter(([, ms]) => ms === LINGER_IDLE_MS)).toEqual([])
+  timers.mockRestore()
+  server.close()
 })

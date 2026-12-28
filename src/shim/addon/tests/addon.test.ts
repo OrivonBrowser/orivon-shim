@@ -47,6 +47,18 @@ describe('addonUrls', () => {
     ])
     expect(addonUrls('//elsewhere.test/addon.node', ORIGIN)).toEqual([])
   })
+
+  it('looks only on the app\'s own origin, however the name is written', () => {
+    const names = [
+      '/orivon/app/orivon/app//elsewhere.test/addon.node', '/orivon/app//elsewhere.test/addon.node', `blob:${ORIGIN}//elsewhere.test/addon.node`,
+      'file:////elsewhere.test/addon.node', `${ORIGIN}//elsewhere.test/addon.node`, 'data:text/plain,addon.node'
+    ]
+    for (const name of names) expect(addonUrls(name, ORIGIN).filter((url) => new URL(url).origin !== ORIGIN), name).toEqual([])
+  })
+
+  it('takes the app folder off a path once', () => {
+    expect(addonUrls('/orivon/app/orivon/app/addon.node', ORIGIN)[0]).toBe(`${ORIGIN}/orivon/app/addon.node.wasm`)
+  })
 })
 
 describe('loadAddon', () => {
@@ -67,6 +79,12 @@ describe('loadAddon', () => {
     expect(loadAddon('file:///lib/spelled.node')).toBe(first)
     expect(loadAddon('/lib/./x/../spelled.node')).toBe(first)
     expect(requested.filter((path) => path === '/lib/spelled.wasm')).toHaveLength(1)
+  })
+
+  it('takes the app folder off once when it loads', () => {
+    const requested = serveSync({ '/orivon/app/nested.wasm': napiAddon() })
+    loadAddon('/orivon/app/orivon/app/nested.node')
+    expect(requested).toContain('/orivon/app/nested.wasm')
   })
 
   it('refuses a command build, one exporting _start, by name rather than crashing inside emnapi', () => {

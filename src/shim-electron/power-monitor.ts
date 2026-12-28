@@ -8,7 +8,7 @@
 // never fire, as Electron's do not on Linux.
 
 import { REFUSED_MEMBERS } from './generated/refused-members.js'
-import { EventEmitter } from './emitter.js'
+import { EventEmitter, watchListeners } from './emitter.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { clicked, permission } from './web-ask.js'
 
@@ -119,7 +119,7 @@ export function createPowerMonitor (realm: PowerRealm): ElectronPowerMonitor {
   // The clocks are read only while somebody listens.
   let timer: unknown
   const listening = (): boolean => monitor.listenerCount('suspend') + monitor.listenerCount('resume') > 0
-  monitor.on('newListener', (event: unknown) => {
+  const startClocks = (event: unknown): void => {
     if (!SLEEP_EVENTS.has(event) || timer !== undefined || realm.setInterval === undefined) return
     let calendar = now()
     let monotonic = steady()
@@ -133,12 +133,13 @@ export function createPowerMonitor (realm: PowerRealm): ElectronPowerMonitor {
       monitor.emit('suspend')
       monitor.emit('resume')
     }, TICK_MS)
-  })
-  monitor.on('removeListener', () => {
+  }
+  const stopClocks = (): void => {
     if (timer === undefined || listening()) return
     realm.clearInterval?.(timer)
     timer = undefined
-  })
+  }
+  watchListeners(monitor, { adding: startClocks, removed: stopClocks })
 
   return refusingProxy(monitor as ElectronPowerMonitor, (member) => notConsidered(`powerMonitor.${member}`), REFUSED_MEMBERS.powerMonitor ?? [])
 }

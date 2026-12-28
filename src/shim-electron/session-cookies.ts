@@ -9,7 +9,7 @@
 // The members hold their state in closures and not in private fields: `this` is a Proxy when an app calls them
 // through the wrapper that refuses unknown members.
 
-import { createCookieJar, type Cookie, type CookieChange, type CookieDetails, type CookieFilter } from './cookie-jar.js'
+import { createCookieJar, keyOf, type Cookie, type CookieChange, type CookieDetails, type CookieFilter } from './cookie-jar.js'
 import { EventEmitter } from './emitter.js'
 
 /** Where the cookies with an expiry are kept between visits: one text, read once and written whole. */
@@ -17,6 +17,8 @@ export interface CookieStorage {
   /** The text last saved, or `undefined` where there is none. */
   load (): Promise<string | undefined>
   save (text: string): Promise<void>
+  /** Runs `run` while no other tab of the site is in the middle of the same. */
+  held?<T> (run: () => Promise<T>): Promise<T>
 }
 
 export interface CookiesDeps {
@@ -42,8 +44,9 @@ export interface SessionCookies extends EventEmitter {
  * every cookie out, those of one host, or those a test picks.
  */
 export interface CookieAccess {
-  header: (url: string) => Promise<string>
-  keep: (url: string, lines: readonly string[]) => Promise<void>
+  /** With `from`, the header as a request of a page of that origin carries it (`cookie-jar.ts`). */
+  header: (url: string, from?: string) => Promise<string>
+  keep: (url: string, lines: readonly string[], from?: string) => Promise<void>
   clear: (host?: string) => Promise<void>
   /** Takes out the cookies `matches` answers `true` for, given a test of whether a cookie's domain is a host or a domain over it. */
   clearWhere: (matches: (covers: (host: string) => boolean) => boolean) => Promise<void>
@@ -57,6 +60,24 @@ export interface CookieAccess {
   write: (url: string, line: string, keep: boolean) => void
   /** `removed` is told of each cookie the app takes out of the store, not of one a new value replaces. */
   watch: (removed: (cookie: Cookie) => void) => void
+}
+
+const byKey = (cookies: readonly Cookie[]): Map<string, Cookie> => new Map(cookies.map((cookie) => [keyOf(cookie), cookie]))
+
+/**
+ * The file another tab may have written, with this tab's own changes made to it: what differs between `before`, the
+ * cookies this tab last read or wrote, and `now`, those it holds. One that ran out was not taken out by anyone.
+ */
+function withOwn (file: readonly Cookie[], before: ReadonlyMap<string, Cookie>, now: ReadonlyMap<string, Cookie>, time: number): Cookie[] {
+  const out = byKey(file)
+  for (const [key, cookie] of before) if (!now.has(key) && (cookie.expirationDate ?? 0) * 1000 > time) out.delete(key)
+  for (const [key, cookie] of now) if (JSON.stringify(before.get(key)) !== JSON.stringify(cookie)) out.set(key, cookie)
+  return [...out.values()]
+}
+
+/** Whether a failed read says nothing is kept (no file, or a text that is not ours), and not that what is kept could not be read. */
+export function nothingKept (error: unknown): boolean {
+  return error instanceof SyntaxError || (error as { code?: unknown } | null)?.code === 'ENOENT'
 }
 
 const ACCESS = Symbol.for('orivon.electron.cookieAccess')
@@ -77,17 +98,39 @@ export function createSessionCookies (deps: CookiesDeps = {}): SessionCookies {
 
   let loading: Promise<void> | undefined
   let loaded = false
+  /** Set where the first read failed: what is kept is still to be taken into the jar. */
+  let unread = false
   /** Whether the app itself has asked the store for anything. */
   let used = false
   const watchers: Array<(cookie: Cookie) => void> = []
+  const clock = deps.clock ?? Date.now
+  /** The cookies this tab last read from the file or wrote to it. */
+  let before = new Map<string, Cookie>()
+  /** The clearings not yet made to the file, which take what other tabs saved too. */
+  const clears: Array<Parameters<CookieAccess['clearWhere']>[0]> = []
+  /** The cookies a text of the store holds, or `undefined` for one that is not ours. */
+  const keptIn = (text: string | undefined): Cookie[] | undefined => {
+    const kept = text === undefined ? undefined : (JSON.parse(text) as { cookies?: unknown } | null)?.cookies
+    if (!Array.isArray(kept)) return undefined
+    const file = createCookieJar(clock)
+    file.load(kept)
+    return file.snapshot()
+  }
   const ready = (): Promise<void> => {
     loading ??= (async () => {
       if (storage === undefined) return
       try {
-        const text = await storage.load()
-        const kept = text === undefined ? undefined : (JSON.parse(text) as { cookies?: unknown } | null)?.cookies
-        if (Array.isArray(kept)) jar.load(kept)
-      } catch { /* a store that is missing, unreadable or not ours is an empty one */ }
+        const kept = keptIn(await storage.load())
+        if (kept !== undefined) {
+          before = byKey(kept)
+          jar.load(kept)
+        }
+      } catch (error) {
+        if (nothingKept(error)) return
+        unread = true
+        said = true
+        warn('session.cookies: the kept cookies could not be read, so they are not seen until they can be. They are left as they are.', error)
+      }
     })().then(() => { loaded = true })
     return loading
   }
@@ -95,22 +138,63 @@ export function createSessionCookies (deps: CookiesDeps = {}): SessionCookies {
   let dirty = false
   let saving: Promise<void> | undefined
   let said = false
+  /** Writes this tab's changes over what the file holds now. A file that is there and cannot be read is not written over. */
+  async function write (store: CookieStorage): Promise<void> {
+    let kept: Cookie[] | undefined
+    try { kept = keptIn(await store.load()) } catch (error) { if (!nothingKept(error)) throw error }
+    if (unread && kept !== undefined) {
+      const file = createCookieJar(clock)
+      file.load(kept)
+      for (const matches of clears) file.clearWhere(matches)
+      const held = byKey(jar.snapshot())
+      const missed = file.snapshot().filter((cookie) => !held.has(keyOf(cookie)))
+      jar.load(missed)
+      before = byKey(missed)
+    }
+    unread = false
+    const mine = jar.snapshot()
+    const cleared = clears.length
+    let cookies = mine
+    if (kept !== undefined) {
+      const file = createCookieJar(clock)
+      file.load(kept)
+      for (const matches of clears.slice(0, cleared)) file.clearWhere(matches)
+      cookies = withOwn(file.snapshot(), before, byKey(mine), clock())
+    } else if (mine.length === 0 && before.size === 0) return
+    await store.save(JSON.stringify({ version: STORE_VERSION, cookies }))
+    before = byKey(mine)
+    clears.splice(0, cleared)
+  }
   async function drain (): Promise<void> {
     // One turn first, so the changes of one task are one write.
     await Promise.resolve()
     try {
       while (dirty) {
         dirty = false
-        try { await storage?.save(JSON.stringify({ version: STORE_VERSION, cookies: jar.snapshot() })) } catch (error) {
+        try {
+          if (storage !== undefined) await (storage.held === undefined ? write(storage) : storage.held(async () => { await write(storage) }))
+        } catch (error) {
           if (!said) { said = true; warn('session.cookies: the cookies with an expiry could not be written, so they last only until this page closes.', error) }
         }
       }
     } finally { saving = undefined }
   }
-  const persist = (changes: readonly CookieChange[]): void => {
-    if (storage === undefined || !changes.some((change) => !change.cookie.session)) return
+  const save = (): void => {
+    if (storage === undefined) return
     dirty = true
     saving ??= drain()
+  }
+  const persist = (changes: readonly CookieChange[]): void => {
+    if (changes.some((change) => !change.cookie.session)) save()
+  }
+  /** Clears the jar now and the file at its next write. */
+  const clearing = async (matches: Parameters<CookieAccess['clearWhere']>[0]): Promise<void> => {
+    await run(() => {
+      const changes = jar.clearWhere(matches)
+      for (const { cookie } of changes) before.delete(keyOf(cookie))
+      if (storage !== undefined) { clears.push(matches); save() }
+      return { result: undefined, changes }
+    })
   }
 
   const announce = (changes: readonly CookieChange[]): void => {
@@ -147,10 +231,10 @@ export function createSessionCookies (deps: CookiesDeps = {}): SessionCookies {
   })
 
   const access: CookieAccess = {
-    header: (url) => run(() => ({ result: jar.header(url), changes: [] })),
-    keep: async (url, lines) => run(() => ({ result: undefined, changes: jar.setFromResponse(url, lines) })),
-    clear: async (host) => run(() => ({ result: undefined, changes: jar.clear(host) })),
-    clearWhere: async (matches) => run(() => ({ result: undefined, changes: jar.clearWhere(matches) })),
+    header: (url, from) => run(() => ({ result: jar.header(url, { from }), changes: [] })),
+    keep: async (url, lines, from) => run(() => ({ result: undefined, changes: jar.setFromResponse(url, lines, from) })),
+    clear: async (host) => clearing((covers) => host === undefined || covers(host)),
+    clearWhere: clearing,
     loading: () => loaded || storage === undefined ? undefined : ready(),
     read: (url) => {
       void ready()
@@ -161,8 +245,8 @@ export function createSessionCookies (deps: CookiesDeps = {}): SessionCookies {
       const early = !loaded
       void ready().then(() => {
         // A removal made before the store was read is made again, or the kept cookie would be back.
-        if (early) jar.setFromDocument(url, line)
-        if (keep || used) persist(changes)
+        const again = early ? jar.setFromDocument(url, line) : []
+        if (keep || used) persist([...changes, ...again])
       })
       queueMicrotask(() => { announce(changes) })
     },

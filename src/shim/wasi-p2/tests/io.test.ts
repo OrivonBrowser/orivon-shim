@@ -234,6 +234,10 @@ describe('socket addresses', () => {
     expect(reportedAddress('127.0.0.1', 4001, 'ipv4').tag).toBe('ipv4')
   })
 
+  it('reports an IPv4 peer of an IPv6 socket as its mapped address, so peers stay apart', () => {
+    expect(reportedAddress('192.0.2.7', 4001, 'ipv6')).toEqual({ tag: 'ipv6', val: { port: 4001, flowInfo: 0, address: [0, 0, 0, 0, 0, 0xffff, 0xc000, 0x0207], scopeId: 0 } })
+  })
+
   it('maps orivon.net failures to socket error codes, the platform code first', () => {
     expect(socketErrorCode({ code: 'internal', platformCode: 'ECONNREFUSED' })).toBe('connection-refused')
     expect(socketErrorCode({ code: 'denied' })).toBe('access-denied')
@@ -247,11 +251,10 @@ describe('resolved names', () => {
     const names = new ResolvedNames()
     const address = (index: number): { tag: 'ipv4', val: [number, number, number, number] } => ({ tag: 'ipv4', val: [10, (index >> 16) & 255, (index >> 8) & 255, index & 255] })
     for (let index = 0; index < 5_000; index++) names.remember(`host-${index}.test`, address(index))
-    expect(names.hostFor(address(0))).toBe('10.0.0.0')
-    expect(names.hostFor(address(4_999))).toBe('host-4999.test')
-    names.remember('other.test', address(4_999))
-    names.remember('host-4999.test', address(4_999))
-    expect(names.hostFor(address(4_999))).toBe('host-4999.test')
+    expect(names.namesFor(address(0))).toEqual([])
+    expect(names.namesFor(address(4_999))).toEqual(['host-4999.test'])
+    for (let index = 0; index < 9; index++) names.remember(`other-${index}.test`, address(4_999))
+    expect(names.namesFor(address(4_999))).toHaveLength(4)
   })
 })
 
@@ -270,7 +273,7 @@ describe('the imports object', () => {
       'wasi:cli/terminal-output': ['TerminalOutput']
     }
     const stream = { stdin: new InputStream(async () => new Uint8Array(0)), stdout: new OutputStream(async () => {}), stderr: new OutputStream(async () => {}) }
-    const imports = componentImports({ fs: {} as never, net: {} as never, preopens: {}, args: [], env: {}, ...stream })
+    const imports = componentImports({ fs: {} as never, sockets: {} as never, preopens: {}, args: [], env: {}, ...stream })
     for (const [iface, names] of Object.entries(resources)) {
       for (const name of names) expect(typeof imports[iface]?.[name], `${iface} ${name}`).toBe('function')
     }

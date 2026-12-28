@@ -65,6 +65,9 @@ export class SocketOptions {
   /** What `setsockopt` kept that has no field of its own, by level and name (sockopt.ts). */
   readonly kept = new Map<string, number | Uint8Array>()
 
+  /** The interface `SO_BINDTODEVICE` or `SO_BINDTOIFINDEX` keeps the socket to, by its index: 0 for any, 1 the loopback. */
+  device = 0
+
   /** Nanoseconds; absent is none, which for a timeout means wait for ever. */
   readonly times = new Map<number, bigint>()
 
@@ -75,8 +78,12 @@ export class SocketOptions {
     for (const [option, value] of this.sizes) out.sizes.set(option, value)
     for (const [option, value] of this.times) out.times.set(option, value)
     for (const [option, value] of this.kept) out.kept.set(option, value)
+    out.device = this.device
     return out
   }
+
+  /** Whether the socket hears this computer alone, whatever address it is bound to. */
+  get onLoopbackDevice (): boolean { return this.device === 1 }
 
   flag (option: number): boolean { return this.flags.has(option) }
 

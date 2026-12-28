@@ -22,8 +22,25 @@ type Events = Map<EventName, Entry[]>
 // `JSON.stringify` of an Electron object show the object's own members and nothing of the emitter.
 const EVENTS = Symbol('orivon.electron.events')
 const LIMIT = Symbol('orivon.electron.listenerLimit')
+const WATCHER = Symbol('orivon.electron.listenerWatcher')
 
-interface Holder { [EVENTS]?: Events, [LIMIT]?: number }
+/** What the shim is told of an emitter's listeners. It is kept beside the table and not as a listener in it, so an app's `removeAllListeners` cannot take it away. */
+export interface ListenerWatcher {
+  /** Before a listener of `event` is added. */
+  adding?: (event: EventName) => void
+  /** After listeners of `event` are removed. */
+  removed?: (event: EventName) => void
+}
+
+interface Holder { [EVENTS]?: Events, [LIMIT]?: number, [WATCHER]?: ListenerWatcher[] }
+
+export function watchListeners (emitter: object, watcher: ListenerWatcher): void {
+  const holder = emitter as Holder
+  holder[WATCHER] = [...holder[WATCHER] ?? [], watcher]
+}
+
+function watchers (emitter: object): ListenerWatcher[] { return (emitter as Holder)[WATCHER] ?? [] }
+
 
 /** The table of `emitter`, made on first use so an object that never ran the constructor works too. */
 function eventsOf (emitter: object): Events {
@@ -62,6 +79,7 @@ function add<T extends EventEmitter> (emitter: T, event: EventName, listener: Li
   checkListener(listener)
   const events = eventsOf(emitter)
   if (events.has('newListener')) emitter.emit('newListener', event, listener)
+  for (const watcher of watchers(emitter)) watcher.adding?.(event)
   const entry: Entry = { listener, once, fired: false }
   const list = events.get(event)
   if (list === undefined) events.set(event, [entry])
@@ -75,6 +93,7 @@ function take (emitter: EventEmitter, event: EventName, list: Entry[], at: numbe
   const events = eventsOf(emitter)
   const [entry] = list.splice(at, 1)
   if (list.length === 0 && events.get(event) === list) events.delete(event)
+  for (const watcher of watchers(emitter)) watcher.removed?.(event)
   if (entry !== undefined && events.has('removeListener')) emitter.emit('removeListener', event, entry.listener)
 }
 
@@ -106,8 +125,9 @@ export class EventEmitter implements Emitter {
     const events = eventsOf(this)
     const event = which[0] as EventName
     if (!events.has('removeListener')) {
-      if (which.length === 0) events.clear()
-      else events.delete(event)
+      const gone = which.length === 0 ? [...events.keys()] : events.has(event) ? [event] : []
+      for (const name of gone) events.delete(name)
+      for (const name of gone) for (const watcher of watchers(this)) watcher.removed?.(name)
       return this
     }
     if (which.length === 0) {

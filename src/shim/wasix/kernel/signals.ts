@@ -12,6 +12,7 @@ import { heldUntilReady } from './early-signals.js'
 import { stirSignalFiles } from './events/signal-file.js'
 import { RLIMIT } from './jobs/attributes.js'
 import { jobOf } from './jobs/groups.js'
+import { isLent } from './lend.js'
 import type { KernelProcess } from './process.js'
 import { QUIET_SIGNALS, SIGSTOP, STOP_SIGNALS } from './jobs/state.js'
 import { isBlocked, isHandled, isIgnored, resume, SIGCONT, stop, hasStopped } from './jobs/stop.js'
@@ -58,7 +59,8 @@ function rewake (thread: Thread): void {
 /** Sets the word a computing thread looks at, so that it takes its signal at its next loop (preempt-checks.ts). */
 export function nudge (thread: Thread): void {
   const address = thread.channel.preemptWord
-  if (address === undefined) return
+  // The program names the address: a word at no multiple of four is none, and must not stop a signal or a kill.
+  if (address === undefined || address % 4 !== 0) return
   const { rawMemory } = thread.process
   if (rawMemory.buffer.byteLength < address + 4) rawMemory.grow(0)
   if (rawMemory.buffer.byteLength >= address + 4) Atomics.store(new Int32Array(rawMemory.buffer, address, 1), 0, 1)
@@ -91,6 +93,8 @@ function endUnlessTaken (kernel: Kernel, thread: Thread, signal: number): void {
 /** Puts `signal` on a thread: it takes it when its call returns, and a call that waits fails with INTR. */
 export function postSignal (thread: Thread, signal: number): void {
   if (thread.ended) return
+  // One that is marked anew was taken since it was last marked: the grace time of that marking is over.
+  if (!thread.channel.isPending(signal)) overdue.get(thread)?.get(signal)?.()
   thread.channel.addSignal(signal)
   nudge(thread)
   thread.interrupt()
@@ -106,7 +110,8 @@ export const endsUntaken = (signal: number): boolean => !internal(signal) && !IG
 /** Puts a signal that was pending on a thread onto the one that goes on in its place, which has its time anew. */
 export function handOn (kernel: Kernel, thread: Thread, signal: number): void {
   postSignal(thread, signal)
-  if (endsUntaken(signal)) endUnlessTaken(kernel, thread, signal)
+  const own = threadSignals(thread).delivering.some((info) => info.signal === signal && info.ownTimer === true)
+  if (!own && endsUntaken(signal)) endUnlessTaken(kernel, thread, signal)
 }
 
 const blocks = (thread: Thread, signal: number): boolean => inSet(threadSignals(thread).blocked, signal)
@@ -200,7 +205,7 @@ export function deliver (kernel: Kernel, process: Process, signal: number, threa
   const job = jobOf(process)
   if (!hasStopped(job) && endsAtOnce(process, signal)) { kernel.endProcess(process, { signal }); return true }
   // A signal for a thread that lent nothing runs its handler at once, where the child's actions are a table of its own.
-  const free = job.signals.ownVforkActions === true && thread !== undefined && thread.borrowed === undefined
+  const free = job.signals.ownVforkActions === true && thread !== undefined && !isLent(thread)
   if (job.signals.saysAfterVfork && !free && lends(process) && (isHandled(process, signal) || isIgnored(process, signal))) {
     held.set(process, [...held.get(process) ?? [], () => { deliver(kernel, process, signal, thread, endsUnheard, info) }])
     return true
@@ -210,17 +215,19 @@ export function deliver (kernel: Kernel, process: Process, signal: number, threa
     return enqueue(job.waiting, { ...(info ?? { signal, code: SI_USER }), thread, endsUnheard })
   }
   const stopped = job.stopped !== 0
-  const sent = info ?? { signal, code: SI_USER }
-  const taken = queued(kernel, process, thread, sent) ?? (actedAlone(kernel, process, signal) || post(kernel, process, thread, endsUnheard, sent))
+  // Nobody waits for the end of a program whose own timer sent it, however long it was queued on the way.
+  const unheard = endsUnheard && info?.ownTimer !== true
+  const sent: SignalInfo = unheard ? info ?? { signal, code: SI_USER } : { ...(info ?? { signal, code: SI_USER }), ownTimer: true }
+  const taken = queued(kernel, process, thread, sent) ?? (actedAlone(kernel, process, signal) || post(kernel, process, thread, unheard, sent))
   if (stopped) resume(kernel, process)
   return taken
 }
 
 // A vfork child runs on its parent's thread, in its parent's memory: a handler run there now would be the child's. What
-// is sent to the parent meanwhile waits, as it does under Linux, until the parent has its own state back.
+// is sent to the parent meanwhile waits, as it does under Linux, until the parent has its own state back (lend.ts).
 const held = new WeakMap<Process, Array<() => void>>()
 
-const lends = (process: Process): boolean => [...process.threads.values()].some((own) => own.borrowed !== undefined)
+const lends = (process: Process): boolean => [...process.threads.values()].some(isLent)
 
 /** Delivers what waited while `process` lent its thread; the C library says when it has taken its state back. */
 export function deliverHeld (process: Process): void {

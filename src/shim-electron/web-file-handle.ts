@@ -17,6 +17,7 @@ export interface WebWritable {
   write: (chunk: { type: 'write', position: number, data: Uint8Array }) => Promise<void>
   truncate: (size: number) => Promise<void>
   close: () => Promise<void>
+  abort?: () => Promise<void>
 }
 
 /** The Orivon error code a failed web call is closest to, which the Node shim then maps to an errno. */
@@ -39,6 +40,8 @@ let serial = 0
 
 export function fileHandleFromWeb (web: WebFileHandle): FileHandle {
   let writable: WebWritable | undefined
+  /** The file as the open writer has it, so that asking for its size (each append does) needs no commit. */
+  let written: { size: number, mtimeMs: number } | undefined
   let queue: Promise<unknown> = Promise.resolve()
   let finish: () => void = () => {}
   const closed = new Promise<void>((resolve) => { finish = resolve })
@@ -53,16 +56,31 @@ export function fileHandleFromWeb (web: WebFileHandle): FileHandle {
       throw asOrivonError(error)
     }
   }
+  /** A call on the writer. A web stream that failed one fails every later one, so it is dropped and the next call opens another. */
+  const onWriter = async (held: WebWritable, call: () => Promise<void>): Promise<void> => {
+    try {
+      await call()
+    } catch (error) {
+      writable = undefined
+      await held.abort?.().catch(() => {})
+      throw error
+    }
+  }
   /** Commits what the writer holds: a web writer shows nothing on disk until it closes. */
   const commit = async (): Promise<void> => {
-    if (writable === undefined) return
-    await writable.close()
-    // Only after the close succeeded: a failed close keeps the writer, so its pending writes are tried again by the next commit.
+    const held = writable
+    if (held === undefined) return
+    await onWriter(held, async () => { await held.close() })
     writable = undefined
   }
-  const writer = async (): Promise<WebWritable> => {
-    writable ??= await web.createWritable({ keepExistingData: true })
-    return writable
+  const writing = async (call: (held: WebWritable) => Promise<void>, sizeAfter: (size: number) => number): Promise<void> => {
+    if (writable === undefined) {
+      writable = await web.createWritable({ keepExistingData: true })
+      written = await web.getFile().then(({ size }) => ({ size, mtimeMs: Date.now() }), () => undefined)
+    }
+    const held = writable
+    await onWriter(held, async () => { await call(held) })
+    if (written !== undefined) written = { size: sizeAfter(written.size), mtimeMs: Date.now() }
   }
   const file = async (): Promise<File> => {
     await commit()
@@ -76,16 +94,17 @@ export function fileHandleFromWeb (web: WebFileHandle): FileHandle {
     close: async () => { await inOrder(commit); finish() },
     read: async ({ position, length }) => await inOrder(async () => new Uint8Array(await (await file()).slice(position, position + length).arrayBuffer())),
     write: async ({ position, data }) => await inOrder(async () => {
-      await (await writer()).write({ type: 'write', position, data })
+      await writing(async (held) => { await held.write({ type: 'write', position, data }) }, (size) => Math.max(size, position + data.length))
       return data.length
     }),
     readable: () => { throw refuse('FileHandle.readable', 'unimplemented', 'a saved-to file has no stream form here; read it by position') },
     writable: () => { throw refuse('FileHandle.writable', 'unimplemented', 'a saved-to file has no stream form here; write it by position') },
     stat: async (): Promise<FileStat> => await inOrder(async () => {
+      if (writable !== undefined && written !== undefined) return { ...written, isFile: true, isDirectory: false }
       const current = await file()
       return { size: current.size, isFile: true, isDirectory: false, mtimeMs: current.lastModified }
     }),
-    truncate: async (length) => { await inOrder(async () => { await (await writer()).truncate(length) }) },
+    truncate: async (length) => { await inOrder(async () => { await writing(async (held) => { await held.truncate(length) }, () => length) }) },
     sync: async () => { await inOrder(commit) }
   }
 }

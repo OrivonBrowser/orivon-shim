@@ -7,6 +7,7 @@
 // put on a drag: `dataTransfer.files`, `items` and `types` of its drag events answer them.
 
 import { typeOfPath } from './file-response.js'
+import { markOf, setMark } from './realm-mark.js'
 
 export interface DragItem {
   readonly file?: string
@@ -65,7 +66,8 @@ interface Gesture {
 }
 
 let current: Gesture | undefined
-const watched = new WeakSet<object>()
+/** On a page's realm whose drags are watched. */
+const WATCHED = Symbol('orivon.electron.drags')
 /** The files of the drag under way, until it ends. */
 let carried: File[] | undefined
 
@@ -75,8 +77,8 @@ export const draggingNow = (): boolean => current !== undefined
 /** Watches the drags of `realm`'s page; once per realm. */
 export function watchDrags (realm: object | undefined): void {
   const page = realm as DragRealm | undefined
-  if (page?.addEventListener === undefined || watched.has(page)) return
-  watched.add(page)
+  if (page?.addEventListener === undefined || markOf(page, WATCHED) !== undefined) return
+  setMark(page, WATCHED)
   page.addEventListener('dragstart', (event: DragEventLike) => { begin(event, page) }, true)
   page.addEventListener('dragstart', () => { current?.end() })
   for (const type of ['dragenter', 'dragover', 'drop']) page.addEventListener(type, showFiles, true)

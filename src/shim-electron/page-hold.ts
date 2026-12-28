@@ -285,7 +285,7 @@ function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: 
   /** Step 3. Resolves when the deferred scripts have run. */
   const releaseScripts = async (): Promise<void> => {
     await parsed.promise
-    const all = Array.from(document.querySelectorAll<HTMLScriptElement>('script')).filter((script) => script.getAttribute('type') === HELD_SCRIPT_TYPE)
+    const all = host.noScripts === true ? [] : Array.from(document.querySelectorAll<HTMLScriptElement>('script')).filter((script) => script.getAttribute('type') === HELD_SCRIPT_TYPE)
     const of = (...turns: Turn[]): HTMLScriptElement[] => all.filter((script) => turns.includes(turnOf(script)))
     asyncScripts = Promise.all(of('async').map((script) => put(script).ran))
     for (const script of of('parser', 'never')) {

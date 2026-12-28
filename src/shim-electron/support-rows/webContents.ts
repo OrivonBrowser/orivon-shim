@@ -67,7 +67,8 @@ export const MEMBERS: readonly SupportRow[] = [
     'The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, ' +
     '`did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a ' +
     'load that does not happen. The page\'s own are heard in the page from the first listener to the last: `will-navigate` and ' +
-    '`will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, ' +
+    '`will-frame-navigate` (where `preventDefault()` stops the page; a navigation started from another document, a frame of another site ' +
+    'in the page or a window the page opened, is not heard and not stopped), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, ' +
     '`did-change-theme-color`, `did-create-window` (for a page of the app\'s own), `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser\'s menu ' +
     'stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, ' +
     '`will-attach-webview`, `did-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, ' +
@@ -89,7 +90,8 @@ export const MEMBERS: readonly SupportRow[] = [
       'update-target-url', 'content-bounds-updated', 'did-create-window', 'render-process-gone', 'will-attach-webview', 'did-attach-webview',
       'will-prevent-unload', 'ipc-message', 'ipc-message-sync', 'destroyed', 'paint'] }),
   ...each('webContents')('different', 'setWindowOpenHandler',
-    'The windows the page asks for, with `window.open` or a link whose target is `_blank`, are put to the handler. `deny` opens nothing. With ' +
+    'The windows the page and its frames ask for, with `window.open`, a link or a form that names another window (a `<base>` target too) ' +
+    'and a middle or modified click on a link, are put to the handler. `deny` opens nothing. With ' +
     '`allow`, or no handler, a page the build lists opens in a `BrowserWindow`, as in Electron: its options are those of the features and of ' +
     '`overrideBrowserWindowOptions`, `window.open` answers its `window`, whose `opener` is the page, `did-create-window` fires, and it closes ' +
     'with its opener unless `outlivesOpener`. Any other address, `about:blank` among them, is left to the browser, which opens a tab. ' +
@@ -129,9 +131,10 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('webContents')('partial', 'debugger.sendCommand', DEBUGGER, 'only the commands a page can carry out'),
   ...each('webContents')('different', 'isFocused', 'Answers whether the page\'s document has the focus, as `BrowserWindow.isFocused` does: a window and its ' +
     'page are one here.', 'reads the page\'s focus'),
-  ...each('webContents')('inert', 'setBackgroundThrottling setImageAnimationPolicy ' +
-    'setWebRTCIPHandlingPolicy stop',
+  ...each('webContents')('inert', 'setBackgroundThrottling setImageAnimationPolicy stop',
     'Do nothing: a page cannot throttle, stop or close its tab.', 'does nothing'),
+  ...each('webContents')('inert', 'setWebRTCIPHandlingPolicy', 'Does nothing: WebRTC gathers addresses as the browser does, so a call peer or a STUN ' +
+    'server may learn addresses the policy would hide. A console message says so.', 'does nothing: WebRTC may show addresses', { level: 'security' }),
   ...each('webContents')('works', 'setIgnoreMenuShortcuts', '', ''),
   ...each('webContents')('different', 'canGoBack canGoForward canGoToOffset navigationHistory.canGoBack navigationHistory.canGoForward ' +
     'navigationHistory.canGoToOffset', HISTORY_LIST + ' Answer whether it has an entry to go back to, forward to, or by that offset.',
@@ -225,8 +228,9 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('webContents')('works', 'adjustSelection centerSelection replace scrollToTop scrollToBottom', '', ''),
   ...each('webContents')('different', 'replaceMisspelling', 'Replaces the selection: the browser does not tell a page which word it marked.', 'replaces the selection'),
   ...each('webContents')('different', 'executeJavaScriptInIsolatedWorld', 'Runs the scripts in the page\'s one world, which the page\'s own globals are in.', 'runs in the page\'s world'),
+  ...each('webContents')('different', 'getWebRTCIPHandlingPolicy', 'Answers `default`: no policy is applied.', 'always default'),
   ...each('webContents')('different', 'sendToFrame', 'Sends to the main frame, the only one there is to send to.', 'the main frame only'),
-  ...each('webContents')('works', 'getType isWaitingForResponse getBackgroundThrottling getWebRTCIPHandlingPolicy getWebRTCUDPPortRange getDevToolsTitle setDevToolsTitle isCaretBrowsingEnabled', '', ''),
+  ...each('webContents')('works', 'getType isWaitingForResponse getBackgroundThrottling getWebRTCUDPPortRange getDevToolsTitle setDevToolsTitle isCaretBrowsingEnabled', '', ''),
   ...each('webContents')('different', 'getOSProcessId getProcessId getMediaSourceId getOrCreateDevToolsTargetId', 'Answer a number or a name of the app\'s own: a tab is one process, and nothing outside the page reads ' +
     'them.', 'an id of the page\'s own'),
   ...each('webContents')('different', 'getZoomMode setZoomMode setCaretBrowsingEnabled setVisualZoomLevelLimits', 'Keep what they are given and change nothing: zoom and caret browsing are the browser\'s.', 'kept, not applied'),

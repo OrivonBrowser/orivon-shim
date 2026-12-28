@@ -3,9 +3,28 @@
 // proxy, a PAC script or `auto_detect` sends the session's requests through it, over that route.
 
 import { refuse } from './errors.js'
-import { canEvaluate } from './proxy-pac.js'
 import { createProxyRoute, type ProxyRoute, type RouteEnv } from './proxy-route.js'
 import { pacString, readProxyConfig, type ProxySettings } from './proxy-rules.js'
+
+/** What the proxy switches are read from: `app.commandLine`. */
+export interface SwitchLine {
+  hasSwitch: (name: string) => boolean
+  getSwitchValue: (name: string) => string
+}
+
+/**
+ * The `setProxy` config Chromium's proxy switches ask for, in Chromium's order of precedence, or `undefined` where
+ * they name none: every session starts on it, as in Electron, until `setProxy` gives that session another.
+ */
+export function switchedProxy (line: SwitchLine | undefined): { mode?: string, proxyRules?: string, pacScript?: string, proxyBypassRules?: string } | undefined {
+  if (line === undefined || line.hasSwitch('no-proxy-server')) return undefined
+  const proxyBypassRules = line.getSwitchValue('proxy-bypass-list')
+  if (line.hasSwitch('proxy-auto-detect')) return { mode: 'auto_detect', proxyBypassRules }
+  const pacScript = line.getSwitchValue('proxy-pac-url')
+  if (pacScript !== '') return { mode: 'pac_script', pacScript, proxyBypassRules }
+  const proxyRules = line.getSwitchValue('proxy-server')
+  return proxyRules === '' ? undefined : { proxyRules, proxyBypassRules }
+}
 
 export interface SessionProxy {
   readonly route: () => ProxyRoute | undefined
@@ -44,9 +63,6 @@ export function createSessionProxy (env: RouteEnv | undefined, changed: () => vo
       }
       if (env?.layer() === undefined) {
         throw refuse('session.setProxy', 'desktop-shell', 'session.setProxy cannot reach a proxy from this page: it has no Node layer to connect with.')
-      }
-      if ((next.mode === 'pac_script' || next.mode === 'auto_detect') && !canEvaluate()) {
-        throw refuse('session.setProxy', 'desktop-shell', 'session.setProxy cannot run a PAC script here: add \'unsafe-eval\' to script-src of the site\'s Content-Security-Policy.')
       }
       if (!said) {
         said = true

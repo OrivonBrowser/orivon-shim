@@ -3,7 +3,7 @@
 // files it leaves. The paths differ (a temporary folder here, the app's root there), so a line prints none of them.
 
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, linkSync, symlinkSync, writeFileSync } from 'node:fs'
 import { constants, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -122,6 +122,23 @@ const LINES: readonly string[] = [
   'printf \'a\\nb\\n\' > f; exec < f; head -1; cat; cat', 'printf \'a\\nb\\n\' | { cat; cat; }',
   'printf \'a\\nb\\n\' > f; while read l; do echo $l; cat; done < f', 'printf \'a\\nb\\n\' > f; cat < f; cat < f',
   'mkdir d; ln d h; echo $?', 'echo x > /nodir/f; echo $?',
+  // Quoted text is data wherever it sits in a word: inside braces, inside `name[`, in an array given to `declare`.
+  'bash -c \'printf \'\\\'\'<%s>\\n\'\\\'\' {\'\\\'\'a,b\'\\\'\'} {\'\\\'\'a,$(touch made)\'\\\'\'} {x,\'\\\'\'}$(touch made)\'\\\'\'}; ls\'',
+  'bash -c \'printf \'\\\'\'<%s>\\n\'\\\'\' {a,b}\'\\\'\';touch made\'\\\'\' {a,b}" && touch made"; ls\'',
+  'bash -c \'printf \'\\\'\'<%s>\\n\'\\\'\' {a,b}\\;x {\'\\\'\'a b\'\\\'\',c} x{\'\\\'\'1..2\'\\\'\'} {a}\'\\\'\';touch made\'\\\'\'; ls\'',
+  'bash -c \'printf \'\\\'\'<%s>\\n\'\\\'\' tag[\'\\\'\'];touch made #\'\\\'\'] n[\'\\\'\'a ]; touch made \'\\\'\']; ls\'',
+  'bash -c \'printf \'\\\'\'<%s>\\n\'\\\'\' tag[\'\\\'\'$(touch made)\'\\\'\'] tag[\'\\\'\'a b\'\\\'\'] x*\'\\\'\'c d\'\\\'\' y?"e f"; ls\'',
+  'bash -c \'declare a=("\\$(touch made)" \'\\\'\'x y\'\\\'\'); printf \'\\\'\'<%s>\\n\'\\\'\' "${a[@]}"; ls\'',
+  'bash -c \'f() { local a=(\'\\\'\'"$(touch made)"\'\\\'\' \'\\\'\'`touch made`\'\\\'\' e\\ f); printf \'\\\'\'<%s>\\n\'\\\'\' "${a[@]}"; }; f; ls\'',
+  'bash -c \'declare -a a=(one # not an element\n  two "three four"); printf \'\\\'\'<%s>\\n\'\\\'\' "${a[@]}"\'',
+  'bash -c \'readonly a=("x\\"; touch made; \\"y" \'\\\'\'$(touch made)\'\\\'\'); printf \'\\\'\'<%s>\\n\'\\\'\' "${a[@]}"; ls\'',
+  'bash -c \'declare -A m=([k]=\'\\\'\'$(touch made)\'\\\'\'); echo "${m[k]}"; ls\'',
+  'bash -c \'echo {1..3} {a,b}{c,d} x{p,q}y; echo a{b,c}"d e"\'',
+  'bash -c \'[[ ") ; touch made" == @(") ; touch made"|b) ]]; echo $?; [[ xa == x+(a|b) ]]; echo $?; ls\'',
+  // A shell asked to check a script's syntax runs none of it.
+  'sh -n -c "echo ran; touch made"; echo $?; ls', 'echo "echo ran > f" > s.sh; sh -n s.sh; echo $?; ls', 'echo "touch made" | sh -n; echo $?; ls',
+  'sh -o noexec -c "touch made"; echo $?; ls', 'bash -n -c \'x=$(touch made); if true; then touch too; fi\'; echo $?; ls', 'sh -en -c "trap \'touch made\' EXIT"; echo $?; ls',
+  'sh -n -c "if true; then" 2>/dev/null; echo $?',
   'mkdir d; echo x > d; echo $?', 'printf \'x\\n\' > f; grep -r x .',
   'mkdir d; echo x > d/f; grep -rn x .', 'mkdir d; echo x > d/f; grep -rl x ./d',
   'printf \'a\\n\' > f; od -A x -t x1 f', 'printf \'a\\n\' > f; od -Ax -c f',
@@ -130,7 +147,22 @@ const LINES: readonly string[] = [
   'printf \'b 2\\na 1\\na 1\\n\' > f; gzip -v -c f >/dev/null', 'env -i A=1 sh -c \'echo "$A"; env\' | grep -c .',
   '{ ls nothing; echo k; } 2>&1 | wc -l', 'exec 2>&1; echo a >&2; echo done',
   'mkdir d; ln d h 2>&1; echo $?',
-  'cd nowhere; echo $?', 'cd nowhere', 'set -e; cd nowhere; echo never', 'cat < nothing; echo $?', 'echo a |', 'echo a &&', 'echo a a | tr " " "\n" | uniq -c'
+  'cd nowhere; echo $?', 'cd nowhere', 'set -e; cd nowhere; echo never', 'cat < nothing; echo $?', 'echo a |', 'echo a &&', 'echo a a | tr " " "\n" | uniq -c',
+  // A filter given no input answers the tool's own status.
+  'while false; do :; done | tr a-z A-Z; echo $?', "while false; do :; done | sed 's/a/b/'; echo $?", 'while false; do :; done | cut -d: -f1; echo $?',
+  'while false; do :; done | grep x; echo $?', 'set -e; while false; do :; done | cut -c1; echo after',
+  // A job and a pipeline keep the options and the separators the script set.
+  "set -f; touch f1; x='*'; echo $x & wait", 'set -u; { echo $nothing; echo never; } 2>/dev/null & wait $!; test $? -ne 0; echo $?',
+  'echo a > f; set -C; { echo b > f; } 2>/dev/null & wait; cat f', 'IFS=:; v=a:b; { for i in $v; do echo $i; done; } & wait',
+  "set -f; touch f1; x='*'; while false; do :; done | { echo $x; }", 'IFS=:; v=a:b; while false; do :; done | { set -- $v; echo $#; }'
+]
+
+/** `ln` never costs the file it is given. A link is kept apart from the folder's plain files here, so these compare what the line says and reads. */
+const LINK_LINES = [
+  'echo keep > a; ln -sf a a; echo $?; cat a', 'echo keep > a; ln -sf ./a a; echo $?; cat a', 'echo keep > a; ln -f a a; echo $?; cat a', 'echo keep > a; ln -f a; echo $?; cat a',
+  'echo keep > a; mkdir d; ln -f a d; ln -f d/a d; echo $?; cat d/a a', 'echo keep > a; ln -s a e; ln -sf e a; echo $?; cat a', 'echo keep > a; ln a h; ln -f a h; echo $?; cat a h; ls',
+  'echo new > n; echo old > o; ln -sfv n o; echo $?; cat o; ls', 'echo new > n; echo old > o; ln -fv n o; echo $?; cat o; ls', 'echo keep > a; mkdir d; ln -sf ../a d; echo $?; cat d/a',
+  'echo keep > a; mkdir d d/a; ln -sf a d; echo $?; cat a', 'echo keep > a; mkdir d; ln -s d l; ln -sfn a l; echo $?; cat l',
 ]
 
 /** Whether this machine's tools are GNU coreutils, whose words the shell answers: some Linux systems ship a rewrite that words its errors otherwise. */
@@ -239,6 +271,17 @@ describe('exec beside /bin/sh', () => {
     expect(await shim('tar -xf t.tar && readlink link')).toEqual({ stdout: 'target\n', stderr: '', code: 0 })
   })
 
+  it('unpacks a second name GNU tar stored as a link with the content of the first, and says when it cannot', { timeout: 60_000 }, async () => {
+    mkdirSync(join(folder, 'in', 'top'), { recursive: true })
+    writeFileSync(join(folder, 'in', 'top', 'a.txt'), 'hello\n')
+    linkSync(join(folder, 'in', 'top', 'a.txt'), join(folder, 'in', 'top', 'b.txt'))
+    writeFileSync(join(disk.root, 'w', 't.tar'), spawnSync('tar', ['-cf', '-', '-C', join(folder, 'in'), 'top/a.txt', 'top/b.txt']).stdout)
+    expect(await shim('tar -xf t.tar && cat top/a.txt top/b.txt && mkdir o && tar -xf t.tar -C o --strip-components=1 && cat o/a.txt o/b.txt')).toEqual({ stdout: 'hello\n'.repeat(4), stderr: '', code: 0 })
+    const alone = await shim('mkdir p && tar -xf t.tar -C p top/b.txt')
+    expect(alone.stderr).toContain("tar: top/b.txt: Cannot hard link to 'top/a.txt': No such file or directory\n")
+    expect(alone.code).toBe(2)
+  })
+
   it('makes a hard link that reads as its file', { timeout: 60_000 }, async () => {
     writeFileSync(join(disk.root, 'w', 'f'), 'a')
     expect(await shim('ln f h && cat h')).toEqual({ stdout: 'a', stderr: '', code: 0 })
@@ -247,6 +290,11 @@ describe('exec beside /bin/sh', () => {
   it('answers a command that fails on its options without waiting for input', { timeout: 60_000 }, async () => {
     const ran = await Promise.all(['grep -% a', 'sort --bogus', 'head -Z'].map(async (line) => (await shim(line)).code))
     expect(ran).toEqual([2, 2, 1])
+  })
+
+  it.runIf(GNU).each(LINK_LINES)('%j', { timeout: 60_000 }, async (line) => {
+    const node = realShell(line, folder)
+    expect(await shim(line), line).toEqual({ stdout: node.stdout, stderr: node.stderr, code: node.status ?? 0 })
   })
 
   it.each(LINES)('%j', { timeout: 60_000 }, async (line) => {

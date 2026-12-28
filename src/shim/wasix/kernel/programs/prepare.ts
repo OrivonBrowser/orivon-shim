@@ -3,7 +3,7 @@
 // rewrites and compiles the same bytes again and the engine's optimised code outlives them. A program published with that
 // rewriting done and marked (runnable.ts) is compiled as it is.
 
-import { sharesMemory } from '../../arena/marked.js'
+import { movesAtFirstThread, sharesMemory } from '../../arena/marked.js'
 import { addNullChecks } from '../../arena/null-checks.js'
 import { addArena } from '../../arena/rewrite.js'
 import { allowCallCasts, engineHasCasts } from '../../call-casts.js'
@@ -42,10 +42,11 @@ function rewritten (bytes: Uint8Array, shares: boolean, checks: boolean): Uint8A
 
 /**
  * The bytes to publish in place of `bytes`: rewritten once here, calls of another type allowed too, and compiled as they are
- * by every start. The same bytes where they are that already. An engine without WebAssembly GC compiles none that has such calls.
+ * by every start. A program that would take the arena at its first thread has it in these bytes. The same bytes where they
+ * are that already. An engine without WebAssembly GC compiles none that has such calls.
  */
 export function runnable (bytes: Uint8Array): Uint8Array {
-  return isRunnable(bytes) ? bytes : marked(allowCallCasts(rewritten(bytes, false, false)))
+  return isRunnable(bytes) ? bytes : marked(allowCallCasts(rewritten(bytes, movesAtFirstThread(readModuleInfo(bytes)), false)))
 }
 
 /**

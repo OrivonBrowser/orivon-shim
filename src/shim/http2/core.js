@@ -1,7 +1,8 @@
 // Node 24.11.1's lib/internal/http2/core.js: sessions, streams and servers over the handles of ./binding.ts. The body is
 // Node's. What differs: the module plumbing, a session's socket handed to the handle whole (a page's socket has no libuv
 // handle), a file sent by reading it (there is no native pipe), and a server that holds its listener until its sessions
-// have drained (closing a shim net.Server takes its accepted sockets with it).
+// have drained (closing a shim net.Server takes its accepted sockets with it). The end of a socket waits for the ticks of
+// what was read before it, which Node runs between two callbacks. A session's origin set is bounded.
 //
 // Copyright Joyent, Inc. and other Node contributors.
 //
@@ -688,6 +689,10 @@ function initOriginSet(session) {
   return originSet;
 }
 
+// The most names a session's origin set holds, and the longest: a scheme, a host name of 253 characters and a port fit.
+const kMaxOrigins = 1024;
+const kMaxOriginLength = 300;
+
 function onOrigin(origins) {
   const session = this[kOwner];
   if (session.destroyed)
@@ -697,8 +702,11 @@ function onOrigin(origins) {
   if (!session.encrypted || session.destroyed)
     return undefined;
   const originSet = initOriginSet(session);
-  for (let n = 0; n < origins.length; n++)
-    originSet.add(origins[n]);
+  // A server names as many as it likes, and the set lasts as long as the session: it takes no more than any real one holds.
+  for (let n = 0; n < origins.length; n++) {
+    if (originSet.size >= kMaxOrigins) break;
+    if (origins[n].length <= kMaxOriginLength) originSet.add(origins[n]);
+  }
   session.emit('origin', origins);
 }
 
@@ -3172,6 +3180,9 @@ ObjectDefineProperty(Http2Session.prototype, 'setTimeout', setTimeoutValue);
 function socketOnError(error) {
   const session = this[kBoundSession];
   if (session !== undefined) {
+    // What was read before the socket failed reaches its listeners first.
+    if (session[kHandle]?.ticksOwed)
+      return process.nextTick(() => socketOnError.call(this, error));
     // We can ignore ECONNRESET after GOAWAY was received as there's nothing
     // we can do and the other side is fully within its rights to do so.
     if (error.code === 'ECONNRESET' && session[kState].goawayCode !== null)
@@ -3562,6 +3573,8 @@ function setupCompat(ev) {
 function socketOnClose() {
   const session = this[kBoundSession];
   if (session !== undefined) {
+    if (session[kHandle]?.ticksOwed)
+      return process.nextTick(() => socketOnClose.call(this));
     debugSessionObj(session, 'socket closed');
     const err = session.connecting ? new ERR_SOCKET_CLOSED() : null;
     const state = session[kState];

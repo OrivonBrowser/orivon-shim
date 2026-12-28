@@ -131,7 +131,10 @@ function askSync (member: Member, call: FsCall, run: () => void): boolean {
 }
 
 /** The folders above `at`, the nearest first. */
-const above = (at: string): string[] => at.split('/').slice(0, -1).map((_, index, parts) => parts.slice(0, parts.length - index).join('/'))
+function * above (at: string): Generator<string> {
+  // One at a time: the list of them all grows with the square of the path's length.
+  for (let end = at.lastIndexOf('/'); end > 0; end = at.lastIndexOf('/', end - 1)) yield at.slice(0, end)
+}
 
 const notFound = (error: unknown): boolean => (error as { code?: unknown }).code === 'ENOENT'
 

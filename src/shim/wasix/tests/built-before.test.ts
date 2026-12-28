@@ -25,13 +25,14 @@ const CASES: ReadonlyArray<readonly [name: string, build: string, cases: readonl
   ['waiting', 'exceptions', ['pipe', 'epoll', 'epoll-posix', 'pair']],
   ['sockets', 'exceptions', ['stream', 'refused', 'options']],
   ['linux-programs', 'asyncify', ['killed', 'queue']],
-  ['filetypes', 'exceptions', ['all']]
+  ['filetypes', 'exceptions', ['all']],
+  ['casts-prepared', 'exceptions', ['all']]
 ]
 
 describe('a program built with an earlier library', () => {
   it.each(CASES.flatMap(([name, build, cases]) => cases.map((what) => [name, what, build] as const)))('%s %s', async (name, what, build) => {
     // Those that open files do it in a folder of the site's.
-    const files = name !== 'waiting' && name !== 'sockets'
+    const files = name !== 'waiting' && name !== 'sockets' && name !== 'casts-prepared'
     const dir = files ? mkdtempSync(join(tmpdir(), 'orivon-wasix-built-before-')) : undefined
     if (dir !== undefined) mkdirSync(join(dir, 'work'))
     const result = await runProgram(program(name, build), {

@@ -8,6 +8,7 @@ import { doAppendFileSync, doWriteFileSync } from './core-sync.js'
 import { syncFsHasOpen } from './sync-orivon.js'
 import { abortError, getOptions, invalidType, validateBoolean } from './arguments.js'
 import { pathText, type PathLike } from './paths.js'
+import { progress } from './progress.js'
 import { encode, encodingOf } from '../encoding.js'
 import { toBytesJoined } from '../stream-bytes.js'
 import { READ_CHUNK } from './picked.js'
@@ -90,7 +91,7 @@ function flushOf (options: WriteFileOptions | string | null | undefined): boolea
 
 function writeAllSync (handle: { write: (buffer: Uint8Array, offset: number) => { bytesWritten: number } }, bytes: Uint8Array): void {
   let written = 0
-  while (written < bytes.length) written += handle.write(bytes, written).bytesWritten
+  while (written < bytes.length) written += progress(handle.write(bytes, written).bytesWritten, bytes.length - written)
 }
 
 /**
@@ -102,7 +103,7 @@ export function writePathSync (path: PathLike, data: unknown, options: WriteFile
   assertData(data)
   if (flush && syncFsHasOpen()) {
     const bytes = encode(data, encodingOf(options))
-    const handle = openHandleSync(path, (options as WriteFileOptions).flag ?? flag)
+    const handle = openHandleSync(path, (options as WriteFileOptions).flag || flag, (options as WriteFileOptions).mode)
     try {
       writeAllSync(handle, bytes)
       handle.sync('fsync')

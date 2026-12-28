@@ -1,5 +1,6 @@
 // How many bytes the pipes and sockets of one family hold between them. Each has a bound of its own, but a program can
-// have hundreds of them, so there is one more over all: past it a writer waits, and is woken when bytes are given back.
+// have hundreds of them, so there is one more over all: past it a writer waits, and is woken when bytes are given back. Each
+// keeps a small room of its own past it, so what one holds cannot stop the others.
 
 import { Changes } from './changes.js'
 import { LIMITS } from './limits.js'
@@ -15,6 +16,9 @@ export class Budget extends Changes {
 
   get used (): number { return this.#used }
   get room (): number { return Math.max(0, this.most - this.#used) }
+
+  /** The room for a pipe or a socket that holds `held` bytes already. */
+  roomFor (held: number): number { return Math.max(this.room, LIMITS.ownBufferBytes - held) }
 
   take (bytes: number): void {
     this.#used += bytes

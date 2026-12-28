@@ -10,6 +10,35 @@ export function allowsOrigin (headers: Headers, origin: string, credentials: boo
   return !credentials || headers.get('access-control-allow-credentials')?.trim() === 'true'
 }
 
+/**
+ * Whether a redirect from `from` to `to` leaves a page of `origin` unnamed, as the Fetch standard says: another origin
+ * than the page's sent the request on to a further one, so from here the request is sent and judged as from `null`.
+ */
+export function taints (origin: string, from: URL, to: URL): boolean {
+  const of = (url: URL): string => url.origin === 'null' ? `${url.protocol}//${url.host}` : url.origin
+  return of(from) !== origin && of(from) !== of(to)
+}
+
+/** The headers a page reads of another origin's answer whatever that origin says, as the Fetch standard lists them. */
+const SAFELISTED = new Set(['cache-control', 'content-language', 'content-length', 'content-type', 'expires', 'last-modified', 'pragma'])
+
+/** `answer`, its headers and its clones' cut to what a page of another origin reads: the safelisted ones and those `Access-Control-Expose-Headers` names. */
+export function exposed (answer: Response, credentials: boolean, Kept: typeof Headers = Headers): Response {
+  const named = listed(answer.headers, 'access-control-expose-headers').map((name) => name.toLowerCase())
+  const every = !credentials && named.includes('*')
+  const headers = new Kept()
+  for (const [name, value] of answer.headers) if (every || SAFELISTED.has(name) || named.includes(name)) headers.append(name, value)
+  const cut = (response: Response): Response => {
+    const clone = response.clone.bind(response)
+    // orivon:locked-global -- `response` is the `Response` a page is handed, never a page global; both descriptors are configurable
+    return Object.defineProperties(response, {
+      headers: { configurable: true, value: headers },
+      clone: { configurable: true, writable: true, value: () => cut(clone()) }
+    })
+  }
+  return cut(answer)
+}
+
 const SIMPLE_METHODS = new Set(['GET', 'HEAD', 'POST'])
 const FORM_TYPES = new Set(['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'])
 /** The bytes that take a header off the standard's list of safe ones. */
@@ -35,7 +64,9 @@ function unsafeNames (headers: Headers): string[] {
   return all.filter((each) => tooLong || !safe.includes(each)).map(([name]) => name).sort()
 }
 
-const listed = (headers: Headers, name: string): string[] => (headers.get(name) ?? '').split(',').map((each) => each.trim()).filter((each) => each !== '')
+function listed (headers: Headers, name: string): string[] {
+  return (headers.get(name) ?? '').split(',').map((each) => each.trim()).filter((each) => each !== '')
+}
 
 export interface Crossing {
   readonly method: string

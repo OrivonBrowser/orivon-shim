@@ -5,7 +5,7 @@
 // The invariant: whenever the JavaScript stack is empty, the frame is the root. A scope puts back what it found, a
 // resumed async function puts it back at its next suspension or its end, and `enterWith`, which has no end, queues a
 // microtask that puts the root back. So nothing that starts later (an event, a message, another request) finds a
-// frame it was not given.
+// frame it was not given. Microtasks queued before that one are not later: unrewritten continuations among them see it.
 //
 // One state for one realm, on a global: a bundle's own copy, the shared Electron runtime and split chunks all use the
 // first one made. This module imports nothing, so a bundle that only awaits carries no more of the shim than this.

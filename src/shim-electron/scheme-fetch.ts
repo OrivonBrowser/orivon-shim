@@ -5,6 +5,7 @@
 import { markFetched } from './answer-source.js'
 import { otherOriginXhr, type XhrDeps } from './other-origins-xhr.js'
 import type { SchemeTable } from './protocol.js'
+import { markOf, setMark } from './realm-mark.js'
 import { schemeWorker, type SchemeWorkerDeps } from './scheme-worker.js'
 import type { RealmGlobal } from './seams.js'
 
@@ -26,7 +27,7 @@ export interface SchemeRealm extends RealmGlobal {
   Worker?: typeof Worker
 }
 
-const opened = new WeakSet<object>()
+const OPENED = Symbol('orivon.electron.schemes')
 
 /** The address `input` names, resolved as the page resolves it; `undefined` where it names none. */
 export function addressIn (realm: SchemeRealm, input: unknown): URL | undefined {
@@ -43,8 +44,8 @@ export function addressIn (realm: SchemeRealm, input: unknown): URL | undefined 
 /** Gives `realm` a `fetch`, an `XMLHttpRequest` and a `Worker` that answer the schemes of `table`. Once per realm. `scripts` says which workers' scripts are the handler's, and where they are, for a page that has the site's files too. */
 export function openToSchemes (realm: SchemeRealm, table: SchemeTable, scripts?: Pick<SchemeWorkerDeps, 'takes' | 'find'>): void {
   const own = realm.fetch
-  if (opened.has(realm) || typeof own !== 'function') return
-  opened.add(realm)
+  if (markOf(realm, OPENED) !== undefined || typeof own !== 'function') return
+  setMark(realm, OPENED)
   const PageRequest = realm.Request ?? Request
   const takes = (url: URL): boolean => table.handles(url)
 

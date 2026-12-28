@@ -13,8 +13,9 @@
 import type { ClientRequest, RequestSocket } from './client.js'
 import type { IncomingMessage } from './message.js'
 import { CONNECTION_UPGRADE } from './header-tokens.js'
+import { pongSender } from './websocket-pong.js'
 import { ErrorEvent, CloseEvent, MessageEvent } from './websocket-events.js'
-import { FrameParser, MAX_FRAME_PAYLOAD, OPCODE, ProtocolError, encodeFrame, type Frame } from './websocket-frames.js'
+import { FrameParser, MAX_FRAME_PAYLOAD, appended, OPCODE, ProtocolError, encodeFrame, type Frame } from './websocket-frames.js'
 import {
   ABNORMAL_CLOSURE, NO_STATUS_RECEIVED, acceptFor, checkCloseArguments, closePayload, decodeUtf8, newHandshakeKey,
   parseClosePayload, parseWebSocketUrl, readConnectOptions
@@ -73,6 +74,8 @@ const MAX_REASON_BYTES = 123
 
 /** How long a server may take to answer the opening handshake once connected: the 300 s of Node's HTTP client's headers timeout. */
 const OPENING_TIMEOUT_MS = 300_000
+/** How long a failed connection's last bytes are waited for: a server that stopped reading never takes them. */
+const FAILED_FLUSH_MS = 1000
 
 interface State {
   readyState: 0 | 1 | 2 | 3
@@ -91,7 +94,7 @@ interface State {
   closeSent: boolean
   closeReceived: { code: number | undefined, reason: string } | undefined
   /** The fragments of a message whose last frame has not come. */
-  fragments: { opcode: number, chunks: Array<Uint8Array<ArrayBuffer>>, size: number } | undefined
+  fragments: { opcode: number, bytes: Uint8Array<ArrayBuffer>, size: number } | undefined
   /** Sends that wait on a Blob being read, so that data goes out in the order it was sent. */
   queued: number
   tail: Promise<void>
@@ -169,6 +172,7 @@ function handshakeHeaders (key: string, protocols: readonly string[], extra: Rea
 export function createWebSocket (requests: WebSocketRequests): typeof globalThis.WebSocket {
   class WebSocket extends EventTarget {
     readonly #s: State
+    #pong: ((payload: Uint8Array) => void) | undefined
     #hearer: HandshakeHearer | undefined
 
     static #stateOf (value: unknown): State {
@@ -337,6 +341,7 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
       state.socket = socket
       this.#stopOpeningTimer()
       const early: Uint8Array[] = [head]
+      this.#pong = pongSender(socket, (payload) => { this.#write(OPCODE.pong, payload) })
       const parser = new FrameParser((frame) => { this.#onFrame(frame) })
       // Nothing may escape this listener: a throw out of it would reach the app as an uncaught error and leave the socket
       // open with a parser that reads no more. What breaks the protocol is answered with its own close code, a message
@@ -352,7 +357,11 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
       }
       let opened = false
       socket.on('data', (chunk: Uint8Array) => { if (opened) receive(chunk); else early.push(chunk) })
-      socket.on('error', (error: Error) => { this.#end(`WebSocket connection failed: ${error.message}`, error) })
+      // After both close frames the connection is over either way, and ends as a closed one.
+      socket.on('error', (error: Error) => {
+        if (state.closeReceived !== undefined && state.closeSent) this.#ended()
+        else this.#end(`WebSocket connection failed: ${error.message}`, error)
+      })
       socket.on('end', () => { this.#ended() })
       socket.on('close', () => { this.#ended() })
       const checked = this.#hearer === undefined ? expected.then((accept) => ({ accept, answer: res })) : Promise.all([expected, this.#hear(res)]).then(([accept, headers]) => ({ accept, answer: headers === null ? null : { headers } as unknown as IncomingMessage }))
@@ -389,22 +398,24 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
         case OPCODE.text:
         case OPCODE.binary:
           if (state.fragments !== undefined) throw new ProtocolError(1002, 'Expected continuation frame')
-          if (frame.fin) this.#deliver(frame.opcode, [frame.payload])
-          else state.fragments = { opcode: frame.opcode, chunks: [frame.payload], size: frame.payload.length }
+          if (frame.fin) this.#deliver(frame.opcode, frame.payload)
+          else state.fragments = { opcode: frame.opcode, bytes: frame.payload, size: frame.payload.length }
           return
         case OPCODE.continuation: {
           const pending = state.fragments
           if (pending === undefined) throw new ProtocolError(1002, 'Unexpected continuation frame')
-          pending.chunks.push(frame.payload)
-          pending.size += frame.payload.length
-          if (pending.size > MAX_FRAME_PAYLOAD) throw new ProtocolError(1009, 'Received payload is too large.')
+          const size = pending.size + frame.payload.length
+          if (size > MAX_FRAME_PAYLOAD) throw new ProtocolError(1009, 'Received payload is too large.')
+          // Gathered, not listed: fragments that are empty or tiny would each cost more than they carry.
+          pending.bytes = appended(pending.bytes, pending.size, frame.payload, MAX_FRAME_PAYLOAD)
+          pending.size = size
           if (!frame.fin) return
           state.fragments = undefined
-          this.#deliver(pending.opcode, pending.chunks)
+          this.#deliver(pending.opcode, pending.bytes.length === size ? pending.bytes : pending.bytes.slice(0, size))
           return
         }
         case OPCODE.ping:
-          if (state.readyState === OPEN) this.#write(OPCODE.pong, frame.payload)
+          if (state.readyState === OPEN) this.#pong?.(frame.payload)
           return
         case OPCODE.pong:
           return
@@ -413,14 +424,8 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
       }
     }
 
-    #deliver (opcode: number, chunks: Array<Uint8Array<ArrayBuffer>>): void {
+    #deliver (opcode: number, bytes: Uint8Array<ArrayBuffer>): void {
       const state = this.#s
-      let bytes = chunks[0] as Uint8Array<ArrayBuffer>
-      if (chunks.length > 1) {
-        bytes = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0))
-        let at = 0
-        for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.length }
-      }
       const data = opcode === OPCODE.text
         ? decodeUtf8(bytes, 'Received invalid UTF-8 in text frame.')
         : state.binaryType === 'blob' ? new Blob([bytes]) : bytes.buffer
@@ -484,8 +489,12 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
       if (socket !== null) {
         // A socket's late error has no listener once the connection is over; it is heard and dropped.
         socket.on('error', () => {})
-        if (socket.destroyed) return
-        socket.end(() => { socket.destroy() })
+        // A stream that failed is destroyed before it says so: there is nothing left to end, and the app is still told.
+        if (!socket.destroyed) {
+          const cut = setTimeout(() => { socket.destroy() }, FAILED_FLUSH_MS)
+          socket.once('close', () => { clearTimeout(cut) })
+          socket.end(() => { socket.destroy() })
+        }
       }
       process.nextTick(() => {
         state.readyState = CLOSED

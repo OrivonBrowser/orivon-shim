@@ -151,12 +151,14 @@ export function newWritableStreamFromStreamWritable (streamWritable: NodeWritabl
   return new WritableStream({
     start (c: WritableController) { controller = c },
 
+    // A stream that already waits for a drain is written to after it: Node 24.11.1 drops that chunk.
     write (chunk: unknown) {
-      if (streamWritable.writableNeedDrain || !streamWritable.write(chunk)) {
+      const drained = async (): Promise<unknown> => {
         backpressurePromise = withResolvers()
-        return backpressurePromise.promise.finally(() => { backpressurePromise = undefined })
+        return await backpressurePromise.promise.finally(() => { backpressurePromise = undefined })
       }
-      return undefined
+      const send = (): Promise<unknown> | undefined => streamWritable.write(chunk) ? undefined : drained()
+      return streamWritable.writableNeedDrain ? drained().then(send) : send()
     },
 
     abort (reason: unknown) {

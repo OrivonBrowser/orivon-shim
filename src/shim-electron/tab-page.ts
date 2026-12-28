@@ -17,6 +17,7 @@ import { FRAME_MARK, FRAME_SIZE, openHiddenFrame } from './hidden-frame.js'
 import type { Emitter, FrameJoin, IpcSide, PageHost, RealmGlobal } from './seams.js'
 import type { ShownListener } from './shown-events.js'
 import { proxyRefusal } from './proxy-page.js'
+import { sessionProxy } from './session.js'
 import { openShownPage, refuseUnlisted, type ShownPage } from './shown-page.js'
 import { openIsolatedPage, type IsolatedDocument } from './isolated-page.js'
 import { mirrorPage } from './tab-mirror.js'
@@ -38,6 +39,8 @@ export interface FramedSeatOptions {
   readonly id: number
   /** The first window's page covers the tab; a later window's is laid out at `size` and never painted. */
   readonly full: boolean
+  /** `false` where the window's `webPreferences` say `javascript: false`. */
+  readonly scripts?: (() => boolean) | undefined
   readonly size?: { readonly width?: unknown, readonly height?: unknown } | undefined
   /** The pages the build lists. */
   readonly pages: ReadonlyArray<{ readonly path: string }>
@@ -67,7 +70,7 @@ export interface FramedSeatOptions {
   /** The window's end of the message bus where its `webPreferences` give the page Node: what a `data:` page has of it. */
   readonly ipc?: (() => IpcSide | undefined) | undefined
   /** Gives a page of `origin` the way its requests take to other sites. */
-  readonly network?: ((page: RealmGlobal, origin: string) => void) | undefined
+  readonly network?: ((page: RealmGlobal, origin: string, allows: (url: URL, redirected: boolean) => boolean) => void) | undefined
   readonly report: (error: unknown) => void
 }
 
@@ -366,12 +369,13 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
         if (!full) for (const [name, value] of [['aria-hidden', 'true'], ['tabindex', '-1']] as const) made.setAttribute(name, value)
       },
       network: options.network,
+      proxied: () => sessionProxy(options.session?.() ?? (options.window() as { webContents?: { session?: unknown } } | undefined)?.webContents?.session) !== undefined,
       schemes: options.schemes,
       go: leave,
       reload,
       ipc,
       report
-    }, page))
+    }, { ...page, scripts: page.scripts !== false && options.scripts?.() !== false }))
   }
 
   /** The handler's document, in a frame that first loads an empty document of its own (`served-page.ts`); one that is not the app's own, apart from it. */
@@ -409,6 +413,8 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     status = undefined
     stopMirror()
     expectDocument()
+    // This load's own promise: what fails late must not fail the load that has replaced it.
+    const mine = settle
     expected = true
     told = false
     // The address's query and hash are given to the page while it is held (`window-load.ts`), so the frame's address is the page's path alone.
@@ -445,14 +451,14 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       const frame = made.contentWindow as unknown as PageWindow | null
       if (frame === null) throw refuse('webContents.loadURL', 'desktop-shell', 'the frame of this window has no page to write.')
       void next.page.write(frame).then(() => { if (!closed && target === next) seated(frame as unknown as RealmGlobal, frameHost(frame, report)) })
-        .catch((error: unknown) => { settle.reject(error) })
+        .catch((error: unknown) => { mine.reject(error) })
       return
     }
     if (next.kind === 'served') {
-      void writeServed(next).catch((error: unknown) => { settle.reject(error) })
+      void writeServed(next).catch((error: unknown) => { mine.reject(error) })
       return
     }
-    void showSite(next, next.url).catch((error: unknown) => { settle.reject(error) })
+    void showSite(next, next.url).catch((error: unknown) => { mine.reject(error) })
   }
 
   const reload = (): void => {

@@ -29,6 +29,7 @@ import { endLater } from './end-later.js'
 import { familyResources } from '../wasix/kernel/family-resources.js'
 import { childThreads } from './hosted-workers.js'
 import { createChildWorker, loadChildRuntime } from './launch.js'
+import { needsWindowPart, type WindowStart } from './window-part.js'
 import { serveOrivon } from './orivon-server.js'
 import { picksOfThePage } from './picked-link.js'
 import { toWireError } from './protocol.js'
@@ -133,10 +134,11 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
   )
 
   const wasix = base.type === 'spawn' && base.program.kind === 'threaded'
-  await loadChildRuntime(wasix)
+  const window = wasix && needsWindowPart(base as WindowStart)
+  await loadChildRuntime(wasix, window)
   let worker: ReturnType<typeof createChildWorker>
   try {
-    worker = createChildWorker(workerNameFor(start), wasix)
+    worker = createChildWorker(workerNameFor(start), wasix, window)
   } catch (error) {
     void server.dispose()
     port.postMessage(failedMessage(error))
@@ -203,6 +205,9 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
 
   // A SharedArrayBuffer cannot cross from the page, so a child run here reads a pipe this host fills.
   const input = hasSharedMemory() ? new PipeWriter() : undefined
+  // The page's writes wait for this pipe as they would for the child's own (../child-process/child-input.ts).
+  const written = (bytes: number): void => { if (!orphaned) { try { port.postMessage({ type: 'stdin-ack', bytes }) } catch { /* the page's port is gone */ } } }
+  if (input !== undefined) written(0)
   const endInput = (): void => { if (input === undefined) worker.postMessage({ type: 'stdin-end' }); else input.end() }
 
   const dispatch = (message: ToHostChild): void => {
@@ -213,7 +218,7 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
       input?.close()
       return
     }
-    if (input !== undefined && message.type === 'stdin') input.write(message.data)
+    if (input !== undefined && message.type === 'stdin') { const { length } = message.data; input.write(message.data, () => { written(length) }) }
     else if (message.type === 'stdin-end') endInput()
     else worker.postMessage(message)
   }

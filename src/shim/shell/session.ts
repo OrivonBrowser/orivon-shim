@@ -129,7 +129,13 @@ class Session {
       bundled.set(name, { ...own, execute: async (args, context) => refusal(name, args, request.spelled) ?? statusOf(name, await own.execute(args, context)) })
     }
     const sed = bundled.get('sed') as ShellCommand
-    bundled.set('sed', { ...sed, execute: async (args, context) => await sed.execute(await sedBackups(args, context), context) })
+    bundled.set('sed', {
+      ...sed,
+      execute: async (args, context) => {
+        const asked = await sedBackups(args, context)
+        return Array.isArray(asked) ? await sed.execute(asked, context) : { stdout: '', ...asked }
+      }
+    })
     this.#shells = new Map(['sh', 'bash'].map((name) => [name, bundled.get(name) as ShellCommand]))
     for (const name of ['sh', 'bash']) add(name, async (args, context) => await this.nested(name, args, context))
     add(PROGRAM, async ([name = '', ...args], context) => await this.program(name, args, context))
@@ -308,17 +314,19 @@ class Session {
     })
     child.stdin?.on('error', () => {})
     if (context.stdinProvided === true || context.stdin !== '') child.stdin?.end(latin1(context.stdin))
-    else if (direct !== undefined) this.io.feedInput({ write: (data) => { child.stdin?.write(data) }, end: () => { child.stdin?.end() } })
+    else if (direct !== undefined) this.io.feedInput({ write: (data, taken) => { if (child.stdin == null) taken?.(); else child.stdin.write(data, () => { taken?.() }) }, end: () => { child.stdin?.end() } })
     else child.stdin?.end()
-    const stop = (): void => { child.kill((typeof this.io.signal.reason === 'string' ? this.io.signal.reason : 'SIGTERM') as NodeJS.Signals) }
-    this.io.signal.addEventListener('abort', stop, { once: true })
-    if (this.io.signal.aborted) stop()
+    // A utility that runs this program (`timeout`) ends it by its own signal.
+    const signal = context.signal === undefined ? this.io.signal : AbortSignal.any([this.io.signal, context.signal])
+    const stop = (): void => { child.kill((typeof signal.reason === 'string' ? signal.reason : 'SIGTERM') as NodeJS.Signals) }
+    signal.addEventListener('abort', stop, { once: true })
+    if (signal.aborted) stop()
     const ended = await new Promise<{ code: number | null, signal: string | null, error?: NodeJS.ErrnoException }>((done) => {
       let error: NodeJS.ErrnoException | undefined
       child.on('error', (failure: NodeJS.ErrnoException) => { error = failure })
       child.on('close', (code: number | null, signal: string | null) => { done({ code, signal, ...(error === undefined ? {} : { error }) }) })
     })
-    this.io.signal.removeEventListener('abort', stop)
+    signal.removeEventListener('abort', stop)
     if (ended.error !== undefined) return await this.cannotRun(name, args, context, ended.error, direct)
     const exitCode = ended.signal === null ? ended.code ?? 0 : 128 + (SIGNALS[ended.signal.replace(/^SIG/, '')] ?? 15)
     return {
@@ -392,9 +400,15 @@ function inherited (context: CommandContext): { env: Record<string, string>, pre
   const own = [...context.env].filter(([name]) => /^[A-Za-z_]\w*$/.test(name) && !Object.hasOwn(env, name) && !KEPT.has(name))
   const count = Number(context.env.get('#') ?? 0)
   const positional = count > 0 ? `set -- ${Array.from({ length: count }, (_, at) => quoted(context.env.get(String(at + 1)) ?? '')).join(' ')}\n` : ''
-  const errexit = (context.env.get('SHELLOPTS') ?? '').split(':').includes('errexit') ? 'set -e\n' : ''
-  return { env, prefix: own.map(([name, value]) => `${name}=${quoted(value)}\n`).join('') + positional + errexit }
+  // What the script set, after the assignments above: each new shell starts with every option off and the usual IFS.
+  const on = (context.env.get('SHELLOPTS') ?? '').split(':')
+  const options = OPTIONS.filter((option) => on.includes(option)).map((option) => `set -o ${option}\n`).join('')
+  const separators = context.env.get('IFS')
+  const ifs = separators === undefined || separators === ' \t\n' ? '' : `IFS=${quoted(separators)}\n`
+  return { env, prefix: own.map(([name, value]) => `${name}=${quoted(value)}\n`).join('') + positional + ifs + options }
 }
+
+const OPTIONS = ['errexit', 'noglob', 'nounset', 'noclobber', 'pipefail', 'allexport']
 
 /** The variables the engine sets for itself. */
 const KEPT = new Set(['IFS', 'PWD', 'OLDPWD', 'OPTIND', 'SHELLOPTS', 'BASHOPTS', 'PPID', 'UID', 'EUID', 'BASHPID'])

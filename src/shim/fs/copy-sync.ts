@@ -3,8 +3,9 @@
 // time, as the asynchronous call does; the page's twin has none, so the file is read whole and written whole, and a
 // file over 2 MiB is refused there (the limit of every synchronous call on the page).
 
+import { isKeptLinkSync } from './open-links.js'
 import { asCopyFileError, copyfileError, copyFileMode, COPYFILE_EXCL, COPYFILE_FICLONE_FORCE, validatedPath } from './copy-arguments.js'
-import { fsError, toConfinedPath, nameUsed, type PathLike } from './paths.js'
+import { toConfinedPath, nameUsed, type PathLike } from './paths.js'
 import { isPicked, syncTarget } from './sync-target.js'
 import { ancestorOf } from './ancestors.js'
 import { openSideSync } from './handle.js'
@@ -12,12 +13,14 @@ import { writeByPathSync } from './names.js'
 import { assertParentFolderSync, findStatSync } from './core-sync.js'
 import type { Found } from './core.js'
 import { announceWrite, watchersExist } from './notices.js'
-import { READ_CHUNK } from './picked.js'
+import { READ_CHUNK, sameFile } from './picked.js'
+import { settlePlacesSync } from '../../shim-electron/picked-sync.js'
 import { noteLarge, PAGE_CAP } from './sync-agent.js'
 import { guardedSync, syncFs, type SyncFileHandleWire, type SyncOrivonFs } from './sync-orivon.js'
 import { FILE_MODE, keepNewMode, diskModeOf, modeOf } from './modes.js'
 import { flushRecordsSync, setRecord } from './records.js'
 import { keyOf } from './store-keys.js'
+import { progress } from './progress.js'
 
 const API = 'fs.copyFileSync'
 
@@ -37,8 +40,7 @@ function streamBytes (reader: SyncFileHandleWire, writer: SyncFileHandleWire, si
     if (bytes.length === 0) return
     for (let written = 0; written < bytes.length;) {
       const count = writer.write({ position: position + written, data: bytes.subarray(written) })
-      if (count === 0) throw fsError('EIO', 'i/o error', 'write')
-      written += count
+      written += progress(count, bytes.length - written)
     }
     position += bytes.length
   }
@@ -63,11 +65,14 @@ function copySync (from: string, to: string, flags: number): void {
   const source = findStatSync(from, 'copyfile', API, true)
   // A folder above the app's files is answered here and never reaches orivon.fs, so it is refused before the destination is looked at.
   if (ancestorOf(from) !== undefined) throw copyfileError('EISDIR', from, to)
+  // A link at the destination is there, wherever it leads: an exclusive copy makes nothing through it.
+  if ((flags & COPYFILE_EXCL) !== 0 && !isPicked(to) && isKeptLinkSync(to, 'copyfile', API)) throw copyfileError('EEXIST', from, to)
   const target = foundIfExists(to)
   if (target !== undefined) {
     if ((flags & COPYFILE_EXCL) !== 0) throw copyfileError('EEXIST', from, to)
     if (target.stat.isDirectory) throw copyfileError('EISDIR', from, to)
-    if (target.identity === source.identity) return
+    if (picked && !source.stat.isDirectory) settlePlacesSync(source.identity, target.identity, 'copyfile', 'fs.promises.copyFile')
+    if (sameFile(source.identity, target.identity)) return
   }
   const written = syncTarget(to, 'copyfile', API)
   const confinedTo = written.at
@@ -81,6 +86,8 @@ function copySync (from: string, to: string, flags: number): void {
   if (picked || fs.open === undefined) {
     // The page, and a pick: a file refused is made and removed, as libuv makes and removes it, then the whole file is read and written.
     if (refusal !== undefined) {
+      // Between two picks the file there may be the source (copy.ts): it is left as it is.
+      if (target !== undefined && isPicked(from) && isPicked(to)) throw refusal
       guardedSync(() => { fs.writeFile(confinedTo, new Uint8Array(0)) }, call)
       removeQuietly(fs, confinedTo)
       throw refusal

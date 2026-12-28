@@ -11,5 +11,7 @@ export const OWN_PAGES = ARENA / PAGE
 export const ARENA_IMPORT = { module: 'env', name: '__orivon_arena' } as const
 /** What a program that shares memory exports, so that it is rewritten before it starts. */
 export const ARENA_MARKER = '__orivon_shared'
+/** What a program built with fork exports instead: it takes the arena when it first shares, by unwinding its stack. */
+export const ARENA_LATER = '__orivon_shared_later'
 /** A function a program defines and exports itself when it shares by shared mappings alone and has no fork. */
 export const ARENA_ALWAYS = '__orivon_shared_always'

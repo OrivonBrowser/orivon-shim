@@ -22,6 +22,8 @@ import { carry, lastBytes } from './carry.js'
 import { STALL_MS } from '../../../wasi-p2/release.js'
 import { reachSite, serveSite, siteKeys } from './site-names.js'
 import { autoName, claim, lookup } from './unix-names.js'
+import { type PageConnection, pageServerAt } from './page-server.js'
+import { USER } from '../../../user.js'
 
 export type UnixType = 'stream' | 'dgram' | 'seqpacket'
 
@@ -53,6 +55,8 @@ export class UnixSocket extends Socket implements LocalSocket {
   #leaveSite: (() => void) | undefined
   /** Set where the other end is in another realm: settles once what was written has gone. */
   #carried: Promise<void> | undefined
+  /** Set where the other end is the page's server (page-server.ts). */
+  #page: PageConnection | undefined
   readonly #stops: Array<() => void> = []
   /** Stops hearing the queue a datagram socket connected by name sends into. */
   #stopTarget: (() => void) | undefined
@@ -64,14 +68,17 @@ export class UnixSocket extends Socket implements LocalSocket {
     super(net, 'unix', options)
     this.filetype = type === 'stream' ? SOCKET_STREAM : SOCKET_DGRAM
     this.#input = new Conduit(type !== 'stream', net.budget)
-    // A message must fit whole, so the queue holds what SO_SNDBUF says by default.
-    if (type !== 'stream') this.#input.capacity = DEFAULT_BUFFER
+    // What SO_SNDBUF says by default: a message must fit whole, and a stream that holds less makes a large write wake
+    // both ends once for every pipe's worth.
+    this.#input.capacity = DEFAULT_BUFFER
     this.#watch(this.#input)
     this.#stops.push(net.budget.onChange(() => { this.newRoom() }))
   }
 
   get socketType (): 'stream' | 'dgram' { return this.type === 'stream' ? 'stream' : 'dgram' }
   get connected (): boolean { return this.#connected }
+  /** Its sends cross to the page whole, one message a `sendmsg`. */
+  get toPage (): boolean { return this.#page !== undefined }
   get name (): UnixName { return this.#name }
   get peerName (): UnixName { return this.#connected ? this.#peerName : fail('NOTCONN') }
 
@@ -184,6 +191,15 @@ export class UnixSocket extends Socket implements LocalSocket {
     this.#carried = carry(far, written, this.#input)
   }
 
+  #joinPage (page: PageConnection, name: UnixName, own: Credentials): void {
+    this.#page = page
+    this.#connected = true
+    this.#peerName = name
+    this.peerCredentials = { pid: 0, uid: USER.uid, gid: own.gid }
+    this.#stops.push(page.onChange(() => { this.notify() }))
+    this.notify()
+  }
+
   async connect (_call: Call, _to: unknown): Promise<void> { fail('INVAL') }
 
   /** `connect` by name; an unspecified family undoes a datagram socket's peer. */
@@ -198,6 +214,11 @@ export class UnixSocket extends Socket implements LocalSocket {
     }
     if (this.#listening) fail('INVAL')
     if (this.#connected && this.type !== 'dgram') fail('ISCONN')
+    const served = this.type === 'stream' && name.kind === 'path' ? pageServerAt(call, name.path) : undefined
+    if (served !== undefined) {
+      this.#joinPage(served.open(call.process.pid, this.#input), name, credentials)
+      return
+    }
     let target: UnixSocket
     try {
       target = await lookup(call, name)
@@ -212,6 +233,9 @@ export class UnixSocket extends Socket implements LocalSocket {
       this.#joinFar(far, name, credentials)
       return
     }
+    // The look up took a while: the socket may have been closed, or its program ended.
+    live(call)
+    this.errorIfReleased()
     if (target.type !== this.type) failWith(E.PROTOTYPE as number)
     if (this.type === 'dgram') {
       this.#peer = target
@@ -227,6 +251,8 @@ export class UnixSocket extends Socket implements LocalSocket {
       return target.#backlog.length <= target.#backlogMost ? true : undefined
     }, { timeoutMs: this.options.milliseconds(Option.SEND_TIMEOUT), also: target })
     if (!found) return
+    live(call)
+    this.errorIfReleased()
     if (this.#connected) fail('ISCONN')
     const server = new UnixSocket(this.net, this.type, target.options.copy())
     server.#name = target.#name
@@ -292,6 +318,14 @@ export class UnixSocket extends Socket implements LocalSocket {
   }
 
   async send (call: Caller, data: Uint8Array, flags: SendFlags & Partial<SendOptions>): Promise<number> {
+    if (this.#page !== undefined && flags.toName === undefined) {
+      this.errorIfReleased()
+      const timeoutMs = this.options.milliseconds(Option.SEND_TIMEOUT)
+      return await this.#page.send(call, data, {
+        dontWait: flags.dontWait === true || (this.flags & NONBLOCK) !== 0, noSignal: flags.noSignal === true,
+        attached: flags.attached as Attached | undefined, until: timeoutMs === undefined ? undefined : performance.now() + timeoutMs
+      })
+    }
     let route: { conduit: Conduit, options: SendOptions }
     try {
       this.errorIfReleased()
@@ -344,6 +378,8 @@ export class UnixSocket extends Socket implements LocalSocket {
   }
 
   override async writableRoom (call: Call): Promise<number> {
+    const page = this.#page
+    if (page !== undefined) return await this.waitFor(call, () => page.writable ? CAPACITY : undefined, { timeoutMs: this.options.milliseconds(Option.SEND_TIMEOUT) })
     const output = this.#output ?? fail('NOTCONN')
     // With nobody left to read, the send that follows says so.
     return await this.waitFor(call, () => output.ended || output.broken ? CAPACITY : output.room > 0 ? output.room : undefined,
@@ -364,7 +400,10 @@ export class UnixSocket extends Socket implements LocalSocket {
     }
     if (write) {
       if (this.type === 'dgram') this.#shutWrite = true
-      else this.#output?.end()
+      else {
+        this.#output?.end()
+        this.#page?.shut()
+      }
     }
     if (this.#listening && read) {
       this.#listening = false
@@ -374,7 +413,7 @@ export class UnixSocket extends Socket implements LocalSocket {
 
   override isBound (): boolean { return this.#name.kind !== 'unnamed' }
 
-  override unsent (): number { return this.#output?.bytes ?? 0 }
+  override unsent (): number { return this.#output?.bytes ?? this.#page?.untaken ?? 0 }
 
   /** Whether what it receives is to say who sent it. */
   get wantsCredentials (): boolean { return this.options.kept.has(PASSCRED) && this.options.kept.get(PASSCRED) !== 0 }
@@ -395,6 +434,14 @@ export class UnixSocket extends Socket implements LocalSocket {
       const room = this.#peer === undefined ? true : this.#peer.#input.hasRoom || this.#peer.released
       const outputEdge = this.#stopTarget === undefined ? base.outputEdge : this.outputEdge
       return { ...base, outputEdge, readable: input.hasInput || this.#shutRead, writable: room, hangup: false, available: input.available, readClosed: this.#shutRead }
+    }
+    const page = this.#page
+    if (page !== undefined) {
+      const over = input.ended || input.broken
+      return {
+        ...base, outputEdge: page.outputEdge, readable: input.hasInput || input.broken || this.pending !== 0, writable: page.writable,
+        readClosed: over, hangup: over && page.closed, available: input.available
+      }
     }
     if (!this.#connected) return { ...base, readable: false, writable: true, hangup: true, available: 0 }
     const out = output as Conduit
@@ -431,6 +478,7 @@ export class UnixSocket extends Socket implements LocalSocket {
     if (this.#carried !== undefined) this.net.linger(lastBytes(this.#carried, this.#output as Conduit, STALL_MS))
     for (const socket of this.#backlog.splice(0)) socket.release()
     this.#listening = false
+    this.#page?.close()
     for (const stop of this.#stops) stop()
     this.#stopTarget?.()
     if (this.type !== 'dgram') this.#output?.end()

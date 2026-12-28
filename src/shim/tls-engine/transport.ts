@@ -2,6 +2,7 @@
 // connection the shim dialled or accepted) or any Node duplex stream (`tls.connect({ socket })`, STARTTLS).
 
 import type { TcpSocket } from '../../contracts/handles.js'
+import { holdHandle } from '../net/handle-ref.js'
 import { toBytes } from '../stream-bytes.js'
 import { isOrivonError, toNodeError } from '../node-errors.js'
 
@@ -29,6 +30,8 @@ export interface Transport {
   destroy: (error?: Error) => Promise<void>
   /** Cuts the connection with an RST (`TcpSocket.reset`), where its handle has it. */
   readonly reset?: () => Promise<void>
+  /** `ref()` (`true`) or `unref()` (`false`) of what the connection runs over. */
+  hold: (held: boolean) => void
   readonly addresses: { remoteAddress?: string, remotePort?: number, localAddress?: string, localPort?: number }
   setNoDelay: (noDelay?: boolean) => Promise<void>
   setKeepAlive: (enable?: boolean, initialDelay?: number) => Promise<void>
@@ -69,6 +72,7 @@ export function handleTransport (handle: TcpSocket): Transport {
       await handle.close()
     },
     ...(typeof handle.reset === 'function' ? { reset: async () => { await handle.reset?.() } } : {}),
+    hold (held) { holdHandle(handle, held) },
     addresses: handle,
     setNoDelay: async (noDelay) => { await handle.setNoDelay(noDelay ?? true) },
     setKeepAlive: async (enable, delay) => { await handle.setKeepAlive(enable ?? false, delay) }
@@ -89,12 +93,22 @@ export interface DuplexLike {
   readonly remotePort?: number
   readonly localAddress?: string
   readonly localPort?: number
+  ref?: () => unknown
+  unref?: () => unknown
   setNoDelay?: (noDelay?: boolean) => unknown
   setKeepAlive?: (enable?: boolean, initialDelay?: number) => unknown
 }
 
 export function streamTransport (stream: DuplexLike): Transport {
+  let released = false
   return {
+    // A stream nobody released is left alone: its own `unref()` before TLS stands.
+    hold (held) {
+      if (held !== released) return
+      released = !held
+      if (held) stream.ref?.()
+      else stream.unref?.()
+    },
     start (sink) {
       let ended = false
       const end = (): void => { if (!ended) { ended = true; sink.end() } }

@@ -45,9 +45,9 @@ export function electronResponse (given: unknown): Record<string, unknown> | und
   if (typeof response.redirectUrl === 'string') out['redirectURL'] = response.redirectUrl
   if (Array.isArray(response.requestHeaders)) out['requestHeaders'] = Object.fromEntries(response.requestHeaders.map((each) => [each.name, each.value]))
   if (Array.isArray(response.responseHeaders)) {
-    const headers: Record<string, string[]> = {}
-    for (const each of response.responseHeaders) (headers[each.name] ??= []).push(each.value)
-    out['responseHeaders'] = headers
+    const headers = new Map<string, string[]>()
+    for (const each of response.responseHeaders) headers.set(each.name, [...headers.get(each.name) ?? [], each.value])
+    out['responseHeaders'] = Object.fromEntries(headers)
   }
   return Object.keys(out).length === 0 ? undefined : out
 }
@@ -78,7 +78,7 @@ export function webRequestOf (loaded: Loaded, context: Context): Record<string, 
         const off = loaded.read.manifest['manifest_version'] === 3 ? () => {} : addExtraHook(session.webRequest, event, hook)
         if (off === undefined) return
         added.set(listener, off)
-        loaded.dispose.push(off)
+        context.ended.push(off)
       },
       removeListener: (listener: Function) => { added.get(listener)?.(); added.delete(listener) },
       hasListener: (listener: Function) => added.has(listener),

@@ -161,3 +161,16 @@ describe('a public RSA key OpenSSL runs no operation with', () => {
     expect(shim.createVerify('sha256').update('x').verify(pem, signature)).toBe(false)
   })
 })
+
+describe('a public RSA key with an even modulus', () => {
+  it('checks a signature as false and never throws, as Node does', () => {
+    const even = Buffer.from(randomNumber(2048), 'base64url')
+    even[even.length - 1] = even[even.length - 1]! & 0xfe
+    const jwk = { kty: 'RSA', n: even.toString('base64url'), e: 'AQAB' }
+    const signature = Buffer.alloc(256, 1)
+    for (const api of [real, shim]) {
+      expect(api.verify('sha256', Buffer.from('message'), key(api, jwk), signature)).toBe(false)
+      expect(api.createVerify('sha256').update('message').verify(key(api, jwk), signature)).toBe(false)
+    }
+  })
+})

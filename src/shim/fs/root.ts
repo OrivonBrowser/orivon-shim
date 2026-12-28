@@ -14,16 +14,12 @@
 // the root's names (root-index.ts, root-list.ts). README.md's Design notes has
 // the detail.
 
-import { normalize } from 'path/posix'
 import type { FileHandle, FileStat } from '../../contracts/handles.js'
 import type { SyncFileHandleWire } from './sync-orivon.js'
 import { fsError } from './paths.js'
+import { isRootPath } from './root-path.js'
 
-/** `.`, `./`, `a/..`, `./a/..`, ... -- any relative path whose POSIX-normalised form names the current directory itself. Never true for an absolute path or a real traversal outside it (`../x` normalises to `../x`, not `.`). */
-export function isRootPath (path: string): boolean {
-  const normalized = normalize(path)
-  return normalized === '.' || normalized === './'
-}
+export { isRootPath }
 
 /** Synthetic, not a lie about the KIND: the root is a directory. The broker refuses the root itself, so there is no real size or mtime to report. */
 const ROOT_STAT: FileStat = { size: 0, isFile: false, isDirectory: true, mtimeMs: 0 }

@@ -31,10 +31,11 @@ type Subscription =
   | { readonly type: typeof FD_READ | typeof FD_WRITE, readonly userdata: bigint, readonly file: OpenFile | undefined }
 
 /** When a clock subscription fires, on `performance.now()`'s clock. A zero timeout is now, as for `poll`. */
-function deadline (clock: number, timeout: bigint, absolute: boolean): number {
+function deadline (call: Call, clock: number, timeout: bigint, absolute: boolean): number {
   if (clock !== 0 && clock !== 1) throw fail(E.INVAL)
   if (!absolute) return performance.now() + Number(timeout) / 1e6
-  return clock === 0 ? fromRealtime(timeout) : fromMonotonic(timeout)
+  const { clockOffsets } = call.process
+  return clock === 0 ? fromRealtime(timeout, clockOffsets) : fromMonotonic(timeout, clockOffsets)
 }
 
 function read (call: Call, ptr: number, count: number): Subscription[] {
@@ -45,7 +46,7 @@ function read (call: Call, ptr: number, count: number): Subscription[] {
     const type = view.readU8(at + 8)
     if (type === CLOCK) {
       const absolute = (view.readU16(at + 40) & ABSTIME) !== 0
-      return { type, userdata, at: deadline(view.readU32(at + 16), view.readU64(at + 24), absolute) }
+      return { type, userdata, at: deadline(call, view.readU32(at + 16), view.readU64(at + 24), absolute) }
     }
     if (type !== FD_READ && type !== FD_WRITE) throw fail(E.INVAL)
     return { type, userdata, file: call.fds.get(view.readU32(at + 16))?.file }

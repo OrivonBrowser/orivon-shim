@@ -427,7 +427,7 @@ describe('Module.runMain', () => {
     await import('../module-import.js')
     const entry = 'globalThis.__ran = [...(globalThis.__ran ?? []), [import.meta.main, import.meta.filename.split("/").pop(), (await import("./dep.mjs")).main]]'
     const dep = 'export const main = import.meta.main'
-    both({ 'esm.mjs': entry, 'dep.mjs': dep, 'pkg/package.json': '{"type":"module"}', 'pkg/main.js': entry, 'pkg/dep.mjs': dep, 'pkg/main.cjs': 'exports.ran = true' })
+    both({ 'esm.mjs': entry, 'dep.mjs': dep, 'pkg/package.json': '{"type":"module"}', 'pkg/main.js': entry, 'pkg/dep.mjs': dep, 'pkg/main.cjs': 'exports.ran = true', 'pkg/bin': 'await null; export {}; globalThis.__ran.push("bin")' })
     const ran = (): unknown[] => (globalThis as unknown as { __ran?: unknown[] }).__ran ?? []
     try {
       for (const [count, name] of ['esm.mjs', 'pkg/main.js'].entries()) {
@@ -437,6 +437,9 @@ describe('Module.runMain', () => {
         await vi.waitFor(() => { expect(ran(), name).toHaveLength(count + 1) }, { timeout: 30_000 })
       }
       expect(ran()).toEqual([[true, 'esm.mjs', false], [true, 'main.js', false]])
+      // A file with no extension in a module package is one too, a top-level await and all.
+      expect(runMain(`${VIRTUAL_ROOT}/pkg/bin`).error).toBeUndefined()
+      await vi.waitFor(() => { expect(ran()[2]).toBe('bin') }, { timeout: 30_000 })
     } finally {
       delete (globalThis as unknown as { __ran?: unknown }).__ran
     }

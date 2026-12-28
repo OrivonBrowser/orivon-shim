@@ -3,8 +3,10 @@
 // its own row: when it began, how long it has been blocked, and since when if it is blocked now. The rows of threads
 // that are gone are folded into the first number.
 
-/** One per thread there may be (`LIMITS.threads`). */
-const SLOTS = 512
+/** The most threads one family gets, whatever it declares (`kernel/family-resources.ts`). */
+export const TAB_THREADS = 800
+/** One row per thread a process may have. */
+const SLOTS = TAB_THREADS
 const RETIRED = 0
 const ROW = 3
 const enum Field { Start = 0, Blocked = 1, Since = 2 }

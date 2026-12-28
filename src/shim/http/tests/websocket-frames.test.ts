@@ -3,7 +3,7 @@
 // what a server may not send.
 
 import { describe, expect, it } from 'vitest'
-import { FrameParser, MAX_FRAME_PAYLOAD, OPCODE, ProtocolError, encodeFrame, type Frame } from '../websocket-frames.js'
+import { FrameParser, MAX_FRAME_PAYLOAD, OPCODE, ProtocolError, encodeFrame, appended, type Frame } from '../websocket-frames.js'
 import { frameBytes } from '../../tests/support/websocket-server.js'
 
 /** The frame `encodeFrame` wrote, read back with the rules of a server: unmasked by its own key. */
@@ -170,5 +170,20 @@ describe('FrameParser', () => {
     expect(() => parser.push(frameBytes(3, 'x'))).toThrow(ProtocolError)
     parser.push(frameBytes(OPCODE.text, 'fine'))
     expect(frames).toEqual([])
+  })
+})
+
+describe('gathering a payload that arrives in tiny pieces', () => {
+  it('holds a buffer no more than twice what has arrived, and none for an empty piece', () => {
+    let buffer = new Uint8Array(0)
+    const buffers = new Set<Uint8Array>()
+    for (let filled = 0; filled < 1000; filled++) {
+      buffer = appended(buffer, filled, Uint8Array.of(filled & 0xff), 5000)
+      buffers.add(buffer)
+      expect(buffer.length).toBeLessThanOrEqual(2 * (filled + 1))
+    }
+    expect(buffers.size).toBeLessThanOrEqual(11)
+    expect(appended(buffer, 1000, new Uint8Array(0), 5000)).toBe(buffer)
+    expect([...buffer.subarray(0, 3)]).toEqual([0, 1, 2])
   })
 })

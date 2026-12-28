@@ -7,6 +7,7 @@ import { rootCertificates } from 'node:tls'
 import { inspect } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import * as page from '../crypto.js'
+import { nameObject } from '../crypto-x509-name.js'
 import * as M from './support/x509-maker.js'
 import { PROPERTIES, nodeX509, outcome, pageX509, snapshot } from './support/x509-compare.js'
 
@@ -556,4 +557,12 @@ describe('the class as a program sees it', () => {
     expect((page.default as unknown as Record<string, unknown>).X509Certificate).toBe(pageX509)
     expect(typeof nodeCrypto.X509Certificate).toBe('function')
   })
+})
+
+describe('the object of a name', () => {
+  it('lists an attribute repeated very many times, in order, without copying the list for each', () => {
+    const name = Array.from({ length: 100_000 }, (_, at) => [{ oid: CN, tag: 0x0c, content: new TextEncoder().encode(String(at)) }])
+    const listed = nameObject(name).CN as string[]
+    expect([listed.length, listed[0], listed[99_999]]).toEqual([100_000, '0', '99999'])
+  }, 5_000)
 })

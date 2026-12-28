@@ -134,3 +134,12 @@ describe('the name server', () => {
     expect(dnsMessage('a.test', 16, [{ name: 'a.test', type: 16, ttl: 1, data: new Uint8Array(70_000) }])).toBeUndefined()
   })
 })
+
+describe('an answer as large as a message can be', () => {
+  it('gets no EDNS record that would make it larger', () => {
+    const asked = readQuery(query('records.test', 16, 1232))!
+    const answer = new Uint8Array(0xffff - 4)
+    answer[5] = 0
+    expect(replyFrom(asked, answer).length).toBe(answer.length)
+  })
+})

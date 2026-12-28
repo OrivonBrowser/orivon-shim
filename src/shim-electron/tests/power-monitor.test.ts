@@ -45,6 +45,18 @@ describe('powerMonitor', () => {
     expect(page.ticking()).toBe(false)
   })
 
+  it('still tells a sleep to a listener added after removeAllListeners, and stops the clocks when the last leaves', () => {
+    const page = machine()
+    const monitor = createPowerMonitor(page.realm)
+    monitor.removeAllListeners()
+    const seen: string[] = []
+    monitor.on('suspend', () => { seen.push('suspend') })
+    page.pass(SLEEP_MS + TICK_MS + 1, TICK_MS)
+    expect(seen).toEqual(['suspend'])
+    monitor.removeAllListeners()
+    expect(page.ticking()).toBe(false)
+  })
+
   it('idle time counts from the last input, and a threshold of 0 throws Electron\'s error', () => {
     const page = machine()
     const monitor = createPowerMonitor(page.realm)

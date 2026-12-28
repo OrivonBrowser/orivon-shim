@@ -140,6 +140,17 @@ describe('IncomingMessage on the server', () => {
     expect(outcome).toEqual([false, false])
   })
 
+  it('keeps writableFinished true in close, and after it, for a response that went out whole', async () => {
+    const seen: unknown[] = []
+    const { port } = await startServer((_req, res) => {
+      res.on('close', () => { seen.push(res.writableFinished); setImmediate(() => { seen.push(res.writableFinished) }) })
+      res.end('hello')
+    })
+    await rawExchange(port, 'GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n', { timeoutMs: 200 })
+    await waitFor(() => seen.length === 2)
+    expect(seen).toEqual([true, true])
+  })
+
   it('tears a connection down when the client half-closes while the handler works, as Node does: aborted, res close, no answer', async () => {
     const events: string[] = []
     const { port } = await startServer((req, res) => {

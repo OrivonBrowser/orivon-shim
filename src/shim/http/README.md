@@ -13,7 +13,7 @@
   is the same server over `../net/tls.ts`'s secure listener, hence over the shim's own TLS on `orivon.net.listen`.
 - **WebSocket** ([`websocket.ts`](websocket.ts), with [`websocket-frames.ts`](websocket-frames.ts) the RFC 6455
   framing, [`websocket-protocol.ts`](websocket-protocol.ts) the handshake and the arguments, and
-  [`websocket-events.ts`](websocket-events.ts) the event classes): `http.WebSocket`, `http.CloseEvent` and
+  [`websocket-pong.ts`](websocket-pong.ts) the pongs, [`websocket-events.ts`](websocket-events.ts) the event classes): `http.WebSocket`, `http.CloseEvent` and
   `http.MessageEvent`, over the client above.
 - **Shared** ([`parser.ts`](parser.ts) and [`request-parser.ts`](request-parser.ts), messages read by
   [`../llhttp/`](../llhttp/), the parser Node embeds; [`message.ts`](message.ts) `IncomingMessage`, [`headers.ts`](headers.ts),
@@ -29,7 +29,9 @@ connects with `tls.connect`, so what the browser's TLS cannot apply goes to the 
 ([`proxy-tunnel.ts`](proxy-tunnel.ts)) runs there, and neither it nor a request to an HTTP proxy is ever sent straight
 out. A connection the browser made resumes no session and reports no `'keylog'` or `'session'` event. A `socketPath`
 reaches a server this app listens on at that path, over `http` or `https`. A socket the agent reuses runs each
-response's events in that request's async context.
+response's events in that request's async context. An https pool's name is Node's, with the request's own
+`checkServerIdentity` and `secureContext` told apart too, so a connection checked one way is not reused by a request
+that asks for another.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
 [`../node-errors.ts`](../node-errors.ts),
@@ -65,6 +67,11 @@ bytes, so requests nobody answers are not counted by that mark. A response that 
 throws the rest of the body away, so the next request is reached; a `Connection: close` response
 does not wait for it.
 
+**A request body is always delimited.** Node writes the body of a `GET`, `HEAD`, `DELETE`, `OPTIONS` or `TRACE`
+request bare when the app sets no framing header, and the server reads those bytes as the next request on the
+connection. Here such a body gets a `Content-Length`, or goes chunked; after `flushHeaders()` has sent a head with
+neither, writing one throws `ERR_HTTP_BODY_NOT_ALLOWED`.
+
 **Node's answer to a client's FIN is kept.** Node does not hold a half-open connection: a request
 still waiting for its response is aborted (`'aborted'`, then `'close'` on both objects) and the
 connection ends, and a request cut off part-way goes through `clientError` (400 by default). A
@@ -91,7 +98,7 @@ request.
 with Node's default strictness; a server's `insecureHTTPParser` loosens it as Node's does, and the client's does not
 reach the parser. The engine is WebAssembly, so a page needs
 `'wasm-unsafe-eval'` in its policy, without which a message fails by name. Headers combine by Node's rules,
-`joinDuplicateHeaders` included. Bytes that came with a request that closes its connection are
+`joinDuplicateHeaders` included. Bytes that follow a request that closes its connection, then or later, are
 `HPE_CLOSED_CONNECTION` to the server, as in Node; the client reads nothing behind such a response.
 
 **A throwing request listener is reported as an uncaught error, off the parse loop.** The socket
@@ -106,8 +113,8 @@ is false.
 
 **The `blockList` option goes where Node sends it.** `http.request` and `http.get` hand it to the plain socket they open,
 the agent's own options overriding the request's, so a listed address ends the request with `ERR_IP_BLOCKED` and a value
-that is no `net.BlockList` throws out of the call; every request opens its own socket, so none is exempt as a reused
-socket of Node's is. `https.createServer` takes it as `net.createServer` does and keeps it as `server.blockList`
+that is no `net.BlockList` throws out of the call; a kept-alive socket to a listed address is closed instead of being
+reused by such a request, where Node's agent hands it over unchecked. `https.createServer` takes it as `net.createServer` does and keeps it as `server.blockList`
 (`ERR_INVALID_ARG_TYPE` for a value that is no list), since Node's `https.Server` is a `tls.Server`. The https client and
 `http.createServer` ignore it, as Node's do: [`../net/README.md`](../net/README.md) says what the list checks.
 
@@ -122,8 +129,9 @@ second argument may also be `{ protocols, headers }`; `dispatcher` is accepted a
 - **No extension is offered**, so `extensions` is `''` and no frame is compressed, where Node offers `permessage-deflate`.
 - **A frame, and a message in parts, is capped at 128 MiB**: one past it fails the connection with 1009. The cap bounds
   the page's memory, since a message is held whole and, while its parts are joined, twice; Node's has no cap this low
-  (it delivers a message of 129 MiB). A frame's header costs nothing: the payload is kept as the pieces that arrive and
-  joined when the last one has, so a header that announces more than the server sends allocates nothing. Whatever else
+  (it delivers a message of 129 MiB). A payload, and a message in fragments, is gathered in one buffer that
+  grows with what arrives, so a header that announces more than the server sends allocates nothing, and tiny chunks or
+  empty fragments hold no more than what they carry. Whatever else
   goes wrong while a message is read fails the connection the same way, with a close frame (1009 for a message that
   cannot be allocated, 1011 otherwise) and `close` 1006, and never reaches the app as an uncaught error.
 - **The opening handshake is given up after 300 s**, counted from the socket's connect, as Node's is (its HTTP client's

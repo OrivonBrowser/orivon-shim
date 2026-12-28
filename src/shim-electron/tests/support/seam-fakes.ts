@@ -182,6 +182,7 @@ export const fakeIpcBus: CreateIpcBus = (env) => {
           for (const deliver of queued.splice(0)) deliver()
         },
         relay: () => {},
+        flush: () => {},
         reset: () => {
           ipcRenderer.removeAllListeners()
           opened = false
@@ -206,6 +207,7 @@ export const fakeAppCore: CreateAppCore = (env) => {
   const core: AppCore = {
     app,
     load: async () => {},
+    sandboxed: () => false,
     ready: () => {
       if (ready) return
       ready = true

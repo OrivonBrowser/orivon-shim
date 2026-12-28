@@ -33,6 +33,7 @@ import type { SyncFileHandle, SyncWasiFs } from '../../wasi/host.js'
 // that must never drift between the two is which paths COUNT as the root
 // -- a test where the two disagreed about that would validate nothing.
 import { isRootPath } from '../../fs/root.js'
+import { confined } from './confined.js'
 
 /** Mirrors io-errors.ts's ERRNO_TO_CODE -- see this file's own header for why it is re-derived, not imported. */
 const ERRNO_TO_CODE: Readonly<Record<string, string>> = {
@@ -111,7 +112,7 @@ export type SyncDiskFs = SyncWasiFs & {
 }
 
 /** The same disk, answered synchronously: what a Worker's bridge gives the WASI host's synchronous driver. */
-function syncFsOver (resolve: (path: string) => string): SyncDiskFs {
+function syncFsOver (resolve: (path: string, followLast?: boolean) => string): SyncDiskFs {
   const guard = <T>(run: () => T): T => { try { return run() } catch (error) { mapError(error) } }
   const handleOf = (fd: number, appends: boolean): SyncFileHandle => ({
     read: ({ position, length }) => guard(() => {
@@ -131,8 +132,8 @@ function syncFsOver (resolve: (path: string) => string): SyncDiskFs {
     stat: (path) => { denyIfRoot(path); return guard(() => toFileStat(statSync(resolve(path)))) },
     readdir: (path) => { denyIfRoot(path); return guard(() => readdirSync(resolve(path))) },
     mkdir: (path, opts) => { denyIfRoot(path); guard(() => mkdirSync(resolve(path), { recursive: opts?.recursive })) },
-    rm: (path, opts) => { denyIfRoot(path); guard(() => { rmSync(resolve(path), { recursive: opts?.recursive ?? false }) }) },
-    rename: (from, to) => { denyIfRoot(from); denyIfRoot(to); guard(() => { renameSync(resolve(from), resolve(to)) }) }
+    rm: (path, opts) => { denyIfRoot(path); guard(() => { rmSync(resolve(path, false), { recursive: opts?.recursive ?? false }) }) },
+    rename: (from, to) => { denyIfRoot(from); denyIfRoot(to); guard(() => { renameSync(resolve(from, false), resolve(to, false)) }) }
   }
 }
 
@@ -151,7 +152,8 @@ export interface RealDiskFs {
 /** One per test -- a fresh OS temp directory, deleted in `cleanup()`, or `existing`, which is left as it is. */
 export async function createRealDiskFs (existing?: string): Promise<RealDiskFs> {
   const root = existing ?? await mkdtemp(join(tmpdir(), 'orivon-shim-nedb-'))
-  const resolve = (path: string): string => join(root, path)
+  // As the broker does, a link that leads out of the folder is refused.
+  const resolve = (path: string, followLast = true): string => confined(root, join(root, path), followLast)
   const guard = <T>(run: () => T): T => { try { return run() } catch (error) { mapError(error) } }
 
   const fs = {
@@ -162,8 +164,8 @@ export async function createRealDiskFs (existing?: string): Promise<RealDiskFs> 
     mkdir: async (path, opts) => { denyIfRoot(path); try { await mkdir(resolve(path), { recursive: opts?.recursive }) } catch (error) { mapError(error) } },
     readdir: (async (path: string) => { denyIfRoot(path); try { return await readdir(resolve(path)) } catch (error) { mapError(error) } }) as unknown as Orivon['fs']['readdir'],
     stat: async (path) => { denyIfRoot(path); try { return toFileStat(await stat(resolve(path))) } catch (error) { mapError(error) } },
-    rm: async (path, opts) => { denyIfRoot(path); try { await rm(resolve(path), { recursive: opts?.recursive ?? false }) } catch (error) { mapError(error) } },
-    rename: async (from, to) => { denyIfRoot(from); denyIfRoot(to); try { await rename(resolve(from), resolve(to)) } catch (error) { mapError(error) } },
+    rm: async (path, opts) => { denyIfRoot(path); try { await rm(resolve(path, false), { recursive: opts?.recursive ?? false }) } catch (error) { mapError(error) } },
+    rename: async (from, to) => { denyIfRoot(from); denyIfRoot(to); try { await rename(resolve(from, false), resolve(to, false)) } catch (error) { mapError(error) } },
     userSelected: (async () => { throw new Error('not used by nedb-storage.test.ts') }) as Orivon['fs']['userSelected']
   } satisfies Omit<Orivon['fs'], 'rmdir' | 'utimes' | 'chmod'> as Orivon['fs']
 
@@ -200,7 +202,11 @@ export async function createRealDiskFs (existing?: string): Promise<RealDiskFs> 
         return false
       }
     },
-    cleanup: async () => { await settled(); if (existing === undefined) await rm(root, { recursive: true, force: true }) }
+    cleanup: async () => {
+      await settled()
+      // Windows frees a file a moment after the last handle on it is closed, and its folder is not empty until then.
+      if (existing === undefined) await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    }
   }
 }
 

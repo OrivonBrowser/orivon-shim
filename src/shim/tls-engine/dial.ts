@@ -10,7 +10,7 @@ import { getOrivon } from '../orivon-global.js'
 import { retryLimitedListen } from '../limit-retry.js'
 import { dialFrom, type LocalEnd } from '../net/local-end.js'
 import { refusedConnect } from '../net/refused.js'
-import { alpnList } from '../net/tls-options.js'
+import { alpnEntries } from '../net/tls-options.js'
 import { verificationError } from '../net/tls-verify-errors.js'
 import { checkServerIdentity } from '../net/tls-identity.js'
 import { isIP } from '../net/isip.js'
@@ -74,16 +74,15 @@ export class DialFailure extends Error {
   constructor (readonly error: unknown) { super('the connection could not be made') }
 }
 
-/** `wire` as the protocols it names. */
-function protocolNames (wire: Uint8Array): string[] {
-  return alpnList(wire) ?? []
-}
-
+/** `ALPNProtocols` in wire format. A name that comes as bytes goes as those bytes, whatever text they are. */
 function toWire (protocols: unknown): Uint8Array | undefined {
-  const names = alpnList(protocols)
-  if (names === undefined || names.length === 0) return undefined
-  const encoder = new TextEncoder()
-  const parts = names.map((name) => encoder.encode(name))
+  let parts: Uint8Array[]
+  if (protocols instanceof Uint8Array) parts = alpnEntries(protocols).map((entry) => entry.name)
+  else if (Array.isArray(protocols)) {
+    const encoder = new TextEncoder()
+    parts = protocols.flatMap((entry) => typeof entry === 'string' ? [encoder.encode(entry)] : entry instanceof Uint8Array ? [entry] : [])
+  } else return undefined
+  if (parts.length === 0) return undefined
   const out = new Uint8Array(parts.reduce((total, part) => total + 1 + part.length, 0))
   let at = 0
   for (const part of parts) {
@@ -140,20 +139,17 @@ function configureClient (conn: TlsConnection, request: EngineDialRequest): void
 /** The `ALPNCallback` of a server: Node's arguments, and its errors for an answer it did not offer. */
 function alpnChooser (callback: (info: { servername: string | false, protocols: string[] }) => unknown, servername: () => string | false): (offered: Uint8Array) => number {
   return (offered) => {
-    const protocols = protocolNames(offered)
+    // As Node, a name is one character per byte, read as ASCII; its offset is the client's list's own.
+    const entries = alpnEntries(offered).map(({ at, name }) => ({ at, name: Buffer.from(name).toString('ascii') }))
+    const protocols = entries.map((entry) => entry.name)
     const chosen = callback({ servername: servername(), protocols })
     if (chosen === undefined) return -1
-    if (!protocols.includes(chosen as string)) {
+    const found = entries.find((entry) => entry.name === chosen)
+    if (found === undefined) {
       throw codedError(Error, 'ERR_TLS_ALPN_CALLBACK_INVALID_RESULT',
         `ALPN callback returned a value (${String(chosen)}) that did not match any of the client's offered protocols (${protocols.join(', ')})`)
     }
-    // The offset of the chosen name's length byte.
-    let at = 0
-    for (const name of protocols) {
-      if (name === chosen) return at
-      at += 1 + new TextEncoder().encode(name).length
-    }
-    return -1
+    return found.at
   }
 }
 
@@ -269,7 +265,7 @@ export async function dialEngine (request: EngineDialRequest): Promise<EngineDia
     if (state.pending.trace === true || options.enableTrace === true) conn.call('conn_trace')
     if (state.pending.keyCert !== undefined) {
       conn.hold(state.pending.keyCert)
-      conn.call('conn_set_context', engineContext(engine, state.pending.keyCert))
+      conn.call('conn_set_key_cert', engineContext(engine, state.pending.keyCert))
     }
     conn.events.trace = (text) => { console.error(text) }
     const fragment = state.pending.maxSendFragment ?? options.maxSendFragment
@@ -285,10 +281,16 @@ export async function dialEngine (request: EngineDialRequest): Promise<EngineDia
   }
 }
 
+/** The protocol agreed, one character per byte as Node reads it. */
+function negotiated (conn: TlsConnection): string | false {
+  const name = conn.bytes('alpn')
+  return name === undefined ? false : Buffer.from(name).toString('latin1')
+}
+
 function serverVerdict (conn: TlsConnection, request: EngineDialRequest): EngineVerdict {
   const { options } = request
   const servername = conn.text('servername') ?? false
-  const alpnProtocol = conn.text('alpn') ?? false
+  const alpnProtocol = negotiated(conn)
   if (options.requestCert !== true) return { authorized: false, authorizationError: null, error: undefined, alpnProtocol, servername }
   const found = request.state.verifyResult()
   if (found.code === 0) return { authorized: true, authorizationError: null, error: undefined, alpnProtocol, servername }
@@ -299,7 +301,7 @@ function serverVerdict (conn: TlsConnection, request: EngineDialRequest): Engine
 
 function clientVerdict (conn: TlsConnection, request: EngineDialRequest, rejectUnauthorized: boolean): EngineVerdict {
   const { options, state } = request
-  const alpnProtocol = conn.text('alpn') ?? false
+  const alpnProtocol = negotiated(conn)
   const ocsp = conn.bytes('conn_get_ocsp')
   if (options.requestOCSP === true) request.emit('OCSPResponse', ocsp ?? null)
   const minDHSize = typeof options.minDHSize === 'number' ? options.minDHSize : 1024

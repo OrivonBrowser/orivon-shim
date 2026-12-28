@@ -158,9 +158,10 @@ async function connectHttp (server: ProxyServer, target: string, options: Tunnel
       const realm = basicRealm(head.filter((line) => /^proxy-authenticate:/i.test(line)).map((line) => line.slice(line.indexOf(':') + 1)))
       options.auth.keep(undefined)
       if (asked >= MAX_ASKS) throw proxyError('net::ERR_TUNNEL_CONNECTION_FAILED')
+      // Closed before the app is asked: the proxy may drop it meanwhile, with nobody listening. It is made again.
+      socket.destroy()
       credentials = await options.auth.ask(challengeOf(server, 'basic', realm))
       if (credentials === undefined) throw proxyError('net::ERR_TUNNEL_CONNECTION_FAILED')
-      socket.destroy()
     } catch (error) {
       socket.destroy()
       throw error
@@ -185,10 +186,10 @@ async function connectSocks5 (server: ProxyServer, host: string, port: number, o
       if (method === 2) {
         if (credentials === undefined) {
           if (asked >= MAX_ASKS) throw proxyError(failed)
+          // Closed before the app is asked: the proxy may drop it meanwhile, with nobody listening. It is made again.
+          socket.destroy()
           credentials = await options.auth.ask(challengeOf(server, 'basic', ''))
           if (credentials === undefined) throw proxyError(failed)
-          // The proxy may give up on a connection while the app is asked: it is made again.
-          socket.destroy()
           continue
         }
         const name = Buffer.from(credentials.username)

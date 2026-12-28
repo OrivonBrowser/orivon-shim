@@ -51,17 +51,22 @@ export function single (value: unknown): unknown {
   return Array.isArray(value) && value.length === 1 ? value[0] : value
 }
 
+/** Each name of a list in wire format (length-prefixed), with the offset of its length byte. */
+export function alpnEntries (wire: Uint8Array): Array<{ at: number, name: Uint8Array }> {
+  const entries: Array<{ at: number, name: Uint8Array }> = []
+  for (let at = 0; at < wire.length;) {
+    const length = wire[at] ?? 0
+    entries.push({ at, name: wire.subarray(at + 1, at + 1 + length) })
+    at += 1 + length
+  }
+  return entries
+}
+
 /** ALPNProtocols as Node takes it: an array of strings or buffers, or one buffer in wire format (length-prefixed). */
 export function alpnList (value: unknown): string[] | undefined {
   if (Array.isArray(value)) return value.map(pemText).filter((entry): entry is string => entry !== undefined)
   if (!(value instanceof Uint8Array)) return undefined
-  const names: string[] = []
-  for (let at = 0; at < value.length;) {
-    const length = value[at] ?? 0
-    names.push(decoder.decode(value.subarray(at + 1, at + 1 + length)))
-    at += 1 + length
-  }
-  return names
+  return alpnEntries(value).map(({ name }) => decoder.decode(name))
 }
 
 export function unsupported (api: string, what: string, why: string): OrivonShimError {

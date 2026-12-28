@@ -74,7 +74,16 @@ describe('openRequest', () => {
       expect(() => openRequest(flags)).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_VALUE', message: expect.stringContaining("The argument 'flags' is invalid") }))
     }
     expect(() => openRequest({} as never)).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_VALUE' }))
-    for (const flags of ['r', 'r+', 'rs+', 'sr+', 'w', 'wx', 'xw+', 'a', 'as+', 'ax']) expect(openRequest(flags).flags).toBe(flags)
+    for (const flags of ['r', 'r+', 'rs', 'rs+', 'w', 'wx', 'w+', 'wx+', 'a', 'a+', 'ax', 'ax+']) expect(openRequest(flags).flags).toBe(flags)
+  })
+})
+
+describe('the other spellings Node takes', () => {
+  it.each([
+    ['sr', 'rs', false], ['sr+', 'rs+', false], ['xw', 'wx', false], ['xw+', 'wx+', false], ['xa', 'ax', false], ['xa+', 'ax+', false],
+    ['as', 'a', true], ['sa', 'a', true], ['as+', 'a+', true], ['sa+', 'a+', true]
+  ])('opens %s as %s', (given, taken, synchronous) => {
+    expect(openRequest(given)).toEqual({ flags: taken, synchronous, directory: false })
   })
 })
 

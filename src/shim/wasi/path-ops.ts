@@ -40,8 +40,9 @@ function assertTrailingSlashFits (resolved: ResolvedPath, stat: FileStat | undef
   if (resolved.trailingSlash && stat !== undefined && !stat.isDirectory) throw new PathError(Errno.NOTDIR)
 }
 
-function refuseRoot (resolved: ResolvedPath, errno: number): void {
-  if (isRootPath(resolved.path)) throw new PathError(errno)
+/** A call that changes a directory's entry is refused for the descriptor's own directory, as for the root. */
+function refuseOwn (resolved: ResolvedPath, errno: number): void {
+  if (isRootPath(resolved.path) || resolved.isBase === true) throw new PathError(errno)
 }
 
 /**
@@ -57,8 +58,8 @@ export function openFlags (intent: OpenIntent, exists: boolean): string {
 
 /**
  * Opens with the flags `openFlags` picks. A file that appeared between the
- * `stat` and a create without EXCL is simply opened: the program asked for
- * O_CREAT, not O_EXCL, so it must not see EEXIST.
+ * `stat` and a create without EXCL is simply opened, emptied where O_TRUNC
+ * asks: the program asked for O_CREAT, not O_EXCL, so it must not see EEXIST.
  */
 function * openFile (path: string, intent: OpenIntent, exists: boolean): Op<FileEntry['handle']> {
   try {
@@ -66,7 +67,7 @@ function * openFile (path: string, intent: OpenIntent, exists: boolean): Op<File
   } catch (error) {
     const raced = !exists && !intent.excl && (error as { code?: unknown } | null)?.code === 'exists'
     if (!raced) throw error
-    return yield * fsCall<FileEntry['handle']>('open', path, openFlags({ ...intent, trunc: false }, true))
+    return yield * fsCall<FileEntry['handle']>('open', path, openFlags(intent, true))
   }
 }
 
@@ -128,14 +129,14 @@ export function * filestatPath (ctx: HostContext, given: ResolvedPath): Op<Files
 }
 
 export function * createDirectory (resolved: ResolvedPath): Op<void> {
-  refuseRoot(resolved, Errno.EXIST)
+  refuseOwn(resolved, Errno.EXIST)
   yield * fsCall('mkdir', resolved.path)
   yield * changed(resolved.path)
 }
 
 /** The broker removes a directory only recursively, so it is moved aside first: nothing can then be added to it by its name. */
 export function * removeDirectory (ctx: HostContext, resolved: ResolvedPath): Op<void> {
-  refuseRoot(resolved, Errno.INVAL)
+  refuseOwn(resolved, Errno.INVAL)
   const stat = yield * ctx.stat(resolved.path)
   if (!stat.isDirectory) throw new PathError(Errno.NOTDIR)
   yield * assertEmpty(resolved.path)
@@ -167,7 +168,7 @@ function * assertEmpty (path: string): Op<void> {
 }
 
 export function * unlinkFile (ctx: HostContext, resolved: ResolvedPath): Op<void> {
-  refuseRoot(resolved, Errno.ISDIR)
+  refuseOwn(resolved, Errno.ISDIR)
   const stat = yield * ctx.stat(resolved.path)
   if (stat.isDirectory) throw new PathError(Errno.ISDIR)
   assertTrailingSlashFits(resolved, stat)
@@ -176,8 +177,8 @@ export function * unlinkFile (ctx: HostContext, resolved: ResolvedPath): Op<void
 }
 
 export function * renamePath (ctx: HostContext, from: ResolvedPath, to: ResolvedPath): Op<void> {
-  refuseRoot(from, Errno.ACCES)
-  refuseRoot(to, Errno.ACCES)
+  refuseOwn(from, Errno.ACCES)
+  refuseOwn(to, Errno.ACCES)
   const source = yield * ctx.stat(from.path)
   assertTrailingSlashFits(from, source)
   if (to.trailingSlash && !source.isDirectory) throw new PathError(Errno.NOTDIR)
@@ -218,7 +219,7 @@ function * linked (order: Order, made: string): Op<void> {
 /** `symlink(target, at)`, kept as fs.symlink keeps one, `target` as written. */
 export function * createSymlink (ctx: HostContext, at: ResolvedPath, target: string): Op<void> {
   if (target === '') throw new PathError(Errno.NOENT)
-  refuseRoot(at, Errno.EXIST)
+  refuseOwn(at, Errno.EXIST)
   if ((yield * ctx.statIfExists(at.path)) !== undefined) throw new PathError(Errno.EXIST)
   if (at.trailingSlash) throw new PathError(Errno.NOENT)
   if (encodeUtf8(target).length > MAX_TARGET) throw new PathError(Errno.NAMETOOLONG)
@@ -230,7 +231,8 @@ export function * createSymlink (ctx: HostContext, at: ResolvedPath, target: str
 /** `link(from, to)`, and the one place that makes a second name for a file: the name is one `fs.link` would make. A link that is not followed gets a second name itself. */
 export function * createHardLink (ctx: HostContext, from: ResolvedPath, to: ResolvedPath): Op<void> {
   yield * statPath(ctx, from)
-  if ((yield * ctx.statIfExists(to.path)) !== undefined || isRootPath(to.path)) throw new PathError(Errno.EXIST)
+  refuseOwn(to, Errno.EXIST)
+  if ((yield * ctx.statIfExists(to.path)) !== undefined) throw new PathError(Errno.EXIST)
   if (to.trailingSlash) throw new PathError(Errno.NOENT)
   yield * assertParent(ctx, to.path)
   if (isRootPath(from.path) || !hasStore()) throw new PathError(Errno.PERM)

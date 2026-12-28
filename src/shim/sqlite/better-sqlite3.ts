@@ -9,7 +9,7 @@ import { DatabaseSync, exportDatabase, importDatabase, registerScalarFunction } 
 import type { FunctionValue, ScalarFunction } from './functions.js'
 import { backupDatabase, type BackupInfo } from './better-sqlite3-backup.js'
 import { orivonSqliteFiles } from './files.js'
-import { Statement, type StatementHost } from './better-sqlite3-statement.js'
+import { asBuffer, Statement, type StatementHost } from './better-sqlite3-statement.js'
 import { guarded, notOpen, SqliteError } from './better-sqlite3-errors.js'
 
 export { SqliteError }
@@ -76,7 +76,7 @@ function scalarFunction (name: string, options: Record<string, unknown>, fn: Sca
     directOnly,
     integers: () => (ownIntegers ?? defaults.safeIntegers) ? 'bigint' : 'lossy',
     rules: 'better-sqlite3',
-    fn: (...args) => Reflect.apply(fn, undefined, args) as unknown
+    fn: (...args) => Reflect.apply(fn, undefined, args.map(asBuffer)) as unknown
   }
 }
 

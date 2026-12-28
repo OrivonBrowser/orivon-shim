@@ -3,7 +3,7 @@
 
 import type { OpenRequest } from './flags.js'
 import { storeFs } from './link-store.js'
-import { hasLinks, linkTargetOf, linkTargetOfSync } from './links.js'
+import { hasLinks, linkTargetOf, linkTargetOfSync, tableVersion } from './links.js'
 import { confine, confineSync, fsError, guarded, pathText, type PathLike } from './paths.js'
 import { keyOf } from './store-keys.js'
 import { guardedSync, syncFs } from './sync-orivon.js'
@@ -28,8 +28,9 @@ export async function refuseLink (path: PathLike, request: Pick<OpenRequest, 'fl
 export async function isKeptLink (path: PathLike, syscall: string): Promise<boolean> {
   const at = await confine(path, syscall, false)
   if (!hasLinks()) return false
+  const since = tableVersion()
   const stat = await guarded(async () => await storeFs().stat(at), { syscall, path }).catch(() => undefined)
-  return stat !== undefined && await linkTargetOf(keyOf(at), stat) !== undefined
+  return stat !== undefined && await linkTargetOf(keyOf(at), stat, false, since) !== undefined
 }
 
 export function refuseLinkSync (path: PathLike, request: Pick<OpenRequest, 'flags' | 'noFollow'>): void {

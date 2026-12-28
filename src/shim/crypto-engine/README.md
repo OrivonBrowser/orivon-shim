@@ -26,6 +26,10 @@ release, set `WASI_SDK_PATH` to an unpacked wasi-sdk and run
 The module is compiled synchronously at the first cipher a program makes, as `createCipheriv` returns at once: Chromium
 takes a synchronous compile of up to 8 MB on a page's main thread. A program that names no cipher does not carry it.
 
+The module counts in C `int`s, so no room past 2^31 - 1 bytes is asked of it, and `update` hands a long piece to it in
+parts of 4 MiB in every mode but CCM, XTS and key wrap, which need it whole (and so take up to about 1 GiB here, where
+Node takes 2 GiB).
+
 The legacy provider is not built, as Node loads none of it: `bf`, `cast5`, `rc2`, `rc4`, `seed`, `idea`, single DES and
 `desx` are named by `getCipherInfo` and refused with `ERR_OSSL_EVP_UNSUPPORTED`. The AES-CBC-HMAC ciphers are OpenSSL's
 x86 assembly, so they run as AES-CBC with no padding over whole blocks, which is what they are without the TLS record

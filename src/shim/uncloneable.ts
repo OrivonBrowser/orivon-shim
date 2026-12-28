@@ -59,6 +59,9 @@ function walk (value: unknown, seen: Set<object>): void {
     for (const item of Set.prototype.values.call(value) as Iterable<unknown>) walk(item, seen)
     return
   }
+  // What holds only bytes or characters: a clone copies none of its named properties, and listing its keys would make a
+  // string for every element.
+  if (ArrayBuffer.isView(value) || hasBrand(() => arrayBufferLength.call(value)) || hasBrand(() => String.prototype.valueOf.call(value))) return
   // The own enumerable string keys are what a clone copies. A getter is not run here: the clone runs it once, and a
   // second run would be visible to the program.
   for (const key of Object.keys(value)) {

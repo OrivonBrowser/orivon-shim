@@ -7,7 +7,8 @@ import type { Stage } from './rewrite.js'
 
 export interface Input {
   readInput: () => Promise<Uint8Array>
-  feedInput: (sink: { write: (data: Uint8Array) => void, end: () => void }) => void
+  /** `taken` is called once a command has the bytes; only input from outside the shell is told. */
+  feedInput: (sink: { write: (data: Uint8Array, taken?: () => void) => void, end: () => void }) => void
 }
 
 export interface Io extends Input {
@@ -81,6 +82,7 @@ async function filter (stage: Stage, from: Channel, io: Io, run: RunStage, close
     let left = head?.count ?? 0
     let kept: Uint8Array = new Uint8Array(0)
     let status = through ? 0 : 1
+    let ran = false
     let finished = false
     let work = Promise.resolve()
     const finish = (code: number): void => {
@@ -91,6 +93,7 @@ async function filter (stage: Stage, from: Channel, io: Io, run: RunStage, close
     }
     const batch = async (data: Uint8Array): Promise<void> => {
       if (finished) return
+      ran = true
       const code = await run(stage.script, io, data)
       if (code === 0) status = 0
       else if (code > 1) status = code
@@ -124,6 +127,8 @@ async function filter (stage: Stage, from: Channel, io: Io, run: RunStage, close
       write: take,
       end: () => {
         if (!through && kept.byteLength > 0) { const last = kept; work = work.then(async () => { await batch(last) }) }
+        // A filter given nothing still runs once: what it answers then is the tool's own status.
+        work = work.then(async () => { if (!through && !ran) await batch(new Uint8Array(0)) })
         work.then(() => { finish(status) }, fail)
       }
     })

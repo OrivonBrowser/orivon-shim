@@ -17,6 +17,7 @@ import { EMPTY_STDIN } from '../wasi/stdio.js'
 import { isTermination } from '../wasi/termination.js'
 import { msToNs } from '../wasi/time.js'
 import { type ErrorCode, InputStream, type IoError, OutputStream } from './io.js'
+import { isShimFolder } from '../wasi/root-marks.js'
 
 export type DescriptorType = 'unknown' | 'directory' | 'regular-file'
 
@@ -126,11 +127,14 @@ export class Descriptor {
 
   #resolve (path: string): ResolvedPath {
     if (this.#target.kind !== 'directory') throw 'not-directory'
+    let resolved: ResolvedPath
     try {
-      return resolveGuestPath({ kind: 'directory', path: this.#target.path }, path)
+      resolved = resolveGuestPath({ kind: 'directory', path: this.#target.path }, path)
     } catch (error) {
       throw errorCodeOf(error)
     }
+    if (isShimFolder(resolved.path)) throw 'no-entry'
+    return resolved
   }
 
   readViaStream (offset: bigint): InputStream {
@@ -204,8 +208,9 @@ export class Descriptor {
     const { path } = this.#target
     const ctx = this.#ctx
     const names = await this.#run(fsCall<readonly string[]>('readdir', path))
-    const entries = await Promise.all(names.map(async (name) => {
-      const at = path === '.' ? name : `${path}/${name}`
+    const childOf = (name: string): string => path === '.' ? name : `${path}/${name}`
+    const entries = await Promise.all(names.filter((name) => !isShimFolder(childOf(name))).map(async (name) => {
+      const at = childOf(name)
       const stat = await this.#run(ctx.statIfExists(at))
       return { type: stat === undefined ? 'unknown' as const : statOf(at, stat).type, name }
     }))

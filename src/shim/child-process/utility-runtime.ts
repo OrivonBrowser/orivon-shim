@@ -31,6 +31,7 @@ import type { ParentChannel } from '../worker/parent.js'
 import type { RealmsKnown } from '../worker/realm-views.js'
 import { type ForkScope, routeConsole, setupChildProcess } from '../worker/runtime-fork.js'
 import { takeSiteAddress } from './utility-address.js'
+import { fileURLToPath } from '../polyfills/url-file.js'
 
 /** What the page posts to start a process: the launch's own start, and the two ports of the Worker. */
 export interface UtilityProcessStart extends UtilityStart {
@@ -129,7 +130,7 @@ function absolutePath (id: unknown): string | undefined {
   if (id.startsWith('/')) return id
   if (!id.startsWith('file:')) return undefined
   try {
-    return decodeURIComponent(new URL(id).pathname)
+    return fileURLToPath(id, { windows: false })
   } catch {
     return undefined
   }

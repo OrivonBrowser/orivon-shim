@@ -13,7 +13,7 @@
 // answered in every case, also where it is let go.
 
 import type { Orivon } from '../../contracts/capability-api.js'
-import { servedFilesFs } from './served-files-fs.js'
+import { servedFilesFs, type Later } from './served-files-fs.js'
 import type { StoreFs } from '../fs/link-store.js'
 import type { SocketNet } from '../wasi-p2/addresses.js'
 import { stamp } from '../wasix/stamp.js'
@@ -116,14 +116,14 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
 export interface Ready { readonly bytes: Uint8Array, readonly made: Prepared }
 
 /** Whether `start` asks for what was started as `held`. */
-export function asksFor ({ program, args, env, preopens, pid, ppid, pipes, ipc, terminal, detached, programs, filesAhead }: SpawnStart, held: HeldStart): boolean {
+export function asksFor ({ program, args, env, preopens, pid, ppid, pipes, ipc, terminal, detached, programs, filesAhead, sockets, devices }: SpawnStart, held: HeldStart): boolean {
   return program.kind === 'threaded' && program.path === held.path && program.key === held.key && same(args.slice(0, held.args.length), held.args) && sameEnv(env, held.env) &&
     same(preopens, held.preopens) && pid === held.pid && ppid === held.ppid && same(pipes ?? [], held.pipes ?? []) && filesAhead === true &&
-    ipc === undefined && terminal === undefined && detached === undefined && programs === undefined
+    ipc === undefined && terminal === undefined && detached === undefined && programs === undefined && sockets === undefined && devices === undefined
 }
 
 /** What the page that asked brings: `fs` is the one its kernel is to read. */
-export interface Page { readonly orivon: Orivon, readonly fs: StoreFs, readonly input: InputSource | undefined, readonly folder: string }
+export interface Page { readonly orivon: Orivon, readonly fs: StoreFs, readonly input: InputSource | undefined, readonly folder: string, readonly later?: Later | undefined }
 
 export class Held {
   readonly #family: Family
@@ -186,9 +186,9 @@ export class Held {
   }
 
   /** From here on the page answers what it asks, and what it has asked. */
-  #meet ({ files, resources }: SpawnStart, { orivon, fs, folder }: Page): void {
+  #meet ({ files, resources }: SpawnStart, { orivon, fs, folder, later }: Page): void {
     if (resources !== undefined) this.#kernel.allow(resources)
-    this.#fs.attach(servedFilesFs(fs, [...files ?? [], ...this.#files], folder))
+    this.#fs.attach(servedFilesFs(fs, [...files ?? [], ...this.#files], folder, later))
     this.#net.attach(orivon.net as unknown as SocketNet)
   }
 

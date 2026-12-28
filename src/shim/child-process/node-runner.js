@@ -7,23 +7,6 @@ const proc = globalThis.process
 const spec = JSON.parse(proc.argv[2])
 const nodeRequire = globalThis.require
 
-// The signals a program listens for are told to the parent, which then delivers them (child-signals-install.ts does this for a bundle).
-const INSTALLED = Symbol.for('orivon.child_process.signals')
-if (!proc[INSTALLED] && typeof proc.send === 'function') {
-  proc[INSTALLED] = true
-  const send = proc.send
-  const emit = proc.emit
-  const handled = ['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGQUIT', 'SIGUSR2', 'SIGBREAK']
-  const report = (signal, listening) => { if (proc.connected) send.call(proc, { cmd: 'NODE_ORIVON_SIGNALS', signal, listening }) }
-  proc.emit = function (event, ...args) {
-    const message = args[0]
-    if (event === 'internalMessage' && message?.cmd === 'NODE_ORIVON_SIGNAL') return emit.call(proc, message.signal, message.signal)
-    return emit.call(proc, event, ...args)
-  }
-  proc.on('newListener', (event) => { if (handled.includes(event) && proc.listenerCount(event) === 0) report(event, true) })
-  proc.on('removeListener', (event) => { if (handled.includes(event) && proc.listenerCount(event) === 0) report(event, false) })
-}
-
 if (!spec.ipc) {
   // Node gives a child started with no channel none of the channel's members.
   for (const name of ['send', 'connected', 'channel', 'disconnect']) proc[name] = undefined
@@ -35,7 +18,14 @@ proc.execArgv = spec.execArgv
 const path = nodeRequire('path')
 const fs = nodeRequire('fs')
 
-const load = (name) => import(/* @vite-ignore */ new URL(name, spec.origin).href)
+/** `name` against the site; an http(s) address on another origin is refused, as Node refuses to import one. */
+function siteAddress (name, asked = name) {
+  const url = new URL(name, spec.origin)
+  if ((url.protocol === 'http:' || url.protocol === 'https:') && url.origin !== new URL(spec.origin).origin) throw moduleNotFound(asked)
+  return url.href
+}
+
+const load = (name) => import(/* @vite-ignore */ siteAddress(name))
 
 function compile (source, filename, loaded) {
   const require = nodeRequire('module').createRequire(filename)
@@ -81,7 +71,7 @@ function readStdin () {
     // Nothing else holds the child while the program comes.
     const hold = setInterval(() => {}, 1000)
     proc.stdin.on('data', (chunk) => chunks.push(chunk))
-    proc.stdin.on('end', () => { clearInterval(hold); resolve(chunks.join('')) })
+    proc.stdin.on('end', () => { clearInterval(hold); resolve(nodeRequire('buffer').Buffer.concat(chunks).toString('utf8')) })
   })
 }
 
@@ -103,9 +93,11 @@ async function runFile (given) {
   const file = await resolveScript(given)
   if (file === undefined) {
     // A script the site serves rather than one in its folder.
-    const response = await fetch(new URL(given, spec.origin)).catch(() => undefined)
+    // A backslash, a tab, a line break, `?` and `#` are part of a file's name, not of an address.
+    const address = siteAddress(given.replace(/[\\\t\n\r?#]/g, encodeURIComponent), given)
+    const response = await fetch(address).catch(() => undefined)
     if (response?.ok !== true || (response.headers.get('content-type') ?? '').includes('text/html')) throw moduleNotFound(given)
-    if (!spec.check) await load(given)
+    if (!spec.check) await load(address)
     return
   }
   const source = await fs.promises.readFile(file, 'utf8')

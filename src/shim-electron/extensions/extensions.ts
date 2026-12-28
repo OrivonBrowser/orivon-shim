@@ -7,6 +7,7 @@ import { EventEmitter } from '../emitter.js'
 import { electronEvent } from '../window-load.js'
 import { tabOfContents } from './chrome-api.js'
 import type { ExtensionEnv, Loaded, PageTarget, Contents } from './host.js'
+import { end } from './hub.js'
 import { injectPage, ownFrames } from './inject.js'
 import { documentContext, extensionPath, startBackground, writeExtensionPage } from './pages.js'
 import { readExtension } from './manifest.js'
@@ -19,8 +20,10 @@ export interface ExtensionsDeps {
   readonly env: Omit<ExtensionEnv, 'pagesOf'>
   /** The realm of the page of `contents`, where it has one. */
   readonly realmOf: (contents: Contents) => RealmGlobal | undefined
-  /** `app.getPath('userData')`, under which storage is kept. */
+  /** `app.getPath('userData')`, under which the default session's storage is kept. */
   readonly folder: () => string
+  /** The folder of a session's own data, under which its storage is kept; `undefined` for the default session. */
+  readonly own?: ((session: unknown) => string | undefined) | undefined
   readonly write: (path: string, text: string) => void
   /** Whether `session` is one whose data is kept between runs; a temporary one loads no extension. */
   readonly persistent: (session: unknown) => boolean
@@ -130,11 +133,16 @@ export function createExtensions (deps: ExtensionsDeps): ExtensionModel {
     }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] })
   }
 
+  /** What ends the context of the extension page a frame shows: the next one written into it takes its place. */
+  const showing = new WeakMap<object, () => void>()
+
   const extensionContext = (loaded: Loaded, frame: PageWindow, path: string, address: string): Promise<void> => {
     let done = (): void => {}
     const ready = new Promise<void>((resolve) => { done = resolve })
+    showing.get(frame)?.()
     const context = documentContext(env, loaded, frame as never, 'page', ready, () => forSession(loaded.session), address)
-    ;(frame as unknown as { addEventListener?: (type: string, listener: () => void) => void }).addEventListener?.('pagehide', () => { context.dead = true })
+    const gone = (): void => { end(loaded.contexts, context) }
+    showing.set(frame, gone)
     // A page shown in a window or in a frame of a page is in that tab, as Chrome says of a sender.
     const where = (): PageTarget | undefined => env.contentsOf(loaded.session).flatMap(pagesOf).find((each) => each.realm === (frame as unknown))
     const sender = context.sender
@@ -145,7 +153,9 @@ export function createExtensions (deps: ExtensionsDeps): ExtensionModel {
         return found === undefined ? sender() : { ...sender(), tab: tabOfContents(found.contents), frameId: found.frameId }
       }
     })
-    return writeExtensionPage(env, loaded, frame, path).finally(done)
+    // Listened for once the page is written: `document.open()` takes every listener off the window.
+    const written = (): void => { (frame as unknown as { addEventListener?: (type: string, listener: () => void) => void }).addEventListener?.('pagehide', gone) }
+    return writeExtensionPage(env, loaded, frame, path, written).finally(done)
   }
 
   const remove = (session: unknown, id: string): boolean => {
@@ -153,8 +163,7 @@ export function createExtensions (deps: ExtensionsDeps): ExtensionModel {
     const loaded = state?.loaded.get(id)
     if (state === undefined || loaded === undefined) return false
     state.loaded.delete(id)
-    for (const context of loaded.contexts) context.dead = true
-    loaded.contexts.clear()
+    for (const context of [...loaded.contexts]) end(loaded.contexts, context)
     for (const off of loaded.dispose.splice(0)) off()
     emit(session, 'extension-unloaded', loaded.extension)
     return true
@@ -166,12 +175,32 @@ export function createExtensions (deps: ExtensionsDeps): ExtensionModel {
     }
   }
 
-  const installedState = (id: string, version: string): { reason: 'install' | 'update', previousVersion?: string } | undefined => {
-    const path = `${deps.folder()}/Extension State/${id}.json`
-    let previous: string | undefined
-    try { previous = (JSON.parse(env.files.read(path) ?? '{}') as { version?: string }).version } catch {}
+  const stateFile = (folder: string, id: string): string => `${folder}/Extension State/${id}.json`
+  const settingsFile = (folder: string, id: string): string => `${folder}/Extension Settings/${id}.json`
+  const stateIn = (path: string): { version?: string, apart?: boolean } => {
+    try { return JSON.parse(env.files.read(path) ?? '{}') as { version?: string, apart?: boolean } } catch { return {} }
+  }
+
+  /**
+   * A state file without `apart` is of a run that kept one folder for every session. A partition with nothing of its own
+   * takes a copy of what is there, unless the default session or another partition has had it since.
+   */
+  const takeShared = (id: string, folder: string): void => {
+    if (env.files.read(stateFile(folder, id)) !== undefined || env.files.read(settingsFile(folder, id)) !== undefined) return
+    const shared = stateIn(stateFile(deps.folder(), id))
+    if (shared.version === undefined || shared.apart === true) return
+    for (const file of [stateFile, settingsFile]) {
+      const text = env.files.read(file(deps.folder(), id))
+      if (text !== undefined) deps.write(file(folder, id), text)
+    }
+    deps.write(stateFile(deps.folder(), id), JSON.stringify({ ...shared, apart: true }))
+  }
+
+  const installedState = (folder: string, id: string, version: string): { reason: 'install' | 'update', previousVersion?: string } | undefined => {
+    const path = stateFile(folder, id)
+    const { version: previous, apart } = stateIn(path)
+    if (previous !== version || apart !== true) deps.write(path, JSON.stringify({ version, apart: true }))
     if (previous === version) return undefined
-    deps.write(path, JSON.stringify({ version }))
     return previous === undefined ? { reason: 'install' } : { reason: 'update', previousVersion: previous }
   }
 
@@ -188,10 +217,13 @@ export function createExtensions (deps: ExtensionsDeps): ExtensionModel {
     }
     if (read.warnings.length > 0) console.warn(`(electron) ExtensionLoadWarning: Warnings loading extension at ${path}:\n  ${read.warnings.join('\n  ')}`)
     remove(session, read.id)
+    const own = deps.own?.(session)
+    if (own !== undefined) takeShared(read.id, own)
+    const folder = (): string => own ?? deps.folder()
     const extension = Object.freeze({ id: read.id, manifest: read.manifest, name: read.name, path, url: `chrome-extension://${read.id}/`, version: read.version })
     const loaded: Loaded = {
       extension, read, session,
-      store: createStore(storeFile({ read: env.files.read, write: deps.write }, deps.folder, read.id)),
+      store: createStore(storeFile({ read: env.files.read, write: deps.write }, folder, read.id)),
       allowFileAccess: options?.allowFileAccess === true,
       contexts: new Set(),
       registered: new Map(),
@@ -204,7 +236,7 @@ export function createExtensions (deps: ExtensionsDeps): ExtensionModel {
     if (state === undefined) { state = { loaded: new Map(), api: apiOf(session) }; sessions.set(session, state) }
     state.loaded.set(read.id, loaded)
     emit(session, 'extension-loaded', extension)
-    try { startBackground(env, loaded, installedState(read.id, read.version), () => forSession(session)) } catch (error) { env.report(error) }
+    try { startBackground(env, loaded, installedState(folder(), read.id, read.version), () => forSession(session)) } catch (error) { env.report(error) }
     emit(session, 'extension-ready', extension)
     return extension
   }

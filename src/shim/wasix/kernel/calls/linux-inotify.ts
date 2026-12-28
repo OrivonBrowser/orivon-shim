@@ -54,7 +54,7 @@ async function addWatch (call: Call, fd: number, pathPtr: bigint, mask: number):
   const stat = await vfs.stat(call.process.cwd, path, follow, call)
   const isDirectory = stat.filetype === Filetypes.DIRECTORY
   if ((mask & IN.ONLYDIR) !== 0 && !isDirectory) refuse(E.NOTDIR)
-  const { place, path: resolved } = await vfs.resolve(call.process.cwd, path, follow)
+  const { place, path: resolved } = await vfs.resolve(call.process.cwd, path, follow, call)
   // A device or a made-up file never changes, but Linux watches it without complaint.
   const name = eventPath(place) ?? `v${resolved}`
   if (call.fds.get(fd)?.file !== instance) refuse(E.BADF)

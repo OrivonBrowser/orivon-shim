@@ -5,7 +5,7 @@
 
 import { markOtherSite, markServed as markHandled, otherSiteOf } from './answer-source.js'
 import { markServed, servedPath } from './file-response.js'
-import type { SchemeTable } from './protocol.js'
+import { asPageRequest, isPageHeaders, type SchemeTable } from './protocol.js'
 import type { AnswerHead, HookTrip, Outgoing, RequestHooks } from './web-request.js'
 import { internalRedirect, netError } from './web-request.js'
 import type { ResourceType } from './web-request-filter.js'
@@ -15,7 +15,9 @@ export function heardBy (table: SchemeTable, hooks: () => RequestHooks | undefin
   return {
     handles: table.handles,
     onFirst: table.onFirst,
-    serve: async (request, type: ResourceType = 'xhr') => await table.serve(request, type, hooks()?.trip({ resourceType: type, webContents: contents, initiatorOrigin: origin }, request.signal))
+    serve: async (request, type: ResourceType = 'xhr', _trip, asking) => await table.serve(request, type,
+      hooks()?.trip({ resourceType: type, webContents: contents, initiatorOrigin: asking?.origin ?? origin }, request.signal),
+      { session: (contents as { readonly session?: unknown }).session, ...asking })
   }
 }
 
@@ -38,7 +40,8 @@ export async function askBefore (trip: HookTrip, request: Request): Promise<{ re
   trip.sendHeaders(outgoing, given)
   const sent = new Request(request, { headers })
   // One that carries what a `Request` takes from no page (`isolated-page.ts`, the question before a page's request) keeps it.
-  if (Object.hasOwn(request, 'headers')) Object.defineProperty(sent, 'headers', { value: headers })
+  if (isPageHeaders(request.headers)) asPageRequest(sent, headers.get('origin') ?? 'null', headers)
+  else if (Object.hasOwn(request, 'headers')) Object.defineProperty(sent, 'headers', { value: headers })
   return { sent, outgoing }
 }
 

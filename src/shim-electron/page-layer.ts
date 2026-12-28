@@ -223,6 +223,19 @@ export function onModal (realm: LayerRealm, tell: () => void): void {
   hostOf(realm).covered.add(tell)
 }
 
+/** Moves the layers opened over `root` to `parent`, each shown as it was: a dialog taken out of the document is no longer modal until it is shown again. */
+function lift (root: Element, parent: Node): void {
+  for (const child of Array.from(root.children)) {
+    if (!child.classList.contains('layer')) continue
+    parent.appendChild(child)
+    if (child.tagName === 'DIALOG') {
+      // Not `close()`, whose event would dismiss it.
+      child.removeAttribute('open')
+      ;(child as HTMLDialogElement).showModal()
+    } else (child as HTMLElement).showPopover?.()
+  }
+}
+
 export function createPageLayer (realm: LayerRealm, theme: LayerTheme): PageLayer {
   return {
     open (content, { modal, css, onDismiss, onLost }) {
@@ -263,6 +276,8 @@ export function createPageLayer (realm: LayerRealm, theme: LayerTheme): PageLaye
         const held = root.contains(host.shadow.activeElement) || document.activeElement === null || document.activeElement === document.body
         const at = host.modals.indexOf(root)
         if (at !== -1) host.modals.splice(at, 1)
+        // What was opened over it is inside it, and stays up.
+        if (root.parentNode !== null) lift(root, root.parentNode)
         if (modal && (root as HTMLDialogElement).open) (root as HTMLDialogElement).close()
         root.remove()
         host.watched.delete(lose)

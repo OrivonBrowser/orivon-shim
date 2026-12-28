@@ -1,12 +1,8 @@
 // WASI 0.2's socket addresses and error codes, and the names a program
-// resolved. A program resolves a name and then connects to an address, while
-// an app's grants usually name hosts: connecting by the name the program
-// resolved lets the broker check the grant it would check for Node's
-// net.connect(name), and re-resolve it itself. Where several resolved names
-// share an address, the one resolved last is asked for; an address the
-// program did not resolve is passed as it is, and the broker decides.
+// resolved, which ./by-name.ts reaches them by where a grant names the host.
 
 import type { OrivonNet } from '../../contracts/capability-api.js'
+import type { ConnectOptions } from '../../contracts/net-options.js'
 import { WasiTerminated } from '../wasi/termination.js'
 import type { ErrorCode } from './io.js'
 
@@ -20,8 +16,46 @@ export type IpSocketAddress =
 
 export type IpAddressFamily = 'ipv4' | 'ipv6'
 
+/**
+ * What a program's socket asks of a net when it connects. `localPort` is the port the program bound the socket to before it connected:
+ * named to every net as `../from-port.ts` has it, and to a net with a rule for source ports only when that rule said yes at the bind
+ * (`SocketNet.bindSource`).
+ */
+export type SocketConnectOptions = ConnectOptions & { readonly localPort?: number }
+
+/** A TCP socket's bind to a port, as a net that has a rule for source ports is asked about it. */
+export interface SourceBind {
+  readonly port: number
+  readonly family: IpAddressFamily
+  /** Whether the bind is to the unspecified address of its family: every interface. */
+  readonly wildcard: boolean
+}
+
 /** The part of orivon.net the socket interfaces reach. */
-export type SocketNet = Pick<OrivonNet, 'connect' | 'listen' | 'udpBind' | 'lookup'>
+export type SocketNet = Pick<OrivonNet, 'listen' | 'udpBind' | 'lookup'> & {
+  readonly connect: (options: SocketConnectOptions) => ReturnType<OrivonNet['connect']>
+  /**
+   * Asked at `start-bind` of a TCP socket that names a port. It answers whether a connect from this socket may leave from that port, which the
+   * socket then names as `localPort`; false leaves a connect to a port the system picks (a listen still decides the bind).
+   * It throws to refuse the bind: the program gets an `access-denied` for a `denied` and can bind again, or connect without a port. Absent, as for
+   * every app's net, the port bound is the one a connect leaves from (`../from-port.ts`). Only the boolean `true` is a yes: any other answer (a Promise, nothing) is no rule.
+   */
+  readonly bindSource?: (local: SourceBind) => boolean
+}
+
+/**
+ * The `SocketNet` over an `orivon.net`: its `connect`, `listen`, `udpBind` and `lookup`, each read off it by name, and nothing else. A
+ * Worker's `orivon.net` answers every member name with a function that calls the page, so one handed over whole would seem to hold a rule
+ * for source ports (`bindSource`) that `orivon.net` has no such member for; a net with no rule has to be a net with no such member.
+ */
+export function socketNetOf (net: Pick<OrivonNet, 'connect' | 'listen' | 'udpBind' | 'lookup'>): SocketNet {
+  return {
+    connect: async (options) => await net.connect(options),
+    listen: async (options) => await net.listen(options),
+    udpBind: async (options) => await net.udpBind(options),
+    lookup: async (options) => await net.lookup(options)
+  }
+}
 
 export function formatAddress (address: IpAddress): string {
   if (address.tag === 'ipv4') return address.val.join('.')
@@ -66,10 +100,18 @@ export function addressOf (socket: IpSocketAddress): IpAddress {
   return socket.tag === 'ipv4' ? { tag: 'ipv4', val: socket.val.address } : { tag: 'ipv6', val: socket.val.address }
 }
 
-/** An address reported by orivon.net, as WASI's and always of `family`: an unparseable one, or one of the other family, reads as that family's unspecified address. */
+/**
+ * An address reported by orivon.net, as WASI's and always of `family`: an IPv4 one for an IPv6 socket (a listener is
+ * IPv4 whatever the socket's family) reads as its `::ffff:` mapped address; an unparseable one, the unspecified one, or
+ * an IPv6 one for an IPv4 socket, as that family's unspecified address.
+ */
 export function reportedAddress (text: string, port: number, family: IpAddressFamily): IpSocketAddress {
   const parsed = parseAddress(text)
   if (parsed?.tag === family) return socketAddressOf(parsed, port)
+  if (family === 'ipv6' && parsed?.tag === 'ipv4' && !isUnspecified(parsed)) {
+    const [a, b, c, d] = parsed.val
+    return socketAddressOf({ tag: 'ipv6', val: [0, 0, 0, 0, 0, 0xffff, (a << 8) | b, (c << 8) | d] }, port)
+  }
   return socketAddressOf(family === 'ipv4' ? { tag: 'ipv4', val: [0, 0, 0, 0] } : { tag: 'ipv6', val: [0, 0, 0, 0, 0, 0, 0, 0] }, port)
 }
 
@@ -98,28 +140,33 @@ export function addressGot (asked: IpAddress, gotText: string): IpAddress {
   return asked.tag === 'ipv4' ? { tag: 'ipv4', val: [127, 0, 0, 1] } : { tag: 'ipv6', val: [0, 0, 0, 0, 0, 0, 0, 1] }
 }
 
-/** Which interface a bind to `address` reaches: orivon.net binds loopback or every interface, never one address. */
-export function scopeOf (address: IpAddress): 'local' | 'network' {
-  return isLoopback(address) ? 'local' : 'network'
-}
 
 /** Addresses remembered at once; past this, the least recently resolved is forgotten and reached by address. */
 const REMEMBERED_ADDRESSES = 1024
-/** The names a program resolved, by the address each resolved to, the most recent first to be kept. */
+/** Names remembered for one address, so that many on a shared host cost a connect only a few tries. */
+const NAMES_OF_ONE = 4
+
+/** An address a name's answer may stand in for: never this computer itself, a group or everybody on a network. */
+function namable (address: IpAddress): boolean {
+  if (isUnspecified(address) || isLoopback(address)) return false
+  return address.tag === 'ipv4' ? address.val[0] < 224 : (address.val[0] ?? 0) < 0xff00
+}
+
+/** The names a program resolved, by the address each resolved to, the most recent first. */
 export class ResolvedNames {
-  readonly #names = new Map<string, string>()
+  readonly #names = new Map<string, readonly string[]>()
 
   remember (name: string, address: IpAddress): void {
+    if (!namable(address)) return
     const text = formatAddress(address)
+    const names = [name, ...(this.#names.get(text) ?? []).filter((other) => other !== name)].slice(0, NAMES_OF_ONE)
     this.#names.delete(text)
-    this.#names.set(text, name)
+    this.#names.set(text, names)
     if (this.#names.size > REMEMBERED_ADDRESSES) this.#names.delete(this.#names.keys().next().value as string)
   }
 
-  /** What orivon.net is asked to reach for `address`: the name the program last resolved to it, else the address. */
-  hostFor (address: IpAddress): string {
-    const text = formatAddress(address)
-    return this.#names.get(text) ?? text
+  namesFor (address: IpAddress): readonly string[] {
+    return this.#names.get(formatAddress(address)) ?? []
   }
 }
 
@@ -150,6 +197,7 @@ export function socketErrorCode (error: unknown): string {
     case 'EADDRNOTAVAIL': return 'address-not-bindable'
     case 'EHOSTUNREACH': case 'ENETUNREACH': return 'remote-unreachable'
     case 'ETIMEDOUT': return 'timeout'
+    case 'ENOTSUP': return 'not-supported'
   }
   switch (code) {
     case 'denied': return 'access-denied'

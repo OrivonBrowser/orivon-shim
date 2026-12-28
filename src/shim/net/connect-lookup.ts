@@ -39,6 +39,7 @@
 // is refused or answers nothing goes on by the name instead of failing. A refusal of an address the shim dialled is
 // final under a list: a dial by name could land on the listed address the lookup showed.
 
+import { dialWatches } from '../limit-retry.js'
 import type { TcpSocket } from '../../contracts/handles.js'
 import { invalidOption } from '../arg-errors.js'
 import { codedError, systemError } from '../node-errors.js'
@@ -48,6 +49,7 @@ import { lookup as shimLookup } from './dns-lookup.js'
 import { isIP } from './isip.js'
 import { addressesMatch, parseIPv4, parseIPv6, type Address } from './ip-address.js'
 import { ipBlocked, isBlocked, type AddressScreen } from './block-list-option.js'
+import { BlockList } from './block-list.js'
 import { attemptTimeoutOption, getDefaultAutoSelectFamily, getDefaultAutoSelectFamilyAttemptTimeout } from './auto-select-family.js'
 import type { ConnectTarget } from './args.js'
 
@@ -66,6 +68,8 @@ export interface LookupPlan {
   readonly blockList?: AddressScreen
   /** The browser resolves the name itself: the lookup is asked for every address, to find whether the list holds one. */
   readonly screenOnly: boolean
+  /** A TLS connect: the lookup is asked, and the name is dialled, the one the certificate is verified for. */
+  readonly byName?: boolean
 }
 
 /** What a connect needs of its socket: the events Node emits, one dial of an address, and the error a failed dial reads as. */
@@ -97,7 +101,7 @@ export class ConnectFailure extends Error {
   }
 }
 
-/** The socket was destroyed while its connect was under way: nothing is left to report. */
+/** The connect was given up, its socket destroyed or to be destroyed: nothing is left to report. */
 export class ConnectAbandoned extends Error {}
 
 function invalidIpAddress (value: unknown): TypeError & { code: string } {
@@ -299,12 +303,18 @@ async function dialEach (context: ConnectContext, plan: LookupPlan, order: reado
     const attempt = new AbortController()
     const abandon = (): void => { attempt.abort() }
     context.signal.addEventListener('abort', abandon, { once: true })
-    const dial = context.dialAddress(address, attempt.signal).then((handle) => ({ handle }), (error: unknown) => ({ error }))
     let timer: ReturnType<typeof setTimeout> | undefined
-    // The last address has no one to give way to.
+    // The last address has no one to give way to. The time runs while the browser is asked, as Node's runs from the
+    // system's connect: not while the dial waits for its turn or for the limiter.
     const timeout = position === order.length - 1
       ? undefined
-      : new Promise<'timeout'>((resolve) => { timer = setTimeout(() => { resolve('timeout') }, plan.attemptTimeoutMs) })
+      : new Promise<'timeout'>((resolve) => {
+        dialWatches.set(attempt.signal, {
+          asked: () => { clearTimeout(timer); timer = setTimeout(() => { resolve('timeout') }, plan.attemptTimeoutMs) },
+          refused: () => { clearTimeout(timer) }
+        })
+      })
+    const dial = context.dialAddress(address, attempt.signal).then((handle) => ({ handle }), (error: unknown) => ({ error }))
     const outcome = await (timeout === undefined ? dial : Promise.race([dial, timeout]))
     clearTimeout(timer)
     context.signal.removeEventListener('abort', abandon)
@@ -391,11 +401,55 @@ async function dialScreened (context: ConnectContext, plan: LookupPlan, answer: 
   return await dialAnswer(context, plan, [null, first.address, first.family])
 }
 
+let inward: BlockList | undefined
+
+/** Whether `address` is of this computer or its own networks, which a name of the web has no business resolving to. */
+function isInward (address: string): boolean {
+  if (inward === undefined) {
+    inward = new BlockList()
+    for (const [network, prefix] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16]] as const) inward.addSubnet(network, prefix)
+    inward.addAddress('::', 'ipv6')
+    inward.addAddress('::1', 'ipv6')
+    inward.addSubnet('fc00::', 7, 'ipv6')
+    inward.addSubnet('fe80::', 10, 'ipv6')
+  }
+  return isBlocked(inward, address, isIP(address))
+}
+
+/**
+ * The app's `lookup` for a name the browser dials: its error ends the connect before anything is sent, as in Node. The
+ * browser resolves the name again, so a connection that reached an inward address the lookup did not answer is closed
+ * before the app sees it: a lookup that lets only outward addresses through holds whatever a second resolution says.
+ */
+async function dialScreenedName (context: ConnectContext, plan: LookupPlan): Promise<TcpSocket> {
+  let answered: Candidate[]
+  try {
+    const [error, first, family] = await askLookup(plan, context.host)
+    if (context.signal.aborted) throw new ConnectAbandoned()
+    if (Boolean(error)) {
+      context.emit('lookup', error, undefined, undefined, context.host)
+      throw error
+    }
+    answered = candidatesOf(context, error, plan.all ? first as ArrayLike<unknown> : [{ address: first, family }])
+  } catch (failure) {
+    throw failure instanceof ConnectAbandoned ? failure : new ConnectFailure(failure as Error)
+  }
+  const handle = await context.dialName()
+  const reached: unknown = handle.remoteAddress
+  const to = typeof reached === 'string' ? addressOf(reached) : undefined
+  if (to !== undefined && isInward(reached as string) && !answered.some(({ address }) => addressesMatch(addressOf(address)!, to))) {
+    handle.close().catch(() => {})
+    throw new ConnectFailure(systemError('EACCES', 'connect', { address: reached as string, port: context.port }))
+  }
+  return handle
+}
+
 /**
  * Resolves the host as the plan says and dials what comes back. Rejects with a `ConnectFailure` for what the socket
  * is to be destroyed with, and with the browser's own error for a dial by name.
  */
 export async function dialResolved (context: ConnectContext, plan: LookupPlan): Promise<TcpSocket> {
+  if (plan.byName === true) return await dialScreenedName(context, plan)
   try {
     const answer = await askLookup(plan, context.host)
     const dialled = await (plan.screenOnly ? dialScreened(context, plan, answer) : dialAnswer(context, plan, answer))

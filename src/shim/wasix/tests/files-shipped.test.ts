@@ -28,16 +28,16 @@ const errno = async (work: Promise<unknown>): Promise<unknown> => await work.the
 describe('a shipped file where the app has something of its own', () => {
   it('is read, where the app\'s file has a second name', async () => {
     const before = await start()
-    await here.of(before).makeHardLink(before, '/', 'd/t1', false, '/', 'd/other')
+    await here.of(before).makeHardLink(before, noCall, '/', 'd/t1', false, '/', 'd/other')
     const vfs = await start({ 'd/t1': 'shipped' })
     expect(await read(vfs, 'd/t1')).toBe('shipped')
-    expect((await vfs.stat('/', 'd/t1', false)).size).toBe(7n)
+    expect((await vfs.stat('/', 'd/t1', false, noCall)).size).toBe(7n)
     expect(await read(vfs, 'd/other')).toBe('first file')
   })
 
   it('is read, where the app has a symbolic link, though it is empty as a link\'s file is', async () => {
     const before = await start()
-    await here.of(before).makeSymlink(before, 't1', '/', 'd/link')
+    await here.of(before).makeSymlink(before, noCall, 't1', '/', 'd/link')
     expect(await read(before, 'd/link')).toBe('first file')
     const vfs = await start({ 'd/link': '' })
     expect(await read(vfs, 'd/link')).toBe('')
@@ -67,20 +67,20 @@ describe('a shipped file where the app has something of its own', () => {
 describe('a program that changes a shipped file', () => {
   it('gets no second name of it, which would be of the app\'s own file there', async () => {
     const vfs = await start({ 'd/t1': 'shipped', new: 'no file of the app\'s' })
-    for (const path of ['d/t1', 'new']) expect(await errno(here.of(vfs).makeHardLink(vfs, '/', path, false, '/', `${path}.2`))).toBe(E.XDEV)
+    for (const path of ['d/t1', 'new']) expect(await errno(here.of(vfs).makeHardLink(vfs, noCall, '/', path, false, '/', `${path}.2`))).toBe(E.XDEV)
     expect(await read(vfs, 'd/t1')).toBe('shipped')
   })
 
   it('is refused, on a site with hard links too, and the app\'s own file there stays', async () => {
     const before = await start()
-    await here.of(before).makeHardLink(before, '/', 'd/t2', false, '/', 'd/t3')
+    await here.of(before).makeHardLink(before, noCall, '/', 'd/t2', false, '/', 'd/t3')
     const vfs = await start({ 'd/t1': 'shipped' })
     const { unlinkFile, renamePath } = here.of(vfs)
-    expect(await errno(unlinkFile(vfs, '/', 'd/t1'))).toBe('denied')
-    expect(await errno(renamePath(vfs, '/', 'd/t1', '/', 'd/moved'))).toBe('denied')
-    expect(await errno(renamePath(vfs, '/', 'd/t2', '/', 'd/t1'))).toBe('denied')
+    expect(await errno(unlinkFile(vfs, noCall, '/', 'd/t1'))).toBe('denied')
+    expect(await errno(renamePath(vfs, noCall, '/', 'd/t1', '/', 'd/moved'))).toBe('denied')
+    expect(await errno(renamePath(vfs, noCall, '/', 'd/t2', '/', 'd/t1'))).toBe('denied')
     // The shipped file would stay behind.
-    expect(await errno(renamePath(vfs, '/', 'd', '/', 'e'))).toBe('denied')
+    expect(await errno(renamePath(vfs, noCall, '/', 'd', '/', 'e'))).toBe('denied')
     expect(await read(vfs, 'd/t1')).toBe('shipped')
     expect(await readFile(at('d/t1'), 'utf8')).toBe('first file')
   })

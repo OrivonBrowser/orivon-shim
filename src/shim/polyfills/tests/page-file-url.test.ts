@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { moduleUrl } from '../../child-process/fork.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
 import { createRequire } from '../module-load.js'
+import { servedAddress, servedAddresses } from '../page-file-url.js'
 import { fileURLToPath, fileURLToPathBuffer } from '../url.js'
 
 const ORIGIN = 'https://app.test'
@@ -25,6 +26,22 @@ describe('an address of the page\'s own origin', () => {
   it('keeps Node\'s refusal for another origin and for an encoded slash', () => {
     expect(() => fileURLToPath('https://other.test/main.js')).toThrow(expect.objectContaining({ code: 'ERR_INVALID_URL_SCHEME' }))
     expect(() => fileURLToPath(`${ORIGIN}/a%2fb.js`)).toThrow(expect.objectContaining({ code: 'ERR_INVALID_FILE_URL_PATH' }))
+  })
+
+  it('leaves the address the build registered, keeps a bounded number of the others, and none for a refused address', () => {
+    const served = new Map([[`${VIRTUAL_ROOT}/child.js`, `${ORIGIN}/orivon-child/child.mjs`]])
+    const scope = globalThis as unknown as Record<symbol, Map<string, string>>
+    scope[Symbol.for('orivon.shim.served')] = served
+    try {
+      fileURLToPath(`${ORIGIN}/child.js?from=elsewhere`)
+      expect(servedAddress(`${VIRTUAL_ROOT}/child.js`)).toBe(`${ORIGIN}/orivon-child/child.mjs`)
+      expect(() => fileURLToPath(`${ORIGIN}/a%2fz.js`)).toThrow()
+      expect(servedAddress(`${VIRTUAL_ROOT}/a/z.js`)).toBeUndefined()
+      for (let at = 0; at < 2000; at++) fileURLToPath(`${ORIGIN}/public/${at}`)
+      expect(servedAddresses().length).toBeLessThan(500)
+      expect(served.size).toBe(1)
+      expect(servedAddress(`${VIRTUAL_ROOT}/public/1999`)).toBe(`${ORIGIN}/public/1999`)
+    } finally { delete scope[Symbol.for('orivon.shim.served')] }
   })
 
   it('is what fork and new Worker load for the path made from it', () => {

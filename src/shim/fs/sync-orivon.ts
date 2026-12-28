@@ -12,6 +12,7 @@
 // twin at all -- a Worker with no SharedArrayBuffer -- `syncFs()` throws
 // fs/unsupported.ts's own OrivonFsUnsupportedError.
 
+import { isLasting } from '../limit-retry.js'
 import { callDeadline, refuseLate } from '../worker/call-deadline.js'
 import { SYNCHRONOUS } from '../worker/sync-channel.js'
 import { getOrivon, orivonIfAny } from '../orivon-global.js'
@@ -20,7 +21,7 @@ import { helperStarting, PAGE_CAP, readLarge, removeLarge, spin, startBehind, wr
 import { heldBytes, heldMoved } from './held-writes.js'
 import { toFsError, type FsCall } from './errors.js'
 import { attachPageFile, openPageFile, type PageFileWire } from './page-files.js'
-import { pageHooks } from './page-hooks.js'
+import { pageHooks, twinRenames } from './page-hooks.js'
 import { appFs, diskNames } from './disk-names.js'
 
 /** What orivon.fs.open's synchronous twin returns: a handle whose own methods block too (orivon-client.ts's `decodeSync`). */
@@ -86,6 +87,7 @@ function withLargeFiles (twin: SyncOrivonFs): SyncOrivonFs {
       twin.rename(from, to)
       heldMoved(from, to)
       pageHooks.moved(from, to)
+      for (const heard of twinRenames) heard(from, to)
     },
     readFile: (path) => {
       pageHooks.settle(path)
@@ -241,7 +243,7 @@ function retryLimited<T> (run: () => T, sleep: (ms: number) => boolean | void): 
     try {
       return run()
     } catch (error) {
-      if (!isLimit(error)) throw error
+      if (!isLimit(error) || isLasting(error)) throw error
       if (spun === undefined) {
         if (attempt >= LIMIT_RETRIES) throw error
         if (sleep(LIMIT_BACKOFF_MS * Math.min(attempt + 1, 8)) !== false) continue

@@ -83,23 +83,35 @@ interface InterfaceAddress {
   scopeid?: number
 }
 
+/** How often a program that polls the interfaces, to notice another network, is allowed to reach the browser. */
+const ASK_AGAIN_MS = 5_000
+
 /** The computer's addresses as the browser last answered them. */
 let found: readonly LookupAddress[] | undefined
+let answeredAt = 0
 let asking = false
+let watching = false
 
 /**
  * Asks the browser for the computer's addresses, which answers later than `networkInterfaces()` must. Only a site with
  * a permission to listen on the network is told them, so without one nothing is asked, and a later call looks again.
+ * An answer is asked for again by a later call, and when the page comes online.
  */
 function askInterfaces (): void {
   const orivon = orivonIfAny()
-  if (found !== undefined || asking || typeof orivon?.net?.localAddresses !== 'function') return
+  if (asking || typeof orivon?.net?.localAddresses !== 'function') return
+  if (!watching) {
+    watching = true
+    globalThis.addEventListener?.('online', () => { answeredAt = 0; askInterfaces() })
+  }
+  if (found !== undefined && Date.now() - answeredAt < ASK_AGAIN_MS) return
   asking = true
   void (async () => {
     const grants = await orivon.app.grants()
     if (grants.some((grant) => grant.capability === 'tcp.listen.network' || grant.capability === 'udp.bind.network')) {
       found = await orivon.net.localAddresses()
-    }
+      answeredAt = Date.now()
+    } else found = undefined
   })().catch(() => {}).finally(() => { asking = false })
 }
 

@@ -2,6 +2,7 @@ bind(fd, (struct sockaddr *)&own, sizeof own): 0
 port id 1 length 12
 links: lo 1, several 1
 addresses: loopback 1, several 1
+addresses asked as AF_PACKET: 1
 send(fd, &one, sizeof one, 0) > 0: 1 
 one link 1 type 1
 no such link 1 1

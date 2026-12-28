@@ -32,7 +32,7 @@ const LIMIT_RETRY_DELAYS_MS = [5, 20, 80, 200, 400, 800, 1000, 1000, 1000, 1000]
 
 function isBareLimit (error: unknown): boolean {
   const { code, platformCode } = typeof error === 'object' && error !== null ? error as { code?: unknown, platformCode?: unknown } : {}
-  return code === 'limit' && platformCode === undefined
+  return code === 'limit' && platformCode === undefined && !/storage quota/.test(String((error as { message?: unknown }).message))
 }
 
 /** One file call, retried while the broker reports a bare limit. */

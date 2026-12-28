@@ -284,3 +284,16 @@ describe('memory and size', () => {
     expect(engine.exports.memory.buffer.byteLength).toBe(settled)
   })
 })
+
+describe('an engine that has grown full', () => {
+  it('takes no new stream: one gets an instance of its own memory, and the full one still serves', async () => {
+    const { loadZstdEngine: load, zstdEngineSync, FULL_ENGINE_BYTES } = await import('../engine.js')
+    const first = await load()
+    first.exports.memory.grow(FULL_ENGINE_BYTES / 65536)
+    const next = zstdEngineSync('zlib.zstd')
+    expect(next).not.toBe(first)
+    expect(await load()).toBe(next)
+    expect(first.version()).toBe(next.version())
+    expect(Buffer.from(mine.zstdDecompressSync(mine.zstdCompressSync(tiny))).equals(tiny)).toBe(true)
+  })
+})

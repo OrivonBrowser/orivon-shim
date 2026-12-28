@@ -265,12 +265,12 @@ describe('where a member works but not as Node does', () => {
     expect(shim.inspect(new Map([[1, 2]]))).toBe(nodeInspect(new Map([[1, 2]])))
   })
 
-  it('util.isDeepStrictEqual calls two different CryptoKeys equal, and two big typed arrays that differ in a named property, where Node does not', async () => {
+  it('util.isDeepStrictEqual calls two equal CryptoKeys of the page\'s own subtle unequal, and two big typed arrays that differ in a named property, where Node does not', async () => {
     const shim = await import('../polyfills/util.js')
-    const generate = async (): Promise<CryptoKey> => await crypto.subtle.generateKey({ name: 'AES-GCM', length: 128 }, true, ['encrypt']) as CryptoKey
-    const [first, second] = [await generate(), await generate()]
-    expect(shim.isDeepStrictEqual(first, second)).toBe(true)
-    expect(nodeIsDeepStrictEqual(first, second)).toBe(false)
+    const importKey = async (): Promise<CryptoKey> => await crypto.subtle.importKey('raw', new Uint8Array(16), 'AES-GCM', true, ['encrypt']) as CryptoKey
+    const [first, second] = [await importKey(), await importKey()]
+    expect(shim.isDeepStrictEqual(first, second)).toBe(false)
+    expect(nodeIsDeepStrictEqual(first, second)).toBe(true)
     const named = new Uint8Array(70000)
     Object.assign(named, { extra: 1 })
     expect(shim.isDeepStrictEqual(named, new Uint8Array(70000))).toBe(true)

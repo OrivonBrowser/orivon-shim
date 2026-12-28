@@ -138,6 +138,82 @@ describe('a server on the engine beside Node\'s', () => {
     expect(ours).toEqual(node)
   })
 
+  /** What the server says of one client on its first visit and on the one that resumes its session. */
+  async function visits (tls: Tls, version: 'TLSv1.2' | 'TLSv1.3', credentials: nodeTls.ConnectionOptions): Promise<unknown[]> {
+    const seen: unknown[] = []
+    const server = tls.createServer({ ...PAIR, ca: certs.CA, requestCert: true, rejectUnauthorized: false }, (socket) => {
+      seen.push([socket.isSessionReused(), socket.authorized, String(socket.authorizationError ?? null)])
+      echo(socket)
+    })
+    const port = await listen(server)
+    const first = await client(port, { maxVersion: version, ...credentials })
+    await client(port, { maxVersion: version, session: first.session, ...credentials })
+    return seen
+  }
+
+  // Stricter than Node, which takes any resumed TLS 1.3 session as verified, a client's without a certificate included.
+  it.each(['TLSv1.3', 'TLSv1.2'] as const)('never says a client that showed no certificate is authorized, on a resumed %s session either', async (version) => {
+    expect(await visits(shim, version, {})).toEqual([
+      [false, false, 'UNABLE_TO_GET_ISSUER_CERT'],
+      [true, false, 'UNABLE_TO_GET_ISSUER_CERT']
+    ])
+  })
+
+  it.each(['TLSv1.3', 'TLSv1.2'] as const)('keeps a client that showed its certificate authorized when its %s session resumes', async (version) => {
+    const [node, ours] = await both(async (tls) => await visits(tls, version, { cert: certs.CLIENT_CERT, key: certs.CLIENT_KEY }))
+    expect(ours).toEqual(node)
+    expect(ours[1]).toEqual([true, true, 'null'])
+  })
+
+  it.each(['TLSv1.3', 'TLSv1.2'] as const)('takes a pre-shared key as a %s client\'s authentication', async (version) => {
+    const psk = Buffer.alloc(32, 1)
+    const [node, ours] = await both(async (tls) => {
+      const seen: unknown[] = []
+      const server = tls.createServer({ ...PAIR, requestCert: true, rejectUnauthorized: false, ciphers: 'PSK-AES128-GCM-SHA256:TLS_AES_128_GCM_SHA256', pskCallback: () => psk }, (socket) => {
+        seen.push([socket.authorized, String(socket.authorizationError ?? null)])
+        echo(socket)
+      })
+      const answer = await client(await listen(server), { maxVersion: version, ciphers: 'PSK-AES128-GCM-SHA256:TLS_AES_128_GCM_SHA256', pskCallback: () => ({ psk, identity: 'me' }), checkServerIdentity: () => undefined })
+      return { seen, data: answer.data }
+    })
+    expect(ours).toEqual(node)
+  })
+
+  it('keeps a TLS 1.3 client that proved a pre-shared key authorized when its session resumes', async () => {
+    const psk = Buffer.alloc(32, 1)
+    const suite = { minVersion: 'TLSv1.3', ciphers: 'TLS_AES_128_GCM_SHA256' } as const
+    const [node, ours] = await both(async (tls) => {
+      const seen: unknown[] = []
+      const server = tls.createServer({ ...PAIR, requestCert: true, pskCallback: (_socket: unknown, identity: string) => identity === 'me' ? psk : null }, (socket) => {
+        seen.push([socket.isSessionReused(), socket.authorized])
+        echo(socket)
+      })
+      const port = await listen(server)
+      const first = await client(port, { ...suite, pskCallback: () => ({ psk, identity: 'me' }), checkServerIdentity: () => undefined })
+      const second = await client(port, { ...suite, session: first.session, checkServerIdentity: () => undefined })
+      return { seen, data: [first.data, second.data] }
+    })
+    expect(ours).toEqual(node)
+    expect(ours.seen).toEqual([[true, true], [true, true]])
+  })
+
+  // OpenSSL takes a callback's key for SHA-256, and goes on without it where the suite has another digest.
+  it('does not take a key the handshake left unused for a client\'s authentication', async () => {
+    const [node, ours] = await both(async (tls) => {
+      const seen: unknown[] = []
+      let asked = 0
+      const server = tls.createServer({ ...PAIR, requestCert: true, rejectUnauthorized: false, pskCallback: () => { asked++; return Buffer.alloc(32, 1) } }, (socket) => {
+        seen.push([socket.isSessionReused(), socket.authorized, String(socket.authorizationError ?? null)])
+        echo(socket)
+      })
+      const answer = await client(await listen(server), { minVersion: 'TLSv1.3', ciphers: 'TLS_AES_256_GCM_SHA384', pskCallback: () => ({ psk: Buffer.alloc(32, 2), identity: 'me' }) })
+      return { seen, asked, data: answer.data }
+    })
+    expect(ours).toEqual(node)
+    expect(ours.asked).toBe(1)
+    expect(ours.seen).toEqual([[false, false, 'UNABLE_TO_GET_ISSUER_CERT']])
+  })
+
   it('asks the app for a TLS 1.2 session it keeps itself, without tickets', async () => {
     const [node, ours] = await both(async (tls) => {
       const stored = new Map<string, Buffer>()
@@ -191,6 +267,34 @@ describe('a server on the engine beside Node\'s', () => {
     expect(ours).toEqual(node)
   })
 
+  // RFC 8701 reserves names that are no text for any client to offer: they are bytes, and are counted as bytes.
+  it('answers the protocol ALPNCallback chose when a name offered before it is not UTF-8', async () => {
+    const offered = Buffer.from([2, 0xca, 0xca, 4, ...Buffer.from('good'), 3, ...Buffer.from('bad')])
+    const [node, ours] = await both(async (tls) => {
+      const seen: string[][] = []
+      const server = tls.createServer({
+        ...PAIR,
+        ALPNCallback: ({ protocols }: { protocols: string[] }) => {
+          seen.push(protocols)
+          return 'good'
+        }
+      }, echo)
+      const answer = await client(await listen(server), { ALPNProtocols: offered })
+      return { seen, alpn: answer.alpn, data: answer.data }
+    })
+    expect(ours).toEqual(node)
+    expect(ours.alpn).toBe('good')
+  })
+
+  it('agrees on a name of ALPNProtocols given as bytes that are no text', async () => {
+    const list = Buffer.from([2, 0xca, 0xca])
+    const [node, ours] = await both(async (tls) => {
+      const answer = await client(await listen(tls.createServer({ ...PAIR, ALPNProtocols: list }, echo)), { ALPNProtocols: list })
+      return { alpn: answer.alpn, data: answer.data }
+    })
+    expect(ours).toEqual(node)
+  })
+
   it.each([true, false])('takes the cipher by the server\'s order or the client\'s: honorCipherOrder %s', async (honorCipherOrder) => {
     const [node, ours] = await both(async (tls) => {
       const server = tls.createServer({ ...PAIR, honorCipherOrder, maxVersion: 'TLSv1.2', ciphers: 'ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-AES128-GCM-SHA256' }, echo)
@@ -203,6 +307,8 @@ describe('a server on the engine beside Node\'s', () => {
     ['a cipher list with a security level', { ciphers: 'ECDHE-RSA-AES128-SHA@SECLEVEL=0', minVersion: 'TLSv1' as const }, { ciphers: 'ECDHE-RSA-AES128-SHA@SECLEVEL=0', minVersion: 'TLSv1' as const, maxVersion: 'TLSv1.1' as const }],
     ['a cipher the client does not have', { ciphers: 'ECDHE-RSA-AES256-GCM-SHA384', maxVersion: 'TLSv1.2' as const }, { ciphers: 'ECDHE-RSA-AES128-GCM-SHA256' }],
     ['a version the server refuses', { minVersion: 'TLSv1.3' as const }, { maxVersion: 'TLSv1.2' as const }],
+    // SSL_OP_ALL holds bit 31, so JavaScript's `|` of it with another option is a negative number.
+    ['a version secureOptions turns off beside SSL_OP_ALL', { secureOptions: constants.SSL_OP_ALL | constants.SSL_OP_NO_TLSv1_2 }, { maxVersion: 'TLSv1.2' as const }],
     ['DHE with a server\'s own parameters', { dhparam: 'auto', ciphers: 'DHE-RSA-AES128-GCM-SHA256', maxVersion: 'TLSv1.2' as const }, { ciphers: 'DHE-RSA-AES128-GCM-SHA256' }]
   ])('answers %s as Node does, with its error codes on both sides', async (_name, serverOptions, clientOptions) => {
     const [node, ours] = await both(async (tls) => {
@@ -259,6 +365,30 @@ describe('what a server does with what its app answers wrongly', () => {
       return await reported
     })
     expect(ours).toBe(node)
+  })
+
+  it('keeps an open connection working after another\'s ALPNCallback answers a protocol that was not offered', async () => {
+    // The shim alone: Node raises the wrong answer as an uncaught exception.
+    const ours = await (async (tls) => {
+      const server = tls.createServer({ ...PAIR, ALPNCallback: ({ protocols }: { protocols: string[] }) => protocols.includes('b') ? 'b' : 'x' }, (socket) => {
+        socket.on('error', () => {})
+        socket.on('data', (data) => { socket.write(`echo:${String(data)}`) })
+      })
+      server.on('tlsClientError', () => {})
+      const port = await listen(server)
+      const open = nodeTls.connect({ port, host: '127.0.0.1', servername: 'localhost', ca: certs.CA, ALPNProtocols: ['b'] })
+      const answers: string[] = []
+      const answer = async (): Promise<void> => { await new Promise<void>((resolve) => { open.once('data', (data) => { answers.push(String(data)); resolve() }); open.once('close', () => { resolve() }) }) }
+      open.on('error', (error: NodeJS.ErrnoException) => { answers.push(error.code ?? error.message) })
+      await new Promise<void>((resolve) => { open.once('secureConnect', () => { resolve() }) })
+      await client(port, { ALPNProtocols: ['a'] })
+      const next = answer()
+      open.write('hi')
+      await next
+      open.destroy()
+      return answers
+    })(shim)
+    expect(ours).toEqual(['echo:hi'])
   })
 
   it('destroys the connection with what an async secureConnection listener rejects with', async () => {

@@ -803,6 +803,19 @@ static int main_netlink(void) {
     if (k == 0) printf("links: lo %d, several %d\n", lo, more > 0);
     else printf("addresses: loopback %d, several %d\n", loopback4, more > 0);
   }
+  // A family with no dump of its own, as libtorrent asks with, is every family.
+  dump(fd, RTM_GETADDR, AF_PACKET);
+  int packet = 0;
+  for (int done = 0; !done;) {
+    char every[32768];
+    int got = recv(fd, every, sizeof every, 0);
+    if (got <= 0) break;
+    for (struct nlmsghdr *h = (struct nlmsghdr *)every; NLMSG_OK(h, got); h = NLMSG_NEXT(h, got)) {
+      if (h->nlmsg_type == NLMSG_DONE || h->nlmsg_type == NLMSG_ERROR) { done = 1; break; }
+      packet += h->nlmsg_type == RTM_NEWADDR;
+    }
+  }
+  printf("addresses asked as AF_PACKET: %d\n", packet > 0);
   struct { struct nlmsghdr h; struct ifinfomsg i; } one = { 0 };
   one.h.nlmsg_len = sizeof one;
   one.h.nlmsg_type = RTM_GETLINK;

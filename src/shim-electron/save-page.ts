@@ -256,8 +256,13 @@ async function write (fs: SaveFs, path: string, data: Uint8Array | string): Prom
   await fs.writeFile(path, data)
 }
 
+/** A page reads no `file:` address unless it is a file itself, so what it names by one is not read into the saved copy. */
+const readingAs = (page: string, read: ReadAddress): ReadAddress =>
+  /^file:/i.test(page) ? read : async (address) => /^\s*file:/i.test(address) ? null : await read(address)
+
 export async function savePage (deps: SaveDeps, path: string, type: SaveType): Promise<void> {
-  const { document, read, fs } = deps
+  const { document, fs } = deps
+  const read = readingAs(document.URL, deps.read)
   if (type === 'HTMLOnly') {
     const sent = /^(https?|data|blob|file):/i.test(document.URL) ? await read(document.URL.replace(/#.*$/s, '')) : null
     await write(fs, path, sent === null ? `${doctypeLine(document)}${document.documentElement.outerHTML}` : sent.bytes)

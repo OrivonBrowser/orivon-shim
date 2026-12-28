@@ -77,7 +77,10 @@ function wireName (name: string): string | undefined {
   const unescaped = (name.endsWith('.') ? name.slice(0, -1) : name).replace(/\\([^.])/g, '$1')
   const ascii = unescaped.replace(/\P{ASCII}/gu, '')
   if (!NAME_CHARACTERS.test(ascii)) return undefined
-  const wire = ascii.length === unescaped.length ? unescaped.toLowerCase() : idnaHost(unescaped)
+  const plain = ascii.length === unescaped.length
+  // The URL parser below would end the host at a `/` and ask for that shorter name.
+  if (!plain && unescaped.includes('/')) return undefined
+  const wire = plain ? unescaped.toLowerCase() : idnaHost(unescaped)
   if (wire === undefined || !NAME_CHARACTERS.test(wire) || isBadName(wire)) return undefined
   return wire
 }

@@ -77,6 +77,38 @@ page itself, and ends it with the page. The program and each file it is given ar
 names. A built Electron app can name the start it will make first in its boot config (`early`), so the program is read and
 compiled while the page loads. See [`src/shim/child-process/README.md`](src/shim/child-process/README.md).
 
+### What a page can give a program
+
+| Option | What the program gets |
+|---|---|
+| `inPage.files` | The site's files, read-only, at their paths under `/orivon/app`. One with a `size` is there from the start and fetched when first opened, whole or in `pieces: { size, parts }`; many small ones can travel in one file named by `inPage.packs` |
+| `inPage.ahead` | A list of paths (`path#2` for a piece) to fetch before the program asks; `true` has the program's own Worker read it and its files, for one started once |
+| `inPage.sockets` | Unix socket paths (`[{ path, port }]`) whose server is the page |
+| `inPage.devices` | Input devices (`[{ path, port, describe, joydev }]`), `/dev/input/eventN` and `jsN`, fed by the page |
+
+Each port is one end of a `MessageChannel`: hand one to `spawn` and keep the other. A port serves one start.
+
+**Writing a server for a socket path.** The messages are typed in
+[`page-protocol.ts`](src/shim/wasix/kernel/sockets/page-protocol.ts). The kernel knows no protocol of its own: it hands on
+bytes and files, and one port carries every connection to its path.
+
+- The server receives `open { connection, pid }`, `data { connection, bytes, files }` (one `sendmsg`, never split where it
+  carries files) and `close`. For a passed memory file it also receives `mapped` (where its bytes lie, as `MemoryView`s of
+  the program's shared memory: call `memory.grow(0)` before reading `memory.buffer`, and keep no view across an event) and
+  `resized`.
+- The server posts `data { connection, bytes, files }` and `close`, and **must** post `taken { connection, bytes }` for every
+  byte it has processed: a writer waits once 256 KiB are not taken, and a `munmap` of memory the server holds waits for it.
+  `release { file }` lets a passed file go. A memory file that was never mapped has no view: ask with `read` and take `bytes`.
+- A file sent to the program is `{ kind: 'memory', bytes }`, which arrives as a sealed memfd, or `{ kind: 'pipe', end, port }`.
+  On a pipe port the writer posts `Uint8Array`s and then `null`; the reader posts back the number of bytes it has taken, or
+  `false` once nobody reads.
+- `report: true` on a `data` asks for `drained { connection, bytes }` as the program reads, for a server that drops what is
+  not read instead of waiting.
+
+**Feeding an input device.** The messages are typed in [`protocol.ts`](src/shim/wasix/kernel/input/protocol.ts): the page
+posts `add`, `remove` and `report` (triples of type, code and value, at most 256 events); it receives `open` and `close` as
+programs hold the device, and `rumble`, `play` and `gain` for force feedback.
+
 ### Electron apps
 
 `electron` is a row of the same table: `import { app, dialog, ipcRenderer } from 'electron'`
@@ -235,7 +267,7 @@ test run) or its command, then review the diff; never edit it by hand:
 | `ORIVON_WRITE_ZSTD_ENGINE=1` | `src/shim/zstd/engine-wasm.generated.ts` and `LICENSE.zstd` beside it: the zstd library compiled to WebAssembly by `scripts/build-zstd-engine.ts` (`WASI_SDK_PATH` names a wasi-sdk) |
 | `ORIVON_WRITE_LLHTTP_ENGINE=1` | `src/shim/llhttp/engine-wasm.generated.ts` and `LICENSE-llhttp.txt` beside it: llhttp compiled to WebAssembly by `scripts/build-llhttp-engine.ts` (`WASI_SDK_PATH` names a wasi-sdk) |
 | `ORIVON_WRITE_NGHTTP2_ENGINE=1` | `src/shim/http2/engine-wasm.generated.ts` and `LICENSE.nghttp2` beside it: nghttp2 and `src/shim/http2/glue.c` compiled to WebAssembly by `scripts/build-nghttp2-engine.ts` (`WASI_SDK_PATH` names a wasi-sdk) |
-| `ORIVON_WRITE_WORKER_RUNTIME=1` | `src/shim/worker/runtime.generated.json`, `runtime-wasix.generated.json`, `runtime-notices.generated.js` |
+| `ORIVON_WRITE_WORKER_RUNTIME=1` | `src/shim/worker/runtime.generated.json`, `runtime-wasix.generated.json`, `runtime-wasix-window.generated.json`, `runtime-notices.generated.js` |
 | `ORIVON_WRITE_CRYPTO_KEYS_ENGINE=1` | `src/shim/crypto-engine/keys-wasm.generated.ts`: OpenSSL as WebAssembly for keys, MACs and derivation, linked by `scripts/build-crypto-keys-engine.ts`; needs `WASI_SDK_PATH` |
 | `ORIVON_WRITE_ZLIB_ENGINE=1` | `src/shim/zlib/engine.generated.ts`, Node's zlib (Chromium's fork) as WebAssembly, rebuilt from the Node release source; needs `WASI_SDK_PATH` ([`src/shim/zlib/README.md`](src/shim/zlib/README.md)) |
 | `ORIVON_WRITE_BROTLI_ENGINE=1` | `src/shim/brotli/engine.generated.ts`, the Brotli library as WebAssembly, rebuilt from its C sources; needs `WASI_SDK_PATH` and `BROTLI_SRC` ([`src/shim/brotli/README.md`](src/shim/brotli/README.md)) |

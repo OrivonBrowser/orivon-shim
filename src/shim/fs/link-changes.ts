@@ -12,7 +12,7 @@ import { dirname } from 'path/posix'
 import { announceStore, onStore } from './notices.js'
 import { flushRecords, flushRecordsSync, loadRecords, setRecord } from './records.js'
 import { moveTimes } from './times.js'
-import { dataIdOf, dataKeyOf, LINK_DIR, under } from './store-keys.js'
+import { dataIdOf, dataKeyOf, LINK_DIR, under, TRASH_NAME } from './store-keys.js'
 import { isRootPath } from './root.js'
 import { encodeEntry, isEntryName, isMissing, nameAt, parseEntry, type LinkEntry } from './link-store.js'
 import { STORE_CHANGE } from '../worker/sync-channel.js'
@@ -415,6 +415,30 @@ export function renaming (from: string, to: string): (hold: Hold) => Steps<Outco
 }
 
 /**
+ * Drops the entries of links in the folder `key` whose files are gone, and nothing else: an `rmdir` then removes the
+ * folder only while it is empty, so what was saved in it since it was listed keeps it.
+ */
+export function emptying (key: string): (hold: Hold) => Steps<Outcome> {
+  return function * (hold) {
+    yield * begin(hold)
+    const gone: Array<[string, Entry]> = []
+    for (const [name, entry] of [...liveEntries()].filter(([name]) => under(name, key))) {
+      const at = yield * statOf(name)
+      if (at === undefined || !isEmptyFile(at)) gone.push([name, entry])
+    }
+    if (gone.length === 0) return {}
+    const keys = gone.map(([name]) => name)
+    const rest = yield * leaving(new Set(keys), gone)
+    const own = gone.map(([name, entry]) => removal(name, entry))
+    yield * making(hold, [...own, ...rest.changes], { op: 'check', keys, groups: rest.groups }, function * () {
+      for (const change of own) yield * put(hold, change)
+      yield * rest.run(hold)
+    })
+    return { gone: rest.gone, moved: rest.moved }
+  }
+}
+
+/**
  * The removal of `key` and everything in it. With a name in it the folder is moved out of the way whole, so a holder that
  * dies leaves either the folder with its names or neither; the caller deletes what was moved.
  */
@@ -426,7 +450,7 @@ export function clearing (key: string): (hold: Hold) => Steps<Outcome> {
     const keys = inside.map(([name]) => name)
     const rest = yield * leaving(new Set(keys), inside)
     const own = inside.map(([name, entry]) => removal(name, entry))
-    const trash = fileOf(`t${newId()}`)
+    const trash = fileOf(`${TRASH_NAME}${newId()}`)
     const away = yield * making(hold, [...own, ...rest.changes], { op: 'check', keys, groups: rest.groups }, function * () {
       let there = true
       try {
@@ -584,7 +608,7 @@ function followRecords ({ moved = [], gone = [] }: Outcome): boolean {
 /** What this realm put back for a dead holder joins what its own change moved. */
 const withPutBack = (outcome: Outcome): Outcome => putBack.length === 0 ? outcome : { ...outcome, moved: [...outcome.moved ?? [], ...putBack.splice(0)] }
 
-const BODIES = { adopting, linking, symlinking, unlinking, renaming, clearing, writing, absorbing, mending }
+const BODIES = { adopting, linking, symlinking, unlinking, renaming, clearing, emptying, writing, absorbing, mending }
 
 /** A change by its name and arguments, so that the realm which serves a Worker can be asked for it. */
 export type Order = { [K in keyof typeof BODIES]: readonly [K, ...Parameters<(typeof BODIES)[K]>] }[keyof typeof BODIES]

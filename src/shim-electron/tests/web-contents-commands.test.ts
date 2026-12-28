@@ -7,7 +7,7 @@ import type { RealmGlobal } from '../seams.js'
 import { createDebugger } from '../web-contents-debugger.js'
 
 function make (fetched: () => Promise<Response> = async () => new Response('{"a":1}', { headers: { 'content-type': 'application/json' } })) {
-  const view = new DomWindow({ url: 'https://app.example/index.html' }) as unknown as RealmGlobal & Record<string, any>
+  const view = new DomWindow({ url: 'https://app.example/index.html', settings: { enableIframePageLoading: true } }) as unknown as RealmGlobal & Record<string, any>
   view.eval = (code: string) => (0, eval)(code) as unknown
   view.fetch = fetched
   view.Request = Request
@@ -76,6 +76,29 @@ describe('the commands a page carries out', () => {
     await expect(send('Network.getResponseBody', { requestId: heard[0]?.[1].requestId })).resolves.toEqual({ body: '{"a":1}', base64Encoded: false })
     debugging.debugger.detach()
     expect(view.fetch).toBe(own)
+  })
+
+  it('goes on reporting on the page that loads after the domain was enabled', async () => {
+    const { contents, view } = make()
+    let page: typeof view | undefined
+    const debugging = createDebugger({ contents, page: () => page })
+    debugging.debugger.attach()
+    const heard: string[] = []
+    debugging.debugger.on('message', (_event: unknown, method: string) => { heard.push(method) })
+    await debugging.debugger.sendCommand('Network.enable')
+    const fetchOnce = async (of: typeof view): Promise<void> => {
+      page = of
+      debugging.newDocument()
+      await of.fetch('https://app.example/data')
+      await new Promise<void>((resolve) => { setTimeout(resolve, 10) })
+    }
+    await fetchOnce(view)
+    await fetchOnce(make().view)
+    expect(heard.filter((method) => method === 'Network.requestWillBeSent')).toHaveLength(2)
+    await debugging.debugger.sendCommand('Network.disable')
+    const next = make().view
+    await fetchOnce(next)
+    expect(heard.filter((method) => method === 'Network.requestWillBeSent')).toHaveLength(2)
   })
 
   it('reads and writes the session\'s cookies', async () => {

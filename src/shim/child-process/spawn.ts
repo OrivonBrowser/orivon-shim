@@ -138,7 +138,11 @@ export function applyLifetime (child: ChildProcess, options: SpawnOptions): void
       if (child.kill(killSignal)) child.emit('error', abortError(options.signal?.reason))
     }
     if (options.signal.aborted) queueFromEventLoop(abort)
-    else options.signal.addEventListener('abort', abort, { once: true })
+    else {
+      options.signal.addEventListener('abort', abort, { once: true })
+      // 'close' follows every end, a start that failed too: the signal may outlive many children.
+      child.once('close', () => options.signal?.removeEventListener('abort', abort))
+    }
   }
   if (options.timeout !== undefined && options.timeout > 0) {
     const timer = setTimeout(() => child.kill(killSignal), options.timeout)
@@ -206,7 +210,7 @@ export async function launchChild (
   }
   if (child.stopped) return
 
-  let worker: Worker | LinkedWorker | HostedWorker
+  let worker: Worker | LinkedWorker | HostedWorker | undefined
   let server: ReturnType<typeof serveOrivon>
   const channel = new MessageChannel()
   let mail: PageMail | undefined
@@ -227,6 +231,9 @@ export async function launchChild (
       )
   } catch (error) {
     // A page whose CSP refuses the Worker, or that has no orivon: a spawn failure, reported as one.
+    worker?.terminate()
+    channel.port1.close()
+    channel.port2.close()
     child.fail(Object.assign(new Error(`the child cannot start: ${String((error as Error)?.message ?? error)}`), { code: 'ENOEXEC', errno: -8 }))
     return
   }
@@ -281,7 +288,7 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
   if (shell !== undefined && options.argv0 !== undefined && shell.argv0 === command) shell = { ...shell, argv0: options.argv0 }
   const node = shell === undefined && inPage === undefined ? nodeCommand(command, texts) : undefined
   const invocation = node === undefined ? undefined : parseNodeArguments(node.args)
-  const spawnargs = shell !== undefined && options.shell !== undefined && options.shell !== false
+  const spawnargs = shell !== undefined && options.shell
     ? [options.argv0 ?? shell.spelled, '-c', shell.script]
     : [options.argv0 ?? command, ...texts]
   checkArgumentSize(spawnargs, environmentOf(options.env))

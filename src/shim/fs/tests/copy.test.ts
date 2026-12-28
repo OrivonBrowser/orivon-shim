@@ -164,14 +164,16 @@ describe('fs.copyFile', () => {
     expect(new TextDecoder().decode(fake.bytes('docs/b.txt'))).toBe('from the pick')
   })
 
-  it('copies a picked file, and cannot write beside it', async () => {
+  it('copies a picked file, and what it writes beside it stays off the disk', async () => {
     const { promises, registry } = await load()
     const single = createFakeDirectoryHandle()
     single.put('note.md', 'one note')
     const path = registry.registerPickedFile(await single.handle.open('note.md', 'r+'), 'note.md')
     await promises.copyFile(path, 'note-copy.md')
     expect(await promises.readFile('note-copy.md', 'utf8')).toBe('one note')
-    expect(await rejection(promises.copyFile('note-copy.md', `${path}.bak`))).toMatchObject({ code: 'EACCES' })
+    await promises.copyFile('note-copy.md', `${path}.bak`)
+    expect(await promises.readFile(`${path}.bak`, 'utf8')).toBe('one note')
+    expect(await single.handle.readdir()).toEqual(['note.md'])
   })
 })
 

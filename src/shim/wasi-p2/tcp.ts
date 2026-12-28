@@ -8,10 +8,12 @@
 import type { TcpServer, TcpSocket as OrivonTcpSocket } from '../../contracts/handles.js'
 import {
   type IpAddressFamily, type IpSocketAddress, type ResolvedNames, type SocketNet,
-  addressGot, addressOf, isIpv4Mapped, isUnspecified, networkCode, reportedAddress, scopeOf, socketAddressOf, socketFailure
+  addressGot, addressOf, isIpv4Mapped, isUnspecified, networkCode, reportedAddress, socketAddressOf, socketFailure
 } from './addresses.js'
 import { InputStream, OutputStream, Pollable, Signal } from './io.js'
-import { openAtScope } from '../bind-scope.js'
+import { openBound } from '../bind-scope.js'
+import { bindTargetOf } from './bind-target.js'
+import { dialResolvedAddress } from './by-name.js'
 import { releaseBehindWrites, STALL_MS } from './release.js'
 import { portReleased, releasingPort } from '../port-releases.js'
 import { connectFromPort, portDenied } from '../from-port.js'
@@ -22,6 +24,8 @@ type Connection = [TcpSocket, InputStream, OutputStream]
 
 /** Connections accepted ahead of the program; past this, the listener waits before taking more. */
 const DEFAULT_BACKLOG = 128
+/** The longest idle time Linux takes for keep-alive (TCP_KEEPIDLE), in milliseconds; a longer one asked is cut to it. */
+const MOST_IDLE_MS = 32_767_000
 
 /**
  * A bound port a connect cannot leave from: the browser refuses one through a proxy or a tunnel, and says `EADDRINUSE`
@@ -74,6 +78,8 @@ export class TcpSocket {
   readonly #signal = new Signal()
   #state: State = 'unbound'
   #local: IpSocketAddress | undefined
+  /** Whether the net said at the bind that a connect from this socket may leave from the port it bound. */
+  #source = false
   #pending: 'running' | 'done' | { readonly failure: unknown } | undefined
   #socket: OrivonTcpSocket | undefined
   /** Abandons the connect in flight (ADR-0071); undefined once it has answered. */
@@ -136,6 +142,7 @@ export class TcpSocket {
   startBind (_network: unknown, localAddress: IpSocketAddress): void {
     this.#expect('unbound')
     this.#checkAddress(localAddress)
+    this.#source = this.#askSource(localAddress)
     this.#local = localAddress
     this.#state = 'bind-started'
     this.#pending = 'done'
@@ -146,6 +153,28 @@ export class TcpSocket {
     this.#state = 'bound'
   }
 
+  /**
+   * Whether the net, if it has a rule for source ports, accepts this bind as one; a refusal is the bind's failure, with the socket left unbound.
+   * The rule is synchronous and its yes is the boolean `true`: an answer that is anything else, a Promise a stub of the page's returns included,
+   * is no rule, and a Promise that rejects is nobody's unhandled rejection.
+   */
+  #askSource (local: IpSocketAddress): boolean {
+    const { bindSource } = this.#context.net
+    if (typeof bindSource !== 'function' || local.val.port === 0) return false
+    try {
+      const answer: unknown = bindSource({ port: local.val.port, family: local.tag, wildcard: isUnspecified(addressOf(local)) })
+      if (typeof (answer as { then?: unknown } | null)?.then === 'function') void Promise.resolve(answer).catch(() => {})
+      return answer === true
+    } catch (error) {
+      throw socketFailure(error)
+    }
+  }
+
+  /** The port the net accepted at the bind as one a connect may leave from. */
+  #sourcePort (): number | undefined {
+    return this.#source ? this.#local?.val.port : undefined
+  }
+
   startConnect (_network: unknown, remoteAddress: IpSocketAddress): void {
     this.#expect('unbound', 'bound')
     this.#checkAddress(remoteAddress)
@@ -153,15 +182,19 @@ export class TcpSocket {
     if (remoteAddress.val.port === 0 || isUnspecified(address)) throw 'invalid-argument'
     const connecting = new AbortController()
     this.#connecting = connecting
-    const host = this.#context.names.hostFor(address)
-    const connect = async (from: { readonly localPort?: number }): Promise<OrivonTcpSocket> =>
-      await this.#context.net.connect({ host, port: remoteAddress.val.port, signal: connecting.signal, ...from })
-    // The port the program bound, once a close of it this realm has under way is answered.
+    const connect = async (from: { readonly localPort?: number }): Promise<OrivonTcpSocket> => await dialResolvedAddress(this.#context.names, address,
+      async (host) => await this.#context.net.connect({ host, port: remoteAddress.val.port, signal: connecting.signal, ...from }))
+    // The port the program bound, once a close of it this realm has under way is answered. A net with a rule for source
+    // ports decides it by that rule alone, and a connect it fails is the program's to see.
     const bound = this.#local?.val.port
     const before = bound === undefined || bound === 0 ? undefined : portReleased('tcp', bound)
-    const connected = before === undefined ? connectFromPort(bound, connect, portUnusable) : before.then(async () => await connectFromPort(bound, connect, portUnusable))
-    this.#start(connected
-      .then((socket) => { void this.#adopt(socket, (kept) => { this.#socket = kept }) })
+    const ruled = typeof this.#context.net.bindSource === 'function'
+    const sourcePort = this.#sourcePort()
+    const leave = async (): Promise<OrivonTcpSocket> => ruled
+      ? await connect(sourcePort === undefined ? {} : { localPort: sourcePort })
+      : await connectFromPort(bound, connect, portUnusable)
+    this.#start((before === undefined ? leave() : before.then(leave))
+      .then((socket) => { void this.#adopt(socket, (kept) => { this.#socket = kept; if (this.keepAliveEnabled()) this.#tellKeepAlive() }) })
       .finally(() => { if (this.#connecting === connecting) this.#connecting = undefined }))
     this.#state = 'connect-started'
   }
@@ -187,7 +220,7 @@ export class TcpSocket {
     const listening = (async () => {
       if (before !== undefined) await before
       if (this.#state === 'closed') return
-      const server = await openAtScope((scope) => this.#context.net.listen({ port: local.val.port, scope }), scopeOf(addressOf(local)))
+      const server = await openBound((scope, chosen) => this.#context.net.listen({ port: local.val.port, scope, ...chosen }), bindTargetOf(addressOf(local)))
       await this.#adopt(server, (kept) => { this.#server = kept })
     })()
     this.#listening = listening
@@ -219,6 +252,9 @@ export class TcpSocket {
         if (done) { this.#listenFailure = 'invalid-state'; break }
         if (this.#state !== 'listening') { void value.close().catch(() => {}); break }
         const socket = new TcpSocket(this.#context, this.#family, value)
+        // An accepted socket starts with its listener's options.
+        for (const [name, option] of this.#options) socket.#options.set(name, option)
+        if (socket.keepAliveEnabled()) socket.#tellKeepAlive()
         const streams = socket.#connectedStreams()
         this.#accepted.push([socket, streams.input, streams.output])
         this.#signal.notify()
@@ -271,11 +307,22 @@ export class TcpSocket {
   keepAliveEnabled (): boolean { return this.#options.get('keepAlive') === true }
   setKeepAliveEnabled (value: boolean): void {
     this.#options.set('keepAlive', value)
-    void this.#socket?.setKeepAlive(value).catch(() => {})
+    this.#tellKeepAlive()
+  }
+
+  /** Puts keep-alive as the program set it on the connection, if there is one yet. */
+  #tellKeepAlive (): void {
+    const on = this.keepAliveEnabled()
+    const idle = this.#options.get('idle') as bigint | undefined
+    const after = on && idle !== undefined ? Math.max(1, Math.min(MOST_IDLE_MS, Number(idle / 1_000_000n))) : undefined
+    void (after === undefined ? this.#socket?.setKeepAlive(on) : this.#socket?.setKeepAlive(on, after))?.catch(() => {})
   }
 
   keepAliveIdleTime (): bigint { return this.#option('idle', 7_200_000_000_000n) }
-  setKeepAliveIdleTime (value: bigint): void { this.#setOption('idle', value) }
+  setKeepAliveIdleTime (value: bigint): void {
+    this.#setOption('idle', value)
+    if (this.keepAliveEnabled()) this.#tellKeepAlive()
+  }
   keepAliveInterval (): bigint { return this.#option('interval', 75_000_000_000n) }
   setKeepAliveInterval (value: bigint): void { this.#setOption('interval', value) }
   keepAliveCount (): number { return this.#option('count', 9) }
@@ -339,7 +386,7 @@ export class TcpSocket {
     }
     this.#context.written.delete(this)
     if (streams?.wrote() === true) {
-      const sent = releaseBehindWrites({ writer: streams.writer, peerEnded: streams.reader.closed, release, graceMs: this.#context.dropGraceMs, lastProgress: streams.progress })
+      const sent = releaseBehindWrites({ writer: streams.writer, peerEnded: streams.reader.closed, release, reset: socket?.reset?.bind(socket), graceMs: this.#context.dropGraceMs, lastProgress: streams.progress })
       this.#context.sending.add(sent)
       void sent.then(() => { this.#context.sending.delete(sent) })
     } else {

@@ -43,6 +43,8 @@ export function pathFunctions (ctx: HostContext): ImportFamily {
         const excl = (oflags & Oflags.EXCL) !== 0
         const resolved = yield * resolveAt(ctx, parent, memory.string(pathPtr, pathLen), (dirflags & SYMLINK_FOLLOW) !== 0 && !(creat && excl))
         const trunc = (oflags & Oflags.TRUNC) !== 0
+        // O_TRUNC changes what is there before there is a descriptor to narrow, so the directory has to hold the right.
+        if (trunc && denies(parent, Rights.PATH_FILESTAT_SET_SIZE)) return Errno.NOTCAPABLE
         const write = (rightsBase & Rights.FD_WRITE) !== 0n || trunc
         const intent: OpenIntent = { read: (rightsBase & Rights.FD_READ) !== 0n || !write, write, creat, excl, trunc }
         const opened = yield * openPath(ctx, resolved, intent, (oflags & Oflags.DIRECTORY) !== 0)

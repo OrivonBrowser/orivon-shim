@@ -72,7 +72,12 @@ declare module 'dns-packet' {
   export interface NaptrData { order: number, preference: number, flags: string, services: string, regexp: string, replacement: string }
   export interface TlsaData { usage: number, selector: number, matchingType: number, certificate: Buffer }
 
+  /** A reader of one entry: `bytes` is how many the last call read. */
+  export type EntryDecoder<T> = ((buf: Uint8Array, offset: number) => T) & { bytes: number }
+
   const dnsPacket: {
+    question: { decode: EntryDecoder<Question> }
+    answer: { decode: EntryDecoder<Answer> }
     encode: (packet: EncodablePacket, buf?: Uint8Array, offset?: number) => Buffer
     decode: (buf: Uint8Array, offset?: number) => Packet
     /** The message behind a two-byte length, as a TCP stream carries it. */

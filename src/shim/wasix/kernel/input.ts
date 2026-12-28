@@ -10,6 +10,13 @@ export class InputQueue extends Changes implements InputSource {
   readonly #chunks: Uint8Array[] = []
   #available = 0
   #ended = false
+  readonly #taken: ((bytes: number) => void) | undefined
+
+  /** `taken` hears of the bytes a program has read, so what feeds the queue can wait for it. */
+  constructor (taken?: (bytes: number) => void) {
+    super()
+    this.#taken = taken
+  }
 
   get available (): number { return this.#available }
   get ended (): boolean { return this.#ended }
@@ -41,7 +48,10 @@ export class InputQueue extends Changes implements InputSource {
     }
     this.#available -= taken
     // Whoever stopped feeding a full queue hears of the room here.
-    if (taken > 0) this.changed()
+    if (taken > 0) {
+      this.#taken?.(taken)
+      this.changed()
+    }
     const out = new Uint8Array(taken)
     let at = 0
     for (const part of parts) { out.set(part, at); at += part.length }

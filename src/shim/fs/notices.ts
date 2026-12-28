@@ -220,6 +220,12 @@ export function announce (path: string, kind: WatchKind, gone = false, used?: st
   tell(normalized, kind)
 }
 
+/** A rename put another entry at `path`: what was there is gone, so its kind is asked again, in every realm. */
+export function announceRenamedTo (path: string): void {
+  if (!path.startsWith(`${PICKED_ROOT}/`)) forgetKinds(normalizeNoticePath(path))
+  announce(path, 'rename')
+}
+
 /** A write that created its file reads 'rename' then 'change', as inotify's create and modify do; a rewrite is 'change' alone. `existed` is unknown-true when nobody watched at the time. */
 export function announceWrite (path: string, existed: boolean, used?: string): void {
   if (!path.startsWith(`${PICKED_ROOT}/`)) rememberKind(path, 'file')

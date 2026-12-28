@@ -19,7 +19,7 @@ function layerOf (window: any): () => ShadowRoot | undefined {
 }
 
 function page () {
-  const window = new Window({ url: 'http://site.test/', width: 1000, height: 700 })
+  const window = new Window({ url: 'http://site.test/', width: 1000, height: 700, settings: { enableIframePageLoading: true } })
   const layer = layerOf(window)
   const given: Record<string, unknown> = { innerWidth: 1000, innerHeight: 700, screenX: 0, screenY: 0 }
   for (const name of ['document', 'CSSStyleSheet', 'MutationObserver', 'ResizeObserver', 'navigator', 'location'] as const) given[name] = window[name]

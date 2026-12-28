@@ -6,6 +6,7 @@ import { NO_RESULT, ORIVON, PREVIEW1, SIGNATURES, THREADS, WASIX, WIDE_RESULT, t
 import { E } from '../errno.js'
 import type { FunctionType } from '../module-info.js'
 import { localFunctions } from './local/index.js'
+import { byName } from './names.js'
 import { direct } from './direct.js'
 import { isInvoke, type Invokes } from './exceptions.js'
 import { unstable, UNSTABLE } from './local/unstable.js'
@@ -61,9 +62,9 @@ export function createLink (guest: Guest, invokes?: Invokes): Link {
 }
 
 export function importObject (guest: Guest, link: Link): WebAssembly.Imports {
-  const imports: Record<string, Record<string, unknown>> = {}
+  const imports = byName<Record<string, unknown>>()
   for (const entry of guest.run.info.imports) {
-    const module = imports[entry.module] ??= {}
+    const module = imports[entry.module] ??= byName()
     if (entry.kind === 'memory') module[entry.name] = entry.name === ARENA_IMPORT.name ? guest.run.arena : guest.run.memory
     else if (entry.kind === 'function') module[entry.name] = link(entry.module, entry.name)
   }

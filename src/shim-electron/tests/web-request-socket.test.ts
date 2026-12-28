@@ -236,6 +236,22 @@ describe('a WebSocket under session.webRequest', () => {
     expect(echo.seen.length).toBe(0)
   })
 
+  it('closes the browser\'s own socket that is still connecting, which then never opens', async () => {
+    const echo = await server()
+    const { electron, realm, Native } = page()
+    const closes: number[] = []
+    const close = Native.prototype.close
+    Native.prototype.close = function (this: WebSocket, ...args: Parameters<WebSocket['close']>) { closes.push(this.readyState); close.apply(this, args) }
+    listen(electron, OBSERVING)
+    const socket = new realm.WebSocket(echo.url)
+    const told = talk(socket)
+    // Past the listeners' answers, before the connection is made.
+    for (let turn = 0; turn < 20; turn++) await Promise.resolve()
+    socket.close()
+    expect(closes).toEqual([0])
+    expect(await told).toEqual(['error', 'close 1006 false 3'])
+  })
+
   it('takes a subclass, a handler replaced in place and the browser\'s argument errors', async () => {
     const echo = await server()
     const { electron, realm } = page()

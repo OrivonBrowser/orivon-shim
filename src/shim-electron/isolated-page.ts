@@ -16,14 +16,17 @@ import { MIRRORS, textContents } from './clipboard-mirror.js'
 import { keepMessagesApart } from './apart-messages.js'
 import { refuse } from './errors.js'
 import { holdScripts } from './held-script.js'
+import { meetsIntegrity } from './integrity.js'
 import { checkInput, PAGE_INPUT, type InputEvent } from './input-events.js'
 import { PAGE_STYLE } from './insert-css.js'
-import { HELLO, ISOLATED_ATTRIBUTE, type AgentOptions, type AskedForm, type AskedAnswer, type AskedRequest, type FromFrame, type FromRenderer, type FromTab, type NodeSeed } from './isolated-channel.js'
+import { HELLO, ISOLATED_ATTRIBUTE, type AgentOptions, type AskedForm, type AskedAnswer, type AskedRequest, type AskedScript, type FromFrame, type FromRenderer, type FromTab, type NodeSeed } from './isolated-channel.js'
 import { opaqueAnswer } from './client-fetch.js'
-import { allowsOrigin, mayCross } from './cors-preflight.js'
+import { APP_ADDRESS } from './window-load.js'
+import { allowsOrigin, mayCross, exposed, taints } from './cors-preflight.js'
 import { PICTURE_SOURCE, type PictureSource } from './picture-source.js'
+import { pagePolicy, policiesOf, runsHeld } from './page-policy.js'
 import { readRule } from './print-paper.js'
-import type { SchemeTable } from './protocol.js'
+import { asPageRequest, type Onward, type SchemeTable } from './protocol.js'
 import { postedForm, type PostedForm } from './served-page.js'
 import type { IpcSide, RealmGlobal } from './seams.js'
 import type { ShownPage } from './shown-page.js'
@@ -40,6 +43,10 @@ export interface IsolatedDocument {
   readonly base?: string | undefined
   /** The origin its requests are sent as: `null` for an origin of its own. */
   readonly origin: string
+  /** The `Content-Security-Policy` header of the answer it is made of. */
+  readonly policy?: string | null | undefined
+  /** `false`: none of its scripts runs. */
+  readonly scripts?: boolean | undefined
 }
 
 export interface IsolatedFrame {
@@ -48,8 +55,10 @@ export interface IsolatedFrame {
   readonly runtime: string | undefined
   /** Marks and places the element before it is added. */
   readonly lay: (element: HTMLElement) => void
-  /** Gives `page.fetch` the way to other sites that a page of `origin` has (`other-origins.ts`). */
-  readonly network?: ((page: RealmGlobal, origin: string) => void) | undefined
+  /** Gives `page.fetch` the way to other sites that a page of `origin` has (`other-origins.ts`), to no address `allows` refuses. */
+  readonly network?: ((page: RealmGlobal, origin: string, allows: (url: URL, redirected: boolean) => boolean) => void) | undefined
+  /** Whether the session the page is in has a proxy. */
+  readonly proxied?: (() => boolean) | undefined
   readonly schemes?: (() => SchemeTable | undefined) | undefined
   /** The window's end of the message bus, for a page that has `ipcRenderer`; without it the page has no `require` and its messages are not heard. */
   readonly ipc?: IpcSide | undefined
@@ -70,15 +79,6 @@ function latch (): Latch {
 
 /** Thrown by the page's `fetch` where the tab has nothing to send its request with. */
 const NATIVE = new Error('the frame sends this request itself')
-
-/** Whether the page's own `<meta>` policy lets an inline script run. */
-function runsInline (document: Document): boolean {
-  return Array.from(document.querySelectorAll('meta[http-equiv="Content-Security-Policy" i]')).every((meta) => {
-    const directives = (meta.getAttribute('content') ?? '').toLowerCase().split(';').map((each) => each.trim().split(/\s+/))
-    const scripts = directives.find(([name]) => name === 'script-src') ?? directives.find(([name]) => name === 'default-src')
-    return scripts === undefined || scripts.includes("'unsafe-inline'")
-  })
-}
 
 /** Where a page of another site never takes its window, whatever serves the scheme. */
 const NEVER = new Set(['about:', 'blob:', 'data:', 'file:', 'filesystem:', 'javascript:'])
@@ -101,23 +101,28 @@ function postedOf ({ fields, kind }: AskedForm): PostedForm {
 }
 
 /** The document's text: its scripts held, its base, and the agent first. A `srcdoc` with no base of its own would read a relative address against the tab's. */
-function compose (tab: RealmGlobal, given: IsolatedDocument, runtime: string | undefined, options: Omit<AgentOptions, 'inline'>): string {
+function compose (tab: RealmGlobal, given: IsolatedDocument, runtime: string | undefined, options: Omit<AgentOptions, 'policies' | 'scripts'>): { readonly text: string, readonly policies: readonly string[], readonly written: ReadonlySet<string> } {
   const parsed = new (tab as unknown as { DOMParser: typeof DOMParser }).DOMParser().parseFromString(given.html, 'text/html')
-  const inline = runsInline(parsed)
-  if (runtime !== undefined && inline) holdScripts(parsed)
+  const policies = policiesOf(parsed, given.policy ?? null)
+  const scripts = given.scripts !== false
+  // Held where the agent can run them, and where none of them may run at all.
+  if (runtime !== undefined && (!scripts || runsHeld(policiesOf(parsed, null)))) holdScripts(parsed)
   const own = parsed.querySelector('base[href]')
   let address = given.base ?? NO_BASE
   try { address = new URL(own?.getAttribute('href') ?? '', given.base).href } catch {}
   const base = own ?? parsed.createElement('base')
   base.setAttribute('href', address)
   if (own === null) parsed.head.prepend(base)
+  /** The addresses of the scripts the document was written with. */
+  const written = new Set<string>()
+  for (const script of Array.from(parsed.querySelectorAll('script[src]'))) { try { written.add(new URL(script.getAttribute('src') ?? '', address).href) } catch {} }
   if (runtime !== undefined) {
     const agent = parsed.createElement('script')
     agent.setAttribute('src', runtime)
-    agent.setAttribute(ISOLATED_ATTRIBUTE, JSON.stringify({ ...options, inline } satisfies AgentOptions))
+    agent.setAttribute(ISOLATED_ATTRIBUTE, JSON.stringify({ ...options, policies, scripts } satisfies AgentOptions))
     parsed.head.prepend(agent)
   }
-  return (parsed.doctype === null ? '' : '<!doctype html>') + parsed.documentElement.outerHTML
+  return { text: (parsed.doctype === null ? '' : '<!doctype html>') + parsed.documentElement.outerHTML, policies, written }
 }
 
 /** What the tab's `process` hands a page given Node, in the tab's own strings. */
@@ -191,6 +196,7 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
   }
   const refuseFetch = async (): Promise<Response> => { throw NATIVE }
   const page = {
+    [APP_ADDRESS]: (href: string) => href,
     location: {
       get href () { return hash === '' ? given.address : at().href.replace(/#.*$/s, '') + hash },
       get pathname () { return at().pathname },
@@ -230,27 +236,63 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
       return () => { tell({ say: 'unstyle', key }) }
     }
   } as unknown as RealmGlobal & { fetch: (request: Request) => Promise<Response>, open: (...args: unknown[]) => unknown, close?: () => void }
-  try { frame.network?.(page, given.origin) } catch (error) { report(error) }
+  const composed = compose(tab, given, frame.runtime, { key, node: frame.ipc === undefined ? undefined : nodeSeed(tab), address: given.address, proxied: frame.proxied?.() })
+  // The page writes its requests on the port by hand if it likes, so its `connect-src` is held here.
+  const policy = pagePolicy(composed.policies, given.address)
+  const allows = (url: URL, redirected: boolean): boolean => /^(data|blob):$/.test(url.protocol) || policy.connect(url, redirected)
+  const barred = (url: URL, redirected: boolean): void => { if (!allows(url, redirected)) throw new TypeError('Failed to fetch') }
+  try { frame.network?.(page, given.origin, allows) } catch (error) { report(error) }
+
+  const isOwn = (address: URL): boolean => `${address.protocol}//${address.host}` === given.origin
 
   /** Sends a request of the page's: the app's handler for an address it serves, read as CORS lets a page of `origin`, else as `network` sends it. */
   const send = async (asked: AskedRequest, signal: AbortSignal): Promise<Response> => {
     const { url, body, ...rest } = asked
-    const request = new Request(url, { ...rest, headers: asked.headers.map(([name, value]): [string, string] => [name, value]), body: body === undefined ? null : body, signal })
     const to = new URL(url)
+    barred(to, false)
     const table = frame.schemes?.()
-    if (table?.handles(to) !== true) return await page.fetch(request)
-    const own = `${to.protocol}//${to.host}` === given.origin
+    const handled = table?.handles(to) === true
+    const own = isOwn(to)
+    // What the app's handler passes on to the web takes the cookies the page's browser would: another origin's none, unless asked.
+    const credentials = handled && !own && rest.credentials === 'same-origin' ? 'omit' : rest.credentials
+    const request = new Request(url, { ...rest, credentials, headers: asked.headers.map(([name, value]): [string, string] => [name, value]), body: body === undefined ? null : body, signal })
+    if (table === undefined || !handled) {
+      const answer = await page.fetch(request)
+      // The tab's own `fetch` follows redirects by itself: what came from a refused address is not handed over.
+      if (answer.url !== '') barred(new URL(answer.url), true)
+      return answer
+    }
+    // What the page wrote, which the question to another origin is about.
+    const written = request.headers
+    // As a browser does, it says who asks: to another origin, and to the page's own for a method that may change something.
+    if (!own || (request.method !== 'GET' && request.method !== 'HEAD')) asPageRequest(request, given.origin)
     if (!own && request.mode !== 'no-cors') {
-      const may = request.mode !== 'same-origin' && await mayCross({ method: request.method, headers: request.headers, credentials: request.credentials === 'include' }, given.origin, async (headers) => {
-        const question = new Request(url, { method: 'OPTIONS', redirect: 'manual', signal })
+      const may = request.mode !== 'same-origin' && await mayCross({ method: request.method, headers: written, credentials: request.credentials === 'include' }, given.origin, async (headers) => {
+        const question = new Request(url, { method: 'OPTIONS', redirect: 'manual', credentials: 'omit', signal })
         // A `Request` takes none of these from a page.
-        Object.defineProperty(question, 'headers', { value: headers })
+        asPageRequest(question, given.origin, headers)
         return await table.serve(question)
       })
       if (!may) throw new TypeError('Failed to fetch')
     }
-    const answer = await table.serve(request)
-    if (own || (asked.mode !== 'no-cors' && allowsOrigin(answer.headers, given.origin, asked.credentials === 'include'))) return answer
+    // A redirect of the app's handler may leave the page's origin: the answer is then judged as another origin's.
+    let left = !own
+    let named = given.origin
+    const include = asked.credentials === 'include'
+    const moved = async (next: URL, from: URL, answered: Headers | undefined, onward: Onward): Promise<void> => {
+      barred(next, true)
+      if (answered !== undefined) {
+        // Once it has left the page's origin, a redirect must allow the page as an answer must.
+        if (left && asked.mode === 'cors' && !allowsOrigin(answered, named, include)) throw new TypeError('Failed to fetch')
+        if (taints(given.origin, from, next)) named = 'null'
+      }
+      left ||= !isOwn(next)
+      // What no form could send is asked about at each address it is redirected to, as at the first.
+      if (left && asked.mode === 'cors' && !await mayCross({ method: onward.method, headers: onward.headers, credentials: include }, named, onward.ask)) throw new TypeError('Failed to fetch')
+    }
+    const answer = await table.serve(request, undefined, undefined, { origin: given.origin, moved })
+    if (!left) return answer
+    if (asked.mode !== 'no-cors' && asked.mode !== 'same-origin' && allowsOrigin(answer.headers, named, include)) return exposed(answer, include)
     await answer.body?.cancel().catch(() => {})
     if (asked.mode === 'no-cors') return opaqueAnswer(globalThis)
     throw new TypeError('Failed to fetch')
@@ -268,18 +310,27 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
       else tell({ say: 'answer', id, error: new TypeError(error instanceof Error ? error.message : 'Failed to fetch') })
     }
   }
-  /** The code of a script the page names, or `undefined` where the frame is to ask the browser for it. */
-  const scriptOf = async (address: string): Promise<string | undefined> => {
+  /** A script the page names, with the address its code came from; `false` where it does not meet `integrity`, or `undefined` where the frame is to ask the browser for it. */
+  const scriptOf = async (address: string, integrity: string | undefined): Promise<AskedScript> => {
+    const read = async (answer: Response): Promise<AskedScript> => {
+      const bytes = new Uint8Array(await answer.arrayBuffer())
+      return await meetsIntegrity(integrity, bytes) ? { code: new TextDecoder().decode(bytes), url: answer.url || address } : false
+    }
     try {
       const to = new URL(address)
       const table = frame.schemes?.()
       if (table?.handles(to) !== true) {
         const answer = await page.fetch(new Request(address))
-        return answer.ok ? await answer.text() : undefined
+        return answer.ok ? await read(answer) : undefined
       }
-      // The page can read what it is given here, so of the app's handler it is given code alone.
-      const answer = await table.serve(new Request(address))
-      return answer.ok && /\b(java|ecma)script\b/i.test(answer.headers.get('content-type') ?? '') ? await answer.text() : undefined
+      // The page can read what it is given here, so of the app's handler it is given code alone, and only the code a browser
+      // would run it: a script the document was written with, one of its own origin, or one that allows its origin.
+      // To another origin it is the page's request, which takes none of the app's cookies there, not one of the app's own.
+      const request = new Request(address, isOwn(to) ? {} : { credentials: 'omit' })
+      if (!isOwn(to)) asPageRequest(request, given.origin)
+      const answer = await table.serve(request)
+      const runs = composed.written.has(to.href) || isOwn(to) || allowsOrigin(answer.headers, given.origin, false)
+      return answer.ok && runs && /\b(java|ecma)script\b/i.test(answer.headers.get('content-type') ?? '') ? await read(answer) : undefined
     } catch { return undefined }
   }
 
@@ -314,7 +365,7 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
     let to: URL
     try { to = new URL(address) } catch { return }
     if (NEVER.has(to.protocol)) return
-    if (to.protocol === 'mailto:') openOutside(tab, address)
+    if (to.protocol === 'mailto:') { if (leaves(to.href, false)) openOutside(tab, address) }
     else {
       const served = frame.schemes?.()?.handles(to) === true
       if ((!served && !/^https?:$/.test(to.protocol)) || !leaves(to.href, false)) return
@@ -325,20 +376,25 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
     }
   }
   /**
-   * A pointer pressed in the page. The page may say so by hand, so it counts where the tab sees it too: the frame has the
-   * keyboard, or the person pressed something in the tab just now with the pointer over the frame (a frame the browser runs
-   * in a process of its own takes the keyboard with the tab still naming the frame that had it before). Either shows some
-   * time after the page hears the press, with no event here.
+   * Runs `run` once the person is seen at the page. The page may say by hand what only they do, so it counts where the tab
+   * sees them too: the frame has the keyboard, or they pressed something in the tab just now with the pointer over the frame
+   * (a frame the browser runs in a process of its own takes the keyboard with the tab still naming the frame that had it
+   * before). Either shows some time after the page hears it, with no event here.
    */
-  const pressed = (tries: number): void => {
+  const whenAtThePage = (run: () => void, tries = 25): void => {
     if (gone) return
     const person = (tab as { navigator?: { userActivation?: { isActive: boolean } } }).navigator?.userActivation?.isActive === true && element.matches(':hover')
-    if (person || document.activeElement === element) fire('pointerdown', { composedPath: () => [] })
-    else if (tries > 0) setTimeout(() => { pressed(tries - 1) }, 20)
+    if (person || document.activeElement === element) run()
+    else if (tries > 0) setTimeout(() => { whenAtThePage(run, tries - 1) }, 20)
   }
   const open = (address: string, name: string, features: string): void => {
-    // A browser refuses a page of another site one of these before it asks anybody.
-    if (/^(file|javascript):/i.test(address)) return
+    // A browser refuses a page of another site an address it cannot read, or one of these, before it asks anybody.
+    // It is read as a browser reads it, which drops leading spaces and inner tabs and line breaks.
+    if (address !== '') {
+      let to: URL
+      try { to = new URL(address) } catch { return }
+      if (to.protocol === 'file:' || to.protocol === 'javascript:') return
+    }
     if (OWN_TARGETS.has(name.toLowerCase())) go(address)
     else page.open(address, name, features)
   }
@@ -356,7 +412,12 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
         theme = typeof data.theme === 'string' ? data.theme : undefined
         fire('orivon-title')
         break
-      case 'copied': MIRRORS.get(tab)?.copied(textContents(textOf(data.text), textOf(data.html))); break
+      case 'copied': {
+        const copy = textContents(textOf(data.text), textOf(data.html))
+        // It becomes what the app reads as the person's clipboard.
+        whenAtThePage(() => { MIRRORS.get(tab)?.copied(copy) })
+        break
+      }
       case 'hash': {
         const now = textOf(data.hash)
         // It ends the address the app knows the page by, and may not lengthen the rest of it.
@@ -371,14 +432,14 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
       case 'open': open(textOf(data.url), textOf(data.name), textOf(data.features)); break
       case 'go': go(textOf(data.url), typeof data.posted === 'object' && data.posted !== null ? data.posted : undefined); break
       case 'reload': if (frame.reload === undefined) tell({ say: 'again' }); else frame.reload(); break
-      case 'pressed': pressed(25); break
+      case 'pressed': whenAtThePage(() => { fire('pointerdown', { composedPath: () => [] }) }); break
       case 'stop': sending.get(data.id)?.abort(); break
       case 'send': case 'post': case 'invoke':
         if (frame.ipc !== undefined) void relay(frame.ipc, data, ports)
         break
       case 'ask':
         if ('request' in data) void answerRequest(data.id, data.request)
-        else void scriptOf(textOf(data.script)).then((value) => { tell({ say: 'answer', id: data.id, value }) })
+        else void scriptOf(textOf(data.script), typeof data.integrity === 'string' ? data.integrity : undefined).then((value) => { tell({ say: 'answer', id: data.id, value }) })
         break
       case 'answer': {
         const held = waiting.get(data.id)
@@ -419,7 +480,7 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
 
   frame.lay(element)
   element.setAttribute('sandbox', ISOLATED_SANDBOX)
-  element.setAttribute('srcdoc', compose(tab, given, frame.runtime, { key, node: frame.ipc === undefined ? undefined : nodeSeed(tab), address: given.address }))
+  element.setAttribute('srcdoc', composed.text)
   document.documentElement.appendChild(element)
   // The document comes in a later task, so nothing has run in the frame yet.
   if (element.contentWindow !== null) keepMessagesApart(tab, element.contentWindow, greet)

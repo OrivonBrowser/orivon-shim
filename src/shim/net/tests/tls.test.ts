@@ -123,6 +123,24 @@ describe('tls.connect dials connectSecure with the app\'s options', () => {
   })
 })
 
+describe('a servername that is an address other than the host', () => {
+  it.each([
+    ['refuses a certificate for the host alone', 'DNS:relay.example', undefined],
+    ['takes a certificate for that address', 'IP Address:192.0.2.1', 'secureConnect']
+  ])('%s', async (_name, subjectaltname, taken) => {
+    const state = installFakeOrivon({ authorized: true, peerCertificate: { ...CERT, subject: { CN: 'relay.example' }, subjectaltname } })
+    const tls = await tlsModule()
+    const socket = tls.connect({ host: 'relay.example', port: 443, servername: '192.0.2.1' })
+    const outcome = await settled(socket)
+    if (taken === undefined) expect(outcome).toMatchObject({ code: 'ERR_TLS_CERT_ALTNAME_INVALID' })
+    else expect(outcome).toBe(taken)
+    expect(socket.authorized).toBe(taken !== undefined)
+    expect(state.secureCalls[0]).toMatchObject({ rejectUnauthorized: false })
+    expect(state.secureCalls[0]).not.toHaveProperty('servername')
+    socket.destroy()
+  })
+})
+
 describe('rejectUnauthorized: false really connects', () => {
   it('reports what verification found, and emits secureConnect', async () => {
     installFakeOrivon({ authorized: false, authorizationError: 'DEPTH_ZERO_SELF_SIGNED_CERT', peerCertificate: CERT })

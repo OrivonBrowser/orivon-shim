@@ -7,7 +7,8 @@
 
 import { type FunctionType, type ModuleInfo, readModuleInfo, Reader } from './module-info.js'
 import { candidates, type Choice, worthSaying } from './casts-choice.js'
-import { BYTES, type Cache, type Known, site, slowStub } from './casts-stubs.js'
+import { resolveBody, typeOfBody } from './casts-late.js'
+import { BYTES, type Cache, type Known, sayBody, site, slowStub } from './casts-stubs.js'
 import { tableTypes } from './casts-table.js'
 import { ARRAY_TYPE, blockType, constant, extended, FUNC_TYPE, I32, importedFunctions, instruction, joined, leb, SECTION, type Section, sections, typeCount, Unknown } from './wasm-code.js'
 
@@ -18,6 +19,9 @@ export const CASTS_FORGET = '__orivon_casts_forget'
 /** A table of one, where the guest puts the function that prints a line, and the section that holds the lines. */
 export const CASTS_HOOK = '__orivon_casts_hook'
 export const CASTS_LINES = 'orivon.casts'
+/** The function that says which type a table slot holds, and the table the host fills with what it makes (casts-late.ts). */
+export const CASTS_TYPE_OF = '__orivon_casts_type_of'
+export const CASTS_ADAPTERS = '__orivon_casts_adapters'
 
 export const allowsCasts = (info: ModuleInfo): boolean => info.exports.some((entry) => entry.name === CASTS_MARK)
 
@@ -175,13 +179,18 @@ function rewrite (bytes: Uint8Array): Uint8Array {
   let size: number = CACHE_ENTRIES[0]
   while (size < CACHE_ENTRIES[1] && size < 2 * length) size *= 2
   const hookType = addType({ parameters: ['i32'], results: [] })
+  const tables = info.imports.filter((entry) => entry.kind === 'table').length + entries(bytes, find(SECTION.TABLE))
+  const resolveType = addType({ parameters: ['i32', 'i32'], results: ['i32'] })
   const cache: Cache = {
     array,
     global: info.imports.filter((entry) => entry.kind === 'global').length + entries(bytes, find(SECTION.GLOBAL)),
     size,
-    hookTable: info.imports.filter((entry) => entry.kind === 'table').length + entries(bytes, find(SECTION.TABLE)),
+    hookTable: tables,
     hookType
   }
+  // Every type of the module that can be written, so that no function of its own is one the host cannot name.
+  const typed = new Map<string, Known>(known)
+  info.types.forEach((type, index) => { if (writable(type) && !typed.has(nameOf(type))) typed.set(nameOf(type), { index, type }) })
 
   const reader = new Reader(bytes, code.body, code.end)
   reader.unsigned()
@@ -218,20 +227,33 @@ function rewrite (bytes: Uint8Array): Uint8Array {
 
   const signatures: number[] = []
   const stubs: Uint8Array[] = []
+  // The functions that print and resolve follow the stubs.
+  const say = firstStub + stubbed.size
+  const resolve = say + 1
   for (const made of stubbed.values()) {
     signatures.push(addType({ parameters: [...made.wanted.type.parameters, 'i32'], results: made.wanted.type.results }))
-    stubs.push(slowStub(cache, made.wanted, made.ordinal, made.others.map((other) => ({ ...other, said: said(other, made.wanted) }))))
+    stubs.push(slowStub(cache, made.wanted, made.ordinal, say, { resolve, table: tables + 1, number: made.wanted.number }, made.others.map((other) => ({ ...other, said: said(other, made.wanted) }))))
   }
+  signatures.push(hookType)
+  stubs.push(sayBody(cache))
+  signatures.push(resolveType)
+  stubs.push(resolveBody(cache.hookTable, resolveType))
   // array.fill: every entry 0 again. The flags of the lines printed lie past them and stay.
   const forget = firstStub + stubs.length
   signatures.push(addType({ parameters: [], results: [] }))
   const fill = [0, 0x23, ...leb(cache.global), 0x41, 0, 0x41, 0, 0x41, ...constant(size), 0xfb, 0x10, ...leb(array), END]
   stubs.push(joined([leb(fill.length), fill]))
+  const typeOf = firstStub + stubs.length
+  signatures.push(addType({ parameters: ['i32'], results: ['i32'] }))
+  stubs.push(typeOfBody([...typed.values()]))
 
   const codeBody = joined([leb(count + stubs.length), ...bodies, ...stubs])
   const global = [0x64, ...constant(array), 0, 0x41, ...constant(size + pairs.length / 2), 0xfb, 0x07, ...leb(array), END]
-  const table = [0x70, 1, 1, 1]
-  const exported = [[...named(CASTS_MARK), 0, 0], [...named(CASTS_FORGET), 0, ...leb(forget)], [...named(CASTS_HOOK), 1, ...leb(cache.hookTable)]]
+  // Entry 0 prints, entry 1 resolves; the second table grows with what the host makes.
+  const hooks = [0x70, 1, 2, 2]
+  const adapters = [0x70, 0, 0]
+  const exported = [[...named(CASTS_MARK), 0, 0], [...named(CASTS_FORGET), 0, ...leb(forget)], [...named(CASTS_HOOK), 1, ...leb(cache.hookTable)],
+    [...named(CASTS_ADAPTERS), 1, ...leb(cache.hookTable + 1)], [...named(CASTS_TYPE_OF), 0, ...leb(typeOf)]]
   const empty = (id: number): Section => ({ id, start: 0, body: 0, end: 0 })
   const grown = (id: number, items: ReadonlyArray<Uint8Array | readonly number[]>): Uint8Array => {
     const found = find(id)
@@ -240,7 +262,7 @@ function rewrite (bytes: Uint8Array): Uint8Array {
   const changed = new Map<number, Uint8Array>([
     [SECTION.TYPE, grown(SECTION.TYPE, added)],
     [SECTION.FUNCTION, grown(SECTION.FUNCTION, signatures.map((type) => leb(type)))],
-    [SECTION.TABLE, grown(SECTION.TABLE, [table])],
+    [SECTION.TABLE, grown(SECTION.TABLE, [hooks, adapters])],
     [SECTION.GLOBAL, grown(SECTION.GLOBAL, [global])],
     [SECTION.EXPORT, grown(SECTION.EXPORT, exported)],
     [SECTION.CODE, joined([[SECTION.CODE, ...leb(codeBody.length)], codeBody])]
@@ -257,7 +279,7 @@ function rewrite (bytes: Uint8Array): Uint8Array {
     parts.push(changed.get(section.id) ?? bytes.subarray(section.start, section.end))
   }
   parts.push(...missing.map((id) => changed.get(id) as Uint8Array))
-  const note = joined([named(CASTS_LINES), new TextEncoder().encode(JSON.stringify({ types: [...list.map((other) => other.type), ...unheld], pairs }))])
+  const note = joined([named(CASTS_LINES), new TextEncoder().encode(JSON.stringify({ types: [...list.map((other) => other.type), ...unheld], pairs, typed: [...typed.values()].map((other) => other.type) }))])
   parts.push(joined([[SECTION.CUSTOM, ...leb(note.length)], note]))
   return joined(parts)
 }
@@ -267,7 +289,8 @@ export function allowCallCasts (bytes: Uint8Array): Uint8Array {
   try {
     return rewrite(bytes)
   } catch (error) {
-    if (error instanceof Unknown) return bytes
-    throw error
+    if (!(error instanceof Unknown)) throw error
+    console.warn('orivon WASIX host: a module could not be read to allow calls through a pointer of another type, so one traps (signature mismatch)')
+    return bytes
   }
 }

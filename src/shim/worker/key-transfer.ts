@@ -4,7 +4,7 @@
 // A realm with no `crypto` loaded keeps the plain object, so posting it on carries it whole.
 
 import { isKeyObject, keyReviver } from '../polyfills/key-object-check.js'
-import { mapDeep } from './deep-map.js'
+import { asWire, escaped, mapDeep, unescaped } from './deep-map.js'
 
 const WIRE = 'orivon:key-object'
 
@@ -27,7 +27,7 @@ export function carriedKey (item: unknown): unknown {
   if (wire === undefined) {
     const exported = key.type === 'secret' ? key.export() : key.export({ type: key.type === 'public' ? 'spki' : 'pkcs8', format: 'der' })
     // A copy of just these bytes: a view into a larger buffer would be cloned with all of it.
-    wire = { [WIRE]: { type: key.type, bytes: new Uint8Array(exported) } }
+    wire = asWire({ [WIRE]: { type: key.type, bytes: new Uint8Array(exported) } })
     packed.set(key, wire)
   }
   return wire
@@ -40,7 +40,9 @@ export function receivedKey (item: unknown): unknown {
   if (typeof item !== 'object' || item === null || !Object.prototype.hasOwnProperty.call(item, WIRE)) return item
   const wire = (item as Record<typeof WIRE, Wire | null>)[WIRE]
   const revive = keyReviver()
-  if (revive === undefined || wire === null || typeof wire !== 'object' || !(wire.bytes instanceof Uint8Array)) return item
+  if (wire === null || typeof wire !== 'object' || !(wire.bytes instanceof Uint8Array)) return item
+  // With no `crypto` loaded it stays as it came, and posting it on carries the key.
+  if (revive === undefined) return asWire(item)
   let key = made.get(item)
   if (key === undefined) {
     key = revive(wire.type, wire.bytes)
@@ -51,12 +53,12 @@ export function receivedKey (item: unknown): unknown {
 
 /** `message` with every key in it, at any depth, as the wire object it travels as. */
 export function withCarriedKeys (message: unknown): unknown {
-  return mapDeep(message, carriedKey)
+  return mapDeep(message, carriedKey, escaped)
 }
 
 /** Puts the keys back into a received `MessageEvent`, for the listeners that run after this one. */
 export function reviveEventKeys (event: Event): void {
   const data = (event as MessageEvent).data as unknown
-  const revived = mapDeep(data, receivedKey)
+  const revived = mapDeep(data, receivedKey, unescaped)
   if (revived !== data) Object.defineProperty(event, 'data', { value: revived, configurable: true })
 }

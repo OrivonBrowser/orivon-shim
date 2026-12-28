@@ -35,8 +35,8 @@ export function readPrintArguments (options: unknown, callback: unknown): { opti
   return { options: given, callback: callback as PrintCallback | undefined }
 }
 
-/** A string as a CSS string literal. */
-const quoted = (text: string): string => `"${text.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\a ')}"`
+/** A string as a CSS string literal: every control character is escaped, since CSS ends a line at more than one of them. */
+const quoted = (text: string): string => `"${text.replace(/[\\"]/g, '\\$&').replace(/[\u0000-\u001f\u007f]/g, (control) => `\\${control.charCodeAt(0).toString(16)} `)}"`
 
 const length = (pixels: number | undefined): string => `${String(typeof pixels === 'number' && pixels >= 0 ? pixels : 0)}px`
 

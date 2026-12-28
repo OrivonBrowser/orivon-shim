@@ -54,8 +54,9 @@ export function layFrame (element: HTMLElement): void {
   const clip = element.getAttribute(CLIP_ATTRIBUTE)
   if (clip !== null) declarations['clip-path'] = clip
   const color = element.getAttribute(COLOR_ATTRIBUTE)
-  if (color !== null) declarations['background-color'] = color
   element.style.cssText = Object.entries(declarations).map(([name, value]) => `${name}: ${value} !important;`).join(' ')
+  // As a property, the app's text is a colour or nothing and declares nothing else.
+  if (color !== null) element.style.setProperty('background-color', color, 'important')
 }
 
 export function zoomFrame (element: HTMLElement, factor: number): void {

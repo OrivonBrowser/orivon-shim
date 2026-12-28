@@ -54,7 +54,7 @@ import type { BundleRef } from './boot-contract.js'
 import type { BrowserWindowLike, CreateWindowModel, FrameJoin, FrameSeat, PageHost, RealmGlobal, WindowModel } from './seams.js'
 import type { SchemeTable } from './protocol.js'
 import { createFramedSeat, listedPage, otherSite, written } from './tab-page.js'
-import { WebContents, choosePreloads, chooseSession, destroyContents, sessionFor, sideOf, type WindowEnv } from './web-contents.js'
+import { WebContents, choosePreloads, chooseSession, destroyContents, scriptsOf, sessionFor, sideOf, type WindowEnv } from './web-contents.js'
 import { createViews, ViewWindow, type ViewLike, type Views } from './web-contents-view.js'
 import { createGuests, type Guests, type Preferences } from './webview-guests.js'
 import { arrivedAddress, electronEvent, failedLoad, matchPage, type PageSeat, type PageWindow } from './window-load.js'
@@ -108,7 +108,7 @@ export interface WindowModelOptions {
    * before any of it runs, and `page`: the origin that page has in Electron, whether it keeps web security, and whether
    * it runs apart from the app, `realm` being what the tab holds of it (`isolated-page.ts`).
    */
-  readonly openToOtherOrigins?: (realm: RealmGlobal, contents: WebContents, page?: { readonly origin: string, readonly cors: boolean, readonly apart?: boolean }) => void
+  readonly openToOtherOrigins?: (realm: RealmGlobal, contents: WebContents, page?: { readonly origin: string, readonly cors: boolean, readonly apart?: boolean, readonly allows?: (url: URL, redirected: boolean) => boolean }) => void
   /** A window's page has a realm: the first window's, or a later window's or view's once it joins. */
   readonly pageRealm?: (realm: RealmGlobal, contents: WebContents) => void
   /** The schemes the app's `protocol` serves. */
@@ -122,8 +122,8 @@ export interface WindowModelOptions {
 }
 
 /** Whether `preferences` give the page itself `require`, as Electron decides it: isolation from the preload, or a sandbox, leaves it none. */
-const pageHasNode = (preferences: WindowOptions['webPreferences']): boolean =>
-  preferences?.nodeIntegration === true && preferences.contextIsolation === false && preferences.sandbox !== true
+const pageHasNode = (preferences: WindowOptions['webPreferences'], sandboxed: boolean): boolean =>
+  !sandboxed && preferences?.nodeIntegration === true && preferences.contextIsolation === false && preferences.sandbox !== true
 
 /** Where the windows are painted, for what the shim draws over one: a menu, a message box. */
 export interface WindowPlaces {
@@ -331,24 +331,28 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
   const runtimeAddress = env.config === null ? undefined : siteUrl(env.global, env.config.runtime)
 
   /** The seat of a window's page in a frame: empty until the window's first address is accepted. */
+  /** The app's schemes as a page of `contents` asks them: heard by the hooks of its session, which it may choose after this. */
+  const heardSchemes = (contents: () => WebContents) => (): SchemeTable | undefined => {
+    const table = beside.schemes?.()
+    return table === undefined ? undefined : heardBy(table, () => webRequestHooks((contents() as { session?: { webRequest?: unknown } }).session?.webRequest), contents())
+  }
+
   const framedSeat = (window: BrowserWindow, full: boolean, size: Pick<WindowOptions, 'width' | 'height'>): PageSeat => createFramedSeat({
     tab: env.global,
     orivon: env.orivon,
     id: window.id,
     full,
     size,
+    scripts: () => scriptsOf(window.webContents),
     pages: listed,
     same: tabPage,
     window: () => window,
     // The served page's own requests are heard by the hooks of the window's session, which it may choose after this.
-    schemes: () => {
-      const table = beside.schemes?.()
-      return table === undefined ? undefined : heardBy(table, () => webRequestHooks((window.webContents as { session?: { webRequest?: unknown } }).session?.webRequest), window.webContents)
-    },
+    schemes: heardSchemes(() => window.webContents),
     served: beside.served,
     runtime: runtimeAddress,
-    ipc: () => pageHasNode((window[STATE].options as WindowOptions).webPreferences) ? sideOf(window.webContents) : undefined,
-    network: (page, origin) => { beside.openToOtherOrigins?.(page, window.webContents, { origin, cors: window[STATE].webSecurity, apart: true }) },
+    ipc: () => pageHasNode((window[STATE].options as WindowOptions).webPreferences, env.app.sandboxed()) ? sideOf(window.webContents) : undefined,
+    network: (page, origin, allows) => { beside.openToOtherOrigins?.(page, window.webContents, { origin, cors: window[STATE].webSecurity, apart: true, allows }) },
     register: (element, path, join) => {
       frames.set(element, { owner: window, contents: window.webContents, webSecurity: window[STATE].webSecurity, path, join })
       return () => { frames.delete(element) }
@@ -555,7 +559,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       Object.assign(this, { id: ordinal })
       const seat = ordinal === 1 ? tabSeat : framedSeat(this, false, given)
       this.webContents = ordinal === 1 ? tab : new WebContents(pageEnv, ++contentsMade, seat)
-      chooseSession(this.webContents, given.webPreferences)
+      chooseSession(this.webContents, given.webPreferences, env.app.sandboxed())
       keepPictureOptions(this.webContents, given.webPreferences, given.transparent === true)
       guests.host(this.webContents, given.webPreferences as Preferences | null | undefined)
       if (typeof preload === 'string' && preload.startsWith('/')) {
@@ -767,7 +771,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     session: (preferences) => sessionFor(pageEnv, preferences),
     contents: (seat, preferences, popups) => {
       const contents = new WebContents(popups ? pageEnv : { ...pageEnv, openPage: () => ({ view: null }) }, ++contentsMade, seat)
-      chooseSession(contents, preferences)
+      chooseSession(contents, preferences, env.app.sandboxed())
       guests.host(contents, preferences)
       return contents
     },
@@ -776,15 +780,16 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       orivon: env.orivon,
       id: contentsMade + 1,
       full: false,
+      scripts: () => scriptsOf(contents()),
       pages: listed,
       same: tabPage,
       window: () => undefined,
       session: () => (contents() as { session?: unknown }).session,
-      schemes: beside.schemes,
+      schemes: heardSchemes(contents),
       served: beside.served,
       runtime: runtimeAddress,
-      ipc: () => pageHasNode(preferences) ? sideOf(contents()) : undefined,
-      network: (page, origin) => { beside.openToOtherOrigins?.(page, contents(), { origin, cors: preferences.webSecurity !== false, apart: true }) },
+      ipc: () => pageHasNode(preferences, env.app.sandboxed()) ? sideOf(contents()) : undefined,
+      network: (page, origin, allows) => { beside.openToOtherOrigins?.(page, contents(), { origin, cors: preferences.webSecurity !== false, apart: true, allows }) },
       register: (element, path, join) => {
         frames.set(element, { owner: new ViewWindow(contents()), contents: contents(), webSecurity: preferences.webSecurity !== false, path, join })
         return () => { frames.delete(element) }
@@ -818,7 +823,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     listed,
     contents: (seat, preferences) => {
       const contents = new WebContents(pageEnv, ++contentsMade, seat)
-      chooseSession(contents, preferences)
+      chooseSession(contents, preferences, env.app.sandboxed())
       keepPictureOptions(contents, preferences as { offscreen?: unknown } | undefined)
       guests.host(contents, preferences as Preferences | undefined)
       return contents

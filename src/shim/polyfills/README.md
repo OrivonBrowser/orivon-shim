@@ -499,7 +499,8 @@ replaces `Array.prototype.push`, `RegExp.prototype.exec` or `Map.prototype.get` 
 [`util-inspect-bindings.ts`](util-inspect-bindings.ts), whose header lists the four answers a script cannot read.
 `tests/util-inspect-limits.test.ts` pins each: a Promise always prints
 `<pending>`, a live Proxy is read through its traps (and `showProxy` prints its target), a Map or Set iterator and a
-WeakMap or WeakSet print `<items unknown>`, and an object a class made, whose prototype was removed, is named `Object`.
+WeakMap or WeakSet print `<items unknown>`, and an object a class made, whose prototype was removed, is named `Object`. A typed array of more than 65,536 elements
+prints none of its named string properties, since listing them lists every index ([`listed-keys.ts`](listed-keys.ts)).
 The platform's own `URL` and `URLSearchParams` carry no Node `inspect.custom`, so `util-inspect.ts` holds Node's two
 inspectors for them, written over their public accessors and `forEach` (`tests/util-inspect-url.test.ts`). Every other
 platform class prints as the engine shows it (`Blob {}`, `Event { isTrusted: [Getter] }`): the `inspect` row of
@@ -558,8 +559,9 @@ frame. Its `setTraceSigInt` keeps nothing, and reads `isMainThread` from the reg
 JavaScript. It exports `isDeepEqual(a, b, strict)`, `isDeepStrictEqual(a, b, skipPrototype?)` and
 `isPartialStrictEqual(actual, expected)`, which `util` and `assert` share, so two URLs, two functions, two WeakSets, a
 regexp's `lastIndex`, float zeros and `NaN`, sets and maps by Node's pool algorithm and a sparse array are answered as Node
-answers them. A `KeyObject` and a `CryptoKey` are compared as plain objects, because this module reaches neither class, and so is
-a platform object whose state the engine keeps (two different `Event`s are equal); a
+answers them, and so are a `KeyObject`, by `equals()`, and a `CryptoKey` of the shim's `subtle`, by its flag, algorithm, usages
+and material. The material of the page's own `crypto.subtle` keys cannot be read, so two different objects of those are unequal.
+A platform object whose state the engine keeps is compared as a plain object (two different `Event`s are equal); a
 typed array of more than 65,536 elements is not asked for named own properties (the engine lists every index of one with
 them, which costs 170 ms per million and fails at ten million). `isNativeError` is the one of
 [`brand-checks.ts`](brand-checks.ts), which `util.types` and `inspect` ask too. `tests/comparisons-node.test.ts`

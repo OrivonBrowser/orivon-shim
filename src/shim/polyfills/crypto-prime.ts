@@ -156,11 +156,11 @@ function candidateOf (candidate: unknown): bigint {
   return value
 }
 
-/** The rounds of Miller-Rabin the options ask for; `checks: 0` is the default for a candidate of `bits` bits. */
+/** The rounds of Miller-Rabin the options ask for, never fewer than the default for a candidate of `bits` bits, as OpenSSL 3 has it. */
 function roundsOf (options: unknown, bits: number): number {
   const { checks = 0 } = validateOptions(options)
   const rounds = validateInt32(checks, 'options.checks', 0)
-  return rounds === 0 ? defaultRounds(bits) : rounds
+  return Math.max(rounds, defaultRounds(bits))
 }
 
 export function checkPrimeSync (candidate: unknown, options: unknown = {}): boolean {

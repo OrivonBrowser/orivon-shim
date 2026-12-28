@@ -11,6 +11,9 @@ export const fromPort = (port: number | undefined): { readonly localPort?: numbe
 /** Through a proxy or a tunnel no port is the program's to choose, and asking for one is refused. */
 export const portDenied = (error: unknown): boolean => (error as { code?: unknown } | null)?.code === 'denied'
 
+/** The port is held, or a connection from it to that destination closed moments ago (`EADDRINUSE`). */
+export const portTaken = (error: unknown): boolean => (error as { platformCode?: unknown } | null)?.platformCode === 'EADDRINUSE'
+
 /**
  * `connect` from `port`, and again with none where `unusable` says the port is why it failed. A browser without the
  * option ignores it.

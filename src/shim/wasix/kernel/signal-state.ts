@@ -16,6 +16,8 @@ export interface SignalInfo {
   /** A timer's signal: its number and how many expirations it stands for beyond one. */
   readonly timer?: number
   readonly overrun?: number
+  /** Sent by a timer the program armed: it ends no program for staying untaken. */
+  readonly ownTimer?: boolean
 }
 
 export const SI_USER = 0
@@ -105,7 +107,12 @@ export const UNBLOCKABLE = bit(9) | bit(19)
 
 /** Adds to a queue, where one of a standard signal stands for every repeat of it. False when the queue is full. */
 export function enqueue<T extends SignalInfo> (queue: T[], info: T): boolean {
-  if (info.signal < FIRST_REALTIME && queue.some((one) => one.signal === info.signal)) return true
+  const same = info.signal < FIRST_REALTIME ? queue.findIndex((one) => one.signal === info.signal) : -1
+  // One that somebody waits for takes the place of the program's own timer's.
+  if (same >= 0) {
+    if (queue[same]?.ownTimer === true && info.ownTimer !== true) queue[same] = info
+    return true
+  }
   if (queue.length >= QUEUE_MOST) return false
   queue.push(info)
   return true

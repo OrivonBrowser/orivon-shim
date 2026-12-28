@@ -5,6 +5,7 @@
 // folder (named with their `.ts`, as type stripping needs), and the alias
 // table read as JSON beside this file (README.md).
 
+import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { builtinModules, createRequire } from 'node:module'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
@@ -18,6 +19,7 @@ import { carryContext as carry, loadedAsIs, registerContext } from './context-st
 import { registerOptions, virtualDirnameStep } from './plugin-options.ts'
 import { renameModules } from './places.ts'
 import { registerBrowserBuildsWarning } from './browser-builds.ts'
+import { CURRENT_SCRIPT } from './program-identity.ts'
 import { CHILD_FOLDER, registerChildModules } from './child-modules.ts'
 import { NODE_EXPORT_EVERYWHERE, nodeExportOf, registerAbsentOptional, registerThreadPools, THREAD_POOLS, takesNodeBuilds, useNodeBuilds } from './program-platform.ts'
 import { requireMembersStep } from './require-members.ts'
@@ -139,6 +141,11 @@ function sqliteEngine (): string {
   return join(shimPackageDir('@sqlite.org/sqlite-wasm'), 'dist', 'index.mjs')
 }
 
+/** Where the SQLite package keeps `sqlite3.wasm`. */
+function sqliteWasm (): string {
+  return join(shimPackageDir('@sqlite.org/sqlite-wasm'), 'dist', 'sqlite3.wasm')
+}
+
 /**
  * The engine with the address of its wasm: beside the page's bundle, also for a child's, which the build writes into a
  * folder of its own (`orivon-child/`, child-modules.ts) without a second copy of the file.
@@ -155,7 +162,7 @@ function engineAtRoot (source: string): string {
  * (worker/held-program.ts), whose own `location` is its blob URL.
  */
 function classicEngine (source: string): string {
-  const url = "const __orivonEngineUrl = globalThis[Symbol.for('orivon.shim.script-url')] || globalThis.document?.currentScript?.src || globalThis.location?.href\n"
+  const url = "const __orivonEngineUrl = globalThis[Symbol.for('orivon.shim.script-url')] || " + CURRENT_SCRIPT + " || globalThis.location?.href\n"
   return url + source.replaceAll('import.meta.url', '__orivonEngineUrl')
 }
 
@@ -188,14 +195,47 @@ const SHIM_SUBPATHS: Readonly<Record<string, string>> = {
 const BETTER_SQLITE3 = join(SHIM_DIR, 'sqlite', 'better-sqlite3.ts')
 const ADDON_NAMESPACE = 'orivon-shim-addon'
 
+/** The declaration a port's manifest carries so Orivon serves `sqlite3.wasm` from the one copy it keeps (a `library` of the manifest's `integrations`). */
+export interface SqliteLibraryDeclaration {
+  readonly type: 'library'
+  readonly id: string
+  readonly name: string
+  /** `lib.sqlite3@<version of the engine package>`. */
+  readonly library: string
+  /** The path of the file in the port's bundle. */
+  readonly module: string
+  /** SHA-256 of the engine's `sqlite3.wasm`, lower-case hexadecimal. */
+  readonly hash: string
+}
+
+let sqliteIdentity: { readonly version: string, readonly hash: string } | undefined
+
+function sqliteEngineIdentity (): { readonly version: string, readonly hash: string } {
+  sqliteIdentity ??= {
+    version: (JSON.parse(readFileSync(join(shimPackageDir('@sqlite.org/sqlite-wasm'), 'package.json'), 'utf8')) as { version: string }).version,
+    hash: createHash('sha256').update(readFileSync(sqliteWasm())).digest('hex')
+  }
+  return sqliteIdentity
+}
+
+/**
+ * The `library` declaration for the engine's `sqlite3.wasm`, as the port's manifest states it. `module` is where the port
+ * serves the file in its bundle: beside the bundle, as `shimAssets()` places it, unless the port says otherwise.
+ */
+export function sqliteLibraryDeclaration (module = 'sqlite3.wasm'): SqliteLibraryDeclaration {
+  const { version, hash } = sqliteEngineIdentity()
+  return { type: 'library', id: 'sqlite3', name: 'SQLite (sqlite3.wasm)', library: `lib.sqlite3@${version}`, module, hash }
+}
+
 /**
  * Files a port copies next to its bundle and lists in its manifest's `assets`: the SQLite engine fetches `sqlite3.wasm`
  * relative to the module that holds its code, and `orivon-shim-sync-agent.js` is the page's helper for synchronous calls
- * past its cap (fs/sync-agent.ts).
+ * past its cap (fs/sync-agent.ts). A file that Orivon keeps once for every site that carries it also names the `library`
+ * declaration the port's manifest adds for it.
  */
-export function shimAssets (): readonly { readonly name: string, readonly path: string }[] {
+export function shimAssets (): readonly { readonly name: string, readonly path: string, readonly library?: SqliteLibraryDeclaration }[] {
   return [
-    { name: 'sqlite3.wasm', path: join(shimPackageDir('@sqlite.org/sqlite-wasm'), 'dist', 'sqlite3.wasm') },
+    { name: 'sqlite3.wasm', path: sqliteWasm(), library: sqliteLibraryDeclaration('sqlite3.wasm') },
     // What `node -e` and a script of the site's folder run in (child-process/node-program.ts).
     { name: 'orivon-node.js', path: join(SHIM_DIR, 'child-process', 'node-runner.js') },
     { name: 'orivon-shim-sync-agent.js', path: join(SHIM_DIR, 'fs', 'sync-agent-worker.js') }
@@ -534,7 +574,7 @@ export interface ShimPluginOptions {
   /**
    * Where the Worker runtime a child, a fork or a thread starts from is. `'bundle'`, the default: packed in the bundle,
    * unpacked at the first start. `'file'`: written beside the bundle as `orivon-shim-worker.js` (and
-   * `orivon-shim-worker-wasix.js`, a WASIX program's), for the site to serve and list in its manifest's `assets`; a page
+   * `orivon-shim-worker-wasix.js` and `-wasix-window.js`, a WASIX program's), for the site to serve and list in its manifest's `assets`; a page
    * that starts no child never loads it (worker-runtime-file.ts). Not read under `modules: 'shared'`.
    */
   readonly workerRuntime?: 'bundle' | 'file'

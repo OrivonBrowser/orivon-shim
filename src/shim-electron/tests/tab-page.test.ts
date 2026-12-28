@@ -205,3 +205,36 @@ describe('a window of a session with a proxy, sent to another site', () => {
     expect([made.length, failed.filter((message) => message.includes('ERR_PROXY_CONNECTION_FAILED')).length]).toEqual([shown, 1 - shown])
   })
 })
+
+describe('a load that a newer one replaced', () => {
+  it('does not fail the newer one when it is refused afterwards', async () => {
+    const tab = await openPage({ html: '<!doctype html><html><head></head><body></body></html>', url: 'https://app.example/index.html' })
+    opened.push(tab)
+    tab.parsed()
+    const made: GuestElement[] = []
+    guestElement(tab, made)
+    const asked: Array<(origins: string[]) => void> = []
+    const seat = createFramedSeat({
+      tab: tab.global,
+      orivon: { app: { manifest: async () => await new Promise((resolve) => { asked.push((origins) => { resolve({ capabilities: { web: { embed: { origins } } } }) }) }) } } as never,
+      id: 2,
+      full: false,
+      pages: [],
+      window: () => undefined,
+      session: () => ({}),
+      register: () => () => {},
+      report: () => {}
+    })
+    seat.accept('https://unlisted.test/')
+    seat.accept('https://other.test/b')
+    const failed: string[] = []
+    void seat.whenHost?.().catch((error: Error) => { failed.push(error.message) })
+    await until('both asked', () => asked.length === 2)
+    asked[0]!([])
+    await new Promise((resolve) => { setTimeout(resolve, 20) })
+    expect(failed).toEqual([])
+    asked[1]!(['https://other.test'])
+    await until('the second page', () => made.length === 1)
+    expect(failed).toEqual([])
+  })
+})

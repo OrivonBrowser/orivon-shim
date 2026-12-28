@@ -9,7 +9,7 @@ Electron API. [`../polyfills/zlib.ts`](../polyfills/zlib.ts) exports them.
 |---|---|
 | `zstd.ts` | `ZstdCompress` and `ZstdDecompress` (Node's `Zstd` class and its options), the `create*` functions, and the one-shot functions, ported from Node 24.11.1's `lib/zlib.js` |
 | `handle.ts` | The handle of a stream: the surface of Node's native `ZstdCompress` and `ZstdDecompress` binding objects (`init`, `write`, `writeSync`, `reset`, `close`) over a context of the engine |
-| `engine.ts` | The engine: one instance of the module for the page, loaded asynchronously by `loadZstdEngine()` or instantiated synchronously by `zstdEngineSync()`, and the typed list of what the module exports |
+| `engine.ts` | The engine: one instance of the module for the page (another for new streams once that one has grown past 1 GiB), loaded asynchronously by `loadZstdEngine()` or instantiated synchronously by `zstdEngineSync()`, and the typed list of what the module exports |
 | `engine-wasm.generated.ts` | The module, raw-deflated and in base64, with the library's BSD licence as a legal comment; generated |
 | `LICENSE.zstd` | The library's licence text, as its release carries it |
 

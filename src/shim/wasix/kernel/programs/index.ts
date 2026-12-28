@@ -120,6 +120,11 @@ export async function programOf (kernel: Kernel, path: string, bytes: Uint8Array
   return { path, module, info, bytes }
 }
 
+/** Keeps the bytes a kernel was started with for an `exec` of the same path. */
+export function keepProgram (kernel: Kernel, path: string, bytes: Uint8Array): void {
+  finderOf(kernel).served.keep(path, bytes)
+}
+
 /** The same program compiled with the arena. */
 export async function programToShare (kernel: Kernel, program: Program): Promise<Program> {
   const { module, info } = await finderOf(kernel).compiler.compile(program.bytes, true)

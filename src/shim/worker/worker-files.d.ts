@@ -2,4 +2,5 @@
 declare module 'orivon-shim-worker-files' {
   export const RUNTIME_FILE: string
   export const WASIX_RUNTIME_FILE: string
+  export const WASIX_WINDOW_RUNTIME_FILE: string
 }

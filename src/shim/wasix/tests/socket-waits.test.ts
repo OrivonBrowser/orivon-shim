@@ -223,3 +223,16 @@ describe('a TCP connect to an address no stream reaches', () => {
     expect(await errnoOf(async () => { await socket.connect(call, { address: address as IpAddress, port: 80 }) })).toBe(E.NETUNREACH)
   })
 })
+
+describe('a Unix stream socket closed while it connects', () => {
+  it('is not handed to the server', async () => {
+    const call = testCall()
+    const name = { kind: 'abstract' as const, name: 'closed-meanwhile' }
+    const server = await listener(call, name.name, 5)
+    const client = new UnixSocket(familyNet(call.kernel), 'stream')
+    const connecting = errnoOf(async () => await client.connectName(call, name, credentialsOf(call.process)))
+    client.release()
+    expect(await connecting).toBe(E.BADF)
+    expect(await errnoOf(async () => await server.accept(call, true))).toBe(E.AGAIN)
+  })
+})

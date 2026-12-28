@@ -42,8 +42,9 @@ export class Session extends EventEmitter {
 
   #open (): Connection {
     const connection: Connection = {
-      answer: (id, result, error) => { this.#onMessage(JSON.stringify(error === undefined ? { id, result } : { id, error: { code: error.protocolCode, message: error.message } })) },
-      notify: (method, params) => { this.#onMessage(JSON.stringify({ method, params })) },
+      // What a closed connection still has to say is dropped: message ids start over with the next one.
+      answer: (id, result, error) => { if (this.#connection === connection) this.#onMessage(JSON.stringify(error === undefined ? { id, result } : { id, error: { code: error.protocolCode, message: error.message } })) },
+      notify: (method, params) => { if (this.#connection === connection) this.#onMessage(JSON.stringify({ method, params })) },
       runtime: false,
       network: false
     }

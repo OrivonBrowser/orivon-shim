@@ -255,6 +255,15 @@ describe('timing', () => {
 })
 
 describe('events', () => {
+  it('flush has main hear what the page sent, before a task has run', () => {
+    const { bus, tab } = busWithTab()
+    const heard: string[] = []
+    bus.ipcMain.on('note', (event: IpcMainEvent) => { heard.push(event.senderFrame.url) })
+    tab.ipcRenderer.send('note')
+    tab.side.flush()
+    expect(heard).toHaveLength(1)
+  })
+
   it('main\'s event: the sender, its frame with the live address, frameId, processId, reply, returnValue and ports; one object for every listener', async () => {
     const { tasks, bus, tab } = busWithTab()
     const events: IpcMainEvent[] = []

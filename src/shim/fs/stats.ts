@@ -4,6 +4,7 @@
 // isDirectory as plain booleans and a `mtimeMs` number, because the wire format has no reason to carry a method;
 // webtorrent's own torrent.js calls `stat.mtime.getTime()`, which a plain `mtimeMs` field would not satisfy.
 
+import { onePlace } from '../../shim-electron/picked-places.js'
 import type { FileStat } from '../../contracts/handles.js'
 import { modeOf } from './modes.js'
 import { linkCount } from './links.js'
@@ -225,7 +226,7 @@ export function toNodeStats (stat: FileStat, identity = '', linkTarget?: string,
     OWNER,
     0,
     BLOCK_SIZE,
-    inodeOf(identity),
+    inodeOf(onePlace(identity)),
     size,
     link ? 0 : Math.ceil(size / BLOCK_SIZE) * (BLOCK_SIZE / 512),
     times?.atimeMs ?? stat.mtimeMs,

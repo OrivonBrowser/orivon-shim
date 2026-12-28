@@ -4,7 +4,9 @@
 
 import type { FileHandle } from '../../contracts/handles.js'
 import { PICKED_ROOT, pickedIds, resolvePickedPath } from '../../shim-electron/picked-paths.js'
-import { pickedOpen, pickedReadFile, pickedRename, pickedStat, pickedReaddir, pickedMkdir, pickedRm, pickedWriteFile, pickedTarget } from '../fs/picked.js'
+import { pickedOpen, pickedReadFile, pickedRename, pickedStat, pickedReaddir, pickedMkdir, pickedRm, pickedWriteFile, pickedLink, pickedTarget } from '../fs/picked.js'
+import { holdBeside, letGoBeside } from '../fs/picked-beside.js'
+import type { Abandonable } from '../fs/picked-file.js'
 import { rootDirectoryHandle } from '../fs/root.js'
 import { PICKED_KEY, type PickedCall, type PickedError, type PickedReply } from '../worker/picked-protocol.js'
 
@@ -44,6 +46,13 @@ export function createPickedServer (post: (reply: PickedReply) => void): PickedS
   const open = new Map<number, { readonly handle: FileHandle, readonly path: string, readonly append: boolean }>()
   let next = 1
   let done = false
+  /** This program's claim on the folders of picked files it uses (../fs/picked-beside.ts). */
+  const holder = {}
+  const held = (key: unknown, syscall: string): ReturnType<typeof targetOf> => {
+    const target = targetOf(key, syscall)
+    if (target !== undefined && target.folder === undefined) holdBeside(target.id, holder)
+    return target
+  }
 
   const onHandle = async (call: PickedCall): Promise<unknown> => {
     const held = open.get(call.handle as number)
@@ -70,14 +79,20 @@ export function createPickedServer (post: (reply: PickedReply) => void): PickedS
   const onPath = async (call: PickedCall): Promise<unknown> => {
     const [first, second] = call.args
     if (call.op === 'rename') {
-      const [from, to] = [targetOf(first, 'rename'), targetOf(second, 'rename')]
+      const [from, to] = [held(first, 'rename'), held(second, 'rename')]
       if (from === undefined || to === undefined) throw failure('EBUSY', 'the list of picks cannot be moved')
       await pickedRename(from, to, first as string)
       return undefined
     }
+    if (call.op === 'link') {
+      const [from, to] = [held(first, 'link'), held(second, 'link')]
+      if (from === undefined || to === undefined) throw failure('EPERM', 'the list of picks holds no links')
+      await pickedLink(from, to)
+      return undefined
+    }
     // Nothing is made in the list itself, which is not the person's folder.
     if (call.op === 'mkdir' && typeof first === 'string' && isInList(first) && resolvePickedPath(`/${first}`)?.status === 'stale') throw failure('EACCES', 'only what the person picks is listed here')
-    const target = targetOf(first, call.op === 'readdir' ? 'scandir' : call.op)
+    const target = held(first, call.op === 'readdir' ? 'scandir' : call.op)
     if (target === undefined) {
       if (call.op === 'stat') return folder()
       if (call.op === 'readdir') return pickedIds()
@@ -115,8 +130,10 @@ export function createPickedServer (post: (reply: PickedReply) => void): PickedS
     },
     dispose () {
       done = true
-      for (const { handle } of open.values()) void handle.close().catch(() => {})
+      // What the program never closed is not saved: a file it was half through writing stays beside the person's.
+      for (const { handle } of open.values()) void ((handle as Abandonable).abandon?.() ?? handle.close()).catch(() => {})
       open.clear()
+      letGoBeside(holder)
     }
   }
 }

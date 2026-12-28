@@ -87,6 +87,23 @@ describe('Session#post answers as Node does', () => {
     expect(await run(Session as unknown as new () => AnySession)).toEqual(await run(nodeInspector.Session as unknown as new () => AnySession))
   })
 
+  it('gives an evaluation that settles after a reconnect to nobody, not to the new command with its id', async () => {
+    const run = async (Kind: new () => AnySession): Promise<unknown[]> => {
+      const session = open(Kind)
+      const got: unknown[] = []
+      const evaluate = (expression: string): void => { session.post('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, (error: Error | null, result: unknown) => { got.push(error === null ? stable(result) : error.message) }) }
+      evaluate('new Promise((resolve) => setTimeout(resolve, 10, "old"))')
+      session.disconnect()
+      session.connect()
+      evaluate('new Promise((resolve) => setTimeout(resolve, 30, "new"))')
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      return got
+    }
+    // What the first command is told as its session closes is worded by each side; the second gets its own answer.
+    const answers = async (Kind: new () => AnySession): Promise<unknown[]> => (await run(Kind)).slice(1)
+    expect(await answers(Session as unknown as new () => AnySession)).toEqual(await answers(nodeInspector.Session as unknown as new () => AnySession))
+  })
+
   it('answers Runtime.enable, Runtime.disable and Network.enable and disable with an empty result', () => {
     for (const method of ['Runtime.enable', 'Runtime.disable', 'Network.enable', 'Network.disable']) {
       const { shim, node } = both((session) => ask(session, method))

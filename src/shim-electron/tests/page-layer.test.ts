@@ -47,6 +47,23 @@ describe('the page layer', () => {
     expect([over.root.isConnected, modal.root.isConnected]).toEqual([false, false])
   })
 
+  it('closing a modal leaves what was opened over it shown, and more can be opened', () => {
+    const { realm, theme } = page()
+    const layer = createPageLayer(realm, theme as LayerTheme)
+    let dismissed = 0
+    const under = layer.open(undefined, { modal: true })
+    const over = layer.open(undefined, { modal: true, onDismiss: () => { dismissed += 1 } })
+    const menu = layer.open(undefined, { modal: false })
+    under.close()
+    const dialog = over.root as HTMLDialogElement
+    expect([dialog.isConnected, dialog.open, menu.root.isConnected, dismissed]).toEqual([true, true, true, 0])
+    const next = layer.open(undefined, { modal: true })
+    expect((next.root as HTMLDialogElement).open).toBe(true)
+    next.close()
+    menu.close()
+    over.close()
+  })
+
   it('focuses the first control of a modal, keeps Tab inside it, and gives the focus back', () => {
     const { realm, document, theme } = page()
     const outside = button(document, 'outside')

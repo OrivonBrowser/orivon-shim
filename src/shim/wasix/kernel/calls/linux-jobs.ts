@@ -5,6 +5,7 @@ import { E } from '../errno.js'
 import { baseOf } from './files-args.js'
 import type { KernelProcess, KernelThread } from '../process.js'
 import { deliver, deliverHeld } from '../signals.js'
+import { takenBack } from '../lend.js'
 import { jobNumberOf, jobOf, processNamed, setpgid, setsid } from '../jobs/groups.js'
 import { PidfdFile } from '../jobs/pidfd.js'
 import { stop } from '../jobs/stop.js'
@@ -57,6 +58,8 @@ async function wait4 (call: Call, pid: number, statusPtr: number, options: numbe
 
 /** `siginfo_t`, 136 bytes: signo 0, errno 4, code 8, pid 16, uid 20, status 24; utime and stime stay 0. */
 function writeInfo (call: Call, at: number, report: Report | undefined): void {
+  // Linux takes a null `infop`: the wait is done and nothing is written.
+  if (at === 0) return
   call.memory.bytes(at, 136).fill(0)
   if (report === undefined) return
   call.memory.u32(at, SIGCHLD)
@@ -100,7 +103,10 @@ function jobSignals (call: Call, ignored: bigint, handled: bigint, blocked: bigi
     ownVforkActions: (flags & 4n) !== 0n
   }
   // The parent of a vfork says this once it has its own actions and mask back.
-  if ((call.thread as KernelThread).borrowed === undefined) deliverHeld(call.process)
+  if ((call.thread as KernelThread).borrowed === undefined) {
+    takenBack(call.thread)
+    deliverHeld(call.process)
+  }
   return 0
 }
 

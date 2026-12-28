@@ -4,6 +4,7 @@
 // the RFC and Node's WebSocket call for; the cases of "matches Node" run Node's own WebSocket on the same arguments.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Duplex } from 'node:stream'
 import { createHttpModule } from '../client.js'
 import { createWebSocket } from '../websocket.js'
 import { connectViaRealSocket } from '../../tests/support/real-tcp-connect.js'
@@ -759,6 +760,22 @@ describe('the closing handshake', () => {
   })
 })
 
+/** As `connected`, and hands `taken` the client's own socket stream once the upgrade gives it. */
+async function connectedOver (taken: (socket: Duplex) => void): Promise<{ ws: WebSocket, seen: ReturnType<typeof watch> }> {
+  const http = createHttpModule({ connect: connectViaRealSocket(), defaultPort: 80 })
+  const request = ((...args: Parameters<typeof http.request>) => {
+    const made = http.request(...args)
+    made.on('upgrade', (_res: unknown, socket: Duplex) => { taken(socket) })
+    return made
+  }) as typeof http.request
+  const server = await serve()
+  const ws = new (createWebSocket({ http: request, https: request }))(`ws://127.0.0.1:${server.port}/`)
+  sockets.push(ws)
+  const seen = watch(ws)
+  await seen.opened
+  return { ws, seen }
+}
+
 describe('a connection that ends without a closing handshake', () => {
   it.each<['end' | 'destroy']>([['end'], ['destroy']])('the server calling %s(): `error`, then `close` 1006', async (how) => {
     const { peer, seen } = await connected()
@@ -775,6 +792,23 @@ describe('a connection that ends without a closing handshake', () => {
     server.raw(Buffer.from([0x81, 10, 0x61]))
     await sleep(20)
     server.socket.destroy()
+    await seen.closed
+    expect(seen.log).toEqual(['open@1', 'error@3', 'close@3 1006 false ""'])
+  })
+
+  it('the connection failing with an error on an open socket: `error`, then `close` 1006', async () => {
+    let dialed: Duplex | undefined
+    const { seen } = await connectedOver((duplex) => { dialed = duplex })
+    dialed?.destroy(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }))
+    await seen.closed
+    expect(seen.log).toEqual(['open@1', 'error@3', 'close@3 1006 false ""'])
+  })
+
+  it('the same after close() was called and before the server answered it', async () => {
+    let dialed: Duplex | undefined
+    const { ws, seen } = await connectedOver((duplex) => { dialed = duplex })
+    ws.close()
+    dialed?.destroy(new Error('read ECONNRESET'))
     await seen.closed
     expect(seen.log).toEqual(['open@1', 'error@3', 'close@3 1006 false ""'])
   })
@@ -1159,4 +1193,36 @@ describe('a message larger than the page will hold', () => {
       process.off('unhandledRejection', record)
     }
   })
+})
+
+describe('a failed WebSocket whose server takes nothing more', () => {
+  it('closes its socket all the same', async () => {
+    let stalled = false
+    let released = false
+    const real = connectViaRealSocket()
+    const dial: NetDialFn = async (options) => {
+      const handle = await real(options)
+      const writer = handle.writable.getWriter()
+      return {
+        ...handle,
+        closed: handle.closed,
+        readable: handle.readable,
+        writable: new WritableStream<Uint8Array>({ write: async (chunk) => { if (stalled) await new Promise(() => {}); await writer.write(chunk) } }),
+        close: async () => { released = true; await handle.close() },
+        setNoDelay: async (on) => { await handle.setNoDelay(on) },
+        setKeepAlive: async (on, delay) => { await handle.setKeepAlive(on, delay) }
+      }
+    }
+    let resolvePeer!: (peer: Peer) => void
+    const peer = new Promise<Peer>((resolve) => { resolvePeer = resolve })
+    const server = await serve((connection) => { resolvePeer(connection) })
+    const ws = new (classOver(dial))(`ws://127.0.0.1:${server.port}/`)
+    sockets.push(ws)
+    const seen = watch(ws)
+    await seen.opened
+    stalled = true
+    ;(await peer).send(3, 'x')
+    expect((await seen.closed).code).toBe(1006)
+    await vi.waitFor(() => { expect(released).toBe(true) }, { timeout: 5000 })
+  }, 10_000)
 })

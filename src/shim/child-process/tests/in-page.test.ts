@@ -3,9 +3,11 @@
 import { once } from 'node:events'
 import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
 import type { Duplex } from 'node:stream'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type ChildProcess, execFileSync, spawn, spawnSync } from '../index.js'
+import { runnable } from '../../wasix/kernel/programs/prepare.js'
 import { DATA, data, extra, fetched, inPage, live, openPage, PROGRAM, program, removeSite, root, served, setUpSite, sha256, spawns } from './support/program-site.js'
 
 vi.mock('../../worker/launch.js', async (original) => ({
@@ -236,6 +238,60 @@ describe('a program spawned in the page', () => {
     // Compiled by the first start's Worker, never by the page.
     expect(spawns.map((spawn) => spawn.program.kind === 'threaded' && spawn.program.prepared !== undefined)).toEqual([false, ...new Array<boolean>(19).fill(true)])
   }, 60_000)
+})
+
+describe('a program published rewritten', () => {
+  it('is compiled by the page from the answer as it arrives, and the Worker runs that', async () => {
+    const ready = runnable(served.get(PROGRAM) as Uint8Array)
+    served.set('/ready.wasm', ready)
+    spawns.length = 0
+    const { child, fd3 } = start([], { inPage: inPage(undefined, ready) }, '/ready.wasm')
+    const back = collect(fd3)
+    const done = closed(child)
+    fd3.end('again')
+    expect(await done).toEqual([0, null])
+    expect(back().toString()).toBe('again')
+    expect(spawns.map((spawn) => spawn.program.kind === 'threaded' && spawn.program.prepared !== undefined)).toEqual([true])
+  }, 60_000)
+})
+
+describe('a program with a gzip copy', () => {
+  it('is read from the copy, and checked against the program\'s own hash', async () => {
+    const own = new Uint8Array([...served.get(PROGRAM) as Uint8Array, 0, 2, 1, 65])
+    served.set('/packed.wasm', own)
+    served.set('/packed.wasm.gz', gzipSync(own))
+    fetched.length = 0
+    const { child, fd3 } = start([], { inPage: { ...inPage(undefined, own), gzip: '/packed.wasm.gz' } }, '/packed.wasm')
+    const back = collect(fd3)
+    const done = closed(child)
+    fd3.end('packed')
+    expect(await done).toEqual([0, null])
+    expect(back().toString()).toBe('packed')
+    expect(fetched).toContain('/packed.wasm.gz')
+  }, 60_000)
+})
+
+describe('a program served as its gzip copy alone', () => {
+  it('is never asked for at its own path, and is checked against its hash', async () => {
+    const ready = runnable(served.get(PROGRAM) as Uint8Array)
+    served.set('/only.wasm.gz', gzipSync(ready))
+    fetched.length = 0
+    spawns.length = 0
+    const { child, fd3 } = start([], { inPage: { ...inPage(undefined, ready), gzip: '/only.wasm.gz', gzipOnly: true } }, '/only.wasm')
+    const back = collect(fd3)
+    const done = closed(child)
+    fd3.end('only')
+    expect(await done).toEqual([0, null])
+    expect(back().toString()).toBe('only')
+    expect(fetched).toContain('/only.wasm.gz')
+    expect(fetched).not.toContain('/only.wasm')
+    // Compiled by the page from the stream, as a plain answer is.
+    expect(spawns.map((spawn) => spawn.program.kind === 'threaded' && spawn.program.prepared !== undefined)).toEqual([true])
+  }, 60_000)
+
+  it('is refused without the copy\'s address', () => {
+    expect(() => spawn(PROGRAM, [], { inPage: { ...inPage(), gzipOnly: true } as never })).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }) as Error)
+  })
 })
 
 describe('a start that is refused', () => {

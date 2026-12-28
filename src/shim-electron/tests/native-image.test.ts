@@ -3,11 +3,13 @@
 
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
+import { deflateSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import jpeg from 'jpeg-js'
 import { encode } from 'fast-png'
 import facts from '../../../scripts/data/electron-facts.json'
 import { createGetFileIcon } from '../file-icon.js'
+import { decodeImage } from '../image-codecs.js'
 import { createNativeImage } from '../native-image.js'
 
 const require = createRequire(import.meta.url)
@@ -69,5 +71,30 @@ describe('nativeImage beside Electron', () => {
     expect(text.toBitmap().equals(plain.toBitmap())).toBe(false)
     expect(app.getFileIcon.name).toBe('getFileIcon')
     await expect((app.getFileIcon as (path: unknown) => Promise<unknown>)(1)).rejects.toThrow(TypeError)
+  })
+})
+
+describe('a PNG that asks more of the decoder than its size takes', () => {
+  const chunk = (type: string, data: Uint8Array): Buffer => {
+    const out = Buffer.alloc(12 + data.length)
+    out.writeUInt32BE(data.length)
+    out.write(type, 4, 'latin1')
+    out.set(data, 8)
+    return out
+  }
+  const onePixel = (raw: Uint8Array, ...extra: Buffer[]): Buffer => {
+    const header = Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0])
+    return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), ...extra, chunk('IDAT', deflateSync(raw)), chunk('IEND', new Uint8Array(0))])
+  }
+
+  it('reads as no image where its data passes its lines, or it has a second header', () => {
+    expect(decodeImage(onePixel(Buffer.from([0, 9])))).toMatchObject({ width: 1, height: 1 })
+    expect(decodeImage(onePixel(Buffer.alloc(1 << 20)))).toBeNull()
+    expect(decodeImage(onePixel(Buffer.from([0, 9]), chunk('IHDR', Buffer.alloc(13))))).toBeNull()
+  })
+
+  it('is read without its colour profile, which is compressed data of any size', () => {
+    const profile = chunk('iCCP', Buffer.concat([Buffer.from('p\0\0', 'latin1'), Buffer.from('not zlib at all')]))
+    expect(decodeImage(onePixel(Buffer.from([0, 9]), profile))).toMatchObject({ width: 1, height: 1 })
   })
 })

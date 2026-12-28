@@ -33,9 +33,21 @@ export interface LinkHost {
   readonly evaluate: (code: string) => unknown
   /** The error every `import()` fails with where the context allows none, as a service worker's. */
   readonly refuse?: () => unknown
-  /** A module the engine loads by its address itself, or `undefined` for one linked here. */
-  readonly outside?: (url: string) => Promise<Record<string, unknown> | undefined> | undefined
+  /** A module the engine loads by its address itself, or `undefined` for one linked here. `type`: the import's `with { type }`. */
+  readonly outside?: (url: string, type: string | undefined) => Promise<Record<string, unknown> | undefined> | undefined
 }
+
+/**
+ * The script that imports an address with the engine, asking for `type` where the import names one, so that what was
+ * imported as data is never run.
+ */
+export const ENGINE_IMPORT = '(function (address, type) { return type === undefined ' +
+  '? import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ address) ' +
+  ': import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ address, { with: { type: type } }) })'
+export type EngineImport = (address: string, type?: string) => Promise<Record<string, unknown>>
+
+/** The types a browser's `with { type }` takes. */
+const TYPES: ReadonlySet<string> = new Set(['json', 'css'])
 
 export interface Linker {
   /** `import(specifier)` from the module or script at `parent`. */
@@ -85,7 +97,9 @@ export function createLinker (toolkit: Toolkit, host: LinkHost): Linker {
 
   /** A record with its source read and rewritten, or its namespace already made. */
   const loadOne = async (record: Record_, type: string | undefined, source?: string): Promise<void> => {
-    const namespace = source === undefined ? await host.outside?.(record.url) : undefined
+    const unsupported = (): TypeError => new TypeError(`Failed to import ${record.url}: "${String(type)}" is not a supported import type here.`)
+    if (type !== undefined && !TYPES.has(type)) throw unsupported()
+    const namespace = source === undefined ? await host.outside?.(record.url, type) : undefined
     if (namespace !== undefined) {
       fill(record, new Map(Object.keys(namespace).map((name) => [name, () => namespace[name]])))
       record.state = 'done'
@@ -99,6 +113,8 @@ export function createLinker (toolkit: Toolkit, host: LinkHost): Linker {
       record.state = 'done'
       return
     }
+    // A style sheet is the engine's to make: linked here it would be run.
+    if (type !== undefined) throw unsupported()
     record.module = toolkit.transform(text)
   }
 

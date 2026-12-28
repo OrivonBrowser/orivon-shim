@@ -5,11 +5,12 @@
 // Node's primordials are written as the intrinsics they hold, and its binding calls (`getOwnNonIndexProperties`,
 // `compare`) as the plain JavaScript that does the same.
 //
-// What differs: Node also compares a `KeyObject` by `equals()` and a `CryptoKey` by its algorithm, usages and key; this
-// module has neither class, so both are compared as plain objects here. So is a platform object whose state the engine
+// What differs: two different `CryptoKey`s whose material cannot be read (those of the page's own `crypto.subtle`, and
+// any while the shim's `crypto` is not loaded) are unequal, where Node calls two of the same key equal. A platform object
+// whose state the engine
 // keeps (an `Event`, an `AbortSignal`): its own properties hold none of it, so two different ones are equal, where Node's
 // classes keep the state in own symbol properties. A typed array of more than 65,536 elements is
-// not asked for own properties that are named (`MAX_LISTED_ELEMENTS` says why); its bytes and its symbols are compared.
+// not asked for own properties that are named (`listed-keys.ts` says why); its bytes and its symbols are compared.
 //
 // Copyright Node.js contributors. All rights reserved.
 //
@@ -32,6 +33,8 @@
 // IN THE SOFTWARE.
 
 import { isAnyArrayBuffer, isDate, isMap, isNativeError, isRegExp, isSet, isWeakMap, isWeakSet } from './brand-checks.js'
+import { isKeyObject, keyObjectOf } from './key-object-check.js'
+import { listedKeys } from './listed-keys.js'
 
 // A comparison reads properties of any value, as Node's does: its operands are `any` where it does.
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -111,18 +114,10 @@ function isIndexKey (key: string): boolean {
   return key === String(Number(key) >>> 0) && key !== '4294967295'
 }
 
-/**
- * The most elements of a typed array whose own keys are listed. The engine lists a typed array's indices as strings with
- * the rest, 170 ms and 75 MB for a million of them, and refuses ten million ("Too many properties to enumerate"), where
- * Node's own call skips them; past this size only the symbols of a typed array are looked at.
- */
-const MAX_LISTED_ELEMENTS = 1 << 16
-
 /** The own enumerable keys of an array or a typed array that are not indices, the symbols after the strings. */
 function getOwnNonIndexProperties (value: object, skipSymbols: boolean): PropertyKey[] {
   const keys: PropertyKey[] = []
-  const tooLong = tagOfView(value) !== undefined && (value as { length: number }).length > MAX_LISTED_ELEMENTS
-  for (const key of tooLong ? getOwnSymbols(value) : Reflect.ownKeys(value)) {
+  for (const key of listedKeys(value)) {
     if (typeof key === 'symbol') {
       if (skipSymbols) continue
     } else if (isIndexKey(key)) continue
@@ -347,14 +342,26 @@ function objectComparisonStart (val1: any, val2: any, mode: Mode, memos?: MemoAr
     return false
   } else if (isURL(val1)) {
     if (!isURL(val2) || val1.href !== val2.href) return false
-  // Where Node compares a KeyObject by `equals()` and a CryptoKey by its extractable flag, algorithm, usages and key
-  // object (`isKeyObject(val1)`, `isCryptoKey(val1)`): the classes are not in this module's reach, so both fall through
-  // to the key check below, as any other object.
+  } else if (isKeyObject(val1)) {
+    if (!isKeyObject(val2) || !sameMaterial(val1, val2)) return false
+  } else if (isCryptoKey(val1)) {
+    if (!isCryptoKey(val2) || val1.type !== val2.type || val1.extractable !== val2.extractable ||
+        !innerDeepEqual(val1.algorithm, val2.algorithm, mode, memos) || !innerDeepEqual(val1.usages, val2.usages, mode, memos) ||
+        !sameMaterial(keyObjectOf(val1), keyObjectOf(val2))) {
+      return false
+    }
   } else if (isWeakMap(val1) || isWeakSet(val1)) {
     return false
   }
 
   return keyCheck(val1, val2, mode, memos, kNoIterator)
+}
+
+const isCryptoKey = (value: unknown): value is CryptoKey => typeof CryptoKey !== 'undefined' && value instanceof CryptoKey
+
+/** `equals()` of two `KeyObject`s; `false` where either cannot be read, as one of another copy of `crypto` cannot. */
+function sameMaterial (key1: unknown, key2: unknown): boolean {
+  try { return (key1 as { equals: (other: unknown) => boolean }).equals(key2) } catch { return false }
 }
 
 function getEnumerables (val: object, keys: PropertyKey[]): PropertyKey[] {

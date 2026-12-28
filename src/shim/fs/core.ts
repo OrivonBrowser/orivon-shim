@@ -27,30 +27,31 @@ import { descriptorPath } from './std-descriptors.js'
 import { checkTimes, diskTimes, dropTimesUnder, keepTimes, moveTimes, onDisk } from './times.js'
 import { creationMode, keepNewMode, permits, usualMode } from './modes.js'
 import { flushRecords, loadRecord, loadRecords, loadRecordsToMove, recordOf, setRecord } from './records.js'
-import { touch, touches } from './touch.js'
+import { clearProbes, touch, touches } from './touch.js'
 import { dataKeyOf } from './store-keys.js'
 import { followRemoval, followRename } from './open-paths.js'
 import { isKeptLink } from './open-links.js'
 import { toFsError } from './errors.js'
 import { onWindows } from './host-system.js'
 import { renameWithOpenFiles } from './open-moves.js'
-import { pageHooks } from './page-hooks.js'
+import { pageHooks, twinRenames } from './page-hooks.js'
 import type { DirectoryEntry, FileStat } from '../../contracts/handles.js'
 import { systemEntry } from '../system-programs.js'
 import { asyncHandleOf, NodeFileHandle, openHandle } from './handle.js'
-import { announce, announceWrite, watchersExist } from './notices.js'
+import { announce, announceRenamedTo, announceWrite, watchersExist } from './notices.js'
 import { markRoot } from './root-index.js'
 import { listRoot, listRootDisk } from './root-list.js'
 import { diskRmdir, diskUtimes, listKinds, throughFile, listPickedKinds, removePickedFolder, type Listed } from './disk-entries.js'
 import {
   assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootStat
 } from './root.js'
-import { asReadlinkError, confine, fsError, guarded, notALinkError, pathText, throughNewLinks, toConfinedPath, type FsCall, nameUsed, type PathLike } from './paths.js'
+import { asReadlinkError, confine, fsError, guarded, notALinkError, pathText, throughNewLinks, toConfinedPath, type FsCall, nameUsed, type PathLike, isThere } from './paths.js'
+import { progress } from './progress.js'
 import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestors.js'
 import { createListing } from './entry-kinds.js'
 import { nameIn } from './entry-name.js'
 import { kindOf, rememberStat } from './kind-cache.js'
-import { entryAt, forgetMissing, isEmptyFile, isShared, keyOf, linkAt, linkTargetOf, refresh, touchesLinks, tableVersion } from './links.js'
+import { entryAt, forgetMissing, isEmptyFile, isShared, keyOf, linkAt, linkTargetOf, refresh, touchesLinks, tableVersion, tooLong } from './links.js'
 import { didPlainly } from './link-changes.js'
 import { changeFor, removeOne, removeTree, renameOne, ROUNDS, writeByPath } from './names.js'
 import { isSocketEntry, isMark } from './socket-entries.js'
@@ -142,7 +143,7 @@ export async function doReadFile (path: PathLike | number | NodeFileHandle, enco
   }
   if (signal?.aborted === true) throw abortError(signal)
   const request = openRequest(extras.flag as string | number | null | undefined)
-  const plain = request.flags === 'r' && !request.synchronous && !request.directory
+  const plain = request.flags === 'r' && !request.synchronous && !request.directory && request.noFollow !== true
   if (!plain) {
     const handle = await openHandle(path, extras.flag as string | number | null | undefined)
     try {
@@ -175,13 +176,14 @@ export async function doWriteFile (path: PathLike, data: unknown, options: Write
   const bytes = encode(data, encodingOf(options))
   const flag = typeof options === 'object' && options !== null ? options.flag : undefined
   const mode = typeof options === 'object' && options !== null ? options.mode : undefined
-  if (flag !== undefined && flag !== 'w') { await writeThroughHandle(path, bytes, flag, mode); return }
+  // An empty or null flag is `w`, as Node's `options.flag || 'w'`.
+  if (flag && flag !== 'w') { await writeThroughHandle(path, bytes, flag, mode); return }
   const picked = pickedTarget(path, 'open')
   if (picked !== undefined) { await pickedWriteFile(picked, bytes); return }
   const confined = await confine(path, 'open')
   if (isRootPath(confined)) rootIsDirectoryError('open')
   const kept = creationMode(mode, false)
-  const made = kept !== undefined && !await appFs().stat(confined).then(() => true, () => false)
+  const made = kept !== undefined && !await isThere(confined, path)
   const existed = kept === undefined ? await existedBefore(confined) : !made
   await assertParentFolder(confined, path)
   const call = { syscall: 'open', path }
@@ -202,7 +204,7 @@ async function assertParentFolder (confined: string, path: PathLike): Promise<vo
 /** Whether `confined` exists, asked only while something watches (notices.ts): a creating write announces 'rename' first. Unknown reads as existing. */
 export async function existedBefore (confined: string): Promise<boolean> {
   if (!watchersExist()) return true
-  return await appFs().stat(confined).then(() => true, () => false)
+  return await isThere(confined, confined)
 }
 
 /** An `appendFile` call after Node's checks of what it was given: the bytes, the flag, the mode, the signal, and whether to sync. */
@@ -237,14 +239,17 @@ export function prepareAppend (path: PathLike | number | NodeFileHandle, data: u
   return { bytes, flag, mode, signal, flush }
 }
 
-/** Writes `bytes` at the handle's position, in pieces with a look at the signal before each when there is one, and in one write when there is none. */
+/**
+ * Writes `bytes` at the handle's position, in pieces with a look at the signal before each when there is one. A write
+ * may take less than it was given, so the rest is written after it.
+ */
 async function writeAllTo (handle: NodeFileHandle, bytes: Uint8Array, signal: AbortSignal | undefined): Promise<void> {
-  if (signal === undefined) { await handle.write(bytes, 0, bytes.length); return }
+  const piece = signal === undefined ? bytes.length : WRITE_PIECE
   let offset = 0
   do {
-    if (signal.aborted) throw abortError(signal)
-    const { bytesWritten } = await handle.write(bytes, offset, Math.min(WRITE_PIECE, bytes.length - offset))
-    offset += bytesWritten
+    if (signal?.aborted === true) throw abortError(signal)
+    const { bytesWritten } = await handle.write(bytes, offset, Math.min(piece, bytes.length - offset))
+    offset += progress(bytesWritten, bytes.length - offset)
   } while (offset < bytes.length)
 }
 
@@ -297,7 +302,7 @@ export async function doAppendFile (path: PathLike | number | NodeFileHandle, da
 async function writeThroughHandle (path: PathLike, bytes: Uint8Array, flags: string | number, mode?: unknown): Promise<void> {
   const handle = await openHandle(path, flags, mode)
   try {
-    await handle.write(bytes, 0, bytes.length)
+    await writeAllTo(handle, bytes, undefined)
   } catch (error) {
     await handle.close().catch(() => {})
     throw error
@@ -408,6 +413,8 @@ export async function doReaddir (path: PathLike, options: ReaddirOptions | strin
   let statOf: (name: string) => Promise<FileStat | undefined>
   /** Whether the entry is a symbolic link the shim keeps (links.ts); only the app's own files hold any. */
   let isLink: (name: string, stat: FileStat | undefined) => Promise<boolean> = async () => false
+  // Taken before any entry is looked at, for the links the looks may bury.
+  const since = tableVersion()
   const ancestor = picked === undefined ? ancestorOf(pathText(path)) : undefined
   if (ancestor !== undefined) {
     confined = ancestor.path
@@ -438,7 +445,7 @@ export async function doReaddir (path: PathLike, options: ReaddirOptions | strin
         async () => await appFs().stat(join(inApp, name)), { syscall: 'lstat', path: join(typeof path === 'string' ? path : inApp, name) }
       )
     }
-    isLink = async (name, stat) => stat !== undefined && await linkTargetOf(keyOf(join(inApp, name)), stat, true) !== undefined
+    isLink = async (name, stat) => stat !== undefined && await linkTargetOf(keyOf(join(inApp, name)), stat, true, since) !== undefined
   }
   if (typeof options === 'object' && options?.withFileTypes === true) {
     const parentPath = typeof path === 'string' ? path : confined
@@ -529,11 +536,12 @@ async function listWhole<T> (at: string, list: () => Promise<T>): Promise<T> {
 /** `lstat`'s answer for `confined`: a name of a hard link answers its data file, and a symbolic link with two names answers as the link, counted with the other. */
 async function nameStat (path: PathLike, syscall: string, confined: string, statAt: (at: string) => Promise<FileStat>): Promise<Found> {
   for (let round = 0; ; round += 1) {
+    const since = tableVersion()
     const { value: stat } = await throughNewLinks(path, syscall, confined, statAt, undefined, false)
     const key = keyOf(confined)
     await loadRecord(key)
     markRoot(confined)
-    const linkTarget = await linkTargetOf(key, stat)
+    const linkTarget = await linkTargetOf(key, stat, false, since)
     const socket = await isSocketEntry(confined, stat)
     const group = entryAt(key)?.hard
     if (group === undefined) return { stat, identity: confined, linkTarget, socket }
@@ -559,12 +567,14 @@ export async function findStat (path: PathLike, syscall: string, follows: boolea
   if (ancestor !== undefined) return { stat: ancestorStat(), identity: ancestor.path }
   let confined = await confine(path, syscall, follows)
   if (isRootPath(confined)) return { stat: rootStat(), identity: confined }
-  const statAt = async (at: string): Promise<FileStat> => await guarded(async () => await appFs().stat(at), { syscall, path })
-    .catch(async (error: unknown) => {
-      if (!follows) forgetMissing(keyOf(at))
+  const statAt = async (at: string): Promise<FileStat> => {
+    const since = tableVersion()
+    return await guarded(async () => await appFs().stat(at), { syscall, path }).catch(async (error: unknown) => {
+      if (!follows) forgetMissing(keyOf(at), since)
       await throughFile(at, error, { syscall, path })
       throw error
     })
+  }
   if (!follows) return await nameStat(path, syscall, confined, statAt)
   // An empty file may be a link another realm made: it is followed once the table names it.
   const found = await throughNewLinks(path, syscall, confined, async (at) => isRootPath(at) ? rootStat() : await statAt(at), isEmptyFile)
@@ -693,14 +703,10 @@ async function dropRecordsUnder (confined: string): Promise<void> {
 
 /**
  * Real Node's legacy rmdir: `ENOENT` if the path is missing, `ENOTDIR` if it
- * names a file, `ENOTEMPTY` if the directory has entries -- each checked
- * BEFORE ever asking the broker to remove anything, over a `stat` (missing
- * or not a directory) and then a `readdir` (empty or not) -- orivon.fs's own
- * `rm` cannot tell these apart itself: it fails the same way (its real-Node
- * adapter's own `ERR_FS_EISDIR`, mapped to 'internal') whether the directory
- * `recursive: false` refuses to touch is empty or not. Once confirmed empty,
- * this rides `rm` with `recursive: true` -- orivon.fs has one remove
- * primitive, which always needs it for a directory, empty or not.
+ * names a file, `ENOTEMPTY` if the directory has entries. `orivon.fs.rmdir`
+ * answers all three in one step. A browser without it is looked at with `stat`
+ * and `readdir` first and then asked for `rm` with `recursive`, since its `rm`
+ * without it refuses an empty folder as it does a full one.
  * `{ recursive: true }` skips every check and removes the whole tree, same
  * as `rm`'s own option.
  */
@@ -730,6 +736,16 @@ export async function doRmdir (path: PathLike, opts: unknown, viaPromise = false
     announce(confined, 'rename', true)
     return
   }
+  try {
+    await removeEmptyFolder(confined, path, call)
+  } catch (error) {
+    if ((error as { code?: unknown }).code !== 'ENOTEMPTY' || !await clearProbes(confined)) throw error
+    await removeEmptyFolder(confined, path, call)
+  }
+}
+
+/** `rmdir` of one of the app's own folders, without `recursive`. */
+async function removeEmptyFolder (confined: string, path: PathLike, call: FsCall): Promise<void> {
   const removed = async (): Promise<void> => {
     pageHooks.removed(confined)
     await dropRecordsUnder(confined)
@@ -752,7 +768,10 @@ export async function doRmdir (path: PathLike, opts: unknown, viaPromise = false
   const entries = await guarded(async () => await appFs().readdir(confined), call)
   if (entries.length > 0) throw fsError('ENOTEMPTY', 'directory not empty', 'rmdir', pathText(path))
   pageHooks.removing(confined)
-  await removeTree(confined, call, async () => { await guarded(async () => { await appFs().rm(confined, { recursive: true }) }, call) })
+  // Where links are kept, the looks above see them; the folder itself still goes in one step, so a file saved since then keeps it.
+  await removeTree(confined, call, async () => {
+    if (!await diskRmdir(confined, call)) await guarded(async () => { await appFs().rm(confined, { recursive: true }) }, call)
+  }, true)
   await removed()
 }
 
@@ -810,6 +829,11 @@ export async function doRename (from: PathLike, to: PathLike): Promise<void> {
   await guarded(async () => { await loadRecordsToMove(source, async () => (await appFs().stat(source)).isDirectory) }, call)
   /** Set where the open files were told of the rename as it was made (open-moves.ts). */
   let followed = false
+  // Where the names have links the change is made through the page's twin, which tells the open files itself. Told a
+  // second time, they would take the file now at `target` for one that was renamed over.
+  let told = false
+  const heard = (from: string, to: string): void => { told ||= from === source && to === target }
+  twinRenames.add(heard)
   const moved = await renameOne(source, target, call, async () => {
     const fs = appFs()
     if (!onWindows()) {
@@ -829,14 +853,14 @@ export async function doRename (from: PathLike, to: PathLike): Promise<void> {
     } catch (error) {
       throw toFsError(error, call)
     }
-  })
+  }).finally(() => { twinRenames.delete(heard) })
   if (!moved) return
-  pageHooks.moved(source, target)
+  if (!told) pageHooks.moved(source, target)
   if (!followed) followRename(source, target)
   moveTimes(source, target)
   await flushRecords().catch(() => {})
   announce(source, 'rename', true)
-  announce(target, 'rename')
+  announceRenamedTo(target)
   // A large file put in place by another program is first seen here. Last, so the wait holds back neither what is kept for the file nor its watchers.
   if (helperMayBeWaitedFor()) {
     const stat = await appFs().stat(target).catch(() => undefined)
@@ -897,9 +921,10 @@ async function linkTargetAt (path: PathLike, text: string): Promise<string | und
     }
     const confined = await confine(path, 'readlink', false)
     if (isRootPath(confined)) return undefined
+    const since = tableVersion()
     const { value: stat } = await throughNewLinks(path, 'readlink', confined, async (at) => await guarded(async () => await appFs().stat(at), { syscall: 'readlink', path })
-      .catch((error: unknown) => { forgetMissing(keyOf(at)); throw error }), undefined, false)
-    return await linkTargetOf(keyOf(confined), stat)
+      .catch((error: unknown) => { forgetMissing(keyOf(at), since); throw error }), undefined, false)
+    return await linkTargetOf(keyOf(confined), stat, false, since)
   } catch (error) {
     throw asReadlinkError(error, text)
   }
@@ -943,6 +968,7 @@ export async function doSymlink (target: PathLike, path: PathLike): Promise<void
   const at = pathText(path)
   const refuse = (code: string, description: string): Error => fsError(code, description, 'symlink', to, at)
   if (to === '') throw refuse('ENOENT', 'no such file or directory')
+  if (tooLong(to)) throw refuse('ENAMETOOLONG', 'name too long')
   if (resolvePickedPath(at) !== undefined) throw refuse('EPERM', 'operation not permitted')
   if (ancestorOf(at) !== undefined) throw refuse('EEXIST', 'file already exists')
   const confined = await confine(path, 'symlink', false)

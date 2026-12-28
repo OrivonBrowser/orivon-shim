@@ -177,6 +177,8 @@ export function createFacade (realm: SocketRealm, newTarget: Function, url: stri
       inner.binaryType = state.binaryType
       const Message = realm.MessageEvent ?? MessageEvent
       inner.addEventListener('open', (from) => {
+        // Closed while it was connecting: the page is never told it opened.
+        if (state.readyState !== 0) { inner.close(); return }
         before?.('open', from)
         state.readyState = 1
         tell(event('open'))

@@ -11,6 +11,7 @@ import { extensionLinker, withImports } from './modules.js'
 import type { Linker } from '../esm-link.js'
 import { fetchWith } from './resources.js'
 import type { RealmGlobal } from '../seams.js'
+import { end } from './hub.js'
 
 /** The scope's `eval`, run in the page's realm. It is sloppy code, so a script's `var` and functions stay in the scope. */
 const WORLD = '(function (chrome, browser, fetch, __ovImport) { var next = (function* () { var code = yield; for (;;) { try { code = yield { value: eval(code) } } ' +
@@ -27,8 +28,10 @@ const realmEval = (realm: RealmGlobal): ((code: string) => unknown) => (realm as
 
 /** The content script scope of `loaded` in `page`, made on first use. */
 export function worldOf (env: ExtensionEnv, loaded: Loaded, page: PageTarget): World {
-  let of = worlds.get(page.realm as object)
-  if (of === undefined) { of = new Map(); worlds.set(page.realm as object, of) }
+  // By document: a window keeps its `window` object from one page to the next, and a scope is of the page it was made in.
+  const document = (page.realm.document ?? page.realm) as object
+  let of = worlds.get(document)
+  if (of === undefined) { of = new Map(); worlds.set(document, of) }
   let world = of.get(loaded)
   if (world === undefined) {
     const context = contentContext(env, loaded, page)
@@ -52,10 +55,7 @@ export function worldOf (env: ExtensionEnv, loaded: Loaded, page: PageTarget): W
       }
     }
     of.set(loaded, world)
-    ;(page.realm as unknown as { addEventListener?: (type: string, listener: () => void) => void }).addEventListener?.('pagehide', () => {
-      context.dead = true
-      loaded.contexts.delete(context)
-    })
+    ;(page.realm as unknown as { addEventListener?: (type: string, listener: () => void) => void }).addEventListener?.('pagehide', () => { end(loaded.contexts, context) })
   }
   return world
 }

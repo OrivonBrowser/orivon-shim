@@ -6,7 +6,6 @@
 // event. `exec`'s line is run by the shell (../shell/).
 
 import { Buffer } from 'buffer'
-import { StringDecoder } from 'string_decoder'
 import { codedError } from '../node-errors.js'
 import { ChildProcess } from './child.js'
 import { type SpawnOptions, spawn, validateCommand } from './spawn.js'
@@ -44,14 +43,13 @@ function parseArguments (rest: unknown[]): { args: string[], options: ExecOption
 function collect (child: ChildProcess, options: ExecOptions, command: string, callback: ExecCallback | undefined): void {
   const maxBuffer = options.maxBuffer ?? DEFAULT_MAX_BUFFER
   const encoding = options.encoding === undefined ? 'utf8' : options.encoding
-  // As Node's: with an encoding the limit counts characters, without one bytes, and what came up to it is kept.
+  // As Node's: the limit counts bytes, and what came up to it is kept (of text, that many characters of the last chunk).
   const text = encoding !== 'buffer' && encoding !== null && Buffer.isEncoding(encoding)
   const chunks: Record<'stdout' | 'stderr', Array<Buffer | string>> = { stdout: [], stderr: [] }
   const size = { stdout: 0, stderr: 0 }
   let failure: ExecError | undefined
   let done = false
   const joined = (parts: Array<Buffer | string>): Output => text ? parts.join('') : Buffer.concat(parts as Buffer[])
-  const decoders = text ? { stdout: new StringDecoder(encoding), stderr: new StringDecoder(encoding) } : undefined
   const finish = (error: ExecError | null): void => {
     if (done) return
     done = true
@@ -60,12 +58,14 @@ function collect (child: ChildProcess, options: ExecOptions, command: string, ca
     callback?.(error === null ? null : Object.assign(error, { stdout, stderr }), stdout, stderr)
   }
   for (const name of ['stdout', 'stderr'] as const) {
-    child[name]?.on('data', (data: Buffer) => {
+    // As Node's: the stream itself decodes, so the program's own listeners get text too.
+    if (text) child[name]?.setEncoding(encoding)
+    child[name]?.on('data', (chunk: Buffer | string) => {
       if (failure !== undefined) return
-      const chunk = decoders === undefined ? data : decoders[name].write(data)
       const room = maxBuffer - size[name]
-      size[name] += chunk.length
-      if (chunk.length > room) {
+      const length = typeof chunk === 'string' ? Buffer.byteLength(chunk, encoding as BufferEncoding) : chunk.length
+      size[name] += length
+      if (length > room) {
         chunks[name].push(chunk.slice(0, room))
         failure = Object.assign(codedError(RangeError, 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', `${name} maxBuffer length exceeded`), { cmd: command })
         child.kill(options.killSignal ?? 'SIGTERM')
@@ -74,14 +74,9 @@ function collect (child: ChildProcess, options: ExecOptions, command: string, ca
       chunks[name].push(chunk)
     })
   }
-  const flush = (): void => {
-    if (failure !== undefined || decoders === undefined) return
-    for (const name of ['stdout', 'stderr'] as const) chunks[name].push(decoders[name].end())
-  }
   // As Node's: the error says which command it was, and a second one is heard too.
-  child.on('error', (error: ExecError) => { flush(); finish(Object.assign(error, { cmd: command })) })
+  child.on('error', (error: ExecError) => { finish(Object.assign(error, { cmd: command })) })
   child.once('close', (code: number | null, signal: string | null) => {
-    flush()
     if (failure !== undefined) { finish(failure); return }
     if (code === 0 && signal === null) { finish(null); return }
     const stderr = joined(chunks.stderr).toString()

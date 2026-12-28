@@ -136,6 +136,16 @@ export function readCertificate (bytes: Uint8Array): Certificate {
   }
 }
 
+/** The certificate `bytes` hold as DER, as a handshake carries it: they are never searched for a PEM block. */
+export function readDerCertificate (bytes: Uint8Array): Certificate {
+  try {
+    return decode(readElement(bytes).element)
+  } catch (error) {
+    if (!(error instanceof CertificateFault)) throw error
+    throw opensslFailure(error.fault)
+  }
+}
+
 // ---------------------------------------------------------------------------------------------------- numbers
 
 /**

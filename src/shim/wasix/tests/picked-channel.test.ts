@@ -171,8 +171,8 @@ describe('what a program sees of the picks beside the app\'s own files', () => {
   it('has the folders above every pick in the kernel, and leaves every other path the app\'s own', async () => {
     const path = registerPickedFile(fileHandle(join(folder, 'inner', 'a.txt')), 'a.txt')
     const vfs = new Vfs(fs)
-    for (const above of ['/orivon/picked', path.slice(0, path.lastIndexOf('/'))]) expect((await vfs.stat('/', above, true)).size).toBe(0n)
-    expect((await vfs.stat('/', path, true)).size).toBe(5n)
+    for (const above of ['/orivon/picked', path.slice(0, path.lastIndexOf('/'))]) expect((await vfs.stat('/', above, true, undefined)).size).toBe(0n)
+    expect((await vfs.stat('/', path, true, undefined)).size).toBe(5n)
     expect(text(await fs.readFile('own.txt'))).toBe('own')
     await fs.mkdir('orivon/kept', { recursive: true })
     await fs.writeFile('orivon/kept/made.txt', new TextEncoder().encode('made'))

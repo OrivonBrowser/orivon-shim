@@ -258,10 +258,14 @@ function joinSide (env: BusEnv, ipcMain: IpcMain, sender: WebContentsLike, realm
   /** A destroyed window's page is gone in Electron: where its scripts still run here, main hears nothing more of them. */
   const gone = (): boolean => (sender as { isDestroyed?: () => boolean }).isDestroyed?.() === true
 
+  const flush = (): void => {
+    for (let run = waiting.shift(); run !== undefined; run = waiting.shift()) run()
+  }
+
   const sendSync = (channel: string, ...args: unknown[]): unknown => {
     if (gone()) return undefined
     const { args: copies } = toMain({ args, ports: [] })
-    for (let run = waiting.shift(); run !== undefined; run = waiting.shift()) run()
+    flush()
     const listeners = [...ipc.listeners(channel), ...ipcMain.listeners(channel)]
     const heard = listeners.length + sender.listenerCount('ipc-message-sync')
     let answered = false
@@ -290,7 +294,7 @@ function joinSide (env: BusEnv, ipcMain: IpcMain, sender: WebContentsLike, realm
       const run = (): void => { deliver('ipc-message', channel, mainEvent(sender, reply, []), copies) }
       if (!draggingNow()) { post(run); return }
       // Main hears a message sent during a `dragstart` inside it, which is where `startDrag` can work (`start-drag.ts`).
-      for (let before = waiting.shift(); before !== undefined; before = waiting.shift()) before()
+      flush()
       run()
     },
     async invoke (channel: string, ...args: unknown[]): Promise<unknown> {
@@ -324,6 +328,7 @@ function joinSide (env: BusEnv, ipcMain: IpcMain, sender: WebContentsLike, realm
       toPage(channel, { args: [message], ports }, NOT_CLONED)
     },
     relay: (to) => { relayed = to },
+    flush,
     reset: () => {
       ipcRenderer.removeAllListeners()
       queued ??= []

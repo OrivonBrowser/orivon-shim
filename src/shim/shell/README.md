@@ -4,11 +4,13 @@
 The interpreter and the utilities are [`just-bash`](https://github.com/vercel-labs/just-bash), bundled with `modern-tar` by
 [`../../../scripts/build-shell-engine.ts`](../../../scripts/build-shell-engine.ts) into `engine.generated.mjs`
 (licences in `LICENSES.engine.txt`), and loaded on the first command that needs it. It runs in the realm that started the
-command, over the app's own files (`files.ts`, on `fs/promises`); no operating-system process exists.
+command, over the app's own files (`files.ts`, on `fs/promises`); no operating-system process exists. The build's
+`PATCHES` hold the few places where just-bash is changed: its `PATH` search, and the reading of quoted text, which stays
+data inside braces, inside `name[`, inside `@(...)` and in an array given to `declare`, as in `sh`.
 
 `run.ts`, the entry, is `shellWorker(request, startProgram)`: the worker of a `ChildProcess`, so `kill()`, `timeout`, `signal`,
 `maxBuffer` and the `stdio` modes are the child's own. `../child-process/shell.ts` decides which `spawn` goes there.
-`session.ts` runs one line, `script.ts` and `rewrite.ts` read it first, `jobs.ts` and `pipe.ts` run what goes beside it, `tools.ts` adds `uname` and `tar`, `env.ts`, `xargs.ts` and `builtins.ts` (dash's `echo`, `nohup`, `nice`) stand in for what the engine does otherwise, `options.ts` refuses the options a utility does not have, `messages.ts` words the shell's errors.
+`session.ts` runs one line, `script.ts` and `rewrite.ts` read it first, `jobs.ts` and `pipe.ts` run what goes beside it, `tools.ts` adds `uname` and `tar` (`tar-extract.ts` keeps what it unpacks inside its folder, and links are stored and made as GNU tar does), `env.ts`, `xargs.ts` and `builtins.ts` (dash's `echo`, `nohup`, `nice`) stand in for what the engine does otherwise, `options.ts` refuses the options a utility does not have, `messages.ts` words the shell's errors.
 
 **Depends on** `../fs/`, `../polyfills/` (`os`, `zlib`) and types of `../child-process/` and `../worker/`. **Never imports** `electron`.
 

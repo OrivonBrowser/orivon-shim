@@ -26,7 +26,8 @@ export function pageOrivon (manifest: Manifest = PAGE_MANIFEST): Orivon {
     requestSchemeHandler: async () => false,
     isSchemeHandler: async () => false,
     setProgress: async () => {},
-    openDevTools: async () => false
+    openDevTools: async () => false,
+    clientId: async () => ''
   }
   return { version: 0, app } as unknown as Orivon
 }

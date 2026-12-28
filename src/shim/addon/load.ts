@@ -15,7 +15,7 @@ import { synchronousWasi } from '../wasi/instantiate.js'
 import { namedSyncFs, type NamedSyncFs } from '../fs/named-fs.js'
 import { SYNCHRONOUS } from '../worker/sync-channel.js'
 import { importedMemory } from './imported-memory.js'
-import { addonPath, addonUrls, isWasm } from './resolve.js'
+import { addonPath, addonUrls, isWasm, urlsAt } from './resolve.js'
 
 /** Exports by the addon's path on the origin, however it was spelled when asked for. */
 const loaded = new Map<string, unknown>()
@@ -152,7 +152,7 @@ function keyOf (filename: string, origin: string): string {
 export function loadAddon (filename: string, origin: string = globalThis.location.origin): unknown {
   const key = keyOf(filename, origin)
   if (loaded.has(key)) return loaded.get(key)
-  for (const url of addonUrls(key, origin)) {
+  for (const url of urlsAt(key, origin)) {
     const bytes = fetchSync(url)
     if (bytes === undefined || !isWasm(bytes)) continue
     let module: WebAssembly.Module
@@ -178,7 +178,7 @@ export function loadAddon (filename: string, origin: string = globalThis.locatio
 }
 
 async function preload (filename: string, key: string, origin: string): Promise<void> {
-  for (const url of addonUrls(key, origin)) {
+  for (const url of urlsAt(key, origin)) {
     const response = await fetch(url).catch(() => undefined)
     if (response?.ok !== true) continue
     const bytes = new Uint8Array(await response.arrayBuffer())

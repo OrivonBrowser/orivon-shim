@@ -6,6 +6,7 @@
 // are drawn, each with all of its computed style.
 
 import { declarations, MARK_ATTRIBUTE, STATE_ATTRIBUTE, styleText, type StyleSource } from './page-picture-style.js'
+import { inertText } from './trusted-text.js'
 
 const XHTML = 'http://www.w3.org/1999/xhtml'
 const PART_ATTRIBUTE = 'data-orivon-part'
@@ -130,6 +131,20 @@ function animated (document: Document): Map<Element, Map<string, Set<string>>> {
   return found
 }
 
+/** Elements of a drawing from a file that would act on the whole copy, not only draw where the drawing is used. */
+const ACTING = new Set(['style', 'script', 'foreignObject', 'iframe', 'link'])
+
+/** Takes out of a drawing what styles or runs beyond itself, and every address outside the copy. */
+function inertDrawing (drawing: Element): void {
+  for (const element of Array.from(drawing.querySelectorAll('*'))) if (ACTING.has(element.localName)) element.remove()
+  for (const element of [drawing, ...Array.from(drawing.querySelectorAll('*'))]) {
+    for (const { name, value } of Array.from(element.attributes)) {
+      const outside = /(^|:)href$/.test(name) ? !/^(#|data:)/.test(value.trim()) : /url\(\s*["']?(?!["'\s]|#|data:)/i.test(value)
+      if (outside || /^on/i.test(name)) element.removeAttribute(name)
+    }
+  }
+}
+
 export function copyPage (options: CopyOptions): PageCopy {
   const { view } = options
   const { document } = view
@@ -139,17 +154,18 @@ export function copyPage (options: CopyOptions): PageCopy {
   const width = print?.width ?? view.innerWidth
   const height = print?.height ?? view.innerHeight
 
-  // An address is named by a number until its bytes are here.
+  // An address is named by a number until its bytes are here, after a word no text of the page can foresee.
+  const place = `orivon-picture-${crypto.getRandomValues(new Uint32Array(4)).join('-')}`
   const links: Array<Promise<string | null>> = []
   const numbers = new Map<string, number>()
-  const later = (data: Promise<string | null>): string => `orivon-picture:${String(links.push(data) - 1)};`
+  const later = (data: Promise<string | null>): string => `${place}:${String(links.push(data) - 1)};`
   const link = (address: string): string => {
     let number = numbers.get(address)
     if (number === undefined) {
       number = links.push(options.data(address)) - 1
       numbers.set(address, number)
     }
-    return `orivon-picture:${String(number)};`
+    return `${place}:${String(number)};`
   }
 
   const source: StyleSource = { view, media: options.media, link, foreign: options.foreign, page: print }
@@ -316,7 +332,11 @@ export function copyPage (options: CopyOptions): PageCopy {
       const address = node.getAttribute('href') ?? node.getAttribute('xlink:href') ?? ''
       if (address !== '' && !address.startsWith('#') && !address.startsWith('data:')) {
         copy.removeAttribute('xlink:href')
-        copy.setAttribute('href', name === 'use' ? `#${symbol(new URL(address, base).href)}` : link(new URL(address, base).href))
+        const at = new URL(address, base)
+        if (name !== 'use') copy.setAttribute('href', link(at.href))
+        // A browser draws no <use> of another origin's file.
+        else if (ownOrigin(at)) copy.setAttribute('href', `#${symbol(at.href)}`)
+        else copy.removeAttribute('href')
       }
     }
 
@@ -376,6 +396,12 @@ export function copyPage (options: CopyOptions): PageCopy {
     return [...before, copy]
   }
 
+  function ownOrigin (at: URL): boolean {
+    // A frame with no address of its own has its parent's, which its base names.
+    const home = new URL(/^(about|data):/.test(document.URL) ? base : document.URL)
+    return at.protocol === home.protocol && at.host === home.host
+  }
+
   /** A drawing of another file, brought into the copy under a name of its own. */
   const drawings = new Map<string, string>()
   function symbol (address: string): string {
@@ -385,9 +411,10 @@ export function copyPage (options: CopyOptions): PageCopy {
       const [file = '', fragment = ''] = address.split('#')
       const named = id
       symbols.push(options.text(file).then((text) => {
-        const found = text === null ? null : new view.DOMParser().parseFromString(text, 'image/svg+xml').getElementById(decodeURIComponent(fragment))
+        const found = text === null ? null : new view.DOMParser().parseFromString(inertText(view, text), 'image/svg+xml').getElementById(decodeURIComponent(fragment))
         if (found === null) return ''
         found.id = named
+        inertDrawing(found)
         return new view.XMLSerializer().serializeToString(found)
       }).catch(() => ''))
     }
@@ -430,7 +457,7 @@ export function copyPage (options: CopyOptions): PageCopy {
     const whole = `<svg xmlns="http://www.w3.org/2000/svg" width="${String(width)}" height="${String(height)}" style="font-size:${rootStyle.fontSize}">` +
       `<style>${xmlText(sheet).replace(/&/g, '&amp;').replace(/</g, '&lt;')}</style>${drawn === '' ? '' : `<defs>${drawn}</defs>`}` +
       `<foreignObject x="0" y="0" width="${String(print === undefined && barAcross ? root.clientWidth : width)}" height="${String(print === undefined && barDown ? root.clientHeight : height)}" style="overflow:visible">${text}</foreignObject></svg>`
-    return whole.replace(/orivon-picture:(\d+);/g, (_token, number: string) => data[Number(number)] ?? 'data:,')
+    return whole.replace(new RegExp(`${place}:(\\d+);`, 'g'), (_token, number: string) => data[Number(number)] ?? 'data:,')
   }
   return { svg: finish(), width, height, base: isDark ? '#121212' : undefined }
 }

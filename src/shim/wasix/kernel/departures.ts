@@ -20,6 +20,11 @@ export class Departures {
     else after.push(work)
   }
 
+  /** The family is over and its Workers are ended: nothing waits for a thread's own word any longer. */
+  allLeft (): void {
+    for (const thread of [...this.#running.keys()]) this.left(thread)
+  }
+
   /** True where something waits for `thread` to have stopped. */
   awaited (thread: Thread): boolean {
     const process = this.#running.get(thread)

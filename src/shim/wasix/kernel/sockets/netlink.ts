@@ -1,5 +1,5 @@
-// `AF_NETLINK`: NETLINK_ROUTE answers dumps of the cards, their addresses and the routes to their own networks, made
-// from the addresses the host knows. It tells nothing it does not know: no hardware address and no gateway.
+// `AF_NETLINK`: NETLINK_ROUTE answers dumps of the cards, their addresses and their routes, made from the addresses
+// the host knows. It tells nothing it does not know: no hardware address and no gateway.
 // NETLINK_KOBJECT_UEVENT binds and stays silent: no device comes or goes.
 
 import type { Call, Readiness } from '../types.js'
@@ -77,19 +77,32 @@ function addresses (card: Card): Uint8Array[] {
     const head = new Uint8Array(8)
     head.set([v4 ? AF.INET : AF.INET6, prefix, 0x80, scope])
     new DataView(head.buffer).setUint32(4, card.index, true)
-    return concat([head, attribute(1, bytes), ...(v4 ? [attribute(2, bytes), attribute(3, text(card.name))] : [])])
+    return concat([head, attribute(1, bytes), ...(v4 ? [attribute(2, bytes), attribute(3, text(card.name)), ...(card.name === 'lo' ? [] : [attribute(4, Uint8Array.of(bytes[0]!, bytes[1]!, bytes[2]!, 255))])] : [])])
   })
 }
 
-function routes (card: Card): Uint8Array[] {
-  return card.addresses.map(({ address, prefix }) => {
+/** Main table. A route to a card's own network is the kernel's; the default one has no gateway, so it is the link's. */
+function route (card: Card, tag: 'ipv4' | 'ipv6', prefix: number, destination?: Uint8Array, source?: Uint8Array): Uint8Array {
+  const loop = card.name === 'lo'
+  const head = new Uint8Array(12)
+  head.set([tag === 'ipv4' ? AF.INET : AF.INET6, prefix, 0, 0, 254, destination === undefined ? 3 : 2, loop ? 254 : 253, loop ? 2 : 1])
+  return concat([head, ...(destination === undefined ? [] : [attribute(1, destination)]), attribute(4, u32(card.index)), ...(source === undefined ? [] : [attribute(7, source)])])
+}
+
+/**
+ * The routes to each address's own network, and a default route for each version the card to other computers has: a
+ * library takes a card with none, on a computer that has a route to the internet by another, for one that only reaches
+ * its own network (libtorrent then keeps its DHT and its trackers off it).
+ */
+export function routes (card: Card): Uint8Array[] {
+  const own = card.addresses.map(({ address, prefix }) => {
     const bytes = bytesOfAddress(address)
     const network = bytes.map((byte, i) => byte & (0xff00 >> Math.max(0, Math.min(8, prefix - 8 * i))))
-    const head = new Uint8Array(12)
-    // Destination length, main table, kernel protocol, link or host scope, unicast or local.
-    head.set([address.tag === 'ipv4' ? AF.INET : AF.INET6, prefix, 0, 0, 254, 2, card.name === 'lo' ? 254 : 253, card.name === 'lo' ? 2 : 1])
-    return concat([head, attribute(1, network), attribute(4, u32(card.index)), attribute(7, bytes)])
+    return route(card, address.tag, prefix, network, bytes)
   })
+  if (card.name === 'lo') return own
+  const versions = new Set(card.addresses.map(({ address }) => address.tag))
+  return [...own, ...[...versions].map((tag) => route(card, tag, 0))]
 }
 
 export class NetlinkSocket extends Socket {
@@ -126,7 +139,7 @@ export class NetlinkSocket extends Socket {
   #reply (datagram: Uint8Array): void {
     if (this.released) return
     // As Linux: past the receive buffer a reply is dropped, and the next receive says ENOBUFS.
-    if (this.#queuedBytes >= this.options.buffer(Option.RECV_BUF_SIZE) || datagram.length + EACH > this.net.budget.room) {
+    if (this.#queuedBytes >= this.options.buffer(Option.RECV_BUF_SIZE) || datagram.length + EACH > this.net.budget.roomFor(this.#queuedBytes)) {
       this.#lost++
       this.pending = E.NOBUFS as number
       this.notify()
@@ -186,7 +199,9 @@ export class NetlinkSocket extends Socket {
       bodies = all.map(link)
     } else {
       answer = type === RTM.GETADDR ? RTM.NEWADDR : RTM.NEWROUTE
-      bodies = all.flatMap(type === RTM.GETADDR ? addresses : routes).filter((body) => family === AF.UNSPEC || body[0] === family)
+      // As Linux: a family with no dump of its own (AF_PACKET, which libtorrent asks with) is every family.
+      const one = family === AF.INET || family === AF.INET6
+      bodies = all.flatMap(type === RTM.GETADDR ? addresses : routes).filter((body) => !one || body[0] === family)
     }
     if (!dump) {
       const index = type === RTM.GETLINK && request.payload.length >= 8 ? new DataView(request.payload.buffer, request.payload.byteOffset).getInt32(4, true) : 0

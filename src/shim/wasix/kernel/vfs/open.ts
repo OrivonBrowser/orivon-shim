@@ -22,7 +22,7 @@ import { openFifo } from './fifo.js'
 import { BytesFile, type First, FIRST_READ, RegularFile, type Seen } from './file.js'
 import { linkAt } from './links.js'
 import { findMade, hasFallback, openMade } from './made/index.js'
-import { noteOpenedAt } from './made/opened.js'
+import { noteOpenedAt, type Followed } from './made/opened.js'
 import { MemoryFile } from './memory.js'
 import type { PooledHandle } from './handles.js'
 import { ask, statIfPresent } from './host.js'
@@ -56,10 +56,17 @@ export async function openPath (vfs: Vfs, call: Call | undefined, request: OpenR
     if (file !== undefined && !(file instanceof RegularFile)) vfs.fresh.heard()
     if (file !== undefined) {
       noteOpened(vfs, file, found, request, made.created)
-      noteOpenedAt(file, found.path)
+      noteOpenedAt(file, found.path, followed(vfs, file, found.place))
     }
     return file ?? await openPath(vfs, call, request)
   }, call)
+}
+
+/** What a rename changes of the path, where the file's place is a name in a store. */
+function followed (vfs: Vfs, file: OpenFile, place: Found['place']): Followed | undefined {
+  const now = vfs.events.follow(file)
+  if (now === undefined || (place.kind !== 'files' && place.kind !== 'memory') || place.key === '' || place.key === '.') return undefined
+  return { root: now().slice(0, -place.key.length), key: place.key, now }
 }
 
 /** Gives the file events what was opened, so its reads, writes and close are told. */
@@ -173,6 +180,8 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
         // The last link is followed by the walk, so one found here is one that may not be.
         if (node.kind === 'link') fail('ELOOP')
         if (node.kind === 'file' && node.socket === true) fail('ENXIO')
+        // Its own rights and no truncation: `O_TRUNC` means nothing on a device.
+        if (node.kind === 'file' && node.device !== undefined) return node.device.open(fdflags)
         if (node.mode !== undefined && !allows({ mode: node.mode, filetype: Filetypes.REGULAR_FILE }, asked())) fail('EACCES')
         if (trunc) {
           const emptied = node

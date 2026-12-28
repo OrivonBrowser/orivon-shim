@@ -29,7 +29,7 @@ import { openFlagged, openFlaggedSync, openRequest, type OpenRequest } from './f
 import { abortError, bytesOfView, getOptions, invalidType, parseFileMode, unknownEncoding, validateBoolean, validateFunction, validateObject } from './arguments.js'
 import { handleReadArguments, handleWriteArguments } from './handle-arguments.js'
 import { PAST_EVERY_FILE, readArguments, writeArguments } from './io-arguments.js'
-import { assertMode, confine, confineSync, fsError, guarded, pathText, nameUsed, type PathLike } from './paths.js'
+import { assertMode, confine, confineSync, fsError, guarded, pathText, nameUsed, type PathLike, isThere } from './paths.js'
 import { invalidArgType, outOfRangeError, receivedText } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
 import { validatedOwner } from './argument-checks.js'
@@ -60,6 +60,7 @@ import { closeBlockingSide, handleOverBlocking, openBlockingSide, openFiles, rea
 import { toFsError, type FsCall } from './errors.js'
 import { extraPipe, pipeSides, standardSides } from './std-descriptors.js'
 import { pickedOpen, pickedReopen, pickedTarget, READ_CHUNK } from './picked.js'
+import { progress } from './progress.js'
 import { isPicked, openTarget } from './sync-target.js'
 import { systemHandle } from './system-bin.js'
 import { fromEventLoop, queueFromEventLoop, throwUncaught } from '../uncaught.js'
@@ -69,6 +70,12 @@ export type NodeCallback<T> = (error: Error | null, result?: T) => void
 
 export interface NodeFsReadResult { bytesRead: number, buffer: ArrayBufferView }
 export interface NodeFsWriteResult { bytesWritten: number, buffer: ArrayBufferView | string }
+/** What a child holds of a file its parent gave it (`NodeFileHandle.lend`): both calls work at the file's one position. */
+export interface LentFile {
+  read (buffer: Uint8Array, offset: number, length: number): Promise<number>
+  write (buffer: Uint8Array, offset: number, length: number): Promise<number>
+  release (): void
+}
 export interface NodeFsWritevResult { bytesWritten: number, buffers: readonly ArrayBufferView[] }
 
 
@@ -168,9 +175,13 @@ export class NodeFileHandle extends EventEmitter {
   /** True only for the root-directory handle fs/root.ts builds -- read/write/truncate short-circuit before ever reaching `this.handle`'s own (unreachable in practice) versions of them, so their fabricated Node errno codes reach the caller unmangled by guarded()'s toNodeError, which only knows how to translate a real OrivonError. */
   private readonly isRoot: boolean
   private readonly asyncId = nextAsyncId++
-  /** False once the file is closed, or on its way to be: what makes `fd` read `-1`. */
+  /** False once the file is closed, on its way to be, or open for a child alone: what makes `fd` read `-1`. */
   private live = true
   private claims = 1
+  /** The claims a child's `stdio` holds: while there is one, `closeSync` leaves the blocking side open for it. */
+  private lent = 0
+  /** A child's own call is being made: it goes on after the owner's close. */
+  private forChild = false
   /** The close, from the first `close()` until the file is closed. */
   private closing: Promise<void> | null = null
   private settleClosing: { resolve: () => void, reject: (error: unknown) => void } | null = null
@@ -215,7 +226,7 @@ export class NodeFileHandle extends EventEmitter {
   /** `closeSync` on a file with a blocking side: the side closes now, then the handle behind the calls already started on it. */
   static closeNow (handle: NodeFileHandle, report: (closing: Promise<void>) => void): void {
     try {
-      guardedSync(() => { closeBlockingSide(handle.file) }, { syscall: 'close' })
+      if (handle.lent === 0) guardedSync(() => { closeBlockingSide(handle.file) }, { syscall: 'close' })
     } finally {
       report(handle.close())
     }
@@ -257,7 +268,7 @@ export class NodeFileHandle extends EventEmitter {
       return NodeFileHandle.register({ asynchronous: rootDirectoryHandle(), blocking, cursor: new LocalCursor(0), path: confined, flags, isRoot: true }).handle
     }
     const kept = canCreate(flags) ? creationMode(mode, false) : undefined
-    const existed = !(canCreate(flags) && (kept !== undefined || watchersExist())) || await appFs().stat(confined).then(() => true, () => false)
+    const existed = !(canCreate(flags) && (kept !== undefined || watchersExist())) || await isThere(confined, path)
     const { at, handle, cursor, blocking, refused } = await openSides(path, confined, flags)
     let file: OpenFile
     const beside = besidePageFile(handle, blocking)
@@ -300,6 +311,33 @@ export class NodeFileHandle extends EventEmitter {
 
   static release (handle: NodeFileHandle): void { handle.unclaim() }
 
+  /**
+   * A child's own duplicate of the descriptor: the file can be read and written through it until `release`, whatever its
+   * owner closes, and the owner's close does not wait for that.
+   */
+  static lend (handle: NodeFileHandle): LentFile {
+    handle.claims += 1
+    handle.lent += 1
+    let held = true
+    const run = async <T>(call: () => Promise<T>): Promise<T> => {
+      // Read by `call` below as the call is made, before anything is waited for.
+      handle.forChild = held
+      let made: Promise<T>
+      try { made = call() } finally { handle.forChild = false }
+      return await made
+    }
+    return {
+      read: async (buffer, offset, length) => (await run(async () => await handle.read(buffer, offset, length, null))).bytesRead,
+      write: async (buffer, offset, length) => (await run(async () => await handle.write(buffer, offset, length, null))).bytesWritten,
+      release: () => {
+        if (!held) return
+        held = false
+        handle.lent -= 1
+        handle.unclaim()
+      }
+    }
+  }
+
   /** The descriptor number, `-1` once the handle is closed. */
   get fd (): number { return this.live ? this.descriptor : -1 }
 
@@ -307,7 +345,7 @@ export class NodeFileHandle extends EventEmitter {
 
   /** Node's `fsCall`: a closed handle fails `EBADF` naming `syscall`; an open one cannot close under the call. */
   private async call<T> (syscall: string, operation: () => Promise<T>): Promise<T> {
-    if (!this.live) throw closedHandleError(syscall)
+    if (!this.live && !this.forChild) throw closedHandleError(syscall)
     this.claims += 1
     try {
       return await operation()
@@ -320,12 +358,20 @@ export class NodeFileHandle extends EventEmitter {
   private unclaim (): void {
     if (this.claims <= 0) return
     this.claims -= 1
-    if (this.claims !== 0) return
+    if (this.claims !== 0) { this.leftToChildren(); return }
     const settle = this.settleClosing
     this.settleClosing = null
     const closing = this.startClose()
     if (settle === null) closing.catch(() => {})
     else closing.then(settle.resolve, settle.reject)
+  }
+
+  /** The owner has closed and none of its calls is running: its close is over, though children keep the file open. */
+  private leftToChildren (): void {
+    if (this.settleClosing === null || this.claims !== this.lent) return
+    this.live = false
+    this.settleClosing.resolve()
+    this.settleClosing = null
   }
 
   /** Closes the file now: `fd` reads `-1` from here on. */
@@ -392,7 +438,7 @@ export class NodeFileHandle extends EventEmitter {
         return readsAfterAppend(this.file) ? { bytes: written, end: (await this.handle.stat()).size } : written
       }, data.length), { syscall: 'write' })
       if (large) await largeSeen()
-      if (this.synchronous) await this.sync()
+      if (this.synchronous) await guarded(async () => { await this.handle.sync() }, { syscall: 'fsync' })
       if (!this.file.device && this.file.detached !== true) announce(this.file.path, 'change', false, this.file.name)
       return { __proto__: null, bytesWritten, buffer: request.given }
     })
@@ -448,7 +494,7 @@ export class NodeFileHandle extends EventEmitter {
     let written = 0
     while (written < bytes.length) {
       const piece = signal === undefined ? bytes.length - written : Math.min(WRITE_PIECE, bytes.length - written)
-      written += (await this.write(bytes, written, piece)).bytesWritten
+      written += progress((await this.write(bytes, written, piece)).bytesWritten, piece)
       checkAborted(signal)
     }
   }
@@ -553,6 +599,7 @@ export class NodeFileHandle extends EventEmitter {
       this.closing = this.startClose().finally(this.forgetClosing)
     } else {
       this.closing = new Promise<void>((resolve, reject) => { this.settleClosing = { resolve, reject } }).finally(this.forgetClosing)
+      this.leftToChildren()
     }
     const closing = this.closing
     this.emitClose()
@@ -643,7 +690,7 @@ async function openSides (path: PathLike, confined: string, flags: string): Prom
           await closing()
           at = elsewhere
           asked = againFlags(flags)
-          if (flags.includes('x') && (await appFs().stat(at)).size > 0) throw fsError('EEXIST', 'file already exists', 'open', pathText(path))
+          if (flags.includes('x') && (await guarded(async () => await appFs().stat(at), { syscall: 'open', path })).size > 0) throw fsError('EEXIST', 'file already exists', 'open', pathText(path))
           continue
         }
       }

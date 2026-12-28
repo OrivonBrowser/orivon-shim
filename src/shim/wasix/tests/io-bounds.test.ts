@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TcpSocket } from '../../../contracts/handles.js'
 import { ResolvedNames, parseAddress } from '../../wasi-p2/addresses.js'
 import { releaseBehindWrites, STALL_MS } from '../../wasi-p2/release.js'
+import { Conduit } from '../kernel/waiting/conduit.js'
 import { Budget } from '../kernel/budget.js'
 import { ByteQueue } from '../kernel/bytes.js'
 import { waitFor } from '../kernel/call.js'
@@ -78,6 +79,19 @@ function slow (every: number | undefined): { handle: TcpSocket, taken: () => num
   return { handle: handle as unknown as TcpSocket, taken: () => taken, events }
 }
 
+describe('a family whose buffers are full', () => {
+  it('still lets each pipe and socket hold a little of its own', () => {
+    const budget = new Budget()
+    budget.take(budget.most)
+    const pipe = new Conduit(false, budget)
+    expect(pipe.put(new Uint8Array(LIMITS.writePieceBytes))).toBe(LIMITS.ownBufferBytes)
+    expect(pipe.put(new Uint8Array(1))).toBe(0)
+    const socket = new Connection(slow(undefined).handle, { receive: () => 65_536, send: () => 1 << 18, budget, onInput: () => {}, onRoom: () => {} })
+    expect(socket.write(new Uint8Array(LIMITS.writePieceBytes))).toBe(LIMITS.ownBufferBytes)
+    expect(socket.write(new Uint8Array(1))).toBe(0)
+  })
+})
+
 describe('a closed socket', () => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] }) })
   afterEach(() => { vi.useRealTimers() })
@@ -99,7 +113,7 @@ describe('a closed socket', () => {
     expect(events).toEqual(['end', 'closed'])
   })
 
-  // A write in flight holds the abort back, so the handle is left open until the reset is in.
+  // A write in flight holds the abort back, so the handle is left open until the reset is in, or one more grace.
   it('gives up on a peer that takes nothing for the whole grace, and never with a clean end', async () => {
     const { handle, events } = slow(60_000)
     const connection = open(handle)
@@ -111,7 +125,17 @@ describe('a closed socket', () => {
     await vi.advanceTimersByTimeAsync(2000)
     expect(gone).toBe(true)
     expect(events).toEqual([])
-    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.advanceTimersByTimeAsync(STALL_MS)
+    expect(events).toEqual(['closed'])
+  })
+
+  it('resets a socket whose peer takes nothing through the handle, and gives it back at once', async () => {
+    const { handle, events } = slow(undefined)
+    Object.assign(handle, { reset: async () => { events.push('reset') } })
+    const connection = open(handle)
+    connection.write(new Uint8Array(10))
+    void connection.close(false)
+    await vi.advanceTimersByTimeAsync(STALL_MS + 100)
     expect(events).toEqual(['reset', 'closed'])
   })
 
@@ -131,14 +155,14 @@ describe('a closed socket', () => {
 })
 
 describe('names and strings', () => {
-  it('two names on one address: a connect goes by the one resolved last', () => {
+  it('two names on one address are both remembered, the one resolved last first', () => {
     const names = new ResolvedNames()
     const address = parseAddress('192.0.2.7') as NonNullable<ReturnType<typeof parseAddress>>
     names.remember('a.example', address)
     names.remember('b.example', address)
-    expect(names.hostFor(address)).toBe('b.example')
+    expect(names.namesFor(address)).toEqual(['b.example', 'a.example'])
     names.remember('a.example', address)
-    expect(names.hostFor(address)).toBe('a.example')
+    expect(names.namesFor(address)).toEqual(['a.example', 'b.example'])
   })
 
   it('port_bridge refuses a name longer than a path before reading it', async () => {

@@ -51,7 +51,7 @@ the app's own code holds them at, so a program given a path in either form finds
 (`spawn.ts`'s `preopensFor`).
 
 **What it depends on.** [`../../contracts/`](../../contracts/) (types), [`../worker/`](../worker/),
-[`../wasi/`](../wasi/), [`../wasi-p2/`](../wasi-p2/) (`run.ts`, to check a component's jco output), [`../wasix/`](../wasix/) (which programs are its own, and the signal names), `../fs/paths.ts`, [`../shell/`](../shell/), `../node-errors.ts`, `../errors.ts`,
+[`../wasi/`](../wasi/), [`../wasi-p2/`](../wasi-p2/) (`run.ts`, to check a component's jco output), [`../wasix/`](../wasix/) (which programs are its own, and the signal names), `../fs/paths.ts`, `../fs/open-files.ts` and the handle's type, [`../shell/`](../shell/), `../node-errors.ts`, `../errors.ts`,
 `../orivon-global.ts`, `../warn-once.ts`, `../untransferable.ts`, `../uncaught.ts`, `../polyfills/module-proxy.ts`, and the `buffer`,
 `events` and `stream` polyfills.
 
@@ -142,19 +142,50 @@ at the call.
 page and ends it with the page (`in-page.ts`); without it a child runs in the app's child host until the app's last page
 closes. The child is an ordinary `ChildProcess`, on the Worker of a WASIX program's kernel. The program and its `files`
 are fetched from the site's own origin and checked against their SHA-256 before anything runs; `files` are read-only at
-their paths under `/orivon/app`, those that are WebAssembly programs or `#!` scripts executable (0755), and only those of the start itself. What the app has at such a path itself, a link included, is not seen while the program runs and stays as it is; a shipped
-file gets no second name (`link` is `EXDEV`), and a folder that holds one is not renamed (`EACCES`). The page reads the program once, and the first
+their paths under `/orivon/app`, those that are WebAssembly programs or `#!` scripts executable (0755), and only those of
+the start itself. What the app has at such a path itself, a link included, is not seen while the program runs and stays as
+it is; a shipped file gets no second name (`link` is `EXDEV`), and a folder that holds one is not renamed (`EACCES`).
+
+A file listed with its `size` (and `mtime`, `executable`) is there for the program from the start, listed and `stat`ed
+with no request, and fetched when the program first opens or reads it (`../worker/later-files.ts`, in the kernel's
+Worker). It is checked whole by its SHA-256 before a byte is given; one with `pieces: { size, parts }` is served as parts,
+each a file of the site with a sum of its own, and a read fetches the parts it meets. A fetch asks the browser's cache first
+(`cache: 'force-cache'`), so a site that names its files by their sums is read once; a wrong or refused answer is asked of
+the server again, and a failure is `EIO`, one line on the console, and tried again at the next open. At most 64 MiB of
+files no program has open are kept in memory.
+
+Small files can travel together. `inPage.packs` lists files of the site that carry others, each with a `path` of its own
+that the program never sees, `sha256`, `size`, and `url` or `pieces`; a file with `in: { pack, offset }` is the `size`
+bytes at `offset` of that pack. The pack is what is fetched and checked, once for all its files (in pieces, only the pieces
+a read meets), and it counts against the 64 MiB as one file. A read within one part is a view of the pack's bytes, not a
+copy. The file's own `sha256` only names it.
+
+`inPage.ahead`, a list, names the paths (`path#2` for a piece) of files or packs to fetch before they are
+asked for, six at once at low priority. A program started with `ORIVON_FILES_LOG=1` writes a line, `orivon-file-opened
+<path>`, for each file it first reads: that is where such a list comes from. The page reads the program once, and the first
 start's Worker compiles it and hands the result back for the next, so this thread neither compiles nor rewrites it. A start
 the boot made early (`BootConfig.early`) is taken by the first `spawn` that says the same hash, command, `argv0`, known
 arguments, `env`, `cwd`, pipes and files. A refused start is `'error'` (`ENOENT`, the reason after Node's words,
 `orivonCode` where Orivon refused), then `'close'`; a forked child, a worker, `shell` and the synchronous calls refuse the
 option by name.
 
+`inPage.gzip` names a gzip copy of the program, fetched and unpacked in its place where the server sent the program
+uncompressed. With `inPage.gzipOnly` the site holds that copy alone and nothing is asked for at the program's own path,
+which is how a program past the 64 MiB a site's file may hold is served. The SHA-256 is the program's. A program published rewritten (`../wasix/kernel/programs/runnable.ts`) is compiled
+by the page while it arrives, which is what lets the browser keep its compiled code for the next visit.
+
+`inPage.sockets: [{ path, port }]` has the page serve Unix socket paths the program connects to: the port goes to the
+program's kernel, and the page gives its other end to whoever serves (`in-page-sockets.ts` checks it,
+[`../wasix/README.md`](../wasix/README.md) says what crosses). At most 16 paths; a port is used by one start.
+
+`inPage.devices: [{ path, port, describe, joydev }]` has the page serve input devices (`/dev/input/eventN`, and `jsN`),
+each fed over its port (`in-page-devices.ts`). At most 16.
+
 `inPage.ahead: true` is for a program started once with large files (a language runtime and its library). Where the page
 holds nothing of the program yet, the Worker is sent a `prepare`: it reads the program and the files itself, compiles the
 program as it comes, which lets the engine keep the compiled code of an earlier visit, checks each hash and hands none of
 it to the page, so no copy is made and no time is spent reading before the Worker runs. A program that is no WASIX one is
-then refused in the Worker's words.
+then refused in the Worker's words. With `inPage.gzip` the page reads the program all the same.
 
 ## A handle sent with a message
 
@@ -186,12 +217,15 @@ child with no `cwd` starts in its parent's directory (`directory.ts`).
 ## `stdio` and signals
 
 `stdio.ts` reads `stdio` as Node does. A Worker has no descriptor, so a descriptor or a stream is wired in the parent: output
-is written into it (`'exit'` waits for the last write) and input read from it. A child with no input of its own is sent an
+is written into it (`'exit'` waits for the last write) and input read from it. A descriptor's file is held for the child from
+the call of `spawn` until it ends, so the parent may close its own copy at once, as with Node's duplicate. A child with no input of its own is sent an
 end of input.
 
 A Worker cannot be sent a signal. [`../child-signals-install.ts`](../child-signals-install.ts), which `fs`, `net` and this module import, every child bundle of the plugin runs, and the
-Worker's runtime runs itself, and `node-runner.js` tell the parent which signals the child listens for; `kill` then sends such a
-signal as an internal message and the child decides how to end. A WASIX program handles signals itself
+Worker's runtime runs itself, tell the parent which signals the child listens for; `kill` then sends such a
+signal on the package's own
+messages (`ipc-shim`, which also carries passed handles and their acknowledgements, so no message of the app can be
+taken for one) and the child decides how to end. A WASIX program handles signals itself
 ([`../wasix/`](../wasix/)): once it runs, every signal but `SIGKILL` is sent to it, and it ends with its own code or by the
 signal. Every other case ends the Worker at once. `ChildProcess.kill` is the one place that decides (`child.ts`).
 

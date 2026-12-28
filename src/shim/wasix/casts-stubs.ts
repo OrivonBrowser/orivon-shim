@@ -60,7 +60,7 @@ function zero (kind: ValueKind): number[] {
 }
 
 const arguments_ = (count: number): number[] => Array.from({ length: count }, (_, at) => [GET, ...leb(at)]).flat()
-const body = (code: readonly number[]): Uint8Array => joined([leb(code.length), code])
+export const body = (code: readonly number[]): Uint8Array => joined([leb(code.length), code])
 const entry = (cache: Cache, index: number): number[] => [GLOBAL_GET, ...leb(cache.global), GET, ...leb(index), CONST, ...constant(cache.size - 1), 0x71]
 /** What the cache holds for this slot and this type: never 0, which an empty entry holds. */
 const key = (index: number, ordinal: number): number[] => [GET, ...leb(index), CONST, TYPE_BITS, 0x74, CONST, ...constant(ordinal + 1), 0x72]
@@ -83,42 +83,63 @@ export function site (cache: Cache, wanted: Known, ordinal: number, slow: number
     ELSE, ...given, CALL, ...leb(slow), END]
 }
 
-/** Prints the line numbered `said`, the first time this thread makes such a call. */
-function say (cache: Cache, said: number): number[] {
-  const flag = [GLOBAL_GET, ...leb(cache.global), CONST, ...constant(cache.size + said)]
-  return [...flag, GC, ARRAY_GET, ...leb(cache.array), 0x45, IF, VOID,
+/**
+ * The one function of type `hookType` that prints the line numbered by its parameter, the first time this thread asks for
+ * it: written once, as a module of many types has tens of thousands of branches that ask.
+ */
+export function sayBody (cache: Cache): Uint8Array {
+  const flag = [GLOBAL_GET, ...leb(cache.global), GET, 0, CONST, ...constant(cache.size), 0x6a]
+  return body([0, ...flag, GC, ARRAY_GET, ...leb(cache.array), 0x45, IF, VOID,
     CONST, 0, TABLE_GET, ...leb(cache.hookTable), 0xd1, 0x45, IF, VOID,
     ...flag, CONST, 1, GC, ARRAY_SET, ...leb(cache.array),
-    CONST, ...constant(said), CONST, 0, CALL_INDIRECT, ...leb(cache.hookType), ...leb(cache.hookTable),
-    END, END]
+    GET, 0, CONST, 0, CALL_INDIRECT, ...leb(cache.hookType), ...leb(cache.hookTable),
+    END, END, END])
 }
 
-/** `said` gives the number of the line to print for a callee whose values are not the caller's kind of number. */
-export function slowStub (cache: Cache, wanted: Known, ordinal: number, others: ReadonlyArray<Known & { readonly said: number | undefined }>): Uint8Array {
+/** Calls `callee`, which has the type `has`, with the parameters of `wants` in the locals from 0, and leaves what `wants` returns. */
+export function converted (wants: FunctionType, has: FunctionType, callee: readonly number[]): number[] {
+  const code: number[] = []
+  has.parameters.forEach((kind, at) => {
+    const from = wants.parameters[at]
+    code.push(...from === undefined ? zero(kind) : [GET, ...leb(at), ...convert(from, kind)])
+  })
+  code.push(...callee)
+  const result = wants.results[0]
+  const answer = has.results[0]
+  if (result === undefined) code.push(...answer === undefined ? [] : [0x1a])
+  else code.push(...answer === undefined ? zero(result) : convert(answer, result))
+  return code
+}
+
+/** Where a call no branch foresaw is sent: `resolve` names the slot of `table` that holds what makes it, or -1. */
+export interface Late {
+  readonly resolve: number
+  readonly table: number
+}
+
+/**
+ * `said` gives the number of the line to print for a callee whose values are not the caller's kind of number, and `say`
+ * the function that prints it.
+ */
+export function slowStub (cache: Cache, wanted: Known, ordinal: number, say: number, late: Late & { readonly number: number }, others: ReadonlyArray<Known & { readonly said: number | undefined }>): Uint8Array {
   const index = wanted.type.parameters.length
   const found = index + 1
-  const result = wanted.type.results[0]
   const given = arguments_(index)
+  const slot = found + 1
   const call = (type: number): number[] => [GET, ...leb(index), CALL_INDIRECT, ...leb(type), 0]
   const is = (type: number): number[] => [GET, ...leb(found), GC, REF_TEST, ...constant(type)]
-  const code: number[] = [1, 1, FUNCREF, GET, ...leb(index), TABLE_GET, 0, TEE, ...leb(found), 0x1a]
+  const code: number[] = [2, 1, FUNCREF, 1, 0x7f, GET, ...leb(index), TABLE_GET, 0, TEE, ...leb(found), 0x1a]
   code.push(...is(wanted.index), IF, VOID)
   if (ordinal + 1 < 1 << TYPE_BITS) code.push(...entry(cache, index), ...key(index, ordinal), GC, ARRAY_SET, ...leb(cache.array))
   code.push(...given, ...call(wanted.index), RETURN, END)
   for (const other of others) {
     code.push(...is(other.index), IF, VOID)
-    if (other.said !== undefined) code.push(...say(cache, other.said))
-    other.type.parameters.forEach((kind, at) => {
-      const from = wanted.type.parameters[at]
-      code.push(...from === undefined ? zero(kind) : [GET, ...leb(at), ...convert(from, kind)])
-    })
-    code.push(...call(other.index))
-    const answer = other.type.results[0]
-    if (result === undefined) code.push(...answer === undefined ? [] : [0x1a])
-    else code.push(...answer === undefined ? zero(result) : convert(answer, result))
-    code.push(RETURN, END)
+    if (other.said !== undefined) code.push(CONST, ...constant(other.said), CALL, ...leb(say))
+    code.push(...converted(wanted.type, other.type, call(other.index)), RETURN, END)
   }
-  // Nothing fits: the call as it was, for the engine's own trap.
+  // None of the branches: the host makes the one that fits and keeps it. With none that can, the call as it was traps.
+  code.push(GET, ...leb(index), CONST, ...constant(late.number), CALL, ...leb(late.resolve), TEE, ...leb(slot), CONST, 0x7f, 0x47, IF, VOID,
+    ...given, GET, ...leb(slot), CALL_INDIRECT, ...leb(wanted.index), ...leb(late.table), RETURN, END)
   code.push(...given, ...call(wanted.index), END)
   return body(code)
 }

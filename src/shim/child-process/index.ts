@@ -138,7 +138,7 @@ function spawnSyncCore (
     maxBuffer: options.maxBuffer ?? DEFAULT_MAX_BUFFER,
     ...(input === undefined ? {} : { input }),
     stdio: stdio.whole ?? 'pipe',
-    forwardStderr: forwardStderr && stdio.whole !== undefined
+    forwardStderr: forwardStderr && options.stdio == null
   })
   const stdout = decodeOutput(deliver(wire.stdout, 1, stdio), options.encoding)
   const stderr = decodeOutput(deliver(wire.stderr, 2, stdio), options.encoding)
@@ -155,7 +155,7 @@ function spawnSyncCore (
 
 /** `options.shell`, as Node applies it: the command and its arguments joined into one line that the shell runs. */
 function throughShell (command: string, args: readonly string[], shell: boolean | string | undefined): { command: string, args: string[] } {
-  if (shell === undefined || shell === false || shell === '') return { command, args: [...args] }
+  if (!shell) return { command, args: [...args] }
   return { command: typeof shell === 'string' ? shell : '/bin/sh', args: ['-c', [command, ...args].join(' ')] }
 }
 

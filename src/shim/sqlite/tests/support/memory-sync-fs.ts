@@ -24,6 +24,8 @@ export interface MemorySyncFs {
   bytesWritten: number
   /** Called before every call is served; throw from it to model a crash at that call. */
   hook: (call: string) => void
+  /** How many bytes of a `write` are taken, as a disk that is filling up takes only part: all of them unless a test says. */
+  takes: (length: number) => number
   install (): void
   uninstall (): void
   contents (path: string): Uint8Array | undefined
@@ -45,7 +47,7 @@ export function createMemorySyncFs (): MemorySyncFs {
     return kept
   }, []).join('/')
   const calls: string[] = []
-  const self = { hook: (_call: string) => {}, bytesWritten: 0 }
+  const self = { hook: (_call: string) => {}, takes: (length: number) => length, bytesWritten: 0 }
   const record = (call: string): void => { calls.push(call); self.hook(call) }
 
   const handleFor = (file: MemoryFile): SyncFileHandleWire => ({
@@ -55,18 +57,19 @@ export function createMemorySyncFs (): MemorySyncFs {
     },
     write: ({ position, data }) => {
       record('write')
-      self.bytesWritten += data.length
-      const end = position + data.length
+      const taken = self.takes(data.length)
+      self.bytesWritten += taken
+      const end = position + taken
       if (end > file.bytes.length) {
         const grown = new Uint8Array(Math.max(end, file.bytes.length * 2))
         grown.set(file.bytes.subarray(0, file.length))
         file.bytes = grown
       }
       if (position > file.length) file.bytes.fill(0, file.length, position)
-      file.bytes.set(data, position)
+      file.bytes.set(data.subarray(0, taken), position)
       file.length = Math.max(file.length, end)
       file.mtimeMs = Date.now()
-      return data.length
+      return taken
     },
     stat: () => { record('stat'); return { size: file.length, isFile: true, isDirectory: false, mtimeMs: 0 } },
     truncate: (length) => {
@@ -167,6 +170,8 @@ export function createMemorySyncFs (): MemorySyncFs {
     set bytesWritten (value) { self.bytesWritten = value },
     get hook () { return self.hook },
     set hook (value) { self.hook = value },
+    get takes () { return self.takes },
+    set takes (value) { self.takes = value },
     install () { (globalThis as { orivon?: unknown }).orivon = { [SYNCHRONOUS]: { fs } } as unknown as Orivon },
     uninstall () { delete (globalThis as { orivon?: unknown }).orivon },
     contents: (path) => { const file = files.get(path); return file === undefined ? undefined : file.bytes.slice(0, file.length) },

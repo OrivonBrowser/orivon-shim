@@ -1,5 +1,5 @@
-// The plugin's `workerRuntime: 'file'`: `worker/launch.ts`, which holds the two Worker runtimes packed, is
-// `worker/launch-file.ts` in the bundle, the two scripts are written beside each output that holds it, and the build
+// The plugin's `workerRuntime: 'file'`: `worker/launch.ts`, which holds the Worker runtimes packed, is
+// `worker/launch-file.ts` in the bundle, the scripts are written beside each output that holds it, and the build
 // says so where the manifest does not list them. Like the plugin, erasable TypeScript with `node:` imports only.
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -10,8 +10,10 @@ import type { PluginBuild } from 'esbuild'
 import { listed } from './sync-agent.ts'
 
 export const WORKER_FILES = [
-  { name: 'orivon-shim-worker.js', from: 'runtime.generated.json' },
-  { name: 'orivon-shim-worker-wasix.js', from: 'runtime-wasix.generated.json' }
+  { name: 'orivon-shim-worker.js', from: ['runtime.generated.json'] },
+  { name: 'orivon-shim-worker-wasix.js', from: ['runtime-wasix.generated.json'] },
+  // The window part before the kernel's script, for a program started with sockets, input devices or files fetched when opened.
+  { name: 'orivon-shim-worker-wasix-window.js', from: ['runtime-wasix-window.generated.json', 'runtime-wasix.generated.json'] }
 ] as const
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
@@ -31,8 +33,8 @@ export function registerWorkerRuntimeFile (build: PluginBuild, from: string, use
       const path = posix.relative(posix.dirname(from === '' ? 'bundle' : from), name)
       return JSON.stringify(path.startsWith('.') ? path : `./${path}`)
     }
-    const [full, wasix] = WORKER_FILES
-    return { contents: `export const RUNTIME_FILE = ${address(full.name)}\nexport const WASIX_RUNTIME_FILE = ${address(wasix.name)}\n`, loader: 'js' }
+    const [full, wasix, windowed] = WORKER_FILES
+    return { contents: `export const RUNTIME_FILE = ${address(full.name)}\nexport const WASIX_RUNTIME_FILE = ${address(wasix.name)}\nexport const WASIX_WINDOW_RUNTIME_FILE = ${address(windowed.name)}\n`, loader: 'js' }
   })
   if (from !== '') return
   build.onEnd((result) => {
@@ -52,8 +54,10 @@ export function registerWorkerRuntimeFile (build: PluginBuild, from: string, use
         // With `write: false` the caller places the files, told of each by its warning.
         if (write !== false) {
           mkdirSync(folder, { recursive: true })
-          const { packed } = JSON.parse(readFileSync(join(WORKER_DIR, source), 'utf8')) as { packed: string }
-          writeFileSync(path, inflateRawSync(Buffer.from(packed, 'base64')))
+          writeFileSync(path, Buffer.concat(source.map((file) => {
+            const { packed } = JSON.parse(readFileSync(join(WORKER_DIR, file), 'utf8')) as { packed: string }
+            return inflateRawSync(Buffer.from(packed, 'base64'))
+          })))
         }
         const unlisted = !listed(folder, name)
         if (!unlisted && write !== false) continue

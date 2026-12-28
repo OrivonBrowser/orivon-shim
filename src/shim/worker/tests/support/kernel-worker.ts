@@ -2,13 +2,13 @@
 // `node:worker_threads` thread dressed as a Web Worker, whose own guests are threads of the same kind. It reads `data:` URLs
 // and the addresses of `served`; one that ends in `/never` is never answered.
 
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { createHash } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { inflateRawSync } from 'node:zlib'
 import { Worker } from 'node:worker_threads'
 import runtime from '../../runtime-wasix.generated.json'
+import windowPart from '../../runtime-wasix-window.generated.json'
 import type { FromWorker, ToWorker } from '../../protocol.js'
 
 const DRESS = `import { parentPort, workerData, Worker as NodeWorker } from 'node:worker_threads'
@@ -37,20 +37,19 @@ globalThis.Worker = class {
 parentPort.on('message', (data) => globalThis.onmessage?.({ data }))
 `
 
-let script: string | undefined
+const scripts = new Map<boolean, string>()
+const unpacked = (packed: string): string => inflateRawSync(Buffer.from(packed, 'base64')).toString('utf8')
 
-function scriptFile (): string {
-  if (script !== undefined) return script
-  const folder = join(tmpdir(), 'orivon-wasix-kernel')
-  mkdirSync(folder, { recursive: true })
-  const source = DRESS + inflateRawSync(Buffer.from(runtime.packed, 'base64')).toString('utf8')
-  const file = join(folder, `${createHash('sha256').update(source).digest('hex').slice(0, 16)}.mjs`)
-  if (!existsSync(file)) {
-    const writing = `${file}.${String(process.pid)}`
-    writeFileSync(writing, source)
-    try { renameSync(writing, file) } catch { rmSync(writing, { force: true }) }
-  }
-  script = file
+/** `window`: with the window part before the kernel's script, as worker/launch.ts joins them. */
+function scriptFile (window: boolean): string {
+  const made = scripts.get(window)
+  if (made !== undefined) return made
+  // A folder of this process's own: nobody else chooses what the Worker runs.
+  const folder = mkdtempSync(join(tmpdir(), 'orivon-wasix-kernel-'))
+  process.once('exit', () => { rmSync(folder, { recursive: true, force: true }) })
+  const file = join(folder, 'kernel.mjs')
+  writeFileSync(file, DRESS + (window ? unpacked(windowPart.packed) : '') + unpacked(runtime.packed))
+  scripts.set(window, file)
   return file
 }
 
@@ -60,8 +59,8 @@ export class NodeKernelWorker {
   readonly #worker: Worker
 
   /** `served`: what the site answers, by the whole address. */
-  constructor (origin: string, guest: string, served: Readonly<Record<string, Uint8Array>> = {}) {
-    this.#worker = new Worker(scriptFile(), { workerData: { origin, guest, served } })
+  constructor (origin: string, guest: string, served: Readonly<Record<string, Uint8Array>> = {}, window = false) {
+    this.#worker = new Worker(scriptFile(window), { workerData: { origin, guest, served } })
     this.#worker.on('message', (data: FromWorker) => { this.onmessage?.({ data }) })
     this.#worker.on('error', (error) => { this.onerror?.({ message: String(error.stack ?? error) }) })
   }

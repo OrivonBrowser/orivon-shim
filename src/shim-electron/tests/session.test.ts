@@ -1,6 +1,7 @@
 // `session`: the default session and one for each partition. What works is built here; what does nothing, rejects or
 // throws comes from the rows.
 
+import { watchShown } from '../proxy-shown.js'
 import { describe, expect, it } from 'vitest'
 import { createSession, partitionFolder } from '../session.js'
 
@@ -144,5 +145,23 @@ describe('session.clearStorageData', () => {
     const { defaultSession } = await filled()
     await defaultSession.clearStorageData({ origin: 'https://www.youtube.com', storages: ['cookies'] })
     await expect(defaultSession.cookies.get()).resolves.toMatchObject([{ domain: 'youtube.com', name: 'CONSENT' }, { domain: 'other.test', name: 'kept' }])
+  })
+})
+
+describe('clearing a session that has shown pages of other sites', () => {
+  it('says that theirs are kept where the clearing covers them, and nothing otherwise', async () => {
+    const warned: string[] = []
+    const session = createSession(deps({ warn: (message) => { warned.push(message) }, ownOrigin: () => 'https://app.example' }))
+    const { defaultSession } = session
+    await defaultSession.clearStorageData()
+    expect(warned).toEqual([])
+    watchShown(defaultSession, () => {})
+    await defaultSession.clearStorageData({ origin: 'https://app.example' })
+    await defaultSession.clearData({ origins: ['https://app.example'] })
+    await defaultSession.clearData({ dataTypes: ['cache'] })
+    expect(warned).toEqual([])
+    await defaultSession.clearStorageData()
+    await defaultSession.clearData({ origins: ['https://other.example'] })
+    expect(warned).toEqual([expect.stringContaining('NOT cleared'), expect.stringContaining('NOT cleared')])
   })
 })

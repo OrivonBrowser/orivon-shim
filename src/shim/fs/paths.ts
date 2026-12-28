@@ -1,23 +1,27 @@
 // Every fs path a caller passes, turned into the confined relative path
 // orivon.fs takes: an absolute path under the virtual root (virtual-root.ts)
-// is stripped to what follows it, a relative one passes through exactly as
-// written, and one outside the root fails EACCES here. The links of the app's
+// is stripped to what follows it, a relative one is normalised, and one
+// outside the root fails EACCES here. The links of the app's
 // files (links.ts) are followed first, in the same step, so every call that
 // confines a path follows them and the confinement judges where they lead.
 // README.md's Design notes, "One virtual root", says why. The errors are
 // errors.ts's: `guarded` maps a failed orivon.fs call through its toFsError.
 
+import { unansweredCalls } from './unanswered.js'
 import { isAbsolute, normalize } from 'path/posix'
 import { codedError } from '../node-errors.js'
 import { fsQueue, retryLimitedInLine } from '../limit-retry.js'
 import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
-import { syncFs } from './sync-orivon.js'
+import { guardedSync, syncFs } from './sync-orivon.js'
 import { fsError, pathText, toFsError, type FsCall, type NodeFsError, type PathLike } from './errors.js'
-import { followLinks, hasLinks, isHidden, isShared, keyOf, learnLinks, learnLinksSync, loadTable, loadTableSync, namesAnything, refresh, refreshSync, tableVersion, wasNameSince } from './links.js'
+import { followLinks, hasEntry, hasLinks, isHidden, isShared, keyOf, learnLinks, learnLinksSync, loadTable, loadTableSync, namesAnything, refresh, refreshSync, tableVersion, wasNameSince } from './links.js'
 import { pageHooks } from './page-hooks.js'
 import { systemRefusal } from './system-bin.js'
 import { appFs } from './disk-names.js'
+import { isShimFolder } from './shim-folders.js'
+import { isRootPath } from './root-path.js'
+import type { FileStat } from '../../contracts/handles.js'
 
 export { fsError, pathText, type FsCall, type NodeFsError, type PathLike }
 
@@ -51,6 +55,7 @@ let asking = false
  */
 export async function guarded<T> (run: () => Promise<T>, call?: FsCall, pause?: (ms: number) => Promise<void>, wanted?: () => void): Promise<T> {
   if (asking) throw new Error('guarded() was called from inside a guarded call: the inner call would wait in the line for the turn that waits for it')
+  unansweredCalls.began()
   try {
     return await fsQueue(async () => await retryLimitedInLine(() => {
       // Only the first moment of `run` is watched: a call made after its first await is not seen.
@@ -63,6 +68,8 @@ export async function guarded<T> (run: () => Promise<T>, call?: FsCall, pause?: 
     }, pause, wanted))
   } catch (error) {
     throw toFsError(error, call)
+  } finally {
+    unansweredCalls.ended()
   }
 }
 
@@ -76,6 +83,11 @@ export function pickedSyncError (syscall: string, path: string): NodeFsError {
 /** POSIX-normalised, with any trailing slash dropped so `/orivon/app/` is the root. */
 function normalized (text: string): string {
   return normalize(text).replace(/(.)\/+$/, '$1')
+}
+
+/** A folder the shim keeps for itself (shim-folders.ts) is not there for a path of the program's, as for a WASI program. */
+function refuseShimFolder (confined: string, syscall: string, text: string): void {
+  if (isShimFolder(confined)) throw fsError('ENOENT', 'no such file or directory', syscall, text)
 }
 
 function outsideError (syscall: string, text: string): NodeFsError {
@@ -106,9 +118,16 @@ export function toConfinedPath (path: PathLike, syscall: string): string {
   const resolved = normalized(againstWorkingDirectory(text))
   if (isAbsolute(resolved)) {
     if (resolved === VIRTUAL_ROOT) return '.'
-    if (resolved.startsWith(`${VIRTUAL_ROOT}/`)) return resolved.slice(VIRTUAL_ROOT.length + 1)
+    if (resolved.startsWith(`${VIRTUAL_ROOT}/`)) {
+      const confined = resolved.slice(VIRTUAL_ROOT.length + 1)
+      refuseShimFolder(confined, syscall, text)
+      return confined
+    }
   } else if (resolved !== '..' && !resolved.startsWith('../')) {
-    return text
+    refuseShimFolder(resolved, syscall, text)
+    // One spelling for each file: what is kept by path (the inode, the open file, what watchers hear) is one for all its
+    // names. A trailing slash stays, and an empty path stays nothing at all.
+    return text === '' ? text : resolved === '.' ? resolved : normalize(text)
   }
   throw outsideError(syscall, text)
 }
@@ -130,6 +149,8 @@ function follow (path: PathLike, syscall: string, followLast: boolean | 'names',
     if (resolvePickedPath(followed.outside) !== undefined) throw pickedLinkError(syscall, text)
     throw outsideError(syscall, text)
   }
+  // Only the bytes several names share are kept where a link may lead into a shim folder.
+  if (!isHidden(followed.inside)) refuseShimFolder(followed.inside, syscall, text)
   return { confined: followed.inside, inTmpdir: isInTmpdir(followed.inside === '.' ? VIRTUAL_ROOT : `${VIRTUAL_ROOT}/${followed.inside}`) }
 }
 
@@ -153,8 +174,25 @@ function linkedSync (path: PathLike, syscall: string, followLast: boolean | 'nam
 }
 
 export function toLinkedConfinedPath (path: PathLike, syscall: string, followLast: boolean | 'names' = true): string {
-  return linkedSync(path, syscall, followLast).confined
+  return folderWhereAskedSync(path, syscall, 'fs.readFileSync', linkedSync(path, syscall, followLast).confined, followLast)
 }
+
+const MAKES_A_NAME: ReadonlySet<string> = new Set(['mkdir', 'symlink', 'link'])
+
+/**
+ * Whether `path`, which leads to `confined`, ends in `/` and so asks for a folder. The browser drops the slash, on every
+ * system, and would answer a file there as if it had been named without it. Linux says `ENOTDIR`, and so do `confine` and
+ * `confineSync`; what is not there is for the call itself to answer. A call that makes a name says `EEXIST` of whatever is
+ * there, Node's `realpath` drops the slash itself, and a link a call acts on is an empty file to the browser.
+ */
+function asksForFolder (path: PathLike, syscall: string, confined: string, followLast: boolean | 'names'): boolean {
+  if (!pathText(path).endsWith('/') || MAKES_A_NAME.has(syscall) || followLast === 'names' || isRootPath(confined)) return false
+  return followLast || !hasEntry(keyOf(confined))
+}
+
+const isNoFolder = (stat: FileStat): boolean => !stat.isDirectory
+
+const notAFolder = (path: PathLike, syscall: string): NodeFsError => fsError('ENOTDIR', 'not a directory', syscall, pathText(path))
 
 export const TMPDIR_CONFINED = VIRTUAL_TMPDIR.slice(VIRTUAL_ROOT.length + 1)
 let tmpdirReady: Promise<void> | undefined
@@ -173,6 +211,34 @@ export function isInTmpdir (path: PathLike): boolean {
  * `followLast` is false for the calls that act on a link itself.
  */
 export async function confine (path: PathLike, syscall: string, followLast: boolean | 'names' = true): Promise<string> {
+  let at = await linked(path, syscall, followLast)
+  if (!asksForFolder(path, syscall, at, followLast)) return at
+  for (let round = 0; await guarded(async () => await appFs().stat(at)).then(isNoFolder, () => false); round += 1) {
+    // An empty file may be a link this realm does not know yet.
+    const next = round < ROUNDS && await learnLinks(keyOf(at)) ? await linked(path, syscall, followLast) : at
+    if (next === at) throw notAFolder(path, syscall)
+    at = next
+  }
+  return at
+}
+
+/** What `confine` does of a path that ends in `/`, blocking; with no channel to ask, `confined` as it is. */
+function folderWhereAskedSync (path: PathLike, syscall: string, api: string, confined: string, followLast: boolean | 'names'): string {
+  if (!asksForFolder(path, syscall, confined, followLast)) return confined
+  const noFolder = (at: string): boolean => {
+    try { return isNoFolder(guardedSync(() => syncFs(api).stat(at))) } catch { return false }
+  }
+  let at = confined
+  for (let round = 0; noFolder(at); round += 1) {
+    const next = round < ROUNDS && learnLinksSync(keyOf(at)) ? linkedSync(path, syscall, followLast).confined : at
+    if (next === at) throw notAFolder(path, syscall)
+    at = next
+  }
+  return at
+}
+
+/** `confine`, whatever is at the end of the path. */
+async function linked (path: PathLike, syscall: string, followLast: boolean | 'names'): Promise<string> {
   const lexical = toConfinedPath(path, syscall)
   if (namesAnything(againstWorkingDirectory(pathText(path)))) await loadTable()
   let found = follow(path, syscall, followLast, lexical)
@@ -212,7 +278,7 @@ export function confineSync (path: PathLike, syscall: string, api: string, follo
       // Best effort, same as confine()'s async twin: the call that needed the directory reports its own failure, and the next one tries again.
     }
   }
-  return confined
+  return folderWhereAskedSync(path, syscall, api, confined, followLast)
 }
 
 /** The name `path` gave a file whose bytes are at `at`, a hard link's hidden file: what its folder's watchers hear (notices.ts). */
@@ -284,4 +350,10 @@ export function throughNewLinksSync<T> (path: PathLike, syscall: string, api: st
     if ('error' in tried) throw tried.error
     return { value: tried.value, confined: at }
   }
+}
+
+/** Whether something is at `confined`. Only a not-found answer says no: a call refused for the moment is asked again, and any other failure counts as there. */
+export async function isThere (confined: string, path: PathLike): Promise<boolean> {
+  return await guarded(async () => await appFs().stat(confined), { syscall: 'stat', path })
+    .then(() => true, (error: unknown) => !['ENOENT', 'notFound'].includes(String((error as { code?: unknown }).code)))
 }

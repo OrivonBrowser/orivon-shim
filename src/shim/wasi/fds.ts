@@ -92,6 +92,8 @@ export interface ResolvedPath {
   readonly path: string
   /** `dir/` names a directory; a regular file there is ENOTDIR. */
   readonly trailingSlash: boolean
+  /** The path is the directory the descriptor itself is, an entry of its parent and not of anything under it. */
+  readonly isBase?: boolean
   /** A link at the end is the thing named, not what it leads to (O_NOFOLLOW, lstat). */
   readonly nofollow?: boolean
   /** Resolves the path again, for a link another realm made that this one has just learned of. */
@@ -112,7 +114,8 @@ export function resolveGuestPath (dir: Pick<DirectoryEntry, 'path' | 'staysAtRoo
   const relative = normalize(spelled).replace(/\/+$/, '') || '.'
   if (relative === '..' || relative.startsWith('../')) throw new PathError(Errno.NOTCAPABLE)
   const joined = dir.path === '.' ? relative : normalize(`${dir.path}/${relative}`).replace(/\/+$/, '')
-  return { path: joined === '' ? '.' : joined, trailingSlash: guestPath.endsWith('/') }
+  const path = joined === '' ? '.' : joined
+  return { path, trailingSlash: guestPath.endsWith('/'), ...(path === dir.path ? { isBase: true } : {}) }
 }
 
 /**

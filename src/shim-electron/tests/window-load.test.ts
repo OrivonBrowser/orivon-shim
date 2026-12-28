@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import { EventEmitter } from '../emitter.js'
 import { LOAD_EVENTS, type PageHost } from '../seams.js'
-import { createPageLoad, fileAddress, matchPage, type PageLoad, type PageSeat } from '../window-load.js'
+import { APP_ADDRESS, arrivedAddress, createPageLoad, fileAddress, matchPage, type PageLoad, type PageSeat } from '../window-load.js'
 import { fakePageHost, manualTasks, type ManualTasks } from './support/seam-fakes.js'
 import { fakeWindow, type FakeWindow } from './support/fake-window.js'
 
@@ -22,7 +22,7 @@ interface Rig {
 }
 
 /** A load over a held page, or over `host`. `foreign` makes it a later window's: its page host arrives when the test says. */
-function rig (given: { foreign?: boolean, host?: PageHost, accept?: (address: string) => void, before?: () => Promise<void> | undefined, renew?: (address: string) => void } = {}): Rig {
+function rig (given: { foreign?: boolean, host?: PageHost, accept?: (address: string) => void, before?: () => Promise<void> | undefined, renew?: (address: string) => void, flush?: () => void, route?: PageSeat['route'], onShown?: PageSeat['onShown'] } = {}): Rig {
   const tasks = manualTasks()
   const log: string[] = []
   const reported: unknown[] = []
@@ -40,10 +40,12 @@ function rig (given: { foreign?: boolean, host?: PageHost, accept?: (address: st
     host: () => host,
     whenHost: async () => await whenHost,
     window: () => window,
-    accept: given.accept ?? (() => {})
+    accept: given.accept ?? (() => {}),
+    ...(given.route === undefined ? {} : { route: given.route, renew: given.renew ?? (() => {}) }),
+    ...(given.onShown === undefined ? {} : { onShown: given.onShown })
   }
   const env = { task: tasks.task, report: (error: unknown) => { reported.push(error) } }
-  const load = createPageLoad(env, { contents, seat, frame: { routingId: 7, processId: 9 }, open: () => { log.push('ipc: open') }, before: given.before })
+  const load = createPageLoad(env, { contents, seat, frame: { routingId: 7, processId: 9 }, open: () => { log.push('ipc: open') }, before: given.before, flush: given.flush })
   for (const { on, event } of LOAD_EVENTS) (on === 'window' ? window : contents).on(event, () => { log.push(`${on}: ${event}`) })
   return { tasks, log, reported, realm, contents, window, load, arrive }
 }
@@ -86,6 +88,20 @@ describe('matchPage', () => {
   it('reads a page path that starts with ./ or / as the same page, and an escaped address as its path', () => {
     expect(matchPage('app://bundle/my%20page.html', [{ path: './my page.html' }])).toEqual({ path: './my page.html' })
     expect(matchPage('app://bundle/a.html', [{ path: '/a.html' }])).toEqual({ path: '/a.html' })
+  })
+})
+
+describe('a page of another site the window shows', () => {
+  it('moves the address the window answers with its own moves, and not with a frame\'s inside it', () => {
+    let hear: (name: string, args: unknown[]) => void = () => {}
+    const { load, contents } = rig({ onShown: (listener) => { hear = listener } })
+    const heard: unknown[] = []
+    contents.on('did-navigate-in-page', (_event: unknown, url: unknown) => { heard.push(url) })
+    hear('did-navigate', ['https://other.test/a', 200, 'OK'])
+    hear('did-navigate-in-page', ['https://other.test/a#b', true])
+    hear('did-navigate-in-page', ['about:blank#inner', false])
+    expect(load.address).toBe('https://other.test/a#b')
+    expect(heard).toEqual(['https://other.test/a#b', 'about:blank#inner'])
   })
 })
 
@@ -278,6 +294,18 @@ describe('a later load of a loaded window', () => {
   })
 })
 
+describe('a load of another document', () => {
+  it('has what the page sent heard before the address moves, so main reads the address it was sent from', async () => {
+    const heard: string[] = []
+    const held: { load?: PageLoad } = {}
+    const { load, tasks } = rig({ route: () => 'document', flush: () => { heard.push(held.load?.address ?? '') } })
+    held.load = load
+    await Promise.all([load.load('app://bundle/index.html'), tasks.drain()])
+    await Promise.all([load.load('app://bundle/other.html'), tasks.drain()])
+    expect(heard).toEqual(['app://bundle/index.html'])
+  })
+})
+
 describe('what a held page waits for', () => {
   it('is there before the page is let go', async () => {
     let done = (): void => {}
@@ -342,5 +370,39 @@ describe('a load asked while one is under way', () => {
     const one = said(load.load('app://bundle/index.html'))
     await tasks.drain()
     expect([(await one).startsWith('undefined'), load.loading, load.failed]).toEqual([true, false, true])
+  })
+})
+
+describe('the address main knows for a page that arrived by itself', () => {
+  const at = (href: string): { href: string, pathname: string, search: string, hash: string } => {
+    const { pathname, search, hash } = new URL(href)
+    return { href, pathname, search, hash }
+  }
+
+  it('keeps the app\'s form for a page beside the one before it, and takes another origin\'s own address', () => {
+    expect(arrivedAddress('app://-/index.html', 'https://app.example/index.html', at('https://app.example/next.html?a=1'))).toBe('app://-/next.html?a=1')
+    expect(arrivedAddress('app://-/index.html', 'https://app.example/index.html', at('https://other.example/next.html'))).toBe('https://other.example/next.html')
+  })
+
+  it('is the address the page itself gives, where it gives one', async () => {
+    const tasks = manualTasks()
+    let realm = fakeWindow()
+    let leave = (_to?: string): void => {}
+    const host = fakePageHost(tasks, [])
+    const contents = new EventEmitter()
+    const heard: string[] = []
+    contents.on('did-navigate', (_event: unknown, url: string) => { heard.push(url) })
+    const load = createPageLoad({ task: tasks.task, report: () => {} }, {
+      contents,
+      frame: { routingId: 7, processId: 9 },
+      open: () => {},
+      seat: { foreign: false, realm: () => realm, host: () => host, whenHost: async () => await Promise.resolve(host), window: () => new EventEmitter(), accept: () => {}, onLeave: (hear) => { leave = hear } }
+    })
+    await Promise.all([load.load('https://app.example/index.html'), tasks.drain()])
+    realm = Object.assign(fakeWindow('https://other.example/index.html'), { [APP_ADDRESS]: (href: string) => href })
+    leave()
+    await tasks.drain()
+    expect(load.address).toBe('https://other.example/index.html')
+    expect(heard.at(-1)).toBe('https://other.example/index.html')
   })
 })

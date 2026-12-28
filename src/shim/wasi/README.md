@@ -88,7 +88,8 @@ the old name meanwhile is refused (`ENOENT`) instead of deleted. Where the platf
 (a watched folder on Windows) it is removed where it stands, with that window.
 
 **Rights can only be narrowed, and are enforced once a program narrows them** (`preview1/rights.ts`):
-until then nothing is refused, since the broker is the boundary.
+until then nothing is refused, since the broker is the boundary. `O_TRUNC` needs the directory to hold
+`path_filestat_set_size`, since it empties the file before there is a descriptor to narrow.
 
 **The site's top folder is listed from marks**, one empty file for each name made there, plus the names met, because
 `orivon.fs` will not list it. `root-marks.ts` hands both hosts the list `fs` keeps ([`../fs/`](../fs/)'s `root-index.ts`), so

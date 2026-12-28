@@ -69,6 +69,8 @@ class FileRegion implements Region, Mapped {
 
   get gone (): boolean { return this.#gone }
 
+  get mappedForWriting (): boolean { return this.#timer !== undefined && this.maps > 0 }
+
   /** Where the mapped bytes end; every offset while that is not yet known. */
   get end (): number { return this.#loaded && this.#growing === 0 ? this.#filled : Infinity }
 
@@ -148,7 +150,7 @@ class FileRegion implements Region, Mapped {
 
   /** Takes a descriptor open for writing, which the region writes back through: `mprotect` may allow writing later. */
   writable (file: Positioned, timed: boolean): void {
-    if (this.#writer === undefined && file.writable) this.#writer = hold(file)
+    if (this.#writer === undefined && file.writable && !file.writeSealed) this.#writer = hold(file)
     if (!timed || this.#timer !== undefined) return
     this.#timer = setInterval(() => {
       if (this.#ticking) return

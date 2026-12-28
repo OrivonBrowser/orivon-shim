@@ -296,3 +296,30 @@ describe('a <webview> of a page in a frame, in a session with a proxy', () => {
     expect(made.length).toBe(0)
   })
 })
+
+describe('a <webview> in a shadow tree', () => {
+  it('is taken as one in the document is, in an open tree and a closed one, and goes with its host', async () => {
+    const { frame, log, made } = await open(page('<div id="open"></div><div id="closed"></div>', "log('page ran')"))
+    await until('the page', () => log.includes('page ran'))
+    const view = frame.view as any
+    const opened = frame.document.getElementById('open') as HTMLElement
+    opened.attachShadow({ mode: 'open' }).innerHTML = '<webview src="https://other.test/a"></webview>'
+    frame.document.getElementById('closed')!.attachShadow({ mode: 'closed' }).innerHTML = '<webview src="https://other.test/b"></webview>'
+    await until('the guests', () => made.length === 2)
+    expect(log.filter((line) => line.startsWith('will-attach')).sort()).toEqual(['will-attach https://other.test/a', 'will-attach https://other.test/b'])
+    opened.remove()
+    await until('one gone', () => log.includes('main destroyed '))
+    expect(view).toBeDefined()
+  })
+
+  it('is asked of main where its host was built before it came into the document', async () => {
+    const { frame, log, made } = await open(page('<div></div>', "log('page ran')"))
+    await until('the page', () => log.includes('page ran'))
+    const host = frame.document.createElement('section')
+    host.attachShadow({ mode: 'open' }).innerHTML = '<webview src="https://other.test/c"></webview>'
+    await new Promise((resolve) => { setTimeout(resolve, 20) })
+    expect(made).toHaveLength(0)
+    frame.document.body.appendChild(host)
+    await until('the guest', () => log.includes('will-attach https://other.test/c') && made.length === 1)
+  })
+})

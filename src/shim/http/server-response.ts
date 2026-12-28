@@ -26,7 +26,10 @@ function linkHeader (link: unknown): string {
       throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'hints' must be an array or string of format "</styles.css>; rel=preload; as=style". Received ${received}`)
     }
   }
-  return links.join(', ')
+  const value = links.join(', ')
+  // The pattern's `<...>` part takes any character; the line this goes out on does not.
+  validateHeaderValue('link', value)
+  return value
 }
 
 class HttpServerResponse extends OutgoingMessage {

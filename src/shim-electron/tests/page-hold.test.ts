@@ -114,6 +114,20 @@ afterEach(async () => {
 })
 
 describe('a held page, released', () => {
+  it('runs the preloads and none of the page\'s scripts where the host says so', async () => {
+    const held = await page({ html: PAGE, files: FILES })
+    const host = createPageHost(envOf(held))
+    held.parsed()
+    held.loaded()
+    host.noScripts = true
+    const loaded = logPromises(host, held.log)
+    host.release()
+    await loaded
+    expect(held.log.filter((line) => !line.startsWith('preload') && !line.startsWith('host'))).toEqual([])
+    expect(held.log[0]).toBe('preload:loading scripts-run=undefined')
+    expect(held.requested).toEqual(['orivon-electron/preload.js'])
+  })
+
   it('runs the preload, then every kind of script, then the replayed events, in the order a parser gives', async () => {
     const held = await page({ html: PAGE, files: FILES })
     const env = envOf(held)

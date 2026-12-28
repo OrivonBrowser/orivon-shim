@@ -61,3 +61,61 @@ describe('rmdir', () => {
     expect('rmdir' in over({})).toBe(false)
   })
 })
+
+describe('open', () => {
+  it('opens a folder of shipped files that the app has not made, so that it is not taken for missing', async () => {
+    const open = vi.fn(async () => { throw Object.assign(new Error('no'), { code: 'notFound' }) })
+    const handle = await over({ open }).open('app', 'r')
+    expect((await handle.stat()).isDirectory).toBe(true)
+    await expect(over({ open }).open('none', 'r')).rejects.toMatchObject({ code: 'notFound' })
+  })
+})
+
+describe('a shipped program', () => {
+  it('may be run when it is a module or a script, and no other file may', async () => {
+    const fs = servedFilesFs({} as StoreFs, [
+      { path: 'tool.wasm', bytes: new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]) },
+      { path: 'run.sh', bytes: new TextEncoder().encode('#!/bin/sh\n') },
+      { path: 'data', bytes: new Uint8Array(4) }
+    ], '.')
+    expect((await fs.stat('tool.wasm')).mode).toBe(0o755)
+    expect((await fs.stat('run.sh')).mode).toBe(0o755)
+    expect((await fs.stat('data')).mode).toBe(0o644)
+  })
+})
+
+describe('a folder the served files make', () => {
+  it('opens as a folder where the store has none, and leaves every other name to the store', async () => {
+    const missing = Object.assign(new Error('nothing there'), { code: 'notFound' })
+    const open = vi.fn(async () => { throw missing })
+    const fs = over({ open })
+    const handle = await fs.open('app', 'r')
+    expect((await handle.stat()).isDirectory).toBe(true)
+    await expect(fs.open('other', 'r')).rejects.toBe(missing)
+  })
+})
+
+describe('the time of a shipped folder', () => {
+  const later = { size: 0, isFile: false, isDirectory: true, mtimeMs: 123 }
+  const at = (names: string[]) => servedFilesFs({ stat: async () => later, readdir: async () => names } as unknown as StoreFs, [{ path: 'fonts/sub/a.ttf', bytes: new Uint8Array(1) }], '.')
+
+  it('is the same at every run while it holds nothing but what the site ships', async () => {
+    expect((await at([]).stat('fonts')).mtimeMs).toBe(Date.UTC(1980, 0, 1))
+    expect((await at(['sub']).stat('fonts')).mtimeMs).toBe(Date.UTC(1980, 0, 1))
+    expect((await at(['a.ttf']).stat('fonts/sub')).mtimeMs).toBe(Date.UTC(1980, 0, 1))
+  })
+
+  it('is the app\'s own once the app has put something in it', async () => {
+    expect((await at(['sub', 'mine.ttf']).stat('fonts')).mtimeMs).toBe(123)
+  })
+})
+
+describe('opening a folder that only the shipped files make', () => {
+  const missing = async (): Promise<never> => { throw Object.assign(new Error('no such folder'), { code: 'notFound' }) }
+
+  it('answers a folder, and stays not found for what is not one', async () => {
+    const fs = over({ open: missing })
+    expect((await (await fs.open('app', 'r')).stat()).isDirectory).toBe(true)
+    await expect(fs.open('app/nothing', 'r')).rejects.toMatchObject({ code: 'notFound' })
+  })
+})

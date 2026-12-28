@@ -43,6 +43,13 @@ const freeStates = typeof FinalizationRegistry === 'function'
   ? new FinalizationRegistry<{ readonly exports: LlhttpExports, readonly pointer: number }>(({ exports, pointer }) => { exports.free(pointer) })
   : undefined
 
+/** Without its trailing spaces and tabs, walked from the end: a pattern anchored there retries from every blank of an inner run. */
+function trimTrailingBlanks (value: string): string {
+  let end = value.length
+  while (end > 0 && (value[end - 1] === ' ' || value[end - 1] === '\t')) end--
+  return value.slice(0, end)
+}
+
 export class HTTPParser {
   declare static readonly REQUEST: number
   declare static readonly RESPONSE: number
@@ -244,7 +251,7 @@ export class HTTPParser {
   /** The pairs held, each value without its trailing blanks. */
   #headers (): string[] {
     const out: string[] = []
-    for (let i = 0; i < this.#values.length; i++) out.push(this.#fields[i]!, this.#values[i]!.replace(/[ \t]+$/, ''))
+    for (let i = 0; i < this.#values.length; i++) out.push(this.#fields[i]!, trimTrailingBlanks(this.#values[i]!))
     return out
   }
 

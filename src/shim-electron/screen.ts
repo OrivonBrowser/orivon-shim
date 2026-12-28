@@ -5,7 +5,7 @@
 // only there. The point conversions multiply or divide by the scale, and the rectangle ones, which Electron has on
 // Windows only, read `undefined`. Any other member throws by name when called.
 
-import { EventEmitter } from './emitter.js'
+import { EventEmitter, watchListeners } from './emitter.js'
 import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { clicked, permission } from './web-ask.js'
@@ -198,7 +198,7 @@ export function createScreen (realm: ScreenRealm): ElectronScreen {
     bounds: JSON.stringify(of.bounds), workArea: JSON.stringify(of.workArea), scaleFactor: String(of.scaleFactor), rotation: String(of.rotation)
   })
   let watching = false
-  emitter.on('newListener', (event: unknown) => {
+  watchListeners(emitter, { adding: (event) => {
     if (event !== 'display-metrics-changed' || watching) return
     watching = true
     let last = metrics(display())
@@ -212,7 +212,7 @@ export function createScreen (realm: ScreenRealm): ElectronScreen {
     // A zoom or a move to a display of another scale resizes the page too.
     realm.addEventListener?.('resize', look)
     realm.screen?.orientation?.addEventListener?.('change', look)
-  })
+  } })
 
   const known = Object.assign(emitter, {
     dipToScreenPoint: (point: Point): Point => scaled(point, display().scaleFactor),

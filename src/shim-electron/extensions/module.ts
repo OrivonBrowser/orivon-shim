@@ -74,6 +74,7 @@ export function installExtensions (deps: ExtensionModuleDeps): ExtensionModel | 
     },
     realmOf: (contents) => deps.realmOf(contents),
     folder: () => deps.app.getPath('userData'),
+    own: (session) => session === one ? undefined : (session as { getStoragePath?: () => string | null }).getStoragePath?.() ?? undefined,
     write: files.write,
     persistent: (session) => (session as { isPersistent: () => boolean }).isPersistent()
   })

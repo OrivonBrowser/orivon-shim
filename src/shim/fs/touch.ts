@@ -15,7 +15,37 @@ export function touches (identity: string, mtimeSeconds: number): boolean {
   return !identity.startsWith('/') && !isRootPath(identity) && Math.abs(mtimeSeconds * 1000 - Date.now()) <= NOW_MS
 }
 
-const probeIn = (folder: string): string => `${folder}/.orivon-shim-touch-${Math.random().toString(36).slice(2, 10)}`
+const PROBE = '.orivon-shim-touch-'
+const probeIn = (folder: string): string => `${folder}/${PROBE}${Math.random().toString(36).slice(2, 10)}`
+
+/** Whether every entry of `names` is a refresh's file: one not yet removed, or left by a page that closed in between. */
+const onlyProbes = (names: readonly string[]): boolean => names.every((name) => name.startsWith(PROBE))
+
+/** Removes what refreshes left in `folder`: false where it holds anything else, or cannot be read. */
+export async function clearProbes (folder: string): Promise<boolean> {
+  try {
+    const names = await guarded(async () => await appFs().readdir(folder))
+    if (!onlyProbes(names)) return false
+    for (const name of names) await guarded(async () => { await appFs().rm(`${folder}/${name}`) }).catch(() => {})
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** `clearProbes`, blocking. */
+export function clearProbesSync (twin: SyncOrivonFs, folder: string): boolean {
+  try {
+    const names = guardedSync(() => twin.readdir(folder))
+    if (!onlyProbes(names)) return false
+    for (const name of names) {
+      try { guardedSync(() => { twin.rm(`${folder}/${name}`) }) } catch { /* its own refresh removed it */ }
+    }
+    return true
+  } catch {
+    return false
+  }
+}
 
 /** Whether the folder's time was moved. */
 export async function touch (folder: string): Promise<boolean> {

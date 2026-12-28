@@ -17,6 +17,9 @@ import { isWritableDescriptor, type Sending, sendingWritable } from './relayed-w
 import { holdHandle, kHandleRef, trackHandle } from '../net/handle-ref.js'
 import { CALL_BY, SPAWN_SYNC, STORE_CHANGE, STORE_SHARED, SYNCHRONOUS, type SharesNames, type StoreChanger, awaitReply, createChannelBuffer, decodeReply, hasSharedMemory } from './sync-channel.js'
 
+/** Top-level members of `orivon` that are calls themselves, not namespaces of calls. */
+const TOP_LEVEL_CALLABLE: readonly string[] = ['use', 'pay', 'fetch']
+
 interface Pending { resolve: (value: unknown) => void, reject: (error: unknown) => void }
 
 function isDescriptor (value: unknown): value is HandleDescriptor {
@@ -123,7 +126,22 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
     cancel: () => { streams.delete(id); send({ cancel: id }) }
   }, { highWaterMark: 0 })
 
+  /** A code handle as the page builds it: frozen, no prototype, `code` and its functions. It holds nothing open, so it neither closes nor keeps a child alive. */
+  const codeHandleOf = (descriptor: HandleDescriptor): Record<string, unknown> => {
+    const handle = Object.assign(Object.create(null) as Record<string, unknown>, decode(descriptor.data))
+    for (const method of descriptor.methods) handle[method] = async (...args: unknown[]) => await call({ handle: descriptor.__orivonHandle, method, args })
+    return Object.freeze(handle)
+  }
+
+  /** A page's promise on a handle, as one call that settles when it does; unread, a rejection is nobody's unhandled one, as `closed` is. */
+  const awaitedValue = (handle: number, name: string): Promise<unknown> => {
+    const settled = call({ handle, awaited: name })
+    settled.catch(() => {})
+    return settled
+  }
+
   const handleOf = (descriptor: HandleDescriptor): Record<string, unknown> => {
+    if (descriptor.code === true) return codeHandleOf(descriptor)
     const handle: Record<string, unknown> = { ...(decode(descriptor.data) as Record<string, unknown>) }
     const writing = Object.values(descriptor.data).filter(isWritableDescriptor).map(({ __orivonWritable: id }) => id)
     if (descriptor.datagrams !== undefined) {
@@ -140,6 +158,7 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
       }
     }
     for (const [name, id] of Object.entries(descriptor.pumped)) handle[name] = pumpedStream(id)
+    for (const name of descriptor.awaited ?? []) handle[name] = awaitedValue(descriptor.__orivonHandle, name)
     const reference = trackHandle(activity)
     Object.assign(handle, { [kHandleRef]: reference.set })
     handle.closed = new Promise<void>((resolve, reject) => { closedHandles.set(descriptor.__orivonHandle, { resolve, reject }) })
@@ -210,6 +229,10 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
   /** Set only where a Worker can block (hasSharedMemory()): child_process.spawnSync's own route, over the same channel, never an orivon.* path. */
   const spawnSync = hasSharedMemory() ? (payload: unknown) => callSync({ spawnSync: payload }) : undefined
 
+  const callables = new Map<string, unknown>(['use', 'pay'].map((name) => [name, async (...args: unknown[]) => { const value = await call({ path: [name], args }); return Array.isArray(value) ? Object.freeze(value) : value }]))
+  // `orivon.fetch` is the page's own call: a Worker's is refused here with `unavailable` and never sent to the page.
+  callables.set('fetch', async () => { throw toError({ name: 'OrivonError', message: 'orivon.fetch is not available in a Worker or a forked child: call it from the page', code: 'unavailable' }) })
+
   const storeChange: StoreChanger = {
     ask: async (order) => await call({ storeChange: order }),
     block: hasSharedMemory() ? (order) => callSync({ storeChange: order }) : undefined
@@ -222,7 +245,7 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
   }, new Map<symbol, () => unknown>([
     [SYNCHRONOUS, () => synchronous], [SPAWN_SYNC, () => spawnSync], [CALL_BY, () => callBy], [STORE_CHANGE, () => storeChange], [STORE_SHARED, () => shared],
     [PICKS, () => (id: string, member: string, args: readonly unknown[]) => call({ path: ['picked', member], args: [id, ...args] })]
-  ]))
+  ]), (name) => callables.get(name))
 }
 
 /**
@@ -240,8 +263,8 @@ function ownFromGet (read: (key: string) => unknown): Pick<ProxyHandler<object>,
   }
 }
 
-/** An orivon-shaped object whose every `orivon.<name>.<member>` is `method(name, member)`; `beside` is what it answers for a symbol. */
-function namespaces (method: (name: string, member: string) => unknown, beside?: ReadonlyMap<symbol, () => unknown>): Record<string, unknown> {
+/** An orivon-shaped object whose every `orivon.<name>.<member>` is `method(name, member)`; `beside` is what it answers for a symbol, `callable` a member that is a call itself. */
+function namespaces (method: (name: string, member: string) => unknown, beside?: ReadonlyMap<symbol, () => unknown>, callable?: (name: string) => unknown): Record<string, unknown> {
   const namespace = (name: string): object => {
     // Never a thenable, a primitive or anything awaited by accident.
     const member = (key: string | symbol): unknown => typeof key !== 'string' || key === 'then' ? undefined : method(name, key)
@@ -251,6 +274,7 @@ function namespaces (method: (name: string, member: string) => unknown, beside?:
     if (typeof name === 'symbol') return beside?.get(name)?.()
     if (name === 'then') return undefined
     if (name === 'version') return 0
+    if (TOP_LEVEL_CALLABLE.includes(name)) return callable?.(name)
     return namespace(name)
   }
   return new Proxy({}, { get: (_target, name) => top(name), ...ownFromGet(top) }) as Record<string, unknown>

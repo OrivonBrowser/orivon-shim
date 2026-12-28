@@ -21,9 +21,11 @@
 import { markOtherSite } from './answer-source.js'
 import { CHROMIUM_REQUEST } from './client-certificates.js'
 import type { Connections } from './connections.js'
+import { taints } from './cors-preflight.js'
 import type { AskLogin, ProxyRoute } from './proxy-route.js'
 import type { CookieAccess } from './session-cookies.js'
-import type { SchemeTable } from './protocol.js'
+import { asPageRequest, type SchemeTable } from './protocol.js'
+import { isBadPort } from './bad-ports.js'
 import { internalRedirect, netError, type AnswerHead, type Asker, type HookTrip, type Outgoing, type RequestHooks } from './web-request.js'
 
 /** The slice of Node's `http` and `https` a request needs. */
@@ -38,6 +40,9 @@ interface NodeAnswer {
   readonly statusMessage?: string
   readonly httpVersion?: string
   readonly rawHeaders: readonly string[]
+  readonly destroyed?: boolean
+  readonly readableEnded?: boolean
+  readonly errored?: Error | null
   on: (event: string, listener: (...args: any[]) => void) => unknown
   pipe: <T>(destination: T) => T
   pause: () => unknown
@@ -81,12 +86,21 @@ export interface ClientOptions {
    * rejects with `Failed to fetch`, and the `Cookie` header is the session's alone.
    */
   readonly page: boolean
+  /**
+   * Of a page with an origin other than the site's, what a browser decides at each address: the `Origin` header, and
+   * whether the cookies go. Without `include` none goes, and no `Set-Cookie` is kept, from the first address of another
+   * origin on; with `sameSite`, a page of another site is sent, and may set, `SameSite=None` cookies alone. With `written` the
+   * `Origin` header is the app's own, and is sent as it wrote it.
+   */
+  readonly from?: { readonly origin: string, readonly include: boolean, readonly sameSite: boolean, readonly written?: boolean } | undefined
+  /** The `Authorization` an app answered a challenge with, sent at the addresses of the origin that asked and at no other. */
+  readonly authorize?: { readonly origin: string, readonly value: string } | undefined
   /** The app's `session.webRequest` hooks, and who asks: each step of the request is shown to them. */
   readonly hooks?: { readonly hooks: RequestHooks, readonly asker: Asker } | undefined
   /** The schemes the app serves, which a `webRequest` redirect may lead to. */
   readonly schemes?: SchemeTable | undefined
   /** Told of each redirect before it is followed; answering `false` stops the request, which rejects as aborted. */
-  readonly redirected?: ((status: number, method: string, url: string, raw: readonly string[]) => boolean | Promise<boolean>) | undefined
+  readonly redirected?: ((status: number, method: string, url: string, raw: readonly string[], opaque: boolean) => boolean | Promise<boolean>) | undefined
   /** Told the status and headers of the answer the request ends at, `Set-Cookie` among them. */
   readonly answered?: ((head: AnswerHead) => void) | undefined
   /** The session's open connections: each request's is noted there until it is closed, so the session can close it. */
@@ -101,6 +115,16 @@ const MAX_REDIRECTS = 20
 const REDIRECTS = [301, 302, 303, 307, 308]
 const NO_BODY = [101, 204, 205, 304]
 const LOCAL_ADDRESS = /^\[?(.*?)\]?$/
+
+const NOT_THE_BROWSERS = Symbol('orivon.notTheBrowsers')
+
+/** `error` of a request the browser must not make in the shim's place: it would not go the way this one was sent. */
+export function notTheBrowsers (error: unknown): unknown {
+  // orivon:locked-global -- `error` is a failed request's own error, never a page global; the key is a symbol of this module
+  if (typeof error === 'object' && error !== null) Object.defineProperty(error, NOT_THE_BROWSERS, { configurable: true, value: true })
+  return error
+}
+export const isNotTheBrowsers = (error: unknown): boolean => typeof error === 'object' && error !== null && NOT_THE_BROWSERS in error
 
 type Answer = AnswerHead & { readonly body: NodeAnswer }
 
@@ -128,6 +152,8 @@ function send (node: NodeLayer, url: URL, method: string, headers: ReadonlyMap<s
     }, (answer) => {
       signal.removeEventListener('abort', stop)
       answered = answer
+      // Node tells a lost connection only to a listener, and the body may be read much later.
+      answer.on('error', () => {})
       resolve({ status: answer.statusCode ?? 0, statusText: answer.statusMessage ?? '', httpVersion: answer.httpVersion ?? '1.1', raw: answer.rawHeaders, body: answer })
     })
     if (connections !== undefined) {
@@ -167,6 +193,11 @@ function dress (response: Response, fields: Readonly<Record<string, unknown>> & 
  */
 function respond (options: ClientOptions, answer: Answer, method: string, finalUrl: string, redirected: boolean, signal: AbortSignal, finish: (error?: unknown) => void): Response {
   const { node, classes } = options
+  if (signal.aborted) {
+    answer.body.destroy()
+    finish(signal.reason)
+    throw signal.reason
+  }
   const headers = new classes.Headers()
   for (let at = 0; at < answer.raw.length; at += 2) {
     const name = answer.raw[at] ?? ''
@@ -209,6 +240,8 @@ function respond (options: ClientOptions, answer: Answer, method: string, finalU
         source.on('end', () => { end() })
         source.on('error', (error: unknown) => { end(signal.aborted ? signal.reason : error) })
         answer.body.on('error', (error: unknown) => { end(signal.aborted ? signal.reason : error) })
+        // Lost before anything here listened: no event is left to come.
+        if (answer.body.destroyed === true && answer.body.readableEnded !== true) end(answer.body.errored ?? new TypeError('network error'))
       },
       pull () { source.resume() },
       cancel () {
@@ -239,7 +272,7 @@ export function opaqueAnswer (classes: ResponseClasses): Response {
  * address answered. Rejects with the reason of the request's signal once it aborts.
  */
 export async function clientFetch (options: ClientOptions, first: URL, request: Request): Promise<Response> {
-  const { node, access, page } = options
+  const { node, access, page, from } = options
   const { signal } = request
   if (signal.aborted) throw signal.reason
   let method = request.method
@@ -253,13 +286,18 @@ export async function clientFetch (options: ClientOptions, first: URL, request: 
   if (page) base.delete('cookie')
   // A Cookie header the app wrote itself is sent as written, and the session's are not added to it.
   let explicit = base.has('cookie')
+  /** Whether the request went on from `first`, by a redirect or a hook. */
+  let moved = false
   /** The request goes on to `next`: what the app wrote for the origin it leaves is not sent to another, where the session's own cookies apply. */
   const goTo = (next: URL): void => {
     if (next.origin !== url.origin) {
       for (const name of ['authorization', 'cookie']) base.delete(name)
+      // As Chromium: the `Origin` main wrote for the first server is `null` once it leaves it.
+      if (!page && base.has('origin')) base.set('origin', 'null')
       explicit = false
     }
     url = next
+    moved = true
   }
   const trip: HookTrip | undefined = options.hooks?.hooks.trip(options.hooks.asker, signal)
   let url = first
@@ -267,10 +305,16 @@ export async function clientFetch (options: ClientOptions, first: URL, request: 
   /** What the request rejects with as it stops: the signal's reason once it aborted, else a failure whose cause says why. `onErrorOccurred` hears it. */
   const fail = (cause: unknown): unknown => {
     trip?.errorOccurred(outgoing(), signal.aborted ? 'net::ERR_ABORTED' : netError(cause))
-    return signal.aborted ? signal.reason : new TypeError(page ? 'Failed to fetch' : 'fetch failed', { cause })
+    if (signal.aborted) return signal.reason
+    const error = new TypeError(page ? 'Failed to fetch' : 'fetch failed', { cause })
+    return moved || options.proxy?.applies(first) === true ? notTheBrowsers(error) : error
   }
   const refused = (message: string, net: string): Error => Object.assign(new Error(message), { netError: net })
   const blocked = (): Error => new Error('net::ERR_BLOCKED_BY_CLIENT')
+  /** Whether an address of another origin than the page's was asked already. */
+  let left = false
+  /** Whether a server's redirect has left the page's origin unnamed (`taints`): from then on it is `null`. */
+  let opaque = false
   for (let hops = 0; ; hops++) {
     if (signal.aborted) throw fail(signal.reason)
     if (trip !== undefined) {
@@ -280,7 +324,10 @@ export async function clientFetch (options: ClientOptions, first: URL, request: 
         // The app sends the request elsewhere: a redirect that never left, which keeps the method and the body.
         if (options.schemes?.handles(instead) === true) {
           trip.beforeRedirect(outgoing(), internalRedirect(instead.href), instead.href)
-          return await options.schemes.serve(new Request(instead.href, { method, ...(body === undefined ? {} : { body: body as BodyInit }), signal }))
+          const handed = new Request(instead.href, { method, ...(from === undefined || from.include ? {} : { credentials: 'omit' }), ...(body === undefined ? {} : { body: body as BodyInit }), signal })
+          if (from !== undefined) asPageRequest(handed, from.origin)
+          return await options.schemes.serve(handed, undefined, undefined, from === undefined ? undefined : { origin: from.origin })
+            .catch((error: unknown) => { throw notTheBrowsers(error) })
         }
         if (instead.protocol !== 'http:' && instead.protocol !== 'https:') throw fail(refused('a redirect to an address that is not http or https', 'net::ERR_UNSAFE_REDIRECT'))
         if (hops >= MAX_REDIRECTS) throw fail(refused(`more than ${MAX_REDIRECTS} redirects`, 'net::ERR_TOO_MANY_REDIRECTS'))
@@ -289,13 +336,22 @@ export async function clientFetch (options: ClientOptions, first: URL, request: 
         continue
       }
     }
+    if (isBadPort(url)) throw fail(refused('a port no browser sends a request to', 'net::ERR_UNSAFE_PORT'))
     const sent = outgoing()
     let headers = new Map(base)
+    const cross = from !== undefined && (opaque || from.origin === 'null' || url.origin !== from.origin)
+    left ||= cross
+    const jar = from === undefined || from.include || !left ? access : undefined
+    if (from !== undefined && from.written !== true) {
+      if (cross || (method !== 'GET' && method !== 'HEAD')) headers.set('origin', opaque ? 'null' : from.origin)
+      else headers.delete('origin')
+    }
     if (!explicit) {
-      const cookie = access === undefined ? '' : await access.header(url.href)
+      const cookie = jar === undefined ? '' : await jar.header(url.href, from?.sameSite === true ? from.origin : undefined)
       if (cookie === '') headers.delete('cookie')
       else headers.set('cookie', cookie)
     }
+    if (options.authorize?.origin === url.origin) headers.set('authorization', options.authorize.value)
     if (trip !== undefined) {
       const given = await trip.beforeSendHeaders(sent, headers).catch((error: unknown) => { throw fail(error) })
       if (given === 'cancel') throw fail(blocked())
@@ -316,7 +372,7 @@ export async function clientFetch (options: ClientOptions, first: URL, request: 
       answer = { ...head, body: stream }
     }
     // Kept from the answer as the hooks left it.
-    if (access !== undefined) await access.keep(url.href, setCookieLines(answer.raw))
+    if (jar !== undefined) await jar.keep(url.href, setCookieLines(answer.raw), from?.sameSite === true ? from.origin : undefined)
     const final = answer
     const finish = (error?: unknown): void => {
       if (error === undefined) trip?.completed(sent, final)
@@ -339,7 +395,8 @@ export async function clientFetch (options: ClientOptions, first: URL, request: 
     if (next === undefined || (next.protocol !== 'http:' && next.protocol !== 'https:')) throw fail(refused('a redirect to an address that is not http or https', 'net::ERR_UNSAFE_REDIRECT'))
     trip?.beforeRedirect(sent, answer, next.href)
     const keeps = answer.status === 303 ? method === 'HEAD' : !((answer.status === 301 || answer.status === 302) && method === 'POST')
-    if (await options.redirected?.(answer.status, keeps ? method : 'GET', next.href, answer.raw) === false) throw fail(Object.assign(new Error('Redirect was cancelled'), { netError: 'net::ERR_ABORTED' }))
+    opaque ||= from !== undefined && taints(from.origin, url, next)
+    if (await options.redirected?.(answer.status, keeps ? method : 'GET', next.href, answer.raw, opaque) === false) throw fail(Object.assign(new Error('Redirect was cancelled'), { netError: 'net::ERR_ABORTED' }))
     if (answer.status === 303 ? method !== 'HEAD' : (answer.status === 301 || answer.status === 302) && method === 'POST') {
       method = 'GET'
       body = undefined

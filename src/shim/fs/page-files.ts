@@ -11,6 +11,7 @@ import { heldBytes } from './held-writes.js'
 import { callDeadline, refuseLate } from '../worker/call-deadline.js'
 import type { SyncFileHandleWire, SyncOrivonFs } from './sync-orivon.js'
 import { pageHooks } from './page-hooks.js'
+import { isRootPath } from './root-path.js'
 import { OrivonFsUnsupportedError } from './unsupported.js'
 
 /** The unit a large file is read and kept in; a read in sequence asks three at once, which one reply carries. */
@@ -109,7 +110,8 @@ function statOf (path: string): Stat | undefined {
 /** The host's whole-file write makes the folders above a file, where Node fails `ENOENT`. */
 function assertParent (path: string): void {
   const slash = path.lastIndexOf('/')
-  if (slash <= 0) return
+  // The root is always there, under any spelling, and is not asked of the browser (root.ts).
+  if (slash <= 0 || isRootPath(path.slice(0, slash))) return
   const folder = statOf(path.slice(0, slash))
   if (folder === undefined) throw failure('notFound', 'no such file or directory', 'ENOENT')
   if (!folder.isDirectory) throw failure('invalid', 'not a directory', 'ENOTDIR')
@@ -174,7 +176,8 @@ function patch (shared: Shared, position: number, data: Uint8Array): void {
 function invalidate (shared: Shared): void {
   flush(shared)
   drop(shared)
-  shared.whole = undefined
+  // A file with no name left is read from the copy the page holds: its path is nothing, or another file.
+  if (!shared.gone) shared.whole = undefined
   shared.checked = -1
   shared.size = -1
   shared.mtime = undefined
@@ -218,7 +221,7 @@ function recover (): void {
     const writes = [...shared.files].flatMap((file) => file.journal.map((write) => ({ file, ...write })))
     drop(shared)
     shared.mode = 'path'
-    shared.whole = undefined
+    if (!shared.gone) shared.whole = undefined
     shared.checked = -1
     for (const file of shared.files) file.holder = undefined
     if (writes.length === 0) continue
@@ -333,6 +336,7 @@ function changed (shared: Shared): void {
 /** The bytes of the file, read again in a new task unless the page holds writes of its own or the file has no path left. */
 function whole (shared: Shared): Bytes {
   if (shared.whole !== undefined && (shared.dirty || shared.gone || shared.checked === task())) return shared.whole
+  if (shared.gone) throw failure('internal', 'the file was removed or replaced, and the page holds no copy of it', 'EIO')
   const stat = channel.stat(shared.path)
   const data = stat.size > PAGE_CAP ? heldBytes(shared.path, stat) : channel.readFile(shared.path).slice()
   if (data === undefined) throw tooLarge()
@@ -546,6 +550,14 @@ export interface PageFileWire extends SyncFileHandleWire {
   settle (): void
   /** That handle changed the file. */
   invalidate (): void
+  /** That handle wrote `data` at `position`, or cut the file to `length`: a copy that is all there is of a file takes it too. */
+  wrote (position: number, data: Uint8Array): void
+  cut (length: number): void
+}
+
+/** The page's copy of a file that has no name left, so it cannot be read again. */
+function onlyCopy (file: OpenPageFile): Bytes | undefined {
+  return !file.closed && file.shared.gone ? file.shared.whole : undefined
 }
 
 function wireOf (file: OpenPageFile): PageFileWire {
@@ -561,7 +573,18 @@ function wireOf (file: OpenPageFile): PageFileWire {
       flush(file.shared)
       if (file.journal.length > 0) barrier()
     },
-    invalidate: () => { if (!file.closed) invalidate(file.shared) }
+    invalidate: () => { if (!file.closed) invalidate(file.shared) },
+    wrote: (position, data) => {
+      const copy = onlyCopy(file)
+      if (copy !== undefined) place(copy, file.flags.includes('a') ? copy.length : position, data, Number.MAX_SAFE_INTEGER)
+    },
+    cut: (length) => {
+      const copy = onlyCopy(file)
+      if (copy === undefined) return
+      const data = new Uint8Array(length)
+      data.set(copy.data.subarray(0, Math.min(length, copy.length)))
+      Object.assign(copy, { data, length })
+    }
   }
 }
 
@@ -658,9 +681,13 @@ export function besidePageFile (handle: FileHandle, blocking: SyncFileHandleWire
     closed: handle.closed,
     close: async () => { await handle.close() },
     read: async (options) => await before(async () => await handle.read(options)),
-    write: async (options) => await after(async () => await handle.write(options)),
+    write: async (options) => await after(async () => {
+      const count = await handle.write(options)
+      page.wrote(options.position, options.data.subarray(0, count))
+      return count
+    }),
     stat: async () => await before(async () => await handle.stat()),
-    truncate: async (length) => { await after(async () => { await handle.truncate(length) }) },
+    truncate: async (length) => { await after(async () => { await handle.truncate(length); page.cut(length) }) },
     sync: async () => { await before(async () => { await handle.sync() }) },
     readable: (options) => { page.settle(); return handle.readable(options) },
     writable: (options) => { page.settle(); return handle.writable(options) }

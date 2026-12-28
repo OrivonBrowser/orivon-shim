@@ -128,7 +128,10 @@ export function nameObject (name: Name): Record<string, string | string[]> {
     const key = isNamed(ava.oid) ? shortName(ava.oid) : ava.oid
     const value = plainValue(ava)
     const present = out[key]
-    out[key] = present === undefined ? value : Array.isArray(present) ? [...present, value] : [present, value]
+    // Appended in place: a certificate may repeat one attribute thousands of times.
+    if (present === undefined) out[key] = value
+    else if (Array.isArray(present)) present.push(value)
+    else out[key] = [present, value]
   }
   return out
 }

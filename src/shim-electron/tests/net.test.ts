@@ -20,6 +20,16 @@ describe('net', () => {
     expect(asked).toEqual(['/orivon/app/static/index.html'])
   })
 
+  it.each(['..%2f..%2fx', '..%2F..%2Fx', 'a%00b'])('a file: address holding an encoded slash or NUL (%s) names no file, as in Chromium', async (name) => {
+    const asked: unknown[] = []
+    const readFile = async (path: string): Promise<Uint8Array> => { asked.push(path); return new Uint8Array() }
+    const realm = { fetch: async (input: unknown) => { asked.push(input); return 'file' } }
+    for (const net of [createNet(realm), createNet(realm, { fs: () => ({ readFile }) } as never)]) {
+      await expect(net.fetch(`file:///orivon/app/static/${name}`)).rejects.toThrow('net::ERR_FILE_NOT_FOUND')
+    }
+    expect(asked).toEqual([])
+  })
+
   it('fetch rejects by name in a realm that has none, and never throws', async () => {
     await expect(createNet({}).fetch('https://example.com/')).rejects.toMatchObject({ name: 'ElectronShimError', api: 'net.fetch', reason: 'invalid-usage' })
   })

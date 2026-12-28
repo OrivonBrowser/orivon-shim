@@ -70,7 +70,7 @@ on a throw, a savepoint when nested, the `.deferred`, `.immediate` and `.exclusi
 `db.function(name, [options], fn)` registers a scalar function with `better-sqlite3`'s options `deterministic`,
 `varargs`, `directOnly` and `safeIntegers`, and its checks and messages. An INTEGER reaches `fn` as a number (a
 bigint under `safeIntegers`, or `defaultSafeIntegers` when the option is absent, read at each call), REAL as a
-number, TEXT as a string, BLOB as a `Uint8Array`, NULL as `null`. `fn` returns a number (stored as REAL), a bigint
+number, TEXT as a string, BLOB as a `Buffer`, as a row does, NULL as `null`. `fn` returns a number (stored as REAL), a bigint
 (INTEGER), a string, a `Uint8Array` (BLOB), `null` or `undefined` (NULL); anything else is a `TypeError`. An
 exception in `fn` fails the statement that called it, and the call that ran the statement (`run`, `get`, `all`,
 `iterate`, `exec`) throws that exception itself. `db.backup(destination, [options])` returns a Promise that
@@ -91,11 +91,10 @@ a file of the app's files.
 
 **Refused by name, `'not-built'`:** `aggregate`, `table`, `loadExtension`.
 
-**Different from `better-sqlite3`:** a plain `Uint8Array` opens as a database, where the package accepts a `Buffer` only; `serialize` of a database that is not there is a `SqliteError` (`unknown database <name>`); `serialize` inside a function the database is running is `This database connection is busy executing a query`; `backup` cannot run inside a transaction or while a statement is half-read, and copies in one step, so `progress` is called once, before the copy replaces the destination; a function that closes the database or runs the statement it is in the middle of gets `This database connection is busy executing a query`; a function receives a BLOB as a
-`Uint8Array`, as a row does; `verbose` receives each statement's SQL with its parameters
+**Different from `better-sqlite3`:** a plain `Uint8Array` opens as a database, where the package accepts a `Buffer` only; `serialize` of a database that is not there is a `SqliteError` (`unknown database <name>`); `serialize` inside a function the database is running is `This database connection is busy executing a query`; `backup` cannot run inside a transaction or while a statement is half-read, and copies in one step, so `progress` is called once, before the copy replaces the destination; a function that closes the database or runs the statement it is in the middle of gets `This database connection is busy executing a query`; `verbose` receives each statement's SQL with its parameters
 filled in, after the statement ran; `prepare` does not refuse a string of several statements (the
 first is prepared); a missing directory is the engine's `SQLITE_CANTOPEN`, not a `TypeError`; a
-statement used while an iterator is open is not refused; the limits of section What works, and where apply.
+statement refuses `run`, `get`, `all`, `iterate` and `bind` while an iterator of it is open, but other statements of the connection are not refused; the limits of section What works, and where apply.
 
 ## What works, and where
 

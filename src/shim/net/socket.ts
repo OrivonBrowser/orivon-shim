@@ -24,11 +24,12 @@ import { abortError, codedError, systemError, toNodeError } from '../node-errors
 import { toBytes } from '../stream-bytes.js'
 import { refuseShim } from '../errors.js'
 import { invalidArgType } from '../arg-errors.js'
-import { dialQueue, retryLimitedListen } from '../limit-retry.js'
+import { dialQueue, dialWatches, retryLimitedDial } from '../limit-retry.js'
 import { dialFrom, localEnd, type LocalEnd } from './local-end.js'
 import { getOrivon } from '../orivon-global.js'
 import { isIP } from './isip.js'
-import { blockListOption, ipBlocked, isBlocked, type AddressScreen } from './block-list-option.js'
+import { addressesMatch, parseIPv4, parseIPv6 } from './ip-address.js'
+import { blockListOption, ipBlocked, isBlocked, screens, type AddressScreen } from './block-list-option.js'
 import { refusedConnect } from './refused.js'
 import { mappedIpv4 } from '../bind-scope.js'
 import { lookup as shimLookup } from './dns-lookup.js'
@@ -90,6 +91,11 @@ function familyOf (address: string | undefined): 'IPv4' | 'IPv6' | undefined {
   return isIP(address) === 6 ? 'IPv6' : 'IPv4'
 }
 
+/** The writes a stream holds behind the one under way. */
+function bufferedWrites (socket: unknown): Array<{ chunk: unknown, callback: (error?: Error | null) => void }> {
+  return (socket as { _writableState: { getBuffer: () => Array<{ chunk: unknown, callback: (error?: Error | null) => void }> } })._writableState.getBuffer()
+}
+
 function socketClosedError (): Error & { code: string } {
   return codedError(Error, 'ERR_SOCKET_CLOSED', 'Socket is closed')
 }
@@ -125,6 +131,10 @@ class NetSocket extends adoptable(Duplex) {
   private connectPromise: Promise<TcpSocket> | null = null
   /** Aborts the dial in flight when the socket is destroyed before it connects, as Node closes a connecting socket's attempt (ADR-0071). */
   private dialAbort: AbortController | undefined
+  /** Which connect the socket is on: one more for each time it starts over, so a late answer is known for an old one. */
+  private life = 0
+  /** Answers for what waits for the connection, given at once when the socket is destroyed before it. */
+  private readonly unconnected = new Set<() => void>()
   private wantsRead = false
   private pumping = false
   private written = 0
@@ -132,6 +142,8 @@ class NetSocket extends adoptable(Duplex) {
   private writing = 0
   /** The last write given to the open handle. */
   private lastWrite: Promise<void> | undefined
+  /** How many writes wait behind the connection while its own events run: a listener of those may turn the peer away. */
+  private heldBack = 0
   private idleTimer: ReturnType<typeof globalThis.setTimeout> | undefined
   private hadError = false
   private resetOnDestroy = false
@@ -143,6 +155,10 @@ class NetSocket extends adoptable(Duplex) {
   /** `ref`/`unref` of a connect by path still on its way: what holds a thread until it answers. */
   private holdPending: ((held: boolean) => void) | undefined
   private pendingNoDelay: boolean | undefined
+  /** Node's `_host`: the name last connected to, `null` for an address. */
+  _host: string | null = null
+  /** The addresses 'lookup' announced before this connect dialled. */
+  private announced: string[] = []
   private pendingKeepAlive: { enable: boolean, initialDelay: number } | undefined
   private readonly onRead: OnRead | undefined
 
@@ -158,7 +174,7 @@ class NetSocket extends adoptable(Duplex) {
       throw refuseShim('net.Socket({ fd })', 'not-applicable',
         'wrapping an existing file descriptor is not available: a renderer holds no OS descriptors, only orivon.net handles.')
     }
-    this.dial = options[kDial] ?? (async (opts) => await retryLimitedListen(async () => await getOrivon().net.connect(opts)))
+    this.dial = options[kDial] ?? (async (opts) => await retryLimitedDial(opts.signal, async () => await getOrivon().net.connect(opts)))
     if (options.noDelay === true) this.setNoDelay(true)
     if (options.keepAlive === true) this.setKeepAlive(true, options.keepAliveInitialDelay)
     const signal = options.signal
@@ -195,6 +211,9 @@ class NetSocket extends adoptable(Duplex) {
     const screen = this.blockList ?? undefined
     const plan = this.resolvePlan(options, host, screen)
     this.leaving = localEnd(options)
+    this.announced = []
+    // Node keeps the name it dials here, and TLS over this socket checks the certificate for it.
+    this._host = isIP(host) === 0 ? host : null
     if (callback !== undefined) this.once('connect', callback)
     this.connecting = true
     this.handleBorn()
@@ -218,12 +237,14 @@ class NetSocket extends adoptable(Duplex) {
   /** A destroyed socket that is connected again starts over, as Node's does: a reconnect on the same object. */
   private reopen (): void {
     const sawEnd = (this as unknown as { _readableState?: { endEmitted?: boolean } })._readableState?.endEmitted === true
+    this.life++
     this.handle = null
     this.reader = null
     this.writer = null
     this.connectPromise = null
     this.dialAbort = undefined
     this.holdPending = undefined
+    this._host = null
     this.destroyedIn = undefined
     this.hadError = false
     this.resetOnDestroy = false
@@ -258,13 +279,15 @@ class NetSocket extends adoptable(Duplex) {
       gone(resolving)
     }
     this.connectPromise = promise
+    const life = this.life
     // Told to `netLog` where one is logging (`src/shim-electron/net-observer.ts`).
     this.observed = (globalThis as { [key: symbol]: { socket?: (host: string, port: number) => Socket['observed'] } | undefined })[Symbol.for('orivon.net.observer')]?.socket?.(host, port)
     // Two-argument then(): a throw from a 'connect' listener is the app's own
     // uncaught exception (../uncaught.ts), never caught here to destroy the socket.
     promise.then((handle) => {
-      this.dialAbort = undefined
       resolved()
+      if (life !== this.life) { handle.close().catch(() => {}); gone(attempt); return }
+      this.dialAbort = undefined
       if (this.destroyed) { handle.close().catch(() => {}); return }
       this.attachHandle(handle)
       this.observed?.connected()
@@ -273,14 +296,15 @@ class NetSocket extends adoptable(Duplex) {
       callIn(attempt ?? frameHere(), () => {
         // Node's 'lookup' of a name the browser resolved: the address it dialled is known once connected.
         const address: unknown = handle.remoteAddress
-        if (named && typeof address === 'string' && isIP(address) !== 0) this.emit('lookup', null, address, isIP(address), host)
-        if (!this.destroyed) this.onConnected()
+        if (named && typeof address === 'string' && isIP(address) !== 0 && !this.wasAnnounced(address)) this.emit('lookup', null, address, isIP(address), host)
+        if (!this.destroyed && life === this.life) this.admit()
       })
       gone(attempt)
     }, (error: unknown) => {
+      resolved()
+      if (life !== this.life) { gone(attempt); return }
       this.dialAbort = undefined
       this.connecting = false
-      resolved()
       callIn(attempt ?? frameHere(), () => {
         if (error instanceof ConnectFailure) this.destroy(error.error)
         else if (error instanceof ConnectAbandoned) this.destroy()
@@ -296,6 +320,7 @@ class NetSocket extends adoptable(Duplex) {
    * any other failure follows the address the name has, asked for only when someone listens.
    */
   private async failNamed (error: unknown, host: string, port: number): Promise<void> {
+    const life = this.life
     const code: unknown = (error as { platformCode?: unknown } | null | undefined)?.platformCode
     if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') {
       const failure = Object.assign(systemError(code, 'getaddrinfo'), { message: `getaddrinfo ${code} ${host}`, hostname: host })
@@ -303,15 +328,15 @@ class NetSocket extends adoptable(Duplex) {
       this.destroy(failure)
       return
     }
-    if (this.listenerCount('lookup') > 0) {
+    if (this.listenerCount('lookup') > 0 && this.announced.length === 0) {
       await new Promise<void>((resolve) => {
         shimLookup(host, {}, (failed, address, family) => {
-          if (!this.destroyed && failed === null) this.emit('lookup', null, address, family, host)
+          if (!this.destroyed && life === this.life && failed === null) this.emit('lookup', null, address, family, host)
           resolve()
         })
       })
     }
-    if (!this.destroyed) this.failDial(error, host, port)
+    if (!this.destroyed && life === this.life) this.failDial(error, host, port)
   }
 
   /**
@@ -326,7 +351,40 @@ class NetSocket extends adoptable(Duplex) {
   private async dialHost (host: string, port: number, signal: AbortSignal, screen: AddressScreen | undefined): Promise<TcpSocket> {
     const version = isIP(host)
     if (version !== 0 && isBlocked(screen, host, version)) throw new ConnectFailure(ipBlocked(host))
+    if (version === 0) await this.announceName(host, signal)
     return await this.dialByName(host, port, signal, screen)
+  }
+
+  /**
+   * Node resolves before it connects: where someone listens for 'lookup', the name's addresses are announced first, so
+   * a listener that destroys the socket stops the dial. A name that does not resolve here is dialled all the same.
+   */
+  private async announceName (host: string, signal: AbortSignal): Promise<void> {
+    // Two ticks: a listener added right after connect(), or on an http request's 'socket', is there.
+    await new Promise<void>((resolve) => { process.nextTick(() => { process.nextTick(resolve) }) })
+    if (signal.aborted || this.listenerCount('lookup') === 0) return
+    const asked = frameHere()
+    await new Promise<void>((resolve) => {
+      shimLookup(host, { all: true }, (error, answers) => {
+        if (error === null) {
+          for (const { address, family } of answers) {
+            if (signal.aborted) break
+            this.announced.push(address)
+            fromEventLoop(() => { this.emit('lookup', null, address, family, host) }, asked)
+          }
+        }
+        resolve()
+      })
+    })
+    if (signal.aborted) throw new ConnectAbandoned()
+  }
+
+  private wasAnnounced (address: string): boolean {
+    const reached = isIP(address) === 4 ? parseIPv4(address) : parseIPv6(address)
+    return reached !== undefined && this.announced.some((one) => {
+      const other = isIP(one) === 4 ? parseIPv4(one) : parseIPv6(one)
+      return other !== undefined && addressesMatch(reached, other)
+    })
   }
 
   /**
@@ -337,14 +395,16 @@ class NetSocket extends adoptable(Duplex) {
    */
   private async dialByName (host: string, port: number, signal: AbortSignal, screen: AddressScreen | undefined): Promise<TcpSocket> {
     const handle = await dialQueue(async () => {
-      if (this.destroyed) throw socketClosedError()
+      if (this.destroyed || signal.aborted) throw socketClosedError()
       return await dialFrom(this.dial, { host, port, signal }, this.leaving)
     })
     const address: unknown = handle.remoteAddress
     const version = typeof address === 'string' ? isIP(address) : 0
-    if (version !== 0 && isBlocked(screen, address as string, version)) {
+    // A name whose reached address the browser cannot say, as through a proxy or a tunnel, cannot be checked at all.
+    const unknown = version === 0 && isIP(host) === 0 && screens(screen)
+    if (unknown || (version !== 0 && isBlocked(screen, address as string, version))) {
       handle.close().catch(() => {})
-      throw new ConnectFailure(ipBlocked(address as string))
+      throw new ConnectFailure(ipBlocked(unknown ? host : address as string))
     }
     return handle
   }
@@ -360,11 +420,22 @@ class NetSocket extends adoptable(Duplex) {
       emit: (event, ...args) => { fromEventLoop(() => { this.emit(event, ...args) }, asked) },
       dialAddress: async (address, attempt) => await dialQueue(async () => {
         if (this.destroyed || attempt.aborted) throw socketClosedError()
+        dialWatches.get(attempt)?.asked()
         return await dialFrom(this.dial, { host: address, port, signal: attempt }, this.leaving)
       }),
       dialName: async () => await this.dialByName(host, port, signal, screen),
       failure: (error, address) => this.connectFailure(error, address, port),
       attempted: (list) => { this.autoSelectFamilyAttemptedAddresses = list }
+    }
+  }
+
+  /** Tells the app its socket is connected; what waited for that goes out once no listener has destroyed it. */
+  private admit (): void {
+    try {
+      this.onConnected()
+    } finally {
+      // A listener's throw is the app's uncaught exception and leaves the socket open.
+      if (!this.destroyed) this.heldBack = 0
     }
   }
 
@@ -408,14 +479,17 @@ class NetSocket extends adoptable(Duplex) {
     abandon.signal.addEventListener('abort', pending.release, { once: true })
     const promise = connectLocal(path, abandon.signal, pending)
     this.connectPromise = promise
+    const life = this.life
     promise.then((handle) => {
+      if (life !== this.life) { handle.close().catch(() => {}); return }
       this.dialAbort = undefined
       if (this.destroyed) { handle.close().catch(() => {}); return }
       this.attachHandle(handle)
       this.connecting = false
       this.refreshIdleTimer()
-      fromEventLoop(() => { this.onConnected() })
+      fromEventLoop(() => { this.admit() })
     }, (error: unknown) => {
+      if (life !== this.life) return
       this.dialAbort = undefined
       this.connecting = false
       fromEventLoop(() => { this.destroy(error as Error) })
@@ -451,6 +525,7 @@ class NetSocket extends adoptable(Duplex) {
     this.localPort = handle.localPort
     this.reader = handle.readable.getReader()
     this.writer = handle.writable.getWriter()
+    this.heldBack = this.connecting ? bufferedWrites(this).length : 0
     this.connectPromise = Promise.resolve(handle)
     // A reset or revocation rejects `closed` as well as the streams; the
     // streams are what report it, so this copy must not go unhandled.
@@ -554,26 +629,38 @@ class NetSocket extends adoptable(Duplex) {
     this.refreshIdleTimer()
     // Node makes a request of its own only for a write the kernel does not take at once, so one past its buffer here.
     const request = bytes.length > this.writableHighWaterMark ? born('WRITEWRAP', {}, this.made) : undefined
+    let answered = false
     const answer = (error?: Error): void => {
+      if (answered) return
+      answered = true
+      this.unconnected.delete(abandon)
       callIn(request ?? frameHere(), () => { callback(error) })
       gone(request)
     }
+    const neverSent = (): Error => codedError(Error, 'ERR_SOCKET_CLOSED_BEFORE_CONNECTION', 'Socket closed before the connection was established')
+    const abandon = (): void => { this.writing--; answer(neverSent()) }
     this.writing++
     const early = this.handle === null
+    if (early) this.unconnected.add(abandon)
     // To an open handle at once, as Node's write reaches the kernel in the call: a destroy() that follows keeps it.
     const sent = this.handle !== null && this.writer !== null
       ? this.writer.write(bytes)
-      : promise.then(async (handle) => { await (this.writer ?? handle.writable.getWriter()).write(bytes) })
+      : promise.then(async (handle) => {
+        // Answered already: the socket was destroyed before the dial answered.
+        if (answered) return
+        // Destroyed by a listener of 'connect' or 'secureConnect': nothing leaves.
+        if (this.destroyed) throw socketClosedError()
+        await (this.writer ?? handle.writable.getWriter()).write(bytes)
+      })
     if (this.handle !== null) this.lastWrite = sent
-    sent.finally(() => { this.writing-- }).then(() => {
+    sent.finally(() => { if (!answered) this.writing-- }).then(() => {
+      if (answered) return
       this.written += bytes.length
       this.refreshIdleTimer()
       answer()
     }, (error: unknown) => {
       // Written while connecting, and the connection never came: Node says that, and the socket's 'error' says why.
-      answer(early && this.handle === null
-        ? codedError(Error, 'ERR_SOCKET_CLOSED_BEFORE_CONNECTION', 'Socket closed before the connection was established')
-        : toNodeError(error, { syscall: 'write' }))
+      answer(early && this.handle === null ? neverSent() : toNodeError(error, { syscall: 'write' }))
     })
   }
 
@@ -583,11 +670,17 @@ class NetSocket extends adoptable(Duplex) {
     // A failed connect already destroyed this socket with the real error;
     // _final has nothing to add to it.
     const request = born('SHUTDOWNWRAP', {}, this.made)
+    let answered = false
     const answer = (error?: Error): void => {
+      if (answered) return
+      answered = true
+      this.unconnected.delete(abandon)
       callIn(request ?? frameHere(), () => { callback(error) })
       gone(request)
     }
-    promise.then(async () => { await this.writer?.close() }, () => {})
+    const abandon = (): void => { answer() }
+    if (this.handle === null) this.unconnected.add(abandon)
+    promise.then(async () => { if (!answered) await this.writer?.close() }, () => {})
       .then(() => { answer() }, (error: unknown) => { answer(toNodeError(error, { syscall: 'shutdown' })) })
   }
 
@@ -634,7 +727,12 @@ class NetSocket extends adoptable(Duplex) {
     this.dialAbort?.abort()
     this.dialAbort = undefined
     const handle = this.handle
-    if (handle === null) { callback(error); return }
+    if (handle === null) {
+      // Before 'close', where a socket is often connected again: nothing of this connection is left to answer then.
+      for (const abandon of [...this.unconnected]) abandon()
+      callback(error)
+      return
+    }
     // resetAndDestroy() puts an RST on the wire; destroy(), with an error or without, is socket.close() (FIN), as
     // Node's is. handle-contracts.md's TcpSocket close table.
     const writer = this.writer
@@ -678,9 +776,8 @@ class NetSocket extends adoptable(Duplex) {
   private sendAccepted (): Promise<void> | undefined {
     const writer = this.writer
     if (writer === null || (this.writing === 0 && this.writableLength === 0)) return undefined
-    const state = (this as unknown as { _writableState: { getBuffer: () => Array<{ chunk: unknown, callback: (error?: Error | null) => void }> } })._writableState
     let last = this.writing > 0 ? this.lastWrite : undefined
-    for (const entry of this.writableCorked > 0 ? [] : state.getBuffer()) {
+    for (const entry of this.writableCorked > 0 ? [] : bufferedWrites(this).slice(this.heldBack)) {
       const callback = entry.callback
       entry.callback = () => { callback(null) }
       last = writer.write(toBytes(entry.chunk))

@@ -29,10 +29,15 @@ const NATIVE_MAGICS: ReadonlyArray<readonly number[]> = [
  */
 const programs = new Map<string, Promise<Loaded | undefined>>()
 
+/** The server did not say whether the file is there: the request failed, or it answered with an error of its own. */
+const UNANSWERED = { unanswered: true } as const
+const unanswered = (response: Response | undefined): boolean => response === undefined || response.status === 429 || response.status >= 500
+
 /** A program that runs, or why what is served does not; each caller words its own error from it. */
 type Loaded =
   | { readonly program: SpawnProgram }
   | { readonly refused: string, readonly excluded?: true }
+  | typeof UNANSWERED
 /** A component's jco output by its URL, or undefined where there is none. */
 const components = new Map<string, Promise<SpawnProgram | undefined>>()
 
@@ -63,20 +68,21 @@ export function programUrls (command: string, origin: string): string[] {
   return exact.endsWith('.wasm') ? [exact] : [exact, `${exact}.wasm`]
 }
 
-async function fetchProgram (urls: readonly string[]): Promise<{ url: string, bytes: Uint8Array, native: boolean } | undefined> {
+async function fetchProgram (urls: readonly string[]): Promise<{ url: string, bytes: Uint8Array, native: boolean } | typeof UNANSWERED | undefined> {
+  let failed: typeof UNANSWERED | undefined
   for (const url of urls) {
     const response = await fetch(url).catch(() => undefined)
-    if (response?.ok !== true) continue
+    if (response === undefined || !response.ok) { if (unanswered(response)) failed = UNANSWERED; continue }
     const bytes = new Uint8Array(await response.arrayBuffer())
     if (startsWith(bytes, WASM_MAGIC)) return { url, bytes, native: false }
     if (NATIVE_MAGICS.some((magic) => startsWith(bytes, magic))) return { url, bytes, native: true }
   }
-  return undefined
+  return failed
 }
 
 async function compileProgram (urls: readonly string[]): Promise<Loaded | undefined> {
   const fetched = await fetchProgram(urls)
-  if (fetched === undefined) return undefined
+  if (fetched === undefined || 'unanswered' in fetched) return fetched
   const { url, bytes, native } = fetched
   if (native) return { refused: 'is a native program, and an app runs only WebAssembly programs', excluded: true }
   if (isComponent(bytes)) return { refused: `is a WASI 0.2 component, which runs here as jco's output beside it: ${transpileCommand(new URL(url).pathname)}` }
@@ -148,6 +154,7 @@ export async function loadProgram (command: string, args: readonly string[], ori
   }
   const loaded = await found
   if (loaded === undefined) throw spawnError('ENOENT', command, args)
+  if ('unanswered' in loaded) throw Object.assign(spawnError('ENOENT', command, args), UNANSWERED)
   if ('program' in loaded) return loaded.program
   const error = spawnError('ENOEXEC', command, args, `${command} ${loaded.refused}`)
   throw loaded.excluded === true ? Object.assign(error, { reason: 'excluded' as const }) : error

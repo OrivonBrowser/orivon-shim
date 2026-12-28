@@ -5,6 +5,8 @@ import { KernelProcess } from '../process.js'
 import { Served } from '../programs/served.js'
 import type { Kernel } from '../types.js'
 import { Vfs } from './vfs.js'
+import { markPageSockets } from './page-marks.js'
+import { servePageDevices } from '../input/page-device.js'
 
 export { DirectoryFile } from './directory.js'
 export { writeFilestat } from './filestat.js'
@@ -28,6 +30,8 @@ export function vfsFor (kernel: Kernel): Vfs {
       for (const process of kernel.processes.values()) if (process.cwd === path) (process as KernelProcess).cwdRemoved = path
     }
     systems.set(kernel, vfs)
+    if (kernel.options.sockets !== undefined) markPageSockets(vfs, kernel.options.sockets)
+    if (kernel.options.devices !== undefined) servePageDevices(vfs, kernel.options.devices)
   }
   return vfs
 }

@@ -23,7 +23,9 @@ function outside (): { net: SocketNet, open: Set<string>, connect: (port: number
   const servers = new Map<number, { push: (value: unknown) => void, connections: Set<() => void> }>()
   const udps = new Map<number, (value: unknown) => void>()
   const sent: string[] = []
-  const listen = async ({ port }: { port: number }): Promise<unknown> => {
+  let next = 40000
+  const listen = async ({ port: asked }: { port: number }): Promise<unknown> => {
+    const port = asked === 0 ? next++ : asked
     const key = `tcp:${port}`
     if (open.has(key)) throw taken()
     open.add(key)
@@ -39,7 +41,8 @@ function outside (): { net: SocketNet, open: Set<string>, connect: (port: number
     }
     return { connections, localAddress: '0.0.0.0', localPort: port, close }
   }
-  const udpBind = async ({ port }: { port: number }): Promise<unknown> => {
+  const udpBind = async ({ port: asked }: { port: number }): Promise<unknown> => {
+    const port = asked === 0 ? next++ : asked
     const key = `udp:${port}`
     if (open.has(key)) throw taken()
     open.add(key)
@@ -121,6 +124,24 @@ describe('listeners that share a port', () => {
     expect(world.open.has('tcp:8081')).toBe(false)
   })
 
+  it('give a listener on the loopback nothing from the network, over one that was open to it', async () => {
+    const world = outside()
+    const family = new FamilyNet(world.net, new Budget())
+    const old = await listener(family, 8084)
+    await world.connect(8084)
+    const { file } = await old.accept(call, true)
+    old.release()
+    const narrow = new TcpSocket(family, 4)
+    await narrow.bind(call, { address: { tag: 'ipv4', val: [127, 0, 0, 1] }, port: 8084 } as never)
+    await narrow.listen(call, 5)
+    const client = await world.connect(8084)
+    expect(client.closed).toBe(true)
+    expect(await accepts(narrow)).not.toBe(0)
+    narrow.release()
+    void file.release()
+    await turns()
+  })
+
   it('give up the port when the last of them closes', async () => {
     const world = outside()
     const family = new FamilyNet(world.net, new Budget())
@@ -178,5 +199,60 @@ describe('UDP sockets that share a port', () => {
     second.release()
     await new Promise((resolve) => setTimeout(resolve, 400))
     expect(world.open.has('udp:9000')).toBe(false)
+  })
+})
+
+describe('a listen that failed', () => {
+  it('asks outside again when the program listens again', async () => {
+    const world = outside()
+    world.open.add('tcp:8090')
+    const family = new FamilyNet(world.net, new Budget())
+    const socket = new TcpSocket(family, 4)
+    await socket.bind(call, at(8090))
+    expect(await errnoOf(async () => await socket.listen(call, 1))).toBe(E.ADDRINUSE)
+    expect(await errnoOf(async () => await socket.listen(call, 1))).toBe(E.ADDRINUSE)
+    world.open.delete('tcp:8090')
+    await socket.listen(call, 1)
+    expect((await world.connect(8090)).closed).toBe(false)
+    socket.release()
+    await turns()
+  })
+})
+
+describe('binds made at the same moment', () => {
+  const peer = { to: { address: { tag: 'ipv4' as const, val: [10, 0, 0, 2] as const }, port: 6000 } } as never
+  const text = new TextEncoder().encode('x')
+
+  it('give two first sends on a UDP socket one outside socket', async () => {
+    const world = outside()
+    const socket = new UdpSocket(new FamilyNet(world.net, new Budget()), 4)
+    await Promise.all([socket.send(call, text, peer), socket.send(call, text, peer)])
+    expect(world.open.size).toBe(1)
+    socket.release()
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(world.open.size).toBe(0)
+  })
+
+  it('give a UDP bind and a send one outside socket', async () => {
+    const world = outside()
+    const socket = new UdpSocket(new FamilyNet(world.net, new Budget()), 4)
+    const bound = errnoOf(async () => await socket.bind(call, at(0)))
+    await socket.send(call, text, peer)
+    await bound
+    expect(world.open.size).toBe(1)
+    socket.release()
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(world.open.size).toBe(0)
+  })
+
+  it('refuse the second of two TCP binds', async () => {
+    const world = outside()
+    const socket = new TcpSocket(new FamilyNet(world.net, new Budget()), 4)
+    const answers = await Promise.all([1, 2].map(async () => await errnoOf(async () => await socket.bind(call, at(0)))))
+    expect(answers.filter((errno) => errno === E.INVAL)).toHaveLength(1)
+    expect(world.open.size).toBe(1)
+    socket.release()
+    await turns()
+    expect(world.open.size).toBe(0)
   })
 })

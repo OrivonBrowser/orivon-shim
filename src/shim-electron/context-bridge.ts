@@ -23,7 +23,9 @@ function copied (value: unknown, seen = new Map<object, unknown>()): unknown {
   if (held !== undefined) return held
   const copy = (Array.isArray(value) ? [] : {}) as Record<string, unknown>
   seen.set(value, copy)
-  for (const [key, each] of Object.entries(value)) copy[key] = copied(each, seen)
+  // Defined, not assigned: an own `__proto__` key stays data and never sets the copy's prototype.
+  // orivon:locked-global -- the fresh copy made above, never a page global
+  for (const [key, each] of Object.entries(value)) Object.defineProperty(copy, key, { value: copied(each, seen), writable: true, enumerable: true, configurable: true })
   return copy
 }
 

@@ -111,6 +111,65 @@ describe('a page\'s storage, by its window\'s session', () => {
   })
 })
 
+describe('which session has the plain names, from one run to the next', () => {
+  /** One start of the app over the browser's storage: its windows in the sessions named, the first of them the tab. */
+  function start (storage: Storage, ...partitions: Array<string | undefined>): { session: ReturnType<typeof setUp>['session'], pages: Storage[] } {
+    const { session, pages, tab, contents, tabContents } = setUp()
+    Object.assign(tab.realm, { localStorage: storage })
+    Object.assign(tabContents, { session: contents(1, partitions[0]).session })
+    pages.add(tab.realm, tabContents)
+    const others = partitions.slice(1).map((partition, at) => {
+      const page = fakePage(storage)
+      pages.add(page.realm, contents(at + 2, partition))
+      return page.realm
+    })
+    return { session, pages: [tab.realm, ...others].map((realm) => realm.localStorage as Storage) }
+  }
+
+  it('a persist: partition reads what it wrote whichever window is made first', async () => {
+    const storage = fakeStorage()
+    const first = start(storage, undefined, 'persist:main')
+    first.pages[0]!.setItem('who', 'sign-in')
+    first.pages[1]!.setItem('who', 'main')
+    const next = start(storage, 'persist:main', undefined)
+    expect([next.pages[0]!.getItem('who'), next.pages[1]!.getItem('who')]).toEqual(['main', 'sign-in'])
+    await next.session.fromPartition('persist:main').clearStorageData()
+    expect([next.pages[0]!.getItem('who'), next.pages[1]!.getItem('who')]).toEqual([null, 'sign-in'])
+  })
+
+  it('a partition that had the plain names keeps them, and the default session does not empty them as its own', async () => {
+    const storage = fakeStorage()
+    start(storage, 'persist:main').pages[0]!.setItem('who', 'main')
+    const next = start(storage, undefined, 'persist:main')
+    expect([next.pages[0]!.getItem('who'), next.pages[1]!.getItem('who')]).toEqual(['main', 'main'])
+    await next.session.defaultSession.clearStorageData()
+    expect(next.pages[1]!.getItem('who')).toBe('main')
+  })
+
+  it('data kept before anything was written down goes to the session that is first now, and stays its', () => {
+    const storage = fakeStorage({ who: 'before' })
+    expect(start(storage, 'persist:main').pages[0]!.getItem('who')).toBe('before')
+    expect(start(storage, undefined, 'persist:main').pages[1]!.getItem('who')).toBe('before')
+  })
+
+  it('a first window in a partition kept in memory starts empty, and leaves the plain names to the default session', async () => {
+    const storage = fakeStorage({ who: 'before' })
+    const run = start(storage, 'work', undefined)
+    expect([run.pages[0]!.getItem('who'), run.pages[1]!.getItem('who')]).toEqual([null, 'before'])
+    run.pages[0]!.setItem('who', 'work')
+    await run.session.fromPartition('work').clearStorageData()
+    expect([run.pages[0]!.getItem('who'), run.pages[1]!.getItem('who')]).toEqual([null, 'before'])
+    await run.session.defaultSession.clearStorageData()
+    expect(run.pages[1]!.getItem('who')).toBeNull()
+  })
+
+  it('an app with the default session alone has nothing written down', () => {
+    const storage = fakeStorage()
+    start(storage, undefined, undefined)
+    expect(storage.length).toBe(0)
+  })
+})
+
 describe('document.cookie', () => {
   it('reads the browser\'s cookies and the store\'s, httpOnly hidden, and a write is kept in both', async () => {
     const { session, pages, tab, tabContents } = setUp()
@@ -217,6 +276,30 @@ describe('permission handlers', () => {
     expect(asked).toEqual(['media true', 'notifications true'])
     session.defaultSession.setPermissionRequestHandler(null)
     await expect(tab.realm.Notification.requestPermission()).resolves.toBe('granted')
+  })
+})
+
+describe('full screen under a permission handler', () => {
+  it('is asked of the element it was called on, while a handler is set and after it is taken off', async () => {
+    const { session, pages, tab, tabContents } = setUp()
+    class Element {
+      async requestFullscreen (this: unknown): Promise<unknown> {
+        if (!(this instanceof Element)) throw new TypeError('Illegal invocation')
+        return this
+      }
+    }
+    Object.assign(tab.realm, { Element })
+    pages.add(tab.realm, tabContents)
+    const video = new Element()
+    let allowed = true
+    session.defaultSession.setPermissionRequestHandler((_contents: unknown, _permission: string, callback: (yes: boolean) => void) => { callback(allowed) })
+    await expect(video.requestFullscreen()).resolves.toBe(video)
+    allowed = false
+    await expect(video.requestFullscreen()).rejects.toMatchObject({ name: 'NotAllowedError' })
+    session.defaultSession.setPermissionRequestHandler(null)
+    await expect(video.requestFullscreen()).resolves.toBe(video)
+    session.defaultSession.setPermissionCheckHandler(() => true)
+    await expect(video.requestFullscreen()).resolves.toBe(video)
   })
 })
 

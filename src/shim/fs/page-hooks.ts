@@ -17,6 +17,9 @@ export interface PageHooks {
   write: (channel: SyncOrivonFs, path: string, bytes: Uint8Array) => void
 }
 
+/** Told of each rename the page's twin makes, which has already called `moved` for it: who made it must not call it again. */
+export const twinRenames = new Set<(from: string, to: string) => void>()
+
 export const pageHooks: PageHooks = {
   settle: () => {},
   removing: () => {},

@@ -82,9 +82,8 @@ describe.each(BUILDS)('code a program makes, %s build', (build) => {
   })
 
   it('is called through pointers of other types, also where a slot changes type', async () => {
-    const { lines, ...result } = await run(build, ['casts'])
-    expect(result).toEqual({ ...ended, stdout: text("exact types, the slot's type changing: ok", 'called with another type: ok', 'called with too many: ok', 'filled, and called with another type: ok') })
-    expect(lines).toHaveLength(1)
+    // Nothing is said of a call that gives more arguments or fewer: no number is converted.
+    expect(await run(build, ['casts'])).toEqual({ ...ended, lines: [], stdout: text("exact types, the slot's type changing: ok", 'called with another type: ok', 'called with too many: ok', 'filled, and called with another type: ok') })
   })
 
   it('may end the program from its start function', async () => {

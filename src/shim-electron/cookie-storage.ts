@@ -17,6 +17,8 @@ export interface CookieStorageDeps {
   readonly fs: () => CookieFs | undefined
   /** `app.getPath('sessionData')`, read at each use: the folder the app's private files hold the session in. */
   readonly folder: () => string
+  /** `navigator.locks` of the page, which every tab of the site shares. */
+  readonly locks?: () => { request: (name: string, run: () => Promise<unknown>) => Promise<unknown> } | undefined
 }
 
 /** The file inside the session folder, as Electron's own is `Network/Cookies`. */
@@ -25,7 +27,14 @@ const FILE = 'Network/Cookies.json'
 /** `file`: another of the session's files, kept the same way. */
 export function createCookieStorage (deps: CookieStorageDeps, file = FILE): CookieStorage {
   const path = (): string => `${deps.folder().replace(/\/+$/, '')}/${file}`
+  const locked = async <T>(name: string, run: () => Promise<T>): Promise<T> => {
+    const locks = deps.locks?.()
+    return locks === undefined ? await run() : await locks.request(name, run) as T
+  }
   return {
+    async held<T> (run: () => Promise<T>): Promise<T> {
+      return await locked(`orivon-electron-file:${path()}`, run)
+    },
     async load () {
       const fs = deps.fs()
       return fs === undefined ? undefined : await fs.readFile(path(), 'utf8')
@@ -35,9 +44,12 @@ export function createCookieStorage (deps: CookieStorageDeps, file = FILE): Cook
       if (fs === undefined) throw new Error('this page has no file system to write to')
       const target = path()
       await fs.mkdir(target.slice(0, target.lastIndexOf('/')), { recursive: true })
-      // Written whole beside it and moved over it, so a write cut short leaves the cookies of the one before.
-      await fs.writeFile(`${target}.tmp`, text)
-      await fs.rename(`${target}.tmp`, target)
+      // Written whole beside it and moved over it, so a write cut short leaves the cookies of the one before. One tab
+      // at a time: the file beside it has one name. Its lock is not `held`'s, inside which this is called.
+      await locked(`orivon-electron-write:${target}`, async () => {
+        await fs.writeFile(`${target}.tmp`, text)
+        await fs.rename(`${target}.tmp`, target)
+      })
     }
   }
 }

@@ -2,7 +2,7 @@
 // text frame it receives, and treats its presence as a reason to prefer it.
 
 import { isAscii as nodeIsAscii, isUtf8 as nodeIsUtf8 } from 'node:buffer'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import bufferModule, { isAscii, isUtf8 } from '../buffer.js'
 
 const samples: Uint8Array[] = [
@@ -17,6 +17,18 @@ const samples: Uint8Array[] = [
 ]
 
 describe('buffer.isUtf8 and buffer.isAscii', () => {
+  it('reads shared memory, which a page\'s TextDecoder refuses, as Node does', () => {
+    const decode = TextDecoder.prototype.decode
+    const spy = vi.spyOn(TextDecoder.prototype, 'decode').mockImplementation(function (this: TextDecoder, input, options) {
+      if (ArrayBuffer.isView(input) && input.buffer instanceof SharedArrayBuffer) throw new TypeError('shared')
+      return decode.call(this, input, options)
+    })
+    const shared = new Uint8Array(new SharedArrayBuffer(3))
+    shared.set([0x61, 0xc3, 0xa9])
+    expect([isUtf8(shared), isUtf8(shared.subarray(0, 2)), isUtf8(shared.buffer)]).toEqual([true, false, true])
+    spy.mockRestore()
+  })
+
   it.each(samples.map((bytes, index) => [index, bytes] as const))('agree with Node for sample %i', (_index, bytes) => {
     expect(isUtf8(bytes)).toBe(nodeIsUtf8(bytes))
     expect(isAscii(bytes)).toBe(nodeIsAscii(bytes))

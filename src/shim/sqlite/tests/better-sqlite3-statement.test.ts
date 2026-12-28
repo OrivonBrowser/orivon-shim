@@ -2,6 +2,7 @@
 // row shapes and the errors, as the package's own documentation states them.
 
 import { beforeAll, describe, expect, it } from 'vitest'
+import { Buffer } from 'buffer'
 import Database from '../better-sqlite3.js'
 import { loadTestEngine } from './support/engine.js'
 
@@ -36,11 +37,42 @@ describe('run', () => {
 })
 
 describe('get, all and iterate', () => {
+  it('a statement is busy while an iterator of it is open, and free once it is over', () => {
+    const db = people()
+    const insert = db.prepare('INSERT INTO people (name, age) VALUES (?, ?)')
+    for (const [name, age] of [['ada', 1], ['bo', 1], ['cy', 2]] as const) insert.run(name, age)
+    const select = db.prepare('SELECT name FROM people WHERE age = ? ORDER BY name')
+    const busy = 'This statement is busy executing a query'
+    const rows = select.iterate(1)
+    for (const use of [() => select.get(2), () => select.all(2), () => select.run(2), () => select.iterate(2), () => select.bind(2)]) expect(use).toThrow(new TypeError(busy))
+    expect([...rows]).toEqual([{ name: 'ada' }, { name: 'bo' }])
+    expect(rows.next()).toEqual({ done: true, value: undefined })
+    expect(select.all(2)).toEqual([{ name: 'cy' }])
+    for (const row of select.iterate(1)) { expect(row).toEqual({ name: 'ada' }); break }
+    const unread = select.iterate(1)
+    unread.return?.()
+    expect(unread.next().done).toBe(true)
+    expect(select.all(2)).toEqual([{ name: 'cy' }])
+  })
+
+  it('a BLOB is a Buffer however the row is read, an empty one too', () => {
+    const db = people()
+    db.prepare('INSERT INTO people (id, photo) VALUES (1, ?)').run(Buffer.from('abc'))
+    db.prepare("INSERT INTO people (id, photo) VALUES (2, x'')").run()
+    const select = db.prepare('SELECT photo FROM people ORDER BY id')
+    const hex = (value: unknown): string => (value as Buffer).toString('hex')
+    expect(select.all().map((row) => hex((row as { photo: unknown }).photo))).toEqual(['616263', ''])
+    expect(hex((select.get() as { photo: unknown }).photo)).toBe('616263')
+    expect([...select.iterate()].map((row) => hex((row as { photo: unknown }).photo))).toEqual(['616263', ''])
+    expect(hex(select.pluck().get())).toBe('616263')
+    expect(hex((select.pluck(false).raw().get() as unknown[])[0])).toBe('616263')
+  })
+
   it('rows are plain objects of the column values', () => {
     const db = people()
     db.prepare('INSERT INTO people VALUES (?, ?, ?, ?, ?)').run(1, 'ada', 36, 1.5, Buffer.from([1, 2]))
     const row = db.prepare('SELECT * FROM people').get() as Record<string, unknown>
-    expect(row).toEqual({ id: 1, name: 'ada', age: 36, score: 1.5, photo: new Uint8Array([1, 2]) })
+    expect(row).toEqual({ id: 1, name: 'ada', age: 36, score: 1.5, photo: Buffer.from([1, 2]) })
     expect(Object.getPrototypeOf(row)).toBe(Object.prototype)
     expect(db.prepare('SELECT * FROM people WHERE id = 7').get()).toBeUndefined()
     expect(db.prepare('SELECT * FROM people WHERE id = 7').all()).toEqual([])

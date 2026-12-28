@@ -3,7 +3,7 @@
 
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { open, readdir, stat } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { FromWorker, ToWorker, WorkerLike } from '../../../worker/protocol.js'
 import { SYNCHRONOUS } from '../../../worker/sync-channel.js'
@@ -71,7 +71,7 @@ export interface Page {
   close (): Promise<void>
 }
 
-export function openPage (root: string, options: { readonly dies?: string, readonly full?: string } = {}): Page {
+export function openPage (root: string, options: { readonly dies?: string, readonly full?: string, readonly refusesRoot?: boolean } = {}): Page {
   const thread = new Worker(THREAD, { eval: true, workerData: { root, helper: readFileSync(HELPER, 'utf8'), dies: options.dies, full: options.full } })
   let heard: WorkerLike | undefined
   const calls: string[] = []
@@ -102,7 +102,11 @@ export function openPage (root: string, options: { readonly dies?: string, reado
     return new Uint8Array(readFileSync(at(path)))
   })
   const twin = {
-    stat: (path: string) => call('stat', () => { const s = statSync(at(path)); return { size: s.size, isFile: s.isFile(), isDirectory: s.isDirectory(), mtimeMs: s.mtimeMs } }),
+    stat: (path: string) => call('stat', () => {
+      // A browser that does not answer a stat of the app's root folder itself.
+      if (options.refusesRoot === true && resolve(root, path) === root) throw fail('denied', 'the path is outside this app\'s files directory')
+      const s = statSync(at(path)); return { size: s.size, isFile: s.isFile(), isDirectory: s.isDirectory(), mtimeMs: s.mtimeMs }
+    }),
     readFile,
     writeFile: (path: string, data: Uint8Array) => call('writeFile', () => {
       if (data.length > CAP) throw fail('limit', 'the data exceeds the synchronous write size cap')

@@ -35,6 +35,10 @@ export interface OpensslError {
 
 const ERROR_ROOM = 1024
 const SCRATCH_MOST = 1 << 17
+/** The most the module's calls count: its lengths are C `int`s. */
+export const MOST_COUNTED = 2 ** 31 - 1
+/** What one `EVP_CipherUpdate` is given of a longer piece, so its room stays small. A whole number of every block. */
+const PIECE = 1 << 22
 
 /** A cipher context of the library, and what passes through it. `free` wipes the key schedule. */
 export class CipherContext {
@@ -63,9 +67,11 @@ export class CipherContext {
 
   /**
    * One `EVP_CipherUpdate`. With `output` the bytes it wrote come back; without, only the count. `input` left out is the
-   * length a counter-with-CBC-MAC message is told to be before its associated data.
+   * length a counter-with-CBC-MAC message is told to be before its associated data. `inPieces` says the mode reads the
+   * same from several calls as from one.
    */
-  update (input: Uint8Array | number, output: boolean): { result: number, bytes: Uint8Array, length: number } {
+  update (input: Uint8Array | number, output: boolean, inPieces = false): { result: number, bytes: Uint8Array, length: number } {
+    if (inPieces && typeof input !== 'number' && input.length > PIECE) return this.updateInPieces(input)
     const declared = typeof input === 'number'
     const length = declared ? input : input.length
     const taken = declared ? 0 : length
@@ -82,6 +88,18 @@ export class CipherContext {
       const made = engine.view().getInt32(at, true)
       return { result, length: made, bytes: output && made > 0 ? engine.copy(out, Math.min(made, room)) : new Uint8Array(0) }
     })
+  }
+
+  private updateInPieces (input: Uint8Array): { result: number, bytes: Uint8Array, length: number } {
+    const bytes = new Uint8Array(input.length + 64)
+    let length = 0
+    for (let at = 0; at < input.length; at += PIECE) {
+      const step = this.update(input.subarray(at, at + PIECE), true)
+      if (step.result !== 1) return step
+      bytes.set(step.bytes, length)
+      length += step.length
+    }
+    return { result: 1, bytes: bytes.subarray(0, length), length }
   }
 
   final (): { ok: boolean, bytes: Uint8Array } {
@@ -141,9 +159,12 @@ export class CryptoEngine extends ModuleMemory {
     // A large piece takes room of its own, so the module does not keep it.
     if (length > SCRATCH_MOST) return this.withRoom(length, use)
     if (length > this.#scratchRoom) {
+      // The new room first: a refusal leaves the old one and its size as they were.
+      const room = Math.max(length, 4096)
+      const scratch = this.alloc(room)
       if (this.#scratch !== 0) this.exports.orv_release(this.#scratch, this.#scratchRoom)
-      this.#scratchRoom = Math.max(length, 4096)
-      this.#scratch = this.alloc(this.#scratchRoom)
+      this.#scratch = scratch
+      this.#scratchRoom = room
     }
     try {
       return use(this.#scratch)
@@ -153,7 +174,8 @@ export class CryptoEngine extends ModuleMemory {
   }
 
   private alloc (length: number): number {
-    const pointer = this.exports.orv_malloc(length) >>> 0
+    // A longer one would reach the module as another number.
+    const pointer = length <= MOST_COUNTED ? this.exports.orv_malloc(length) >>> 0 : 0
     if (pointer === 0) throw new RangeError(`Array buffer allocation failed: the cipher engine has no room for ${String(length)} bytes`)
     return pointer
   }

@@ -10,6 +10,7 @@ import {
   INTEGER, OCTET_STRING, SEQUENCE, asBigInt, childrenOf, concatBytes, hasTag, integer, nullValue, objectId, objectIdOf, octetString,
   parseAsn1, sequence, writePem
 } from './crypto-asn1.js'
+import { pbkdf2Derive } from '../crypto-engine/keys-mac.js'
 import { UnrecognisedKeyError, UnsupportedKeyError } from './crypto-key-encoding.js'
 
 /** A wrong passphrase, or bytes that are no key once decrypted. */
@@ -34,6 +35,8 @@ const PRFS: Record<string, string> = {
 }
 const HMAC_SHA256 = '1.2.840.113549.2.9'
 const ITERATIONS = 2048
+/** The largest count OpenSSL reads: a signed 32-bit integer. */
+const MOST_ITERATIONS = 0x7fffffff
 
 /** The cipher `name` stands for, refused when this build lacks it and when no cipher has the name. */
 export function cipherSpec (name: string): CipherSpec {
@@ -96,7 +99,9 @@ export function decryptPkcs8 (encryptedInfo: Uint8Array, passphrase: Uint8Array)
     const spec = CIPHERS.find((candidate) => candidate.oid === oid)
     if (spec === undefined) throw new UnsupportedKeyError('a key protected by this cipher')
     const keyLength = fields.find((field) => field.tag === INTEGER && field !== fields[1])
-    const key = new Uint8Array(cryptoBrowserify.pbkdf2Sync(passphrase as Buffer, salt as Buffer, iterations, keyLength === undefined ? spec.keyLength : Number(asBigInt(keyLength)), hash))
+    // The file names both: OpenSSL takes the cipher's own key length and a count that fits an int, and derives nothing else.
+    if (iterations < 1 || iterations > MOST_ITERATIONS || (keyLength !== undefined && asBigInt(keyLength) !== BigInt(spec.keyLength))) throw new UnrecognisedKeyError('encrypted key')
+    const key = pbkdf2Derive(hash, passphrase, salt, iterations, spec.keyLength)
     if (!hasTag(data, OCTET_STRING)) throw new UnrecognisedKeyError('encrypted key')
     return cbc(true, spec, key, iv!.content, data.content)
   } catch (error) {

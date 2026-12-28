@@ -125,7 +125,7 @@ describe('new Database(buffer)', () => {
     const db = new Database(image)
     expect(count(db)).toBe(300)
     expect(db.pragma('user_version', { simple: true })).toBe(3)
-    expect(db.prepare('select body, raw, n from t where id = 200').get()).toEqual({ body: 'café 199', raw: new Uint8Array([199, 1, 2, 3]), n: 199 / 7 })
+    expect(db.prepare('select body, raw, n from t where id = 200').get()).toEqual({ body: 'café 199', raw: ShimBuffer.from([199, 1, 2, 3]), n: 199 / 7 })
     expect(db.pragma('page_size', { simple: true })).toBe(4096)
   })
 

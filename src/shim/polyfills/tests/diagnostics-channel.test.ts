@@ -85,6 +85,24 @@ describe('diagnostics_channel', () => {
     expect(events).toEqual(['start', 'asyncStart', 'asyncEnd', 'end'])
   })
 
+  it('traceCallback publishes what the callback is handed as Node does, not what the function returns', () => {
+    const run = (module: typeof dc, name: string): unknown[] => {
+      const tc = module.tracingChannel(name)
+      const events: unknown[] = []
+      const note = (event: string) => (c: unknown) => { events.push([event, { ...(c as object) }]) }
+      tc.subscribe({ start: note('start'), end: note('end'), asyncStart: note('asyncStart'), asyncEnd: note('asyncEnd'), error: note('error') })
+      type Call = (callback: (e: unknown, r: unknown) => void) => string
+      for (const first of [null, undefined, false, 0, '', 'failed']) {
+        tc.traceCallback(((callback) => { callback(first, 3); return 'returned' }) as Call, -1, {}, undefined, (() => {}) as never)
+      }
+      let later: ((e: unknown, r: unknown) => void) | undefined
+      tc.traceCallback(((callback) => { later = callback; return 'returned' }) as Call, -1, {}, undefined, (() => {}) as never)
+      later?.('failed', 3)
+      return events
+    }
+    expect(run(dc, 'test:callback')).toEqual(run(real, 'test:callback'))
+  })
+
   it('unsubscribe of a tracing channel reports whether every handler was removed', () => {
     const tc = tracingChannel('test:unsub')
     const handlers = { start: () => {}, end: () => {} }
