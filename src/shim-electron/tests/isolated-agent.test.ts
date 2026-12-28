@@ -181,6 +181,7 @@ describe('an isolated page of a view', () => {
     const stop = (event: { preventDefault: () => void }): void => { stopped++; event.preventDefault() }
     contents.on('will-navigate', stop)
     page().document.querySelector('a')?.click()
+    await until('the question', () => stopped > 0)
     await later()
     expect([stopped, log.at(-1)]).toEqual([1, 'will-navigate http://made.test/next'])
     contents.removeListener('will-navigate', stop)
