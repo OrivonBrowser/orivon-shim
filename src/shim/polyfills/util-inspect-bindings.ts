@@ -21,13 +21,13 @@ import {
   ObjectPrototypeHasOwnProperty,
   ObjectPrototypePropertyIsEnumerable,
   ObjectPrototypeToString,
-  ReflectOwnKeys,
   StringPrototypeValueOf,
   SymbolPrototypeValueOf,
   SymbolToStringTag,
   TypedArrayPrototypeGetSymbolToStringTag
 } from './util-primordials.js'
 import { isNativeError } from './brand-checks.js'
+import { listedKeys } from './listed-keys.js'
 
 export { isAnyArrayBuffer, isArrayBuffer, isAsyncFunction, isDataView, isDate, isGeneratorFunction, isMap, isNativeError, isPromise, isRegExp, isSet, isWeakMap, isWeakSet } from './brand-checks.js'
 
@@ -48,7 +48,7 @@ function isIndexKey (key: string): boolean {
 /** The own keys of `value` that are not array indices (every one, or only the enumerable ones), strings then symbols. */
 export function getOwnNonIndexProperties (value: object, filter: number): Array<string | symbol> {
   const output: Array<string | symbol> = []
-  const keys = ReflectOwnKeys(value)
+  const keys = listedKeys(value)
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i] as string | symbol
     if (typeof key === 'string' && isIndexKey(key)) continue

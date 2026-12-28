@@ -114,6 +114,22 @@ A bundle split into chunks needs the file beside the chunk that holds the engine
 bundle needs it beside that file. `loadSqliteEngine({ wasmBinary })` in a ready module of the app's
 own replaces the fetch.
 
+**Orivon keeps one copy of that file for every site that declares it.** The entry `shimAssets()` lists for
+`sqlite3.wasm` also carries `library`, the declaration the port's manifest adds to its `integrations`
+(`sqliteLibraryDeclaration()`: id `sqlite3`, library `lib.sqlite3@<version of the engine package>`, the file's
+SHA-256, and `module`, the path the file has in the bundle: `sqlite3.wasm`, or whatever is passed to
+`sqliteLibraryDeclaration` when the port serves it from a directory). A pinned site that declares it is served
+the file from the one copy Orivon keeps for that hash, and from its own file when none is kept yet (which Orivon then
+keeps for the next site), The port still ships the file; a port that leaves the declaration out is served only its own.
+
+```js
+const { shimAssets } = await import(pathToFileURL(plugin).href)
+for (const { name, path, library } of shimAssets()) {
+  copyFileSync(path, join(outDir, name))
+  if (library !== undefined) (manifest.integrations ??= []).push(library)
+}
+```
+
 ### `better-sqlite3`
 
 An import or `require` of the npm package `better-sqlite3` resolves to the shim's adapter over
@@ -227,22 +243,23 @@ With `builds` left out, a page bundle whose own files import a system built-in (
 ## A forked module is bundled for the child
 
 A `fork` of a file the build can read, and a `spawn` or `execFile` of `process.execPath` (or `node`) with such a file first in its arguments (a literal path, `__dirname` or `import.meta.dirname` joins, `require.resolve`,
-`new URL(..., import.meta.url)`, or a constant holding one) is built as an ES module under `orivon-child/` beside the
+`new URL(..., import.meta.url)`, or a name holding one) is built as an ES module under `orivon-child/` beside the
 output ([`child-modules.ts`](child-modules.ts)); list each in the manifest's `assets` (the `children` option gives
-them). `forks` names the files a program forks by a path it makes as it runs, and `forks: false` leaves every child to
+them). Two files that differ only in their extension keep it in the child's name (`worker.cjs.mjs`), and a classic script loaded from another folder than its page asks for its children beside itself, also from code that runs later. A name is read as the binding seen where it is used ([`constant-value.ts`](constant-value.ts)): one that is never given another value takes the place of the argument; where it may hold several, each script is bundled and the call is left as written. `forks` names the files a program forks by a path it makes as it runs, and `forks: false` leaves every child to
 a build tool that bundles them itself. A build with `dirname` (an Electron app's) makes none.
 
-The same holds for the script of a thread: `new Worker` in a file that imports `worker_threads` or `threads`, and, in a file that runs threads or children, a `__dirname` join, `require.resolve('./x')`, `new URL('./x', import.meta.url)` or `fileURLToPath(import.meta.url + '/../x')` naming a script, in the app or in a package (a pool's own worker). A pino transport's `target` is bundled too, where it can be read without running the program: a string, a constant holding one, `{ target }` in shorthand, or either side of a condition. Each child holds the other scripts found, unrun, so a pool's worker loads the program's handler with `require` or `import()` by its path. A script read this way that does not bundle is a warning, not a failed build.
+The same holds for the script of a thread: `new Worker` in a file that imports `worker_threads` or `threads`, and, in a file that runs threads or children, a `__dirname` join, `require.resolve('./x')`, `new URL('./x', import.meta.url)` or `fileURLToPath(import.meta.url + '/../x')` naming a script, in the app or in a package (a pool's own worker). The address `new URL` makes is replaced by the script's `file:` one only where the file imports `worker_threads`, `child_process` or a pool package, or is read by `fileURLToPath`: elsewhere, and right inside a `new Worker` of a file that imports no `Worker` of Node's, it is the page's own Worker or service worker that loads it, and it stays as written; the bundle also notes that the address stands for the script, so a `new Worker` of Node's started in another file finds it. A pino transport's `target` is bundled too, where it can be read without running the program: a string, a constant holding one, `{ target }` in shorthand, or either side of a condition. Each child holds the other scripts found, unrun, so a pool's worker loads the program's handler with `require` or `import()` by its path. A script read this way that does not bundle is a warning, not a failed build.
 
 ## The Worker runtime as a file
 
 A child, a fork and a thread start from the Worker runtime, which a bundle that can start one holds packed
 (7.6 MB of its size) and unpacks at the first start. `orivonShimPlugin({ workerRuntime: 'file' })` writes it
 beside the output instead, as `orivon-shim-worker.js` and, for a WASIX program's Worker,
-`orivon-shim-worker-wasix.js`, and the bundle holds only where they are: a page that starts no child never
-loads them. The site serves both beside the bundle and lists them in its manifest's `assets`, which the build
-says while the manifest does not. Where one is missing the child fails with an error that names the file. A
-child's own bundle (`orivon-child/`) names the same two files. A bundle under `modules: 'shared'` holds no
+`orivon-shim-worker-wasix.js` (with `orivon-shim-worker-wasix-window.js` for a program started with `inPage.sockets`,
+`inPage.devices`, files with a `size` or `ORIVON_MEMFD_OWN=1`), and the bundle holds only where they are: a page that starts
+no child never loads them. The site serves them beside the bundle and lists them in its manifest's `assets`, which the
+build says while the manifest does not. Where one is missing the child fails with an error that names the file. A
+child's own bundle (`orivon-child/`) names the same files. A bundle under `modules: 'shared'` holds no
 runtime of its own, and the option does nothing there ([`worker-runtime-file.ts`](worker-runtime-file.ts)).
 
 ## Which build of a package a bundle takes
@@ -388,7 +405,8 @@ is set:
   with, else the Worker's own address), `filename`, `dirname`, `main` and `resolve`. A member the build's `define` sets
   is left to the build.
 - `createRequire(import.meta.url)` called with one string, directly or through the constant that holds it, is a
-  bundled `require`. A request the build cannot resolve stays a call at run time, and so does one made where a
+  bundled `require`. Where the constant is named `require`, its own method names and `export const require` stay as
+  written. A request the build cannot resolve stays a call at run time, and so does one made where a
   parameter of the same name takes over.
 - In a CommonJS file with no `module` of its own, `module.parent` is `null` in the entry point and the program's
   `module` record elsewhere, and `require.main.require` of one string is a bundled `require` from the program's folder.
@@ -429,7 +447,7 @@ esbuild answers a `require` of a string and throws for everything else. The plug
 CommonJS file with no `require` of its own the rest of Node's:
 
 - `require.resolve` of one string is the path of the file below `/orivon/app`, and the bundle carries that file, so
-  `require` of the answer is the bundled module. `fork`, `new Worker` and `fs.readFile` of it need the site to serve
+  `require` of the answer is the bundled module. In a file that runs threads or children, such a lookup of an ES module from another ES module is replaced by the path alone. `fork`, `new Worker` and `fs.readFile` of it need the site to serve
   that file.
 - A file `apart` names is answered by its path and not carried. One named at run time
   (`require.resolve('..' + specifier)`) is answered from the worker entries the page's runtime knows

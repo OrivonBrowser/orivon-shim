@@ -40,3 +40,6 @@ export const dataIdOf = (identity: string): string | undefined => identity.start
 
 /** What the link table (links.ts, which fills it in) says of the names of a data file, for notices.ts to tell watchers. */
 export const hardNames: { of?: (identity: string) => readonly string[] } = {}
+
+/** What a folder a removal moved out of the way is named by, in the store: nothing reads it again, so any realm may delete it. */
+export const TRASH_NAME = 'gone-'

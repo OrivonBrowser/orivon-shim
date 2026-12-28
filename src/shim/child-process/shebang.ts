@@ -16,6 +16,9 @@ export type ScriptRun =
   | { readonly shell: ShellStart }
   | { readonly missing: true }
 
+/** What is searched when an environment names no PATH, as execvp does: the system's folders, never the working one. */
+const DEFAULT_PATH = '/usr/local/bin:/usr/bin:/bin'
+
 /** The kernel reads no more of the line than this. */
 const LINE_LIMIT = 256
 
@@ -76,7 +79,7 @@ async function findScript (command: string, cwd: string, env: Readonly<Record<st
     if (systemEntry(path) !== undefined) return undefined
     return await inFolder(path) ?? await fromSite(path)
   }
-  for (const folder of (env['PATH'] ?? '').split(':')) {
+  for (const folder of (env['PATH'] ?? DEFAULT_PATH).split(':')) {
     const path = resolve(cwd, folder === '' ? '.' : folder, command)
     // Only the app's own folders are searched: the system's hold the programs the shim runs itself.
     if (!inApp(path)) continue

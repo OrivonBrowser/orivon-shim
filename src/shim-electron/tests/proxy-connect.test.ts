@@ -96,6 +96,22 @@ describe('openTunnel', () => {
     await expect(through(proxy, scheme, auth(undefined))).rejects.toMatchObject({ netError: error, message: error })
   })
 
+  it.each<[string, ProxyScheme, () => Promise<FakeProxy>]>([
+    ['an HTTP proxy', 'http', async () => await httpProxy({ login: { username: 'me', password: 'pa ss' } })],
+    ['a SOCKS5 proxy', 'socks5', async () => await socks5Proxy({ login: { username: 'me', password: 'pa ss' } })]
+  ])('holds no connection to %s that could fail while the app is asked for its password', async (_name, scheme, make) => {
+    const proxy = await make()
+    granted = [`127.0.0.1:${String(proxy.port)}`]
+    const sockets: Array<{ destroyed?: boolean }> = []
+    const counted: ProxyLayer = { ...layer, net: { ...layer.net, connect: ((options: never) => { const socket = (layer.net.connect as (o: never) => { destroyed?: boolean })(options); sockets.push(socket); return socket }) as never } }
+    const open: boolean[] = []
+    const asked = auth({ username: 'me', password: 'pa ss' })
+    const ask: ProxyAuth['ask'] = async (challenge) => { open.push(sockets.some((socket) => socket.destroyed !== true)); return await asked.auth.ask(challenge) }
+    const socket = await openTunnel({ scheme, host: '127.0.0.1', port: proxy.port }, 'target.invalid', targetPort, { layer: counted, auth: { ...asked.auth, ask }, userAgent: '' })
+    socket.destroy()
+    expect(open).toEqual([false])
+  })
+
   it('cannot reach a proxy the site has no permission for, and says so with the refusal as its cause', async () => {
     granted = []
     const failed = await openTunnel({ scheme: 'socks5', host: '127.0.0.1', port: 9 }, 'target.invalid', 80, { layer, auth: auth().auth, userAgent: '' }).catch((error: unknown) => error) as Error & { netError: string, cause: { code: string } }

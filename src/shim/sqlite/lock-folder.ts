@@ -124,7 +124,7 @@ export class FolderLock {
     const entry = `s-${name}`
     const path = `${this.#folder}/${entry}`
     this.#files.touch(path)
-    const file = this.#files.open(path, 'readwrite')
+    const file = this.#files.open(path, 'readwrite', true)
     file.write(0, new Uint8Array(1))
     return { entry, set: (reading) => { file.write(0, new Uint8Array([reading ? 1 : 0])) }, close: () => { file.close() } }
   }
@@ -159,7 +159,7 @@ export class FolderLock {
         this.#files.makeFolder(this.#folder)
         this.#now()
         mark = this.#files.byPath === true ? this.#pageMark(name) : this.#threadMark(name)
-        const state = this.#files.open(`${this.#folder}/state`, 'create')
+        const state = this.#files.open(`${this.#folder}/state`, 'create', true)
         // The folder may have been moved away and made again between two of these calls.
         if (this.#files.modified(`${this.#folder}/${mark.entry}`) === undefined) {
           state.close()
@@ -552,7 +552,7 @@ export class FolderLock {
     let handle = this.#others.get(entry)
     try {
       if (handle === undefined) {
-        handle = this.#files.open(path, 'read')
+        handle = this.#files.open(path, 'read', true)
         this.#others.set(entry, handle)
         // Seen alive now, so that its death shows before its mark is stale.
         this.#probe(realmOf(entry.slice(2)))

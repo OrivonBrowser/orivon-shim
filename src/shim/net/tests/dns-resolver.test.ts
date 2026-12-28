@@ -482,6 +482,32 @@ describe('what the shim does with a socket', () => {
     }
   })
 
+  it('takes a response that repeats no question only for FORMERR', async () => {
+    const real = createSocket('udp4')
+    await new Promise<void>((resolve) => { real.bind(0, '127.0.0.1', resolve) })
+    real.on('message', (message, from) => {
+      const query = dnsPacket.decode(message)
+      const reply = (questions: typeof query.questions, address: string): Buffer => dnsPacket.encode({ type: 'response', id: query.id, flags: dnsPacket.RECURSION_DESIRED, questions, answers: [a('x.test', address)] })
+      real.send(reply([], '9.9.9.9'), from.port, from.address)
+      setTimeout(() => { real.send(reply(query.questions, '10.0.0.1'), from.port, from.address) }, 30)
+    })
+    try {
+      const resolver = new Resolver({ timeout: 2000, tries: 1 })
+      resolver.setServers([`127.0.0.1:${String((real.address() as { port: number }).port)}`])
+      expect(await viaCallback(resolver, 'resolve4', 'x.test')).toEqual({ value: ['10.0.0.1'] })
+    } finally {
+      real.close()
+    }
+  })
+
+  it('refuses a name with a slash and a character outside ASCII rather than asking for the part before the slash', async () => {
+    const server = await serve(NAMES)
+    const resolver = new Resolver({ timeout: 250, tries: 1 })
+    resolver.setServers([`127.0.0.1:${String(server.port)}`])
+    expect(await viaCallback(resolver, 'resolve4', 'many.test/\u00e9.trusted.test')).toMatchObject({ error: { code: 'EBADNAME' } })
+    expect(server.asked).toEqual([])
+  })
+
   it('reads a datagram that is no message as the server\'s bad answer, and tries the next try', async () => {
     const real = createSocket('udp4')
     await new Promise<void>((resolve) => { real.bind(0, '127.0.0.1', resolve) })

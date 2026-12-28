@@ -4,9 +4,9 @@
 
 import { lookup } from 'node:dns/promises'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve, sep } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { setFlagsFromString } from 'node:v8'
 import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
@@ -19,6 +19,7 @@ import { useLinkFs } from '../../../fs/link-store.js'
 import { refresh } from '../../../fs/links.js'
 import { markPrograms } from './executable.js'
 import { memberNet } from './member-net.js'
+import { confined } from '../../../tests/support/confined.js'
 import { createRealDiskFs } from '../../../tests/support/real-disk-fs.js'
 import { connectViaRealSocket } from '../../../tests/support/real-tcp-connect.js'
 import { listenViaRealSocket } from '../../../tests/support/real-tcp-listen.js'
@@ -45,21 +46,24 @@ console.warn = (line) => { try { require('node:fs').writeSync(2, line + '\\n') }
 globalThis.self = { postMessage: (m) => parentPort.postMessage(m), set onmessage (f) { parentPort.on('message', (data) => f({ data })) } }
 `
 
+/** The files this process has written guests' scripts to, by their content, in a folder of its own. */
+const written = new Map<string, string>()
+let scripts: string | undefined
+
+/**
+ * A file holding a guest's script, for a Worker started by path. The folder is made for this process alone: whoever could
+ * write at a name known beforehand would choose what the Worker runs.
+ */
 export function guestFile (source: string): string {
-  const folder = join(tmpdir(), 'orivon-wasix-guest')
-  mkdirSync(folder, { recursive: true })
-  const file = join(folder, `${createHash('sha256').update(DRESSED).update(source).digest('hex').slice(0, 16)}.cjs`)
-  if (existsSync(file)) return file
-  // Renamed into place: another process starting a Worker from it never reads half of it.
-  const writing = `${file}.${process.pid}`
-  writeFileSync(writing, DRESSED + source)
-  try {
-    renameSync(writing, file)
-  } catch (error) {
-    // Windows refuses while a Worker reads the one another process has just put there, which is the same.
-    rmSync(writing, { force: true })
-    if (!existsSync(file)) throw error
+  let file = written.get(source)
+  if (file !== undefined && existsSync(file)) return file
+  if (scripts === undefined || !existsSync(scripts)) {
+    const made = scripts = mkdtempSync(join(tmpdir(), 'orivon-wasix-guest-'))
+    process.once('exit', () => { rmSync(made, { recursive: true, force: true }) })
   }
+  file = join(scripts, `${createHash('sha256').update(source).digest('hex').slice(0, 16)}.cjs`)
+  writeFileSync(file, DRESSED + source)
+  written.set(source, file)
   return file
 }
 
@@ -76,9 +80,15 @@ export class NodeGuestWorker implements GuestWorker {
   /** False once it has been terminated or has left by itself. */
   alive = true
 
-  constructor (file: string, deepStack = true, stackMb = ENGINE_STACK_MB) {
+  /** A Worker of the script `source` itself: no file another could have put in its place. */
+  static of (source: string, deepStack = true, stackMb = ENGINE_STACK_MB): NodeGuestWorker {
+    return new NodeGuestWorker(DRESSED + source, deepStack, stackMb, true)
+  }
+
+  /** `script`: a file's path (guestFile), or the script itself with `text`. */
+  constructor (script: string, deepStack = true, stackMb = ENGINE_STACK_MB, text = false) {
     // No environment: the script reads none, and copying a long one takes this thread some milliseconds for each Worker.
-    this.#worker = new Worker(file, { env: {}, ...(deepStack ? { resourceLimits: { stackSizeMb: stackMb } } : {}) })
+    this.#worker = new Worker(script, { env: {}, eval: text, ...(deepStack ? { resourceLimits: { stackSizeMb: stackMb } } : {}) })
     this.#worker.on('exit', () => { this.alive = false })
     this.#worker.on('message', (data: FromGuest) => { this.onmessage?.({ data }) })
     this.#worker.on('error', (error) => { this.onerror?.({ message: String(error.stack ?? error) }) })
@@ -154,6 +164,9 @@ export interface RunOptions {
   readonly writeBackMs?: number
   /** What the family may hold, as the page reads it from the site's grants. */
   readonly resources?: KernelOptions['resources']
+  /** Unix socket paths served to the program, as the page serves them. */
+  readonly sockets?: KernelOptions['sockets']
+  readonly devices?: KernelOptions['devices']
   /** False for a site that serves none of the files the package carries. */
   readonly packaged?: boolean
   /** Told of each guest Worker the kernel starts. */
@@ -202,7 +215,6 @@ export async function runProgram (bytes: Uint8Array, options: RunOptions): Promi
   const served = resolve(options.serve ?? root)
   const written: Record<'stdout' | 'stderr', Uint8Array[]> = { stdout: [], stderr: [] }
   const sink = (name: 'stdout' | 'stderr') => options[name] ?? ((data: Uint8Array) => { written[name].push(data) })
-  const guest = guestFile(options.guestSource)
   const disk = await createRealDiskFs(root)
   // The store's listing is read once for a realm, which a page keeps to one site and a test file does not.
   const fs = options.over?.(disk.orivon.fs) ?? disk.orivon.fs
@@ -210,16 +222,17 @@ export async function runProgram (bytes: Uint8Array, options: RunOptions): Promi
   await refresh()
   const kernel = createKernel({
     fs,
+    ...(options.sockets === undefined ? {} : { sockets: options.sockets }),
+    ...(options.devices === undefined ? {} : { devices: options.devices }),
     net: options.net === false ? undefined : options.socketNet ?? (options.members === true ? memberNet() : realNet()),
     createWorker: () => {
-      const worker = new NodeGuestWorker(guest, options.deepStack, options.engineStackMb)
+      const worker = NodeGuestWorker.of(options.guestSource, options.deepStack, options.engineStackMb)
       options.onWorker?.(worker)
       return worker
     },
     fetchFile: async (path) => {
       const file = resolve(served, `.${path}`)
-      if (file !== served && !file.startsWith(served + sep)) return undefined
-      try { return new Uint8Array(readFileSync(file)) } catch { return undefined }
+      try { return new Uint8Array(readFileSync(confined(served, file))) } catch { return undefined }
     },
     // The files the package carries, as a site that added the plugin serves them; a test passes none with `packaged: false`.
     ...(options.packaged === false ? {} : { packagedFile: async (file: string) => carried(file) }),

@@ -24,6 +24,7 @@ import { Socket, refusalsOf } from './dgram-socket.js'
 import type { UdpBindFn } from './dgram-socket.js'
 import { connect } from './net.js'
 import { refusedSend } from './refused.js'
+import { decodeMessage } from './dns-wire.js'
 import type { Server } from './dns-servers.js'
 
 /** The options a channel is made with, as Node's `Resolver` validates them (`timeout` -1 and `maxTimeout` 0 are "not set"). */
@@ -53,7 +54,7 @@ type Outcome =
   | { readonly kind: 'denied', readonly error: Error }
 
 interface Sender { readonly address: string, readonly port: number }
-interface Datagram { readonly from: Sender, readonly id: number, readonly packet: Packet | undefined }
+interface Datagram { readonly from: Sender, readonly id: number, readonly message: Buffer }
 type Listener = (datagram: Datagram) => void
 
 /** What a refused bind, send or connect looks like: the shim's error for a permission the site does not hold. */
@@ -151,14 +152,9 @@ class UdpPort {
   }
 
   private received (message: Buffer, from: Sender): void {
-    let packet: Packet | undefined
-    try {
-      packet = dnsPacket.decode(message)
-    } catch {
-      packet = undefined
-    }
+    // Read no further until a query finds its own server and id here.
     const id = message.length >= 2 ? message.readUInt16BE(0) : -1
-    for (const listener of [...this.listeners]) listener({ from, id, packet })
+    for (const listener of [...this.listeners]) listener({ from, id, message })
   }
 
   async send (bytes: Uint8Array, server: Server): Promise<void> {
@@ -321,9 +317,15 @@ export class Channel {
       let stop = (): void => {}
       const finish = (outcome: Outcome): void => { stop(); flight.abort = undefined; resolve(outcome) }
       const timer = setTimeout(() => { finish({ kind: 'failure', code: 'ETIMEOUT' }) }, timeout)
-      const unlisten = port.listen(({ from, id, packet }) => {
+      const unlisten = port.listen(({ from, id, message }) => {
         if (from.port !== server.port || !sameAddress(from.address, server.address) || id !== asked.id) return
-        if (packet === undefined) { finish({ kind: 'failure', code: 'EBADRESP' }); return }
+        let packet: Packet
+        try {
+          packet = decodeMessage(message)
+        } catch {
+          finish({ kind: 'failure', code: 'EBADRESP' })
+          return
+        }
         if (answersQuestion(packet, asked)) finish({ kind: 'packet', packet })
       })
       // The browser drops a datagram the site may not send and says so on the socket, not as a failed write.
@@ -360,16 +362,17 @@ export class Channel {
       socket.on('data', (chunk: Uint8Array) => {
         received = Buffer.concat([received, chunk])
         // The length prefix is two bytes, and the first chunk may hold only one.
-        if (received.length < 2) return
-        let packet: Packet | null
+        if (received.length < 2 || received.length < 2 + received.readUInt16BE(0)) return
+        const message = received.subarray(2, 2 + received.readUInt16BE(0))
+        let packet: Packet
         try {
-          packet = dnsPacket.streamDecode(received)
+          if (message.length < 2 || message.readUInt16BE(0) !== asked.id) throw new Error('not this query\'s answer')
+          packet = decodeMessage(message)
         } catch {
           finish({ kind: 'failure', code: 'EBADRESP' })
           return
         }
-        if (packet === null) return
-        if (packet.id === asked.id && answersQuestion(packet, asked)) finish({ kind: 'packet', packet })
+        if (answersQuestion(packet, asked)) finish({ kind: 'packet', packet })
         else finish({ kind: 'failure', code: 'EBADRESP' })
       })
       socket.on('error', (error: Error) => { finish(isDenial(error) ? { kind: 'denied', error } : { kind: 'failure', code: 'ECONNREFUSED' }) })
@@ -382,6 +385,7 @@ export class Channel {
 function answersQuestion (packet: Packet, asked: { name: string, type: string }): boolean {
   if (packet.type !== 'response') return false
   const question = packet.questions[0]
-  if (question === undefined) return true
+  if (question === undefined) return (packet.flags & 15) === 1
+  if (packet.questions.length !== 1 || (question.class ?? 'IN') !== 'IN') return false
   return question.type === asked.type && question.name.toLowerCase() === asked.name.toLowerCase()
 }

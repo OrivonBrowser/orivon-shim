@@ -215,9 +215,16 @@ export abstract class Positioned implements OpenFile {
 
   /** Writes what a mapping of the file holds back to it, over what was there `before`. */
   async writeBack (offset: number, data: Uint8Array, before: Uint8Array): Promise<void> {
-    await this.calling(this.store(offset, data, false))
+    await this.calling(this.storeBack(offset, data))
     for (const copy of this.node?.copies ?? []) copy.wrote?.(offset, data, before)
   }
+
+  protected async storeBack (offset: number, data: Uint8Array): Promise<unknown> {
+    return await this.store(offset, data, false)
+  }
+
+  /** Sealed against writes, so no mapping made from now on writes to it. */
+  get writeSealed (): boolean { return false }
 
   async write (call: Call | undefined, data: Uint8Array): Promise<number> {
     return await this.inTurn(async () => {

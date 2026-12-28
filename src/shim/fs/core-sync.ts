@@ -16,16 +16,18 @@ import { direntNamed, direntOf, lazyDirent, toNodeStats, type NodeDirent, type N
 import { checkTimes, diskTimes, dropTimesUnder, keepTimes, moveTimes, onDisk } from './times.js'
 import { creationMode, keepNewMode, permits, usualMode } from './modes.js'
 import { flushRecordsSync, loadRecordsSync, recordOf, setRecord } from './records.js'
-import { touches, touchSync } from './touch.js'
+import { clearProbesSync, touches, touchSync } from './touch.js'
 import { dataKeyOf } from './store-keys.js'
 import { followRemoval, followRename } from './open-paths.js'
 import { isKeptLinkSync } from './open-links.js'
+import { renameWithOpenFilesSync } from './open-moves.js'
 import { onWindows } from './host-system.js'
 import {
   assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootStat
 } from './root.js'
 import { asReadlinkError, confineSync, fsError, noSuchLinkError, notALinkError, pathText, throughNewLinksSync, toConfinedPath, nameUsed, type PathLike } from './paths.js'
-import { entryAt, forgetMissing, isEmptyFile, isShared, keyOf, linkAt, linkTargetOfSync, refreshSync, touchesLinks, tableVersion } from './links.js'
+import { progress } from './progress.js'
+import { entryAt, forgetMissing, isEmptyFile, isShared, keyOf, linkAt, linkTargetOfSync, refreshSync, touchesLinks, tableVersion, tooLong } from './links.js'
 import { didPlainly } from './link-changes.js'
 import { changeForSync, removeOneSync, removeTreeSync, renameOneSync, ROUNDS, writeByPathSync } from './names.js'
 import { isSocketEntrySync } from './socket-entries.js'
@@ -37,7 +39,7 @@ import { isPicked, syncTarget, type SyncTarget } from './sync-target.js'
 import { openHandleSync, SyncNodeFileHandle } from './handle.js'
 import { pickedPresenceSync } from './picked.js'
 import { systemAccess, systemExists, systemFound, systemListing, systemMkdir, systemRealpath } from './system-bin.js'
-import { announce, announceWrite, watchersExist } from './notices.js'
+import { announce, announceRenamedTo, announceWrite, watchersExist } from './notices.js'
 import { markRoot } from './root-index.js'
 import { listRootDiskSync, listRootSync } from './root-list.js'
 import { diskRmdirSync, diskUtimesSync, listKindsSync, throughFileSync } from './disk-entries.js'
@@ -138,7 +140,7 @@ export function doWriteFileSync (path: PathLike, data: unknown, options: WriteFi
   const bytes = encode(data, encodingOf(options))
   const flag = typeof options === 'object' && options !== null ? options.flag : undefined
   const mode = typeof options === 'object' && options !== null ? options.mode : undefined
-  if (flag !== undefined && flag !== 'w') { writeThroughHandleSync(path, bytes, flag, mode); return }
+  if (flag && flag !== 'w') { writeThroughHandleSync(path, bytes, flag, mode); return }
   if (isPicked(path)) {
     const target = syncTarget(path, 'open', 'fs.writeFileSync')
     guardedSync(() => { target.fs.writeFile(target.at, bytes) }, { syscall: 'open', path })
@@ -168,7 +170,7 @@ export function assertParentFolderSync (fs: SyncOrivonFs, confined: string, path
 export function doAppendFileSync (path: PathLike, data: unknown, options: WriteFileOptions | string | null | undefined): void {
   const flag = typeof options === 'object' && options !== null ? options.flag : undefined
   const mode = typeof options === 'object' && options !== null ? options.mode : undefined
-  writeThroughHandleSync(path, encode(data, encodingOf(options)), flag ?? 'a', mode)
+  writeThroughHandleSync(path, encode(data, encodingOf(options)), flag || 'a', mode)
 }
 
 /** core.ts's writeThroughHandle, blocking: one open plus one cursor-relative write, over fs/handle.ts's SyncNodeFileHandle. */
@@ -185,7 +187,8 @@ function madeAsSync (confined: string, mode: number, directory: boolean): FileSt
 function writeThroughHandleSync (path: PathLike, bytes: Uint8Array, flags: string | number, mode?: unknown): void {
   const handle = openHandleSync(path, flags, mode)
   try {
-    handle.write(bytes, 0, bytes.length)
+    let offset = 0
+    do { offset += progress(handle.write(bytes, offset).bytesWritten, bytes.length - offset) } while (offset < bytes.length)
   } catch (error) {
     try { handle.close() } catch { /* the original error is the one that matters */ }
     throw error
@@ -390,12 +393,9 @@ function dropRecordsUnderSync (confined: string): void {
 
 /**
  * doRmdir's synchronous twin (core.ts's own doc comment has the detail):
- * `ENOENT` missing, `ENOTDIR` a file, `ENOTEMPTY` a non-empty directory --
- * each checked over the twin's own `stat`/`readdir` before ever asking it to
- * remove anything, since its `rm` cannot tell an empty directory from a
- * non-empty one itself. Once confirmed empty, this rides `rm` with
- * `recursive: true`, the same primitive `rmSync` uses -- orivon.fs has one
- * remove primitive, which always needs it for a directory, empty or not.
+ * `ENOENT` missing, `ENOTDIR` a file, `ENOTEMPTY` a non-empty directory. An
+ * empty folder goes in one step (`rmdir`); a browser without it is asked for
+ * `rm` with `recursive`, after the looks above.
  * `{ recursive: true }` skips every check and removes the whole tree.
  */
 export function doRmdirSync (path: PathLike, opts: unknown): void {
@@ -405,8 +405,11 @@ export function doRmdirSync (path: PathLike, opts: unknown): void {
     const target = syncTarget(path, 'rmdir', 'fs.rmdirSync', false)
     const call = { syscall: 'rmdir', path }
     if (!guardedSync(() => target.fs.stat(target.at), call).isDirectory) throw fsError('ENOTDIR', 'not a directory', 'rmdir', pathText(path))
-    if (!options.recursive && guardedSync(() => target.fs.readdir(target.at), call).length > 0) throw fsError('ENOTEMPTY', 'directory not empty', 'rmdir', pathText(path))
-    guardedSync(() => { target.fs.rm(target.at, { recursive: true }) }, call)
+    if (options.recursive) guardedSync(() => { target.fs.rm(target.at, { recursive: true }) }, call)
+    else {
+      if (guardedSync(() => target.fs.readdir(target.at), call).length > 0) throw fsError('ENOTEMPTY', 'directory not empty', 'rmdir', pathText(path))
+      guardedSync(() => { target.fs.rmdir!(target.at) }, call)
+    }
     return
   }
   const confined = confineSync(path, 'rmdir', 'fs.rmdirSync', false)
@@ -421,6 +424,17 @@ export function doRmdirSync (path: PathLike, opts: unknown): void {
     announce(confined, 'rename', true)
     return
   }
+  try {
+    removeEmptyFolderSync(confined, path, call)
+  } catch (error) {
+    if ((error as { code?: unknown }).code !== 'ENOTEMPTY' || !clearProbesSync(fs, confined)) throw error
+    removeEmptyFolderSync(confined, path, call)
+  }
+}
+
+/** `rmdirSync` of one of the app's own folders, without `recursive`. */
+function removeEmptyFolderSync (confined: string, path: PathLike, call: FsCall): void {
+  const fs = syncFs('fs.rmdirSync')
   if (!isShared() && !touchesLinks(keyOf(confined))) {
     const none = new Error('no rmdir')
     try {
@@ -436,7 +450,9 @@ export function doRmdirSync (path: PathLike, opts: unknown): void {
   if (!stat.isDirectory) throw fsError('ENOTDIR', 'not a directory', 'rmdir', pathText(path))
   const entries = guardedSync(() => fs.readdir(confined), call)
   if (entries.length > 0) throw fsError('ENOTEMPTY', 'directory not empty', 'rmdir', pathText(path))
-  removeTreeSync('fs.rmdirSync', confined, call, () => { guardedSync(() => { fs.rm(confined, { recursive: true }) }, call) })
+  removeTreeSync('fs.rmdirSync', confined, call, () => {
+    if (!diskRmdirSync(confined, call, 'fs.rmdirSync')) guardedSync(() => { fs.rm(confined, { recursive: true }) }, call)
+  }, true)
   dropRecordsUnderSync(confined)
   announce(confined, 'rename', true)
 }
@@ -477,12 +493,26 @@ export function doRenameSync (from: PathLike, to: PathLike): void {
     }
     assertNoFolderOverFile(statNow(source), statNow(target), from, to)
   }
-  if (!renameOneSync('fs.renameSync', source, target, call, () => { guardedSync(() => { syncFs('fs.renameSync').rename(source, target) }, call) })) return
+  const rename = (from: string, to: string): void => { guardedSync(() => { syncFs('fs.renameSync').rename(from, to) }, call) }
+  const plainly = (): void => {
+    if (!onWindows()) { rename(source, target); return }
+    renameWithOpenFilesSync(source, target, {
+      rename,
+      rm: (path) => { guardedSync(() => { syncFs('fs.renameSync').rm(path) }, call) },
+      exists: (path) => {
+        try { guardedSync(() => syncFs('fs.renameSync').stat(path)); return true } catch (error) {
+          if (['ENOENT', 'notFound'].includes(String((error as { code?: unknown }).code))) return false
+          throw error
+        }
+      }
+    })
+  }
+  if (!renameOneSync('fs.renameSync', source, target, call, plainly)) return
   followRename(source, target)
   moveTimes(source, target)
   try { flushRecordsSync('fs.renameSync') } catch { /* kept for the next write */ }
   announce(source, 'rename', true)
-  announce(target, 'rename')
+  announceRenamedTo(target)
 }
 
 export function doUnlinkSync (path: PathLike): void {
@@ -561,6 +591,7 @@ export function doSymlinkSync (target: PathLike, path: PathLike): void {
   const at = pathText(path)
   const refuse = (code: string, description: string): Error => fsError(code, description, 'symlink', to, at)
   if (to === '') throw refuse('ENOENT', 'no such file or directory')
+  if (tooLong(to)) throw refuse('ENAMETOOLONG', 'name too long')
   if (resolvePickedPath(at) !== undefined) throw refuse('EPERM', 'operation not permitted')
   if (ancestorOf(at) !== undefined) throw refuse('EEXIST', 'file already exists')
   const confined = confineSync(path, 'symlink', 'fs.symlinkSync', false)

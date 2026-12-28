@@ -11,6 +11,7 @@ import { invokesOf, uncaught } from './exceptions.js'
 import { createGuest } from './guest.js'
 import { createLink, importObject } from './link.js'
 import { closureRecordOf, growsTable } from './local/closure-record.js'
+import { placeStaticExports } from './local/static-symbols.js'
 import { tableOf } from './local/functions.js'
 import { armPreemption, LeftStack } from './local/preempt.js'
 import type { Guest } from './types.js'
@@ -54,7 +55,11 @@ async function runToEnd (guest: Guest): Promise<void> {
   guest.instance = run.info.dynamic === undefined
     ? new wasm.Instance(run.module, importObject(guest, link))
     : await instantiateDynamic(guest, link)
-  if (run.info.dynamic === undefined && growsTable(guest)) closureRecordOf(guest).start(run.record)
+  if (run.info.dynamic === undefined) {
+    // Before the record: its slots come after these in every thread, in those that ran when they were reserved too.
+    placeStaticExports(guest)
+    if (growsTable(guest)) closureRecordOf(guest).start(run.record)
+  }
   invokes.bind()
   if (run.info.dynamic === undefined) armCasts(wasm, run.module, guest.instance, tableOf(guest))
   if (staged) stamp(`thread ${String(run.tid)} starts`)

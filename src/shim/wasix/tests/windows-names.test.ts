@@ -78,7 +78,7 @@ const read = async (vfs: Vfs, path: string): Promise<string> => {
   await file.release()
   return content
 }
-const rename = async (vfs: Vfs, from: string, to: string): Promise<void> => { await renamePath(vfs, '/', from, '/', to) }
+const rename = async (vfs: Vfs, from: string, to: string): Promise<void> => { await renamePath(vfs, undefined, '/', from, '/', to) }
 /** The refusal the kernel turns into this errno. */
 const refusal = (name: ErrnoName) => (error: unknown): boolean => errnoIn(error) === errnoOf(name)
 
@@ -87,8 +87,8 @@ describe('names on a disk of Windows', () => {
     const { vfs } = await world()
     await put(vfs, '/f', 'x')
     await expect(open(vfs, '/f/x')).rejects.toSatisfy(refusal('ENOTDIR'))
-    await expect(vfs.stat('/', '/f/x/y', true)).rejects.toSatisfy(refusal('ENOTDIR'))
-    await expect(makeDirectory(vfs, '/', '/f/x')).rejects.toSatisfy(refusal('ENOTDIR'))
+    await expect(vfs.stat('/', '/f/x/y', true, undefined)).rejects.toSatisfy(refusal('ENOTDIR'))
+    await expect(makeDirectory(vfs, undefined, '/', '/f/x')).rejects.toSatisfy(refusal('ENOTDIR'))
     await expect(open(vfs, '/none/x')).rejects.toSatisfy(refusal('ENOENT'))
   })
 
@@ -111,8 +111,8 @@ describe('names on a disk of Windows', () => {
 
   it('a folder never takes the place of a file, nor of a folder with something in it', async () => {
     const { vfs } = await world()
-    await makeDirectory(vfs, '/', '/d')
-    await makeDirectory(vfs, '/', '/full')
+    await makeDirectory(vfs, undefined, '/', '/d')
+    await makeDirectory(vfs, undefined, '/', '/full')
     await put(vfs, '/f', 'kept')
     await put(vfs, '/full/x', 'kept too')
     await expect(rename(vfs, '/d', '/f')).rejects.toSatisfy(refusal('ENOTDIR'))
@@ -124,9 +124,9 @@ describe('names on a disk of Windows', () => {
 
   it('a folder takes the place of an empty one, and leaves nothing beside it', async () => {
     const { vfs, fs } = await world()
-    await makeDirectory(vfs, '/', '/in')
-    await makeDirectory(vfs, '/', '/in/a')
-    await makeDirectory(vfs, '/', '/in/empty')
+    await makeDirectory(vfs, undefined, '/', '/in')
+    await makeDirectory(vfs, undefined, '/', '/in/a')
+    await makeDirectory(vfs, undefined, '/', '/in/empty')
     await put(vfs, '/in/a/x', 'moved')
     await rename(vfs, '/in/a', '/in/empty')
     expect(await read(vfs, '/in/empty/x')).toBe('moved')
@@ -135,7 +135,7 @@ describe('names on a disk of Windows', () => {
 
   it('a file takes the name of one that is open, which goes on being read', async () => {
     const { vfs, fs } = await world()
-    await makeDirectory(vfs, '/', '/in')
+    await makeDirectory(vfs, undefined, '/', '/in')
     await put(vfs, '/in/old', 'old')
     await put(vfs, '/in/new', 'new')
     const old = await open(vfs, '/in/old')
@@ -148,7 +148,7 @@ describe('names on a disk of Windows', () => {
 
   it('a folder moves with a file open in it, which is read and written at its new place', async () => {
     const { vfs } = await world()
-    await makeDirectory(vfs, '/', '/d')
+    await makeDirectory(vfs, undefined, '/', '/d')
     await put(vfs, '/d/f', 'in')
     const file = await open(vfs, '/d/f', 0, READ | WRITE)
     await rename(vfs, '/d', '/e')

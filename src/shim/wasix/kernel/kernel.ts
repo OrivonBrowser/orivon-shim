@@ -48,7 +48,7 @@ import { chargeTime } from './jobs/limits.js'
 import { jobForExec } from './jobs/state.js'
 import { attributesForExec } from './jobs/attributes.js'
 import { InputStream, OutputStream } from './stream.js'
-import { WorkerPool } from './workers.js'
+import { sparesFor, WorkerPool } from './workers.js'
 import { NEVER, type Call, type CallFunction, type ExitStatus, type Kernel, type KernelOptions, type NewProcess, type OpenFile, type Process, type Program, type Thread } from './types.js'
 import { ipcEnded, ipcForked } from './ipc-objects/state.js'
 
@@ -243,6 +243,7 @@ class FamilyKernel implements RunningKernel {
     if (arena !== undefined) process.memory.bindUpper(arena, ARENA)
     prepare?.(process)
     this.#reclaimer.running(worker, this.processes.size)
+    this.#pool.want(Math.min(sparesFor(process.program.info), this.#mostThreads - this.#threadCount))
     worker.postMessage({
       type: 'run',
       module: process.program.module,
@@ -563,6 +564,8 @@ class FamilyKernel implements RunningKernel {
     this.#pool.close()
     this.#stall?.stop()
     for (const [thread, leaving] of this.#leaving) this.#stopWaking(thread, leaving)
+    // A thread whose Worker was ended a moment ago is in no list above, and its program's pages wait for it.
+    this.#departures.allLeft()
     // What a program left in a file it had mapped is down before anyone hears it is over.
     await mappingsFor(this).written()
     await flushRecords().catch((error: unknown) => { console.error('orivon WASIX host: what was set of a file was not kept', error) })
@@ -590,7 +593,9 @@ class FamilyKernel implements RunningKernel {
     const own = process as KernelProcess
     if (own.status !== undefined) throw new Gone()
     const memory = await this.withMemory(() => createMemory(program, this.options.wasm))
-    if (own.status !== undefined) throw new Gone()
+    // Another of its threads may have exec'd meanwhile, which stopped this one: one exec wins. A vfork parent's thread is
+    // none of this process's.
+    if (own.status !== undefined || (caller?.process === own && caller.ended)) throw new Gone()
     // A signal stays pending across exec, and one that comes now meets the default action, which is what the new
     // program starts with: so what no thread took is sent again to it.
     const pending = new Set<number>()

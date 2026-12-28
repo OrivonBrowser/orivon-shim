@@ -4,6 +4,8 @@
 // as in Electron. What the browser loads by itself (elements, frames, styles) is not held back. The conditions are kept
 // for each session object; a page is wrapped only once some session emulates, so an app that never asks pays nothing.
 
+import { carryMarks } from './answer-source.js'
+
 export interface Conditions {
   readonly offline: boolean
   /** Milliseconds added before a request is sent. */
@@ -13,12 +15,16 @@ export interface Conditions {
   readonly uploadThroughput: number
 }
 
+import { dropGone, markOf, setMark } from './realm-mark.js'
+
 export const DISCONNECTED = 'net::ERR_INTERNET_DISCONNECTED'
 /** On a page's `WebSocket` that `session.webRequest` hears: whether it would hear one to the address given. */
 export const HEARS = Symbol.for('orivon.electron.hearsSocket')
 
 const conditions = new WeakMap<object, Conditions>()
-const pages: Array<{ realm: object, session: () => unknown, wrapped: boolean }> = []
+/** On a page's realm once its requests are wrapped. */
+const WRAPPED = Symbol('orivon.electron.emulated')
+const pages: Array<{ realm: object, session: () => unknown }> = []
 let used = false
 
 export const emulationOf = (session: unknown): Conditions | undefined => typeof session === 'object' && session !== null ? conditions.get(session) : undefined
@@ -38,7 +44,11 @@ export function disableEmulation (session: object): void {
 
 /** A page whose requests are those of the session `session` answers. */
 export function emulatePage (realm: object, session: () => unknown): void {
-  const page = { realm, session, wrapped: false }
+  const page = { realm, session }
+  // The next document of a window takes the place of the one before.
+  const at = pages.findIndex((each) => each.realm === realm)
+  if (at !== -1) pages.splice(at, 1)
+  dropGone(pages, (each) => each.realm)
   pages.push(page)
   if (used) wrap(page)
 }
@@ -61,7 +71,7 @@ function paced (answer: Response, rate: number): Response {
   const out = new Response(body, { status: answer.status, statusText: answer.statusText, headers: answer.headers })
   // orivon:locked-global -- `out` is the `Response` an app is handed, never a page global; configurable
   for (const key of ['url', 'redirected', 'type'] as const) Object.defineProperty(out, key, { value: answer[key], configurable: true })
-  return out
+  return carryMarks(answer, out)
 }
 
 /** `send` under `at`'s conditions; `refused` is what an offline request rejects with. */
@@ -73,9 +83,9 @@ export async function emulated (at: Conditions | undefined, body: unknown, send:
   return answer instanceof Response ? paced(answer, at.downloadThroughput) : answer
 }
 
-function wrap (page: { realm: object, session: () => unknown, wrapped: boolean }): void {
-  if (page.wrapped) return
-  page.wrapped = true
+function wrap (page: { realm: object, session: () => unknown }): void {
+  if (markOf(page.realm, WRAPPED) !== undefined) return
+  setMark(page.realm, WRAPPED)
   const realm = page.realm as any
   const now = (): Conditions | undefined => emulationOf(page.session())
   const fetch = realm.fetch as ((...args: unknown[]) => Promise<unknown>) | undefined

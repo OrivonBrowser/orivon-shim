@@ -6,9 +6,10 @@ import { PIPE_BUF } from '../waiting/conduit.js'
 import { PipeEnd } from '../waiting/pipe.js'
 import { live } from '../call.js'
 import type { Call, OpenFile } from '../types.js'
-import { FDFLAG_APPEND } from '../stream.js'
+import { FDFLAG_APPEND, FDFLAG_NONBLOCK } from '../stream.js'
 import { memoryFileFd } from '../vfs/anonymous.js'
 import { DirectoryFile } from '../vfs/directory.js'
+import { FifoFile } from '../vfs/fifo.js'
 import { fail } from '../vfs/errno.js'
 import { vfsFor } from '../vfs/index.js'
 import { Positioned } from '../vfs/positioned.js'
@@ -28,6 +29,15 @@ const PIECE = 1 << 20
 
 const int = (value: bigint): number => Number(BigInt.asIntN(32, value))
 const size = (value: bigint): number => Number(BigInt.asUintN(32, value))
+
+/**
+ * What of `data` goes into `target` now: of a pipe only what it has room for, counted as Linux counts it, so that a
+ * program with one thread drains it and comes back. A broken pipe takes the write, which says so.
+ */
+function fitting (target: OpenFile, data: Uint8Array): Uint8Array {
+  if (!(target instanceof PipeEnd || target instanceof FifoFile)) return data
+  return target.readiness().error !== 0 || target.room === 0 ? data : data.subarray(0, target.room)
+}
 
 /** A regular file, the only thing with offsets to copy between. */
 function regular (file: OpenFile): Positioned {
@@ -130,7 +140,7 @@ const splice: LinuxHandler = async (call, fdIn, offIn, fdOut, offOut, length, fl
   if (source instanceof Positioned) {
     const input = cursor(call, source, offIn)
     const data = await source.readAt(input.at, most)
-    const written = data.length === 0 ? 0 : await target.write(call, data)
+    const written = data.length === 0 ? 0 : await target.write(call, fitting(target, data))
     await input.done(input.at + written)
     return written
   }
@@ -144,7 +154,8 @@ const splice: LinuxHandler = async (call, fdIn, offIn, fdOut, offOut, length, fl
 
   const pass = async (data: Uint8Array): Promise<number> => {
     if (data.length === 0) return 0
-    if (output === undefined) return await target.write(call, data)
+    // What a source that cannot be looked at gave is gone from it, so it goes in whole.
+    if (output === undefined) return await target.write(call, look === undefined ? data : fitting(target, data))
     let written = 0
     try {
       while (written < data.length) written += await (target as Positioned).writeAt(output.at + written, data.subarray(written))
@@ -173,7 +184,11 @@ const tee: LinuxHandler = async (call, fdIn, fdOut, length, flagsArg) => {
   if (size(length) === 0) return 0
   if ((flags & SPLICE_F_NONBLOCK) !== 0 && !target.readiness().writable) return -E.AGAIN
   const data = await source.peek(call, Math.min(size(length), 65_536), (flags & SPLICE_F_NONBLOCK) !== 0)
-  return data.length === 0 ? 0 : await target.write(call, data)
+  if (data.length === 0) return 0
+  // A full pipe that is not to be waited on answers the write itself.
+  if ((target.flags & FDFLAG_NONBLOCK) === 0) await call.wait([target], () => target.readiness().writable || target.readiness().error !== 0 ? true : undefined)
+  live(call)
+  return await target.write(call, fitting(target, data))
 }
 
 const vmsplice: LinuxHandler = async (call, fdArg, iov, count, flagsArg) => {
@@ -185,11 +200,10 @@ const vmsplice: LinuxHandler = async (call, fdArg, iov, count, flagsArg) => {
   // Asked not to wait: a pipe that would make the caller wait says so.
   if ((int(flagsArg) & SPLICE_F_NONBLOCK) !== 0 && !file.readiness()[writing ? 'writable' : 'readable']) return -E.AGAIN
   // As on Linux, what the pipe has room for goes in and is counted: a program with one thread drains it and comes back.
-  if (writing && file instanceof PipeEnd) {
+  if (writing && (file instanceof PipeEnd || file instanceof FifoFile)) {
     await call.wait([file], () => file.readiness().writable ? true : undefined)
     live(call)
-    const data = call.memory.gather(iovecs)
-    return await file.write(call, file.readiness().error !== 0 ? data : data.subarray(0, file.room))
+    return await file.write(call, fitting(file, call.memory.gather(iovecs)))
   }
   if (writing) return await file.write(call, call.memory.gather(iovecs))
   const data = await file.read(call, iovecs.reduce((sum, one) => sum + one.len, 0))

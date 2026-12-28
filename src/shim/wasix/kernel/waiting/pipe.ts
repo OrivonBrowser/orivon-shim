@@ -23,6 +23,11 @@ export abstract class PipeEnd extends KernelFile {
     this.#stop = conduit.onChange(() => this.changed())
   }
 
+  abstract readonly end: 'read' | 'write'
+
+  /** The queue between the two ends, for a kernel's part that stands at the other. */
+  get pipe (): Conduit { return this.conduit }
+
   get capacity (): number { return this.conduit.capacity }
 
   /** The bytes a write takes now without waiting. */
@@ -38,6 +43,8 @@ export abstract class PipeEnd extends KernelFile {
 }
 
 class PipeReader extends PipeEnd {
+  readonly end = 'read'
+
   constructor (conduit: Conduit) {
     super(conduit, SHARED | RIGHT.FD_READ)
   }
@@ -67,6 +74,7 @@ class PipeReader extends PipeEnd {
 }
 
 class PipeWriter extends PipeEnd {
+  readonly end = 'write'
   readonly #stopBudget: () => void
 
   constructor (conduit: Conduit) {
@@ -96,6 +104,11 @@ class PipeWriter extends PipeEnd {
     this.detach()
     this.conduit.end()
   }
+}
+
+/** One end of a pipe whose other the kernel holds. */
+export function pipeEnd (conduit: Conduit, end: 'read' | 'write'): KernelFile {
+  return end === 'read' ? new PipeReader(conduit) : new PipeWriter(conduit)
 }
 
 export function createPipe (budget?: Budget): readonly [reading: KernelFile, writing: KernelFile] {

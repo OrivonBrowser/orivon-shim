@@ -29,7 +29,7 @@ describe('a file another made between the look and the create', () => {
     const call = { thread: {}, process: { umask: 0o22, pid: 1, cwd: '/' } } as unknown as Call
     here.of(vfs).willCreate(call.thread, 0o600)
     await (await here.of(vfs).openPath(vfs, call, { base: '/', path: 'd/new', follow: true, oflags: Oflags.CREAT, rights: 64n, fdflags: 0 })).release()
-    expect((await vfs.stat('/', 'd/new', true)).mode).not.toBe(0o600)
+    expect((await vfs.stat('/', 'd/new', true, undefined)).mode).not.toBe(0o600)
   })
 })
 

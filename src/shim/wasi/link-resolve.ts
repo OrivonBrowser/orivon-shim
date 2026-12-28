@@ -95,6 +95,7 @@ export function * resolveAt (
   return {
     path,
     trailingSlash: lexical.trailingSlash,
+    ...path === base.path ? { isBase: true } : {},
     ...deep ? { again: () => resolveAt(ctx, base, guestPath, true) } : { nofollow: true }
   }
 }

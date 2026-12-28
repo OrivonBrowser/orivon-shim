@@ -4,6 +4,7 @@
 
 import { Buffer } from 'buffer'
 import { codedError } from '../node-errors.js'
+import { INVALID_LINE_CONTENT } from './header-tokens.js'
 import { createConnection as netConnection } from '../net/net.js'
 import { createConnectFactory, kDial, type NetDialFn } from '../net/socket.js'
 import { connectTls } from '../net/tls.js'
@@ -79,6 +80,8 @@ export function openTunnel (config: ProxyConfig, options: ConnectionOptions, tls
   }
   if (timeout !== 0) proxy.setTimeout(timeout, onTimeout)
 
+  // A space would end the target early on the request line.
+  if (INVALID_LINE_CONTENT.test(target) || target.includes(' ')) { fail(codedError(TypeError, 'ERR_INVALID_CHAR', 'Invalid character in the message line')); return }
   const lines = [`CONNECT ${target} HTTP/1.1`]
   if (config.auth !== undefined) lines.push(`proxy-authorization: ${config.auth}`)
   if (keepAlive) lines.push('proxy-connection: keep-alive')

@@ -23,7 +23,7 @@ import type { IncomingMessage } from './message.js'
 import type { ServerResponse } from './server-response.js'
 import { codedError, connResetError } from '../node-errors.js'
 import type { Socket } from '../net/socket.js'
-import { frameHere, fromEventLoop } from '../uncaught.js'
+import { frameHere, fromEventLoop, throwUncaught } from '../uncaught.js'
 import { born, callIn, gone, inFrame } from '../net/frames.js'
 
 /** What a connection needs from its server: the timeouts, the classes to build, and the events to raise. */
@@ -157,9 +157,16 @@ export class HttpConnection {
   private parse (chunk: Uint8Array): void {
     let rest = chunk
     while (rest.length > 0) {
+      // Node's parser stays closed: what arrives later is refused as what came with the request is.
+      if (this.parser === null && this.closes && this.refusesAfterClose(rest)) return
       this.parser ??= this.newParser()
       const parser = this.parser
-      parser.write(rest)
+      try {
+        parser.write(rest)
+      } catch (error) {
+        // An app's body listener threw. The parser has read on, so the connection does too.
+        throwUncaught(error)
+      }
       if (this.gone || this.upgraded || this.failure !== null) return
       if (!parser.finished) {
         if (parser.midMessage) this.startRequestClock()
@@ -167,11 +174,7 @@ export class HttpConnection {
       }
       rest = parser.takeRest()
       this.parser = null
-      // Node's parser reads on after a request that closes its connection only to refuse what is there, past blank lines.
-      if (this.closes && this.host.insecureHTTPParser !== true && rest.some((byte) => byte !== 13 && byte !== 10)) {
-        this.clientError(codedError(Error, 'HPE_CLOSED_CONNECTION', 'Parse Error: Data after `Connection: close`'))
-        return
-      }
+      if (this.closes && this.refusesAfterClose(rest)) return
       this.settle()
       if (this.ending) return
     }
@@ -179,6 +182,14 @@ export class HttpConnection {
 
   /** The request read last asked for the connection to close. */
   private closes = false
+
+  /** Node's parser reads on after a request that closes its connection only to refuse what is there, past blank lines. */
+  private refusesAfterClose (bytes: Uint8Array): boolean {
+    if (this.host.insecureHTTPParser === true) return false
+    if (!bytes.some((byte) => byte !== 13 && byte !== 10)) return false
+    this.clientError(codedError(Error, 'HPE_CLOSED_CONNECTION', 'Parse Error: Data after `Connection: close`'))
+    return true
+  }
 
   private newParser (): HttpRequestParser {
     return new HttpRequestParser({

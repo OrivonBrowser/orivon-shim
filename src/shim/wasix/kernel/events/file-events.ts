@@ -208,6 +208,12 @@ export class FileEvents {
     if (open !== undefined) this.#touch(open.entry, mask)
   }
 
+  /** Answers where what `file` is open on is now, renames followed; undefined where it was not told of. */
+  follow (file: OpenFile): (() => string) | undefined {
+    const entry = this.#open.get(file)?.entry
+    return entry === undefined ? undefined : () => entry.path
+  }
+
   pathOf (file: OpenFile): string | undefined {
     return this.#open.get(file)?.entry.path
   }

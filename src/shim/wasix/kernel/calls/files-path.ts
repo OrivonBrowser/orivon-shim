@@ -50,24 +50,24 @@ export const filePathCalls: CallFamily = {
   async path_filestat_set_times (call: Call, fd: number, lookup: number, path: number, pathLen: number,
     atim: bigint, mtim: bigint, flags: number) {
     const set = { atim: BigInt.asUintN(64, atim), mtim: BigInt.asUintN(64, mtim), flags }
-    await vfsFor(call.kernel).setTimes(baseOf(call, fd), readPath(call.memory, path, pathLen), (lookup & FOLLOW) !== 0, set)
+    await vfsFor(call.kernel).setTimes(baseOf(call, fd), readPath(call.memory, path, pathLen), (lookup & FOLLOW) !== 0, set, call)
     return SUCCESS
   },
   async path_create_directory (call: Call, fd: number, path: number, pathLen: number) {
     const asked = readPath(call.memory, path, pathLen)
-    await makeDirectory(vfsFor(call.kernel), baseOf(call, fd), asked, takeMode(call, 0o777))
+    await makeDirectory(vfsFor(call.kernel), call, baseOf(call, fd), asked, takeMode(call, 0o777))
     return SUCCESS
   },
   async path_remove_directory (call: Call, fd: number, path: number, pathLen: number) {
-    await removeDirectory(vfsFor(call.kernel), baseOf(call, fd), readPath(call.memory, path, pathLen))
+    await removeDirectory(vfsFor(call.kernel), call, baseOf(call, fd), readPath(call.memory, path, pathLen))
     return SUCCESS
   },
   async path_unlink_file (call: Call, fd: number, path: number, pathLen: number) {
-    await unlinkFile(vfsFor(call.kernel), baseOf(call, fd), readPath(call.memory, path, pathLen))
+    await unlinkFile(vfsFor(call.kernel), call, baseOf(call, fd), readPath(call.memory, path, pathLen))
     return SUCCESS
   },
   async path_rename (call: Call, oldFd: number, oldPath: number, oldLen: number, newFd: number, newPath: number, newLen: number) {
-    await renamePath(vfsFor(call.kernel),
+    await renamePath(vfsFor(call.kernel), call,
       baseOf(call, oldFd), readPath(call.memory, oldPath, oldLen),
       baseOf(call, newFd), readPath(call.memory, newPath, newLen))
     return SUCCESS
@@ -80,14 +80,14 @@ export const filePathCalls: CallFamily = {
     const from = readPath(call.memory, oldPath, oldLen)
     const toBase = baseOf(call, newFd)
     const to = readPath(call.memory, newPath, newLen)
-    const { place } = await vfs.resolve(fromBase, from, false)
+    const { place } = await vfs.resolve(fromBase, from, false, call)
     // A file opened with no name is named through its descriptor.
     if (follow && place.kind === 'descriptor') await linkUnnamed(vfs, call, call.fds.need(place.fd).file, toBase, to)
-    else await makeHardLink(vfs, fromBase, from, follow, toBase, to)
+    else await makeHardLink(vfs, call, fromBase, from, follow, toBase, to)
     return SUCCESS
   },
   async path_symlink (call: Call, target: number, targetLen: number, fd: number, path: number, pathLen: number) {
-    await makeSymlink(vfsFor(call.kernel), readPath(call.memory, target, targetLen), baseOf(call, fd), readPath(call.memory, path, pathLen))
+    await makeSymlink(vfsFor(call.kernel), call, readPath(call.memory, target, targetLen), baseOf(call, fd), readPath(call.memory, path, pathLen))
     return SUCCESS
   },
   async path_readlink (call: Call, fd: number, path: number, pathLen: number, buf: number, bufLen: number, usedPtr: number) {
@@ -120,7 +120,7 @@ export const filePathCalls: CallFamily = {
     const stat = await vfs.stat(call.process.cwd, text, true, call)
     if (stat.filetype !== Filetypes.DIRECTORY) fail('ENOTDIR')
     if (!allows(stat, MAY.EXEC)) fail('EACCES')
-    const { path: resolved } = await vfs.resolve(call.process.cwd, text, true)
+    const { path: resolved } = await vfs.resolve(call.process.cwd, text, true, call)
     live(call)
     call.process.cwd = resolved
     ;(call.process as KernelProcess).cwdRemoved = undefined

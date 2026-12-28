@@ -6,7 +6,7 @@
 // A value is walked the way ports are (`deep-map.ts`): a signal in plain objects, arrays, Maps and Sets, at any depth.
 
 import { anySignalMarked, isAbortSignal, isTransferableAbortSignal, markTransferableAbortSignal } from '../transferable-signal.js'
-import { mapDeep } from './deep-map.js'
+import { asWire, mapDeep } from './deep-map.js'
 
 const WIRE = 'orivon:abort-signal'
 
@@ -38,11 +38,11 @@ export function carrySignals (value: unknown, list: readonly unknown[]): Carried
     if (!isAbortSignal(item)) { carried.push(item); continue }
     if (!isTransferableAbortSignal(item)) throw refusedTransfer('Found invalid value in transferList.')
     if (packed.has(item)) throw refusedTransfer('Transfer list contains duplicate AbortSignal')
-    if (item.aborted) { packed.set(item, { [WIRE]: { aborted: true, reason: item.reason } }); continue }
+    if (item.aborted) { packed.set(item, asWire({ [WIRE]: { aborted: true, reason: item.reason } })); continue }
     const { port1, port2 } = new MessageChannel()
     // Where the platform's ports hold a process open (Node), these must not: nothing else waits for them.
     ;(port1 as { unref?: () => void }).unref?.()
-    packed.set(item, { [WIRE]: { aborted: false, port: port2 } })
+    packed.set(item, asWire({ [WIRE]: { aborted: false, port: port2 } }))
     carried.push(port2)
     listening.push(() => {
       item.addEventListener('abort', () => {

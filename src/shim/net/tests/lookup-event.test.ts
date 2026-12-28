@@ -1,7 +1,7 @@
 // The 'lookup' event of a connect by name that names no `lookup` of its own, beside Node's.
 
 import * as nodeNet from 'node:net'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Socket, kDial } from '../socket.js'
 import { createFakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
 
@@ -32,5 +32,36 @@ describe("the 'lookup' event of a connect by name", () => {
     const refused = Object.assign(new Error('no such host'), { name: 'OrivonError', code: 'unreachable', platformCode: 'ENOTFOUND' })
     const shim = new Socket({ [kDial]: async () => { throw refused } }).connect(1, 'a..b')
     expect(await record(shim as unknown as nodeNet.Socket)).toEqual(real)
+  })
+})
+
+describe("a 'lookup' listener on a connect by name the browser dials", () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  function resolving (address: string, reached = address): { socket: () => Socket, dials: string[] } {
+    vi.stubGlobal('orivon', { net: { lookup: async () => [{ address, family: 'IPv4' }] } })
+    const dials: string[] = []
+    return { dials, socket: () => new Socket({ [kDial]: async ({ host }) => { dials.push(host); return createFakeTcpSocket({ remoteAddress: reached }).socket } }) }
+  }
+
+  it('hears the address before anything is dialled, and may stop the dial', async () => {
+    const broker = resolving('127.0.0.1')
+    const socket = broker.socket().connect(80, 'inward.test')
+    const heard: unknown[] = []
+    socket.on('lookup', (_error, address) => { heard.push(address); socket.destroy() })
+    socket.write('request')
+    socket.on('error', () => {})
+    await new Promise((resolve) => socket.once('close', resolve))
+    expect(heard).toEqual(['127.0.0.1'])
+    expect(broker.dials).toEqual([])
+  })
+
+  it('hears it once where the connect goes to that address, and again where it goes to another', async () => {
+    for (const [reached, expected] of [['192.0.2.1', ['192.0.2.1']], ['192.0.2.2', ['192.0.2.1', '192.0.2.2']]] as const) {
+      const broker = resolving('192.0.2.1', reached)
+      const log = await record(broker.socket().connect(80, 'name.test') as unknown as nodeNet.Socket)
+      expect(log.filter(([what]) => what === 'lookup').map(([, , address]) => address)).toEqual(expected)
+      expect(broker.dials).toEqual(['name.test'])
+    }
   })
 })

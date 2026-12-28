@@ -251,7 +251,12 @@ describe('exporting what the key allows', () => {
     ['a cipher that does not exist', { format: 'pem', type: 'pkcs8', cipher: 'foo', passphrase: 'x' }],
     ['a DER PKCS#1 with a cipher', { format: 'der', type: 'pkcs1', cipher: 'aes-256-cbc', passphrase: 'x' }],
     ['a DER SEC1 with a cipher', { format: 'der', type: 'sec1', cipher: 'aes-256-cbc', passphrase: 'x' }],
-    ['a public key with a cipher', { format: 'pem', type: 'spki', cipher: 'aes-256-cbc', passphrase: 'x' }]
+    ['a public key with a cipher', { format: 'pem', type: 'spki', cipher: 'aes-256-cbc', passphrase: 'x' }],
+    ['a null cipher', { format: 'pem', type: 'pkcs8', cipher: null }],
+    ['a null cipher and a null passphrase', { format: 'pem', type: 'pkcs8', cipher: null, passphrase: null }],
+    ['a JWK with a null cipher', { format: 'jwk', cipher: null }],
+    ['a JWK with a cipher alone', { format: 'jwk', cipher: 'aes-256-cbc' }],
+    ['a JWK with a passphrase alone', { format: 'jwk', passphrase: 'x' }]
   ]
   it.each(calls)('%s gives the key Node gives', (_label, options) => {
     const shimmed = keys(shim).map(([name, key]) => `${name}: ${outcome(() => key.export(options as never))}`)

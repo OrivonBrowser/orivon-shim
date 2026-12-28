@@ -86,8 +86,8 @@ describe('a device, or a descriptor by its path', () => {
     const asked: string[] = []
     const never = new Proxy({}, { get: (_, name) => async () => { asked.push(String(name)); await new Promise(() => {}) } }) as RealDiskFs['orivon']['fs']
     const vfs = new Vfs(never)
-    for (const path of ['/dev/null', '/dev/urandom']) expect((await vfs.resolve('/', path, true)).path).toBe(path)
-    expect((await vfs.resolve('/', '/dev/fd/5', true)).path).toBe('/proc/self/fd/5')
+    for (const path of ['/dev/null', '/dev/urandom']) expect((await vfs.resolve('/', path, true, undefined)).path).toBe(path)
+    expect((await vfs.resolve('/', '/dev/fd/5', true, undefined)).path).toBe('/proc/self/fd/5')
     await (await open(vfs, '/dev/null')).release()
     expect(asked).toEqual([])
   })
@@ -97,7 +97,7 @@ describe('an exclusive create', () => {
   it('is one call where the name is new, and is refused where a link has it', async () => {
     const { vfs, calls } = await counted()
     await open(vfs, 'warm', Oflags.CREAT | Oflags.EXCL, 64n).then(async (file) => { await file.release() })
-    await makeSymlink(vfs, 'nowhere', '/', 'link')
+    await makeSymlink(vfs, undefined, 'nowhere', '/', 'link')
     calls.length = 0
     await (await open(vfs, 'fresh', Oflags.CREAT | Oflags.EXCL, 64n)).release()
     expect(calls.filter((name) => name === 'stat')).toEqual([])
@@ -113,13 +113,13 @@ describe('the links of the site', () => {
     await made.orivon.fs.mkdir('real')
     await made.orivon.fs.writeFile('real/f', new TextEncoder().encode('through'))
     // A first path reads the links, before the ones below exist.
-    await vfs.stat('/', 'real/f', true)
+    await vfs.stat('/', 'real/f', true, undefined)
     for (const [key, target] of [['to-file', 'real/f'], ['to-folder', '/orivon/app/real']] as const) {
       await made.orivon.fs.writeFile(`${LINK_DIR}/${entryNameFor(key)}`, encodeEntry({ path: key, target }))
       await made.orivon.fs.writeFile(key, new Uint8Array())
     }
-    expect((await vfs.stat('/', 'to-folder/f', true)).size).toBe(7n)
-    expect((await vfs.stat('/', 'to-file', true)).size).toBe(7n)
-    expect((await vfs.stat('/', 'to-file', false)).filetype).toBe(7)
+    expect((await vfs.stat('/', 'to-folder/f', true, undefined)).size).toBe(7n)
+    expect((await vfs.stat('/', 'to-file', true, undefined)).size).toBe(7n)
+    expect((await vfs.stat('/', 'to-file', false, undefined)).filetype).toBe(7)
   })
 })

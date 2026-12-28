@@ -47,6 +47,8 @@ export const pagesOf = (bytes: number): number => Math.ceil(bytes / PAGE)
 
 export class Mappings {
   readonly arena: Arena
+  /** Told after a mapping is made, moved, resized or gone. */
+  readonly watchers = new Set<() => void>()
   readonly #of = new Map<Process, Mapping[]>()
 
   /** What is still being written back to where a region came from. */
@@ -56,6 +58,10 @@ export class Mappings {
   constructor (kernel: Kernel) {
     this.#kernel = kernel
     this.arena = arenaFor(kernel)
+  }
+
+  #told (): void {
+    for (const told of this.watchers) told()
   }
 
   get writeBackMs (): number { return writeBackMs(this.#kernel) }
@@ -104,6 +110,7 @@ export class Mappings {
     }
     region.maps++
     list.push({ address, length: pagesOf(length) * PAGE, region, prot })
+    this.#told()
     return address
   }
 
@@ -111,6 +118,7 @@ export class Mappings {
     const { region } = mapping
     region.maps--
     const synced = this.track(region.unmapped?.(process, sync))
+    this.#told()
     return [synced, region.maps === 0 ? this.track(region.unused()) : undefined]
   }
 
@@ -199,7 +207,8 @@ export class Mappings {
     if (!move || region.maps > 1 || region.sync !== undefined || region.inherited !== undefined) throw fail(E.NOMEM)
     const next = this.anonymous(length)
     this.arena.bytes(next.address, old).set(this.arena.bytes(address, old))
-    this.map(process, next, next.address, length)
+    this.map(process, next, next.address, length, mapping.prot)
+    if (mapping.inherit === false) this.forks(this.at(process, next.address)!, false)
     this.unmap(process, address, old)
     return next.address
   }
@@ -209,15 +218,16 @@ export class Mappings {
     const list = this.#of.get(process)
     const index = list?.indexOf(mapping) ?? -1
     if (list === undefined || index < 0) throw fail(E.FAULT)
-    list.splice(index, 1, { address: mapping.address, length: end - mapping.address, region: mapping.region })
+    list.splice(index, 1, { ...mapping, length: end - mapping.address })
+    this.#told()
     return address
   }
 
   /** `fork`: the child has the parent's mappings, of the same regions. */
   fork (parent: Process, child: Process): void {
-    for (const { address, length, region, inherit } of this.of(parent)) {
+    for (const { address, length, region, inherit, prot } of this.of(parent)) {
       if (inherit === false) continue
-      this.map(child, region, address, length)
+      this.map(child, region, address, length, prot)
       region.inherited?.(child)
     }
   }

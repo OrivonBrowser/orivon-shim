@@ -5,10 +5,15 @@ import { createScreen } from '../screen.js'
 
 function page () {
   const listeners: Array<(event: { screenX: number, screenY: number }) => void> = []
+  const resized: Array<() => void> = []
   return {
     screen: { width: 1920, height: 1080, availWidth: 1920, availHeight: 1040, availLeft: 0, availTop: 40, colorDepth: 30, orientation: { angle: 90 } },
     devicePixelRatio: 2,
-    addEventListener: (_type: string, listener: (event: { screenX: number, screenY: number }) => void) => { listeners.push(listener) },
+    addEventListener: (type: string, listener: (event: { screenX: number, screenY: number }) => void) => {
+      if (type === 'resize') resized.push(listener as unknown as () => void)
+      else listeners.push(listener)
+    },
+    resize: () => { for (const listener of resized) listener() },
     move: (screenX: number, screenY: number) => { for (const listener of listeners) listener({ screenX, screenY }) }
   }
 }
@@ -46,6 +51,17 @@ describe('screen', () => {
   it('in a realm with no screen the display is empty, not missing', () => {
     const screen = createScreen({})
     expect(screen.getPrimaryDisplay()).toMatchObject({ bounds: { x: 0, y: 0, width: 0, height: 0 }, scaleFactor: 1, rotation: 0 })
+  })
+
+  it('tells display-metrics-changed to a listener added after removeAllListeners', () => {
+    const realm = page()
+    const screen = createScreen(realm)
+    screen.removeAllListeners()
+    const seen: unknown[] = []
+    screen.on('display-metrics-changed', (_event: unknown, _display: unknown, changed: unknown) => { seen.push(changed) })
+    realm.screen.width = 1280
+    realm.resize()
+    expect(seen.length).toBeGreaterThan(0)
   })
 
   it('is an emitter that keeps a listener, and any other member throws by name', () => {

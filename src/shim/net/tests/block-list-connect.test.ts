@@ -11,6 +11,7 @@ import type { TcpSocket } from '../../../contracts/handles.js'
 import { createFakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
 import { asLinuxErrno } from '../../tests/support/linux-errno.js'
 import { BlockList } from '../block-list.js'
+import { isIP } from '../isip.js'
 import { Socket, createConnectFactory, kDial, type NetDialFn } from '../socket.js'
 import { connectTls } from '../tls.js'
 
@@ -56,7 +57,8 @@ function broker (decide: (host: string) => Verdict = () => 'ok'): { dial: NetDia
   const dial: NetDialFn = async (options) => {
     dials.push(options.host)
     switch (decide(options.host)) {
-      case 'ok': return createFakeTcpSocket({ remoteAddress: options.host, remotePort: options.port }).socket as TcpSocket
+      // The browser says which address it reached: the one it was given, or the one it picked for a name.
+      case 'ok': return createFakeTcpSocket({ remoteAddress: isIP(options.host) === 0 ? '93.184.216.34' : options.host, remotePort: options.port }).socket as TcpSocket
       case 'refuse': throw failure('unreachable', 'ECONNREFUSED')
       case 'deny': throw failure('denied')
     }
@@ -348,7 +350,7 @@ describe('a connect to a name, under a list', () => {
     const { log, dials, socket } = await connectTo('a.test', ['10.0.0.1'])
     expect(dials).toEqual(['a.test'])
     expect(names(log)).toEqual(['connect'])
-    expect(socket.remoteAddress).toBe('a.test')
+    expect(socket.remoteAddress).toBe('93.184.216.34')
     expect(asked).toEqual(['a.test'])
   })
 
@@ -514,6 +516,21 @@ describe('a name the browser dials, under a list: the address it picked is check
     expect(log).toEqual([blockedAt('192.168.1.50'), ['close', true]])
   })
 
+  // Through a proxy or a tunnel the name is looked up at the far end, and the browser may have no address to report.
+  it.each(['rebind.test', ''])('fails a connect by name whose reached address the browser reports as %j', async (reported) => {
+    install({ 'rebind.test': [v4('93.184.216.34')] })
+    const { log, handles, called } = await connectTo('rebind.test', ['10.0.0.7'], () => reported)
+    expect(log).toEqual([blockedAt('rebind.test'), ['close', true]])
+    expect(handles[0]?.closed()).toBe(true)
+    expect(called).toEqual([])
+  })
+
+  it('leaves such a connect alone under a list that holds nothing, and one to an address it has already checked', async () => {
+    install({ 'rebind.test': [v4('93.184.216.34')] })
+    expect(names((await connectTo('rebind.test', [], () => 'rebind.test')).log)).toEqual(['connect'])
+    expect(names((await connectTo('93.184.216.34', ['10.0.0.7'], () => '')).log)).toEqual(['connect'])
+  })
+
   it('checks the pick in its own family, an IPv6 one by an IPv6 rule and a mapped IPv4 one by the IPv4 rule', async () => {
     install({ 'dual.test': [v4('93.184.216.34')] })
     const v6 = await connectTo('dual.test', ['2001:db8::7'], () => '2001:db8::7')
@@ -535,7 +552,8 @@ describe('a name the browser dials, under a list: the address it picked is check
     install({ 'dual.test': [v4('93.184.216.34')] })
     const { dial, dials } = pickingBroker(() => '10.0.0.7')
     const socket = createConnectFactory(dial)({ host: 'dual.test', port: 8080 })
-    expect(names(await record(socket))).toEqual(['lookup', 'connect'])
+    // 'lookup' names the address resolved before the dial, then the other one the browser reached.
+    expect(names(await record(socket))).toEqual(['lookup', 'lookup', 'connect'])
     expect(dials).toEqual(['dual.test'])
     expect(socket.remoteAddress).toBe('10.0.0.7')
   })

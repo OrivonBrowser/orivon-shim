@@ -12,9 +12,11 @@ interface MediaLike {
   readonly paused: boolean
   readonly ended?: boolean
   readonly volume?: number
+  readonly isConnected?: boolean
+  addEventListener?: (type: string, listener: () => void) => void
 }
 
-interface NodeLike { readonly context?: { readonly destination: unknown, createGain: () => GainLike, readonly startRendering?: unknown } }
+interface NodeLike { readonly context?: { readonly destination: unknown, createGain: () => GainLike, readonly startRendering?: unknown, readonly state?: string } }
 interface GainLike { readonly gain: { value: number }, connect: (to: unknown) => unknown }
 
 interface AudioRealm {
@@ -66,9 +68,31 @@ export function createPageAudio (realm: () => RealmGlobal | undefined): PageAudi
     }
   }
 
+  /** The elements whose stopping is listened for. */
+  const followed = new WeakSet<MediaLike>()
+
+  /** Lets go of an element that has stopped outside the page: nothing holds it but the app, and `play` brings it back. */
+  const release = (element: MediaLike): void => {
+    // A pause is told later, and the element may play again by then.
+    if (element.isConnected !== false || (!element.paused && element.ended !== true)) return
+    played.delete(element)
+    silenced.get(element)?.()
+    silenced.delete(element)
+  }
+
+  const keep = (element: MediaLike): void => {
+    played.add(element)
+    silence(element)
+    if (followed.has(element)) return
+    followed.add(element)
+    for (const type of ['pause', 'ended']) element.addEventListener?.(type, () => { release(element) })
+  }
+
   const gainOf = (context: NonNullable<NodeLike['context']>, connect: (this: NodeLike, to: unknown) => unknown): GainLike => {
     let gain = gains.get(context)
     if (gain === undefined) {
+      // A closed context makes no more sound.
+      for (const held of gains.keys()) if ((held as { state?: string }).state === 'closed') gains.delete(held)
       gain = context.createGain()
       gain.gain.value = muted ? 0 : 1
       gains.set(context, gain)
@@ -87,15 +111,12 @@ export function createPageAudio (realm: () => RealmGlobal | undefined): PageAudi
       wrapped.add(element)
       const play = element.play
       element.play = function (this: unknown): unknown {
-        played.add(this as MediaLike)
-        silence(this as MediaLike)
+        keep(this as MediaLike)
         return play.call(this)
       }
     }
     page.document?.addEventListener?.('play', (event) => {
-      const target = event.target as unknown as MediaLike
-      played.add(target)
-      silence(target)
+      keep(event.target as unknown as MediaLike)
     }, true)
     const node = view.AudioNode?.prototype
     if (node === undefined || wrapped.has(node)) return

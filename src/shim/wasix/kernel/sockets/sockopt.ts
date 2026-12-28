@@ -347,12 +347,20 @@ const SOCKET_ENTRIES: ReadonlyArray<[string, Entry]> = [
     set: ({ socket, bytes }) => {
       const end = bytes.indexOf(0)
       const name = new TextDecoder().decode(end === -1 ? bytes : bytes.subarray(0, end))
-      if (name === '') { socket.options.kept.delete(key(SOL_SOCKET, SO.BINDTODEVICE)); return }
+      if (name === '') { socket.options.kept.delete(key(SOL_SOCKET, SO.BINDTODEVICE)); socket.options.device = 0; return }
       if (name !== 'lo' && name !== 'eth0') fail('NODEV')
+      socket.options.device = name === 'lo' ? 1 : 2
       socket.options.kept.set(key(SOL_SOCKET, SO.BINDTODEVICE), new TextEncoder().encode(`${name}\0`))
     }
   }],
-  int(SOL_SOCKET, SO.BINDTOIFINDEX, { least: 0, most: 2 }),
+  int(SOL_SOCKET, SO.BINDTOIFINDEX, { least: 0, most: 2 }, {
+    set: ({ socket, int }) => {
+      const index = int()
+      if (index < 0 || index > 2) fail('INVAL')
+      socket.options.kept.set(key(SOL_SOCKET, SO.BINDTOIFINDEX), index)
+      socket.options.device = index
+    }
+  }),
   [key(SOL_SOCKET, SO.LINGER), {
     get: ({ socket }) => {
       const ns = socket.options.times.get(Option.LINGER)

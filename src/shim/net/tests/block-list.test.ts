@@ -230,13 +230,25 @@ describe('net.BlockList beside real Node', () => {
       return [outcomes, list.rules]
     }],
     ['fromJSON(IPv6 rules, in any case, with a zone, mapped)', (list) => {
-      list.fromJSON(['Address: IPv6 2001:db8::1', 'Subnet: IPv6 2001:db8::/32', 'Range: IPv6 ::1-::5', 'Address: IPv6 fe80::1%eth0', 'Address: ipv6 ::1', 'address: IPv6 ::2', 'Address: IPv6 ::ffff:1.2.3.4', 'Address: IPv4 ::1', 'Subnet: IPv6 1.2.3.4/8', 'IPv4 Address: IPv6 ::7'])
+      list.fromJSON(['Address: IPv6 2001:db8::1', 'Subnet: IPv6 2001:db8::/32', 'Range: IPv6 ::1-::5', 'Address: IPv6 fe80::1%eth0', 'Address: ipv6 ::1', 'address: IPv6 ::2',  'Address: IPv4 ::1', 'Subnet: IPv6 1.2.3.4/8', 'IPv4 Address: IPv6 ::7'])
       return list.rules
     }],
     ['mixed rules, newest first', (list) => { list.addAddress('1.1.1.1'); list.addRange('2.2.2.2', '3.3.3.3'); list.addSubnet('4.4.4.0', 24); list.addAddress('::1', 'ipv6'); list.addAddress('1.1.1.1'); return list.rules }],
     ['a subnet with host bits set', (list) => { list.addSubnet('1.2.3.4', 16); list.addSubnet('2001:db8::5', 32, 'ipv6'); return [list.rules, list.check('1.2.9.9'), list.check('1.3.0.0'), list.check('2001:db8:1::', 'ipv6'), list.check('2001:db9::', 'ipv6')] }],
     ['toJSON and JSON.stringify', (list) => { list.addAddress('1.1.1.1'); return [list.toJSON(), JSON.stringify(list), list.toJSON() === list.rules] }]
   ]
+
+  // Unlike Node, which reads only the hex part of a dotted tail and so restores another address, or none.
+  it('restores the IPv4-mapped rules it writes itself', () => {
+    const saved = new BlockList()
+    saved.addAddress('::ffff:1.2.3.4', 'ipv6')
+    saved.addSubnet('::ffff:10.0.0.0', 104, 'ipv6')
+    saved.addRange('::ffff:2.2.2.1', '::ffff:2.2.2.9', 'ipv6')
+    const restored = new BlockList()
+    restored.fromJSON(JSON.stringify(saved))
+    expect([...restored.rules].sort()).toEqual([...saved.rules].sort())
+    expect(['1.2.3.4', '10.9.9.9', '2.2.2.5'].map((address) => restored.check(address))).toEqual([true, true, true])
+  })
 
   it.each(CALLS.map(([name, step]) => [name, step] as const))('%s answers or throws what Node does', (_name, step) => {
     const [shim, node] = both(step)

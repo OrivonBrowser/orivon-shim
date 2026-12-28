@@ -252,11 +252,13 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
   }
 
   async pin (): Promise<void> {
-    while (this.#changing !== undefined) await this.#changing.catch(() => {})
-    await this.appending(false).catch(() => {})
     this.#pinned = true
     // One another writer has already replaced is lost either way.
     await this.#use(async () => {}).catch(() => {})
+    // Once the name is gone an append handle cannot be turned back, and it writes nowhere but at the end. None is turned to
+    // append while its name goes (`Handles.leaves`), so one that is being turned now is the last.
+    while (this.#changing !== undefined) await this.#changing.catch(() => {})
+    await this.appending(false).catch(() => {})
   }
 
   /**
@@ -274,7 +276,12 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
       while (this.#busy > 0) await this.owner.settled()
       const key = this.node?.key
       const old = this.#real
-      if (key === undefined || old === undefined || (append && this.owner.leaves(key))) return
+      if (key === undefined || (append && this.owner.leaves(key))) return
+      // Given back meanwhile: it opens again in the mode asked for, and that looks at what has the name.
+      if (old === undefined) {
+        this.#append = append
+        return
+      }
       for (;;) {
         const changes = this.node?.changes
         const mine = await retryLimited(async () => await old.stat())

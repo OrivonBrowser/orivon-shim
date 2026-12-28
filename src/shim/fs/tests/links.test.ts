@@ -1004,3 +1004,66 @@ describe('two keys that hash to one name', () => {
     expect(fs.readlinkSync('moved')).toBe('to-b')
   })
 })
+
+describe('O_NOFOLLOW', () => {
+  it.each(['worker', 'page'] as const)('refuses a link to every read of a whole file, on the %s', async (twin) => {
+    const { fs, disk: made } = await load(twin)
+    await made.orivon.fs.writeFile('kept', bytes('kept'))
+    await fs.promises.symlink('kept', 'l')
+    const flag = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW
+    expect(await failure(async () => await fs.promises.readFile('l', { flag }))).toMatchObject({ code: 'ELOOP' })
+    expect(await failure(async () => await new Promise((done, fail) => { fs.readFile('l', { flag }, (error, data) => { if (error !== null) fail(error); else done(data) }) }))).toMatchObject({ code: 'ELOOP' })
+    expect(await failure(() => fs.readFileSync('l', { flag }))).toMatchObject({ code: 'ELOOP' })
+    expect(String(await fs.promises.readFile('kept', { flag }))).toBe('kept')
+    expect(String(fs.readFileSync('kept', { flag }))).toBe('kept')
+  })
+})
+
+describe('a file: URL', () => {
+  it('with an encoded slash is refused by every call, as by Node, so it cannot name a folder above the one written', async () => {
+    const { fs, disk: made } = await load('worker')
+    await made.orivon.fs.writeFile('kept', bytes('kept'))
+    await fs.promises.mkdir('served')
+    const url = new URL(`file://${VIRTUAL_ROOT}/served/..%2fkept`)
+    const invalid = { code: 'ERR_INVALID_FILE_URL_PATH' }
+    expect(await failure(() => fs.readFileSync(url))).toMatchObject(invalid)
+    expect(await failure(async () => await fs.promises.readFile(url))).toMatchObject(invalid)
+    expect(await failure(async () => await fs.promises.writeFile(url, 'new'))).toMatchObject(invalid)
+    expect(String(await fs.promises.readFile('kept'))).toBe('kept')
+    expect(await failure(() => fs.readFileSync(new URL('file://elsewhere/kept')))).toMatchObject({ code: 'ERR_INVALID_FILE_URL_HOST' })
+    expect(String(await fs.promises.readFile(new URL(`file://${VIRTUAL_ROOT}/ke%70t`)))).toBe('kept')
+  })
+})
+
+describe('the folders the shim keeps', () => {
+  it.each(['.orivon-shim-links/x', './.orivon-shim-links', `${VIRTUAL_ROOT}/.ORIVON-SHIM-LINKS/x`, 'a/../.orivon-shim-sync/x', '.orivon-shim-root/x'])('are not there for a path of the program (%s)', async (path) => {
+    const { fs, disk: made } = await load('worker')
+    await made.orivon.fs.mkdir(LINK_DIR, { recursive: true })
+    const gone = { code: 'ENOENT' }
+    expect(await failure(async () => await fs.promises.writeFile(path, 'x'))).toMatchObject(gone)
+    expect(await failure(() => fs.writeFileSync(path, 'x'))).toMatchObject(gone)
+    expect(await failure(async () => await fs.promises.mkdir(path, { recursive: true }))).toMatchObject(gone)
+    expect(await failure(async () => await fs.promises.readFile(path))).toMatchObject(gone)
+    expect(fs.existsSync(path)).toBe(false)
+  })
+
+  it('are not reached through a link, while links and hard links go on working', async () => {
+    const { fs } = await load('worker')
+    await fs.promises.symlink('.orivon-shim-links', 'store')
+    expect(await failure(async () => await fs.promises.writeFile('store/x', 'x'))).toMatchObject({ code: 'ENOENT' })
+    await fs.promises.writeFile('a', 'a')
+    await fs.promises.link('a', 'b')
+    await fs.promises.writeFile('b', 'b')
+    await fs.promises.symlink('b', 'l')
+    expect(String(await fs.promises.readFile('a'))).toBe('b')
+    expect(String(await fs.promises.readFile('l'))).toBe('b')
+    expect(await fs.promises.readdir(VIRTUAL_ROOT)).toEqual(['a', 'b', 'l', 'store'])
+  })
+
+  it('a file with the store\'s name is a store with no links', async () => {
+    const { fs, disk: made } = await load()
+    await made.orivon.fs.writeFile(LINK_DIR, bytes(''))
+    await made.orivon.fs.writeFile('kept', bytes('kept'))
+    expect(String(await fs.promises.readFile('kept'))).toBe('kept')
+  })
+})

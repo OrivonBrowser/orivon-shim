@@ -14,7 +14,10 @@ import { inArena, mappingsFor, pagesOf } from '../shared/mappings.js'
 import { MOST_SEGMENTS, segmentsFor, type Segment } from '../shared/sysv.js'
 import type { Call } from '../types.js'
 import { Positioned } from '../vfs/positioned.js'
-import type { LinuxCalls } from './linux.js'
+import { MemoryFile } from '../vfs/memory.js'
+import { behindOwn, mapOwn, unmapOwn } from '../shared/own-memory.js'
+import { caughtUp } from '../sockets/page-server.js'
+import type { LinuxCalls, LinuxHandler } from './linux.js'
 
 const PROT_WRITE = 2
 const MAP_ANON = 0x20
@@ -111,6 +114,7 @@ async function map (call: Call, fd: number, length: number, offset: number, flag
   if (!(file instanceof Positioned) || file.node === undefined) return -E.NODEV
   const write = (prot & PROT_WRITE) !== 0
   if (!file.readable || (write && !file.writable)) return -E.ACCES
+  if (write && file.writeSealed) return -E.PERM
   return await fileRegion(mappings, file.node, file, offset + pagesOf(length) * PAGE, write, (region) => {
     // The program ended while the file loaded: its mappings have gone already.
     if (call.thread.ended || call.process.status !== undefined) {
@@ -125,6 +129,40 @@ async function sync (call: Call, at: number, length: number): Promise<number> {
   const found = mappingsFor(call.kernel).covering(call.process, at, length)
   for (const { region } of found) await region.sync?.()
   return 0
+}
+
+/** No library maps below its second page of 64 KiB, where a program's own data begins; no descriptor is as large unless a program opened that many. */
+const FIRST_MAPPED = PAGE
+/** How a memfd is let go of: unmapped, once who is behind has caught up; the wait alone, before the library takes its lock; the unmapping alone. */
+const LET_GO = { ALL: 0, WAIT: 1, UNMAP: 2 } as const
+
+/** What the library maps in the program's own memory (shared/followed.ts). */
+const followMap: LinuxHandler = async (call, at, length, fd, offset, prot, again) => {
+  if (offset < 0n || address(at) % PAGE !== 0 || length === 0n) return -E.INVAL
+  call.memory.bytes(address(at), address(length))
+  return await followedBy(call).map(call, address(at), address(length), int(fd), Number(offset), int(prot), again !== 0n)
+}
+
+const followMove: LinuxHandler = async (call, at, length, to, newLength, offset) => {
+  // Where it is, it can only grow: what a mapping loses at its end is given back (10027).
+  if (newLength === 0n || (address(to) === address(at) && offset < 0n && address(newLength) <= address(length))) return -E.INVAL
+  call.memory.bytes(address(to), address(newLength))
+  return await followedBy(call).move(call, address(at), address(length), address(to), address(newLength), Number(offset))
+}
+
+/** A memfd the program keeps in its own memory (shared/own-memory.ts): where it lies. */
+const holdMemfd: LinuxHandler = (call, fd, at, length, offset) => {
+  const { file } = call.fds.need(int(fd))
+  if (!(file instanceof MemoryFile) || file.seals === undefined) return -E.NODEV
+  return mapOwn(call.process, file.node, address(at), address(length), Number(offset))
+}
+
+/** That it lies there no more. */
+const letGoOfMemfd = (call: Call, at: bigint, length: bigint, mode: bigint): number | Promise<number> => {
+  const how = int(mode)
+  const behind = how === LET_GO.WAIT ? behindOwn(call.process, address(at), address(length)) : unmapOwn(call.process, address(at), address(length))
+  if (how === LET_GO.UNMAP) return 0
+  return behind.length === 0 ? 0 : caughtUp(call, behind).then(() => 0)
 }
 
 export const linuxShared: LinuxCalls = {
@@ -156,6 +194,9 @@ export const linuxShared: LinuxCalls = {
     segmentsFor(call.kernel).detach(call.process, address(at))
     return 0
   },
+  // A memfd the program keeps in its own memory; programs linked before these numbers call 10025 and 10026, told apart below.
+  10030: holdMemfd,
+  10031: letGoOfMemfd,
   10020: async (call, fd, length, offset, flags, prot) => await map(call, int(fd), address(length), Number(offset), int(flags), int(prot)),
   10021: (call, at, length) => {
     const writing = mappingsFor(call.kernel).unmap(call.process, address(at), address(length))
@@ -173,18 +214,11 @@ export const linuxShared: LinuxCalls = {
     }
     return 0
   },
-  // What the library maps in the program's own memory (shared/followed.ts).
-  10025: async (call, at, length, fd, offset, prot, again) => {
-    if (offset < 0n || address(at) % PAGE !== 0 || length === 0n) return -E.INVAL
-    call.memory.bytes(address(at), address(length))
-    return await followedBy(call).map(call, address(at), address(length), int(fd), Number(offset), int(prot), again !== 0n)
-  },
-  10026: async (call, at, length, to, newLength, offset) => {
-    // Where it is, it can only grow: what a mapping loses at its end is given back (10027).
-    if (newLength === 0n || (address(to) === address(at) && offset < 0n && address(newLength) <= address(length))) return -E.INVAL
-    call.memory.bytes(address(to), address(newLength))
-    return await followedBy(call).move(call, address(at), address(length), address(to), address(newLength), Number(offset))
-  },
+  // Two libraries gave these numbers a meaning each, and programs of both are published: what a call names first tells them
+  // apart. (address, length, fd, ..) follows a mapping, and (fd, address, ..) is a memfd held.
+  10025: (call, first, ...rest) => address(first) >= FIRST_MAPPED ? followMap(call, first, ...rest) : holdMemfd(call, first, ...rest),
+  // (address, length, to, ..) moves a mapping, and (address, length, mode) lets go of a memfd.
+  10026: (call, at, length, third, ...rest) => address(third) > LET_GO.UNMAP ? followMove(call, at, length, third, ...rest) : letGoOfMemfd(call, at, length, third),
   10027: async (call, at, length) => await followedBy(call).unmap(address(at), address(length)),
   10028: async (call, at, length) => await followedBy(call).sync(address(at), address(length)),
   10029: async (call, at, length, prot) => await followedBy(call).protect(address(at), address(length), int(prot))

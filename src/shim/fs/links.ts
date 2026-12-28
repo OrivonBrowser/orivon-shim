@@ -63,6 +63,8 @@ export const liveEntries = (): ReadonlyMap<string, Entry> => entries
 export const deadEntries = (): ReadonlyMap<string, Entry> => dead
 export const entryAt = (key: string): Entry | undefined => entries.get(key)
 export const tableVersion = (): number => version
+/** Whether what was asked for at `since` still speaks of the tables as they are: an answer older than a change to them buries nothing. */
+const current = (since: number | undefined): boolean => since === undefined || since === version
 
 /** The names of the group `id` that lead to its bytes. */
 export function namesOf (id: string): string[] {
@@ -411,10 +413,10 @@ const settled = (key: string): boolean => !isShared() && (entries.has(key) || se
  * file is not empty any more is dead. An empty file may be a link this realm was not told of, so the store is asked.
  * `listing` takes an entry this realm holds as it is: a folder's listing says a kind for each name, and asks nothing for those.
  */
-export async function linkTargetOf (key: string, stat: FileStat, listing = false): Promise<string | undefined> {
+export async function linkTargetOf (key: string, stat: FileStat, listing = false, since?: number): Promise<string | undefined> {
   if (servedAt(key)) return undefined
   if (!isEmptyFile(stat)) {
-    bury(key)
+    if (current(since)) bury(key)
     return undefined
   }
   if (settled(key) || (listing && entries.has(key))) return linkAt(key)
@@ -469,8 +471,8 @@ export function learnLinksSync (key: string): boolean {
 }
 
 /** A path's file is gone: its symbolic link's entry need not be kept. */
-export function forgetMissing (key: string): void {
-  if (linkAt(key) !== undefined) bury(key)
+export function forgetMissing (key: string, since?: number): void {
+  if (current(since) && linkAt(key) !== undefined) bury(key)
 }
 
 /** Has this realm ask the store again before it takes an empty file for one that is no link. */
@@ -508,7 +510,8 @@ function partsOf (text: string): string[] {
 
 /** Whether `text` names anything below the app's root, so a link could be in it: the root alone has nothing to look up. */
 export function namesAnything (text: string): boolean {
-  return (text.startsWith('/') ? belowRoot(text) ?? [text] : partsOf(text)).length > 0
+  // A `..` is judged by where the path has been led, so a path whose text folds back to the root still names something.
+  return (text.startsWith('/') && !partsOf(text).includes('..') ? belowRoot(text) ?? [text] : partsOf(text)).length > 0
 }
 
 /** The components of an absolute path under the virtual root, or `undefined` for one outside it. */
@@ -518,44 +521,65 @@ function belowRoot (absolute: string): string[] | undefined {
   return path.startsWith(`${VIRTUAL_ROOT}/`) ? partsOf(path.slice(VIRTUAL_ROOT.length)) : undefined
 }
 
+/** The longest path or link target Linux takes, in bytes before its ending null. */
+const PATH_MAX = 4095
+
+export const tooLong = (text: string): boolean => text.length > PATH_MAX
+
+function checkLength (value: string, syscall: string, path: string): void {
+  if (tooLong(value)) throw fsError('ENAMETOOLONG', 'name too long', syscall, path)
+}
+
 /**
  * `text` with each link in it replaced by its target, left to right, as Node's own resolution does: a `..` is the folder the
  * path has reached, which after a link is its target's parent. A relative target resolves against the link's folder, an
- * absolute one is a guest path. `followLast` false leaves the last component alone. `undefined` when no link was met, so the
+ * absolute one is a guest path, walked from `/` so a `..` in it is judged the same way. `followLast` false leaves the last component alone. `undefined` when no link was met, so the
  * caller keeps the path exactly as written. The result never holds a `..`, and one that leaves the app's files says so; it
  * is the caller's confinement that refuses it.
  */
 export function followLinks (text: string, followLast: boolean | 'names', syscall: string): Followed | undefined {
   if (entries.size === 0) return undefined
-  const queue = text.startsWith('/') ? belowRoot(text) : partsOf(text)
-  if (queue === undefined) return undefined
+  checkLength(text, syscall, text)
+  const queue = partsOf(text)
+  const root = partsOf(VIRTUAL_ROOT)
+  /** The path reached while it is above or beside the app's root, from `/`; `undefined` once it is below the root. */
+  let outer: string[] | undefined = text.startsWith('/') ? [] : undefined
+  /** The path reached below the root, one entry per component: each holds the components up to it, so no look-up joins them again. */
   const done: string[] = []
   let followed = 0
   let met = false
   while (queue.length > 0) {
     const part = queue.shift() as string
-    if (part === '..') {
-      if (done.length === 0) return { outside: '..' }
-      done.pop()
+    if (outer !== undefined) {
+      if (part === '..') outer.pop()
+      else outer.push(part)
+      if (outer.length === root.length && outer.every((name, i) => name === root[i])) outer = undefined
       continue
     }
-    done.push(part)
+    if (part === '..') {
+      if (done.length === 0) outer = root.slice(0, -1)
+      else done.pop()
+      continue
+    }
+    const parent = done.at(-1)
+    const key = parent === undefined ? part : `${parent}/${part}`
+    checkLength(key, syscall, text)
+    done.push(key)
     if (queue.length === 0 && followLast === false) break
-    const link = entries.get(done.join('/'))
+    const link = entries.get(key)
     // `names` leaves a hard link's name as it is, which `realpath` answers.
     if (link === undefined || (followLast === 'names' && queue.length === 0 && link.hard !== undefined && link.soft !== true)) continue
     const { target } = link
     met = true
     if ((followed += 1) > MAX_FOLLOWED) throw fsError('ELOOP', 'too many symbolic links encountered', syscall, text)
     done.pop()
-    if (!target.startsWith('/')) {
-      queue.unshift(...partsOf(target))
-      continue
+    checkLength(target, syscall, text)
+    queue.unshift(...partsOf(target))
+    if (target.startsWith('/')) {
+      outer = []
+      done.length = 0
     }
-    const inside = belowRoot(target)
-    if (inside === undefined) return { outside: [normalize(target).replace(/(.)\/+$/, '$1'), ...queue].join('/') }
-    done.length = 0
-    queue.unshift(...inside)
   }
-  return met ? { inside: done.length === 0 ? '.' : done.join('/') } : undefined
+  if (!met) return undefined
+  return outer === undefined ? { inside: done.at(-1) ?? '.' } : { outside: `/${outer.join('/')}` }
 }

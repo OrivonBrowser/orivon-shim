@@ -7,6 +7,7 @@ import { carryFrom } from './origin-link.js'
 import { parentOf } from './parent.js'
 import type { ToWorker } from './protocol.js'
 import { Ahead, runThreaded } from './runtime-spawn-wasix.js'
+import { installWindowPart } from './window-install.js'
 import { stamp } from '../wasix/stamp.js'
 
 const scope = globalThis as unknown as {
@@ -15,6 +16,7 @@ const scope = globalThis as unknown as {
   onmessage: ((event: MessageEvent<ToWorker>) => void) | null
 }
 stamp('the kernel\'s Worker runs')
+installWindowPart()
 const handlers: Array<(message: ToWorker) => void> = []
 const parent = parentOf((message, transfer) => { scope.postMessage(message, transfer) }, (handler) => { handlers.push(handler) })
 

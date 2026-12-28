@@ -138,12 +138,19 @@ describe('a program that listens on a path', () => {
   }, 60_000)
 
   it('hears the end of a client that is destroyed', async () => {
-    const { result, said } = start('hold', 'd.sock')
-    await said('listening')
-    const socket = net.connect('d.sock')
-    await new Promise<void>((resolve) => { socket.once('connect', () => { resolve() }) })
-    socket.destroy()
-    expect((await result).out).toBe('listening\npoll 1 in hangup\nread 0\nwrite EPIPE\n')
+    const one = async (path: string): Promise<string> => {
+      const { result, said } = start('hold', path)
+      await said('listening')
+      const socket = net.connect(path)
+      await new Promise<void>((resolve) => { socket.once('connect', () => { resolve() }) })
+      socket.destroy()
+      return (await result).out
+    }
+    // The hangup comes right behind the end, so a poll on a busy computer may fall between the two and see the end alone.
+    const heard: string[] = []
+    for (let tries = 0; tries < 5 && !heard.some((out) => out.includes('hangup')); tries++) heard.push(await one(`d${tries}.sock`))
+    for (const out of heard) expect(out).toMatch(/^listening\npoll 1 in( hangup)?\nread 0\nwrite EPIPE\n$/)
+    expect(heard.at(-1)).toContain('poll 1 in hangup')
   }, 60_000)
 
   it('keeps a path that another part of the app listens on from being taken', async () => {

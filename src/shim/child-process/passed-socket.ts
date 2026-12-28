@@ -3,6 +3,7 @@
 // name, and the other side makes a `net.Socket` over that link.
 
 import type { TcpSocket } from '../../contracts/handles.js'
+import { endThenDestroy, type Linger } from '../cluster/linger.js'
 import { randomName, RelayLink } from '../cluster/relay-link.js'
 import { relayedSocket, type RelayedAddresses } from '../cluster/relay-socket.js'
 import { kHandleRef, ownLiveness, trackHandle } from '../net/handle-ref.js'
@@ -64,11 +65,12 @@ export function carrySocket (socket: Socket, keepOpen: boolean, done: () => void
     else void sent.then(tell)
   })
   // A closed connection lets go once what was written to it has left.
+  let closing: Linger | undefined
   const drop = (hard: boolean): void => {
-    if (keepOpen) return
-    if (hard) { reset(); return }
-    if (socket.writableFinished) destroy()
-    else { socket.once('finish', () => { destroy() }); end() }
+    // One that closed has nothing left to send, and no 'close' of its own to come that would end the wait.
+    if (keepOpen || closedWith !== undefined) return
+    if (hard) reset()
+    else closing = endThenDestroy(socket, () => { end() }, () => { destroy() })
   }
   const opened = (): void => {
     heard = true
@@ -91,6 +93,7 @@ export function carrySocket (socket: Socket, keepOpen: boolean, done: () => void
         write(bytes, (error?: Error | null) => {
           // A write that failed is the connection's failure, seen here first while its reading is paused.
           if (error !== null && error !== undefined && !keepOpen) destroy(error)
+          closing?.moved()
           link!.ack(bytes.length)
         })
       }

@@ -8,6 +8,7 @@ import { beforeClose, DatabaseSync } from './database.js'
 import { sqliteEngine } from './engine.js'
 import { invalidArgType, invalidState, sqliteError } from './errors.js'
 import { orivonSqliteFiles } from './files.js'
+import { fileURLToPath } from '../polyfills/url-file.js'
 
 const INT32_MIN = -(2 ** 31)
 const INT32_MAX = 2 ** 31 - 1
@@ -43,9 +44,9 @@ const isObject = (value: unknown): value is Record<string, unknown> => (typeof v
 function pathOf (path: unknown): string {
   if (path instanceof URL) {
     if (path.protocol !== 'file:') throw codedError(TypeError, 'ERR_INVALID_URL_SCHEME', 'The URL must be of scheme file:')
-    return decodeURIComponent(path.pathname)
+    return fileURLToPath(path, { windows: false })
   }
-  const text = path instanceof Uint8Array ? new TextDecoder().decode(path) : path
+  const text = path instanceof Uint8Array ? new TextDecoder('utf-8', { ignoreBOM: true }).decode(path) : path
   if (typeof text !== 'string' || text.includes('\0')) {
     throw invalidArgType('The "path" argument must be a string, Uint8Array, or URL without null bytes.')
   }

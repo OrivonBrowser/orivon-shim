@@ -220,7 +220,8 @@ describe('exec in a vfork', () => {
     memory.bind(new WebAssembly.Memory({ initial: 1 }))
     memory.bytes(100, 1).set(new TextEncoder().encode('p'))
     const process = (borrowed ?? { pid: 1, cwd: '/', env: [] }) as Process
-    return { kernel, process, thread: { borrowed }, memory } as unknown as Call
+    // The thread is its parent's, lent to `borrowed`.
+    return { kernel, process, thread: { borrowed, process: { pid: 1, job: { signals: {} } } }, memory } as unknown as Call
   }
   const loaded = async () => ({ program: {}, args: ['p'] })
 
@@ -229,7 +230,7 @@ describe('exec in a vfork', () => {
     const replaceProgram = vi.fn(async () => {})
     const call = calling({ loadProgram: loaded, replaceProgram } as unknown as Kernel, child)
     expect(await (processesCalls.proc_exec4 as (...args: unknown[]) => unknown)(call, 100, 1, 0, 0, 0, 0, 0, 0, 0)).toBe(0)
-    expect(replaceProgram).toHaveBeenCalledWith(child, {}, ['p'], [])
+    expect(replaceProgram).toHaveBeenCalledWith(child, {}, ['p'], [], call.thread)
     expect(call.thread.borrowed).toBeUndefined()
   })
 

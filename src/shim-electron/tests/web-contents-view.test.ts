@@ -5,7 +5,7 @@
 // What this DOM cannot show, and only a browser can: that the site's policy lets the tab frame `about:blank` and its
 // own pages, what a frame laid out and never painted is given (animation frames, timers), and how a shown frame looks.
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, vi, describe, expect, it } from 'vitest'
 import { REAL_FACTORIES, createPageHost } from '../factories.js'
 import { startPageRuntime, type ElectronModule } from '../runtime.js'
 import { VIEW_MARK } from '../view-frame.js'
@@ -290,7 +290,7 @@ describe('electron.View', () => {
 
 describe('a view of a session with a proxy, sent to another site', () => {
   let session: () => any
-  async function sent (proxied: boolean): Promise<{ made: GuestElement[], load: Promise<unknown> }> {
+  async function sent (proxied: boolean, first?: (electron: any) => void): Promise<{ made: GuestElement[], load: Promise<unknown> }> {
     const { held, electron } = await tab()
     session = () => { nodeLayerFor(held.global); return electron.session.defaultSession }
     const made: GuestElement[] = []
@@ -299,6 +299,7 @@ describe('a view of a session with a proxy, sent to another site', () => {
     const { manifest } = own
     own.manifest = async () => ({ ...await manifest(), capabilities: { web: { embed: { origins: ['https://other.test'] } } } })
     if (proxied) proxyOn(electron.session.defaultSession)
+    first?.(electron)
     const view = new electron.WebContentsView()
     return { made, load: view.webContents.loadURL('https://other.test/a') }
   }
@@ -317,6 +318,15 @@ describe('a view of a session with a proxy, sent to another site', () => {
     await session().setProxy({ proxyRules: '127.0.0.1:9' })
     await failed
     expect(made[0]!.isConnected).toBe(false)
+  })
+
+  it('says so where the app handles the scheme itself, whose handler a view does not ask', async () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { made, load } = await sent(false, (electron) => { electron.protocol.handle('https', () => new Response('mine')) })
+    void load.catch(() => {})
+    await new Promise<void>((resolve) => { const look = (): void => { if (made.length > 0) resolve(); else setTimeout(look, 1) }; look() })
+    expect(warned.mock.calls.map(([message]) => String(message))).toEqual([expect.stringContaining('handler for it is not asked')])
+    warned.mockRestore()
   })
 
   it('with no proxy is shown in one, as before', async () => {

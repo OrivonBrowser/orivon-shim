@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest'
 import FACTS from '../../../scripts/data/electron-facts.json'
+import { sourceOf } from '../answer-source.js'
 import { createProtocol, schemeTable, type ProtocolDeps } from '../protocol.js'
 import { realPage } from './support/real-page.js'
 
@@ -102,6 +103,31 @@ describe('protocol, as Electron answers', () => {
     expect([table.handles(new URL('https://other.test/')), table.handles(new URL('http://site.test/'))]).toEqual([true, false])
   })
 
+  it('takes the Authorization off a request a listener sends to another address', async () => {
+    const heard: unknown[] = []
+    const protocol = createProtocol(deps({ http: async (url, { headers }) => { heard.push([url, new Headers(headers).get('authorization'), new Headers(headers).get('x-kept')]); return new Response() } }))
+    protocol.handle('app', () => new Response(''))
+    const sends = (to: string) => ({ beforeRequest: async () => new URL(to), beforeRedirect: () => {} }) as never
+    await schemeTable(protocol)!.serve(new Request('app://host/own', { headers: { authorization: 'Bearer secret', 'x-kept': 'yes' } }), undefined, sends('http://other.test/end'))
+    expect(heard).toEqual([['http://other.test/end', null, 'yes']])
+  })
+
+  it('follows a redirect to no data:, file: or blob: address, as Chromium does not, but for file: from file:', async () => {
+    const protocol = createProtocol(deps())
+    protocol.handle('app', (request: Request) => new Response(null, { status: 302, headers: { location: new URL(request.url).searchParams.get('to')! } }))
+    for (const to of ['data:text/html,<p>x</p>', 'file:///etc/a', 'blob:http://site.test/1']) {
+      expect(await read(protocol, `app://x/a?to=${encodeURIComponent(to)}`)).toEqual({ rejected: 'net::ERR_UNSAFE_REDIRECT' })
+    }
+    expect(await read(protocol, `app://x/a?to=${encodeURIComponent('https://other.test/b')}`)).toMatchObject({ text: 'http https://other.test/b' })
+  })
+
+  it('judges what a redirect answered by the address it went to', async () => {
+    const protocol = createProtocol(deps())
+    protocol.handle('app', () => new Response(null, { status: 302, headers: { location: 'https://other.test/b' } }))
+    const answer = await schemeTable(protocol)!.serve(new Request('app://x/a'))
+    expect(sourceOf('app://x/a', answer)).toEqual({ own: false })
+  })
+
   it('a page\'s fetch and net.fetch ask the handler; bypassCustomProtocolHandlers does not', async () => {
     const asked: unknown[] = []
     const { electron, global } = realPage({ fetch: async (input: unknown) => { asked.push(input); return new Response('the browser') }, location: new URL('http://site.test/') as unknown as Location })
@@ -116,5 +142,44 @@ describe('protocol, as Electron answers', () => {
   it('a name Electron does not have is undefined, as on Electron', () => {
     const protocol = createProtocol() as unknown as Record<string, unknown>
     expect(protocol.notAMember).toBeUndefined()
+  })
+})
+
+describe('a request a handler passes on to the web', () => {
+  type Sent = [string, RequestCredentials | undefined, unknown]
+  const session = { name: 'partition' }
+  const ask = async (register: (protocol: ReturnType<typeof createProtocol>) => void): Promise<Sent[]> => {
+    const sent: Sent[] = []
+    const protocol = createProtocol(deps({ http: async (url, init, where) => { sent.push([url, init.credentials, where]); return new Response() } }))
+    register(protocol)
+    await schemeTable(protocol)!.serve(new Request('app://page/x', { credentials: 'omit' }), undefined, undefined, { session })
+    return sent
+  }
+
+  it('leaves in the session that asked, with the credentials it asked with, by a redirect or an Http answer', async () => {
+    const redirected = await ask((protocol) => { protocol.handle('app', () => new Response(null, { status: 302, headers: { location: 'https://web.test/a' } })) })
+    const answered = await ask((protocol) => { protocol.registerHttpProtocol!('app', (_request: unknown, callback: (given: unknown) => void) => { callback({ url: 'https://web.test/b' }) }) })
+    expect([...redirected, ...answered]).toEqual([['https://web.test/a', 'omit', session], ['https://web.test/b', 'omit', session]])
+  })
+
+  it('of a page with an origin of its own, sent elsewhere by a hook, names the page there and takes no cookie it did not ask for', async () => {
+    const sent: unknown[] = []
+    const protocol = createProtocol(deps({ http: async (url, init) => { sent.push([url, init.credentials, new Headers(init.headers).get('origin'), new Headers(init.headers).get('authorization')]); return new Response() } }))
+    protocol.handle('app', () => new Response())
+    const moved: string[] = []
+    const trip = { beforeRequest: async () => new URL('https://web.test/a'), beforeRedirect: () => {} }
+    const request = new Request('app://page/x', { credentials: 'same-origin', headers: { authorization: 'mine' } })
+    await schemeTable(protocol)!.serve(request, undefined, trip as never, { origin: 'app://page', moved: (to) => { moved.push(to.href) } })
+    expect([sent, moved]).toEqual([[['https://web.test/a', 'omit', 'app://page', null]], ['https://web.test/a']])
+  })
+
+  it('leaves in the session an Http answer names, and with no cookie where it names none', async () => {
+    const named = { name: 'named' }
+    const answer = (given: unknown) => (protocol: ReturnType<typeof createProtocol>): void => {
+      protocol.registerHttpProtocol!('app', (_request: unknown, callback: (given: unknown) => void) => { callback({ url: 'https://web.test/c', session: given }) })
+    }
+    await expect(ask(answer(named))).resolves.toEqual([['https://web.test/c', 'omit', named]])
+    // With no cookie, it still goes the way the session that asked goes: its proxy and its hooks.
+    await expect(ask(answer(null))).resolves.toEqual([['https://web.test/c', 'omit', session]])
   })
 })

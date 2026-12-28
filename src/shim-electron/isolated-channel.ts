@@ -25,8 +25,12 @@ export interface AgentOptions {
   readonly node: NodeSeed | undefined
   /** The address the app knows the page by. */
   readonly address: string
-  /** Whether the page's own policy lets its inline scripts run, and its `on...` attributes with them. */
-  readonly inline: boolean
+  /** The page's `Content-Security-Policy` policies: its answer's header's and its own `<meta>` ones (`page-policy.ts`). */
+  readonly policies: readonly string[]
+  /** `false`: none of its scripts runs. */
+  readonly scripts: boolean
+  /** The window's session has a proxy: what the frame would send itself, around it, is refused. */
+  readonly proxied?: boolean | undefined
 }
 
 /** A request of the page, for the tab to send. */
@@ -39,6 +43,9 @@ export interface AskedRequest {
   readonly credentials: RequestCredentials
   readonly redirect: RequestRedirect
 }
+
+/** A script the tab got for the page: its code and the address that answered it, after any redirect. */
+export type AskedScript = { readonly code: string, readonly url: string } | false | undefined
 
 /** What a form of the page posts, and the `enctype` it names. */
 export interface AskedForm {
@@ -71,7 +78,7 @@ export type FromFrame =
   | { readonly say: 'copied', readonly text: string, readonly html: string }
   | { readonly say: 'open', readonly url: string, readonly name: string, readonly features: string }
   | { readonly say: 'go', readonly url: string, readonly posted?: AskedForm | undefined }
-  | { readonly say: 'ask', readonly id: number, readonly script: string }
+  | { readonly say: 'ask', readonly id: number, readonly script: string, readonly integrity?: string | undefined }
   | { readonly say: 'ask', readonly id: number, readonly request: AskedRequest }
   | { readonly say: 'stop', readonly id: number }
   | FromRenderer

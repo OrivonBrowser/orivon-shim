@@ -42,7 +42,12 @@ export type Place =
  * The folders that are a file system in the kernel's memory (memory.ts), not the site's files. `/dev/shm` is where named
  * semaphores and shared memory objects are files.
  */
-export const MEMORY_MOUNTS: readonly string[] = ['/dev/shm']
+export const MEMORY_MOUNTS: string[] = ['/dev/shm']
+
+/** A further folder held in memory, for every kernel of this realm from now on. */
+export function mountInMemory (mount: string): void {
+  if (!MEMORY_MOUNTS.includes(mount)) MEMORY_MOUNTS.push(mount)
+}
 
 const VIRTUAL_FOLDERS: ReadonlySet<string> = new Set([ABOVE_ROOT, '/dev', '/dev/pts'])
 

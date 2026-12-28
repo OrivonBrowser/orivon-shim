@@ -18,16 +18,17 @@ import { EXTENSIONS, type Profile, firstExtension, isCertificateAuthority, mayIs
 import { Undecided } from './crypto-x509-genname.js'
 import { CHECK_FLAGS, type Check, type Identity, checkEmail, checkHost, checkIp } from './crypto-x509-match.js'
 import { nameObject, printName, sameName } from './crypto-x509-name.js'
-import { infoAccessText, subjectAltNameText } from './crypto-x509-names.js'
+import { infoAccessText, subjectAltNameText, translateInfoAccess } from './crypto-x509-names.js'
 import { longName } from './crypto-x509-oids.js'
 import { elementsIn, encodeElement, opensslFailure, readElement } from './crypto-x509-der.js'
-import { type Certificate, readCertificate, serialText } from './crypto-x509-parse.js'
+import { type Certificate, readCertificate, readDerCertificate, serialText } from './crypto-x509-parse.js'
 import { formatTime, timeDate } from './crypto-x509-time.js'
 import { signatureSuitsKey } from './crypto-x509-sigid.js'
 import { verifyCertificate } from './crypto-x509-verify.js'
 
 const kInternalState = Symbol('kInternalState')
 const kHandle = Symbol('kHandle')
+const kDerOnly = Symbol('kDerOnly')
 /** Node's `util.inspect.custom`, spelt out because the page's `util` does not carry it. */
 const kInspect = Symbol.for('nodejs.util.inspect.custom')
 
@@ -223,19 +224,6 @@ function getFlags (options: unknown = {}): number {
   return flags
 }
 
-/** The `infoAccess` of a legacy object: Node's `translatePeerCertificate` turns the text into lists by method. */
-function translateInfoAccess (text: string | undefined): Record<string, string[]> | undefined {
-  if (text === undefined) return undefined
-  const out: Record<string, string[]> = Object.create(null) as Record<string, string[]>
-  text.replace(/([^\n:]*):([^\n]*)(?:\n|$)/g, (_all, key: string, value: string) => {
-    const entry = value.charCodeAt(0) === 0x22 ? JSON.parse(value) as string : value
-    if (key in out) out[key]!.push(entry)
-    else out[key] = [entry]
-    return ''
-  })
-  return out
-}
-
 /** What a check answers a call with: the matched name, `undefined` for none, or the error for a name that is no name. */
 const checkedName = (result: Check, invalid: string, answer: (found: Uint8Array) => string): string | undefined => {
   if (result === 'invalid') throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', invalid)
@@ -261,12 +249,13 @@ export class X509Certificate {
   [kInternalState] = new Map<string, unknown>();
   [kHandle]: Handle
 
-  constructor (buffer: unknown) {
+  constructor (buffer: unknown, ...how: unknown[]) {
     if (typeof buffer === 'string') buffer = Buffer.from(buffer)
     if (!ArrayBuffer.isView(buffer)) throw invalidArgType('buffer', 'of type string or an instance of Buffer, TypedArray, or DataView', buffer)
     // Node hands OpenSSL no memory at all for an empty DataView, and OpenSSL refuses a null one.
     if (buffer instanceof DataView && buffer.byteLength === 0) throw opensslFailure('passed a null parameter')
-    this[kHandle] = new Handle(readCertificate(bytesOf(buffer).slice()))
+    const read = how[0] === kDerOnly ? readDerCertificate : readCertificate
+    this[kHandle] = new Handle(read(bytesOf(buffer).slice()))
   }
 
   [kInspect] (depth: number, options: { depth?: number | null }): unknown {
@@ -355,3 +344,6 @@ export class X509Certificate {
     return legacy
   }
 }
+
+/** An `X509Certificate` of a certificate that came from a handshake, whose bytes are DER and nothing else. */
+export const certificateFromDer = (der: Uint8Array): X509Certificate => new X509Certificate(der, kDerOnly)

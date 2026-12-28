@@ -107,9 +107,10 @@ function classicRunner (env: ExtensionEnv, loaded: Loaded, frame: Frame, refuse?
 }
 
 /** Writes the extension page at `path` into `frame` and runs its scripts. */
-export async function writeExtensionPage (env: ExtensionEnv, loaded: Loaded, frame: PageWindow, path: string): Promise<void> {
+export async function writeExtensionPage (env: ExtensionEnv, loaded: Loaded, frame: PageWindow, path: string, written?: () => void): Promise<void> {
   const { html, scripts } = readPage(env, loaded, path)
   writePage(frame, html, undefined)
+  written?.()
   const document = frame.document as Document | undefined
   const parsed = document?.readyState !== 'loading'
   const run = classicRunner(env, loaded, frame as unknown as Frame)

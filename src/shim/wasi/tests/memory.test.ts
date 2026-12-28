@@ -56,6 +56,13 @@ describe('GuestMemory', () => {
     expect(() => bound().guest.bytes(-8, 4)).toThrow(RangeError)
   })
 
+  it('keeps a byte order mark that begins a string', () => {
+    const { guest, view } = bound()
+    const bytes = new TextEncoder().encode('\uFEFFname')
+    new Uint8Array(view().buffer).set(bytes, 16)
+    expect(guest.string(16, bytes.length)).toBe('\uFEFFname')
+  })
+
   it('throws InvalidUtf8 for a path that is not UTF-8', () => {
     const { guest } = bound()
     guest.bytes(0, 2).set([0xff, 0xfe])

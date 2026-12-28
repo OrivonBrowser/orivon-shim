@@ -4,7 +4,7 @@
 // `_extensions`, `_load`), so a function an app or a library replaces there is what every later `require` runs. The two
 // seams of module-hooks.ts sit where Node's resolve and load hooks do.
 
-import { dirname, isAbsolute, join, resolve } from 'path/posix'
+import { dirname, extname, isAbsolute, join, resolve } from 'path/posix'
 import { dlopen } from '../addon/index.js'
 import { refuseShim } from '../errors.js'
 import { readFileSync } from '../fs/fs.js'
@@ -149,8 +149,10 @@ function loadSource (filename: string, format: string): { format: string, text: 
 
 /** `.js` and any extension with no handler of its own: the file is evaluated as CommonJS. */
 function loadJs (module: Module, filename: string): void {
-  const { format, text } = loadSource(filename, filename.endsWith('.mjs') || (filename.endsWith('.js') && inEsModulePackage(filename)) ? 'module' : 'commonjs')
-  module._compile(text, filename, format)
+  const type = filename.endsWith('.js') ? packageType(filename) : undefined
+  const { format, text } = loadSource(filename, filename.endsWith('.mjs') || type === 'module' ? 'module' : 'commonjs')
+  // As in Node, only a name or a package that says CommonJS keeps ES syntax a SyntaxError: elsewhere the text decides.
+  module._compile(text, filename, format === 'commonjs' && type !== 'commonjs' && !filename.endsWith('.cjs') ? undefined : format)
 }
 
 function loadJson (module: Module, filename: string): void {
@@ -247,17 +249,17 @@ function tryRead (path: string): string | undefined {
   }
 }
 
-/** Whether a package that holds `file` says its `.js` files are ES modules: the nearest `package.json` above it, its `type`. */
-function inEsModulePackage (file: string): boolean {
+/** What the package that holds `file` says its `.js` files are: the nearest `package.json` above it, its `type`. */
+function packageType (file: string): unknown {
   try {
     for (let directory = dirname(file); ; directory = dirname(directory)) {
       const text = tryRead(join(directory, 'package.json'))
-      if (text !== undefined) return (JSON.parse(text) as { type?: unknown }).type === 'module'
-      if (directory === '/' || directory === '.') return false
+      if (text !== undefined) return (JSON.parse(text) as { type?: unknown }).type
+      if (directory === '/' || directory === '.') return undefined
     }
   } catch {
     // The app's files end where the denial starts, and a package.json that is not JSON says nothing.
-    return false
+    return undefined
   }
 }
 
@@ -268,7 +270,7 @@ function inEsModulePackage (file: string): boolean {
  */
 export function runMain (main: string = processOf()?.argv?.[1] as string): void {
   const resolved = Module._findPath(resolve(main), null, true)
-  if (resolved !== false && !resolved.endsWith('.cjs') && (resolved.endsWith('.mjs') || (resolved.endsWith('.js') && inEsModulePackage(resolved)))) {
+  if (resolved !== false && !resolved.endsWith('.cjs') && (resolved.endsWith('.mjs') || ((resolved.endsWith('.js') || extname(resolved) === '') && packageType(resolved) === 'module'))) {
     // module-import.ts sets it, and is loaded whenever `module` is.
     compileImports.runEsm!(resolved)
     return

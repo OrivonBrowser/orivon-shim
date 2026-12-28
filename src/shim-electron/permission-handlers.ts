@@ -51,15 +51,16 @@ const refusal = (realm: StorageRealm): Error => {
 export function installPermissionHandlers (realm: StorageRealm, deps: PermissionDeps): void {
   const navigator = realm.navigator as Record<string, any> | undefined
 
-  /** `target[name]`, asked of the app first: `denied` answers for a call it refuses. */
-  const gate = (target: Record<string, any> | undefined, name: string, permission: (args: unknown[]) => [string, Record<string, unknown>], denied: (args: unknown[]) => unknown): void => {
+  /** `target[name]`, asked of the app first: `denied` answers for a call it refuses. `onReceiver`: a method of a prototype, run on the object it is called on. */
+  const gate = (target: Record<string, any> | undefined, name: string, permission: (args: unknown[]) => [string, Record<string, unknown>], denied: (args: unknown[]) => unknown, onReceiver = false): void => {
     const own = target?.[name] as ((...args: unknown[]) => unknown) | undefined
     if (target === undefined || typeof own !== 'function') return
     target[name] = function (this: unknown, ...args: unknown[]): unknown {
       const [kind, details] = permission(args)
       const allowed = decide(realm, deps, kind, details)
-      if (typeof allowed === 'boolean') return allowed ? own.apply(target, args) : denied(args)
-      return allowed.then((yes) => yes ? own.apply(target, args) : denied(args))
+      const receiver = onReceiver ? this : target
+      if (typeof allowed === 'boolean') return allowed ? own.apply(receiver, args) : denied(args)
+      return allowed.then((yes) => yes ? own.apply(receiver, args) : denied(args))
     }
   }
 
@@ -74,7 +75,7 @@ export function installPermissionHandlers (realm: StorageRealm, deps: Permission
     if (typeof callback === 'function') (callback as (answer: string) => void)('denied')
     return 'denied'
   })
-  gate(realm.Element?.prototype as Record<string, any> | undefined, 'requestFullscreen', () => ['fullscreen', {}], rejected)
+  gate(realm.Element?.prototype as Record<string, any> | undefined, 'requestFullscreen', () => ['fullscreen', {}], rejected, true)
 
   // The position calls answer through callbacks, and `watchPosition` answers a number at once.
   const geolocation = navigator?.geolocation as Record<string, any> | undefined

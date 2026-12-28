@@ -12,7 +12,7 @@
 //   through the proxy (`proxy-route.ts`, `proxy-page.ts`). What the browser fetches before the shim can act takes the
 //   ordinary route, and the console says so once; a frame of another site is not loaded.
 
-import { clientFetch } from './client-fetch.js'
+import { clientFetch, notTheBrowsers } from './client-fetch.js'
 import { installSchemeElements, type ElementRealm } from './scheme-elements.js'
 import { openToSchemes, type SchemeRealm } from './scheme-fetch.js'
 import { isOpened, openToOtherOrigins, type OtherOriginsDeps } from './other-origins.js'
@@ -20,6 +20,7 @@ import type { SchemeTable } from './protocol.js'
 import { installProxyPage, proxyRefusal, warnOnce, type ProxyPageRealm } from './proxy-page.js'
 import { heardBy } from './scheme-hooks.js'
 import { installSocketHooks } from './socket-hooks.js'
+import { dropGone } from './realm-mark.js'
 import type { RealmGlobal } from './seams.js'
 import type { ResourceType } from './web-request-filter.js'
 import type { RequestHooks } from './web-request.js'
@@ -100,6 +101,7 @@ export function createPageRequests (deps: PageRequestsDeps): PageRequests {
     installSocketHooks(realm, { hooks, contents, origin, network })
     installSchemeElements(realm as unknown as ElementRealm, {
       wants: (url, type) => table?.handles(url) === true || (heard(url, type) && (framed(type) || network.node() !== undefined)),
+      home: () => (contents as { getURL?: () => string }).getURL?.(),
       goes: async (url, type) => {
         if (table?.handles(url) === true || !framed(type)) return undefined
         const error = refused(url)
@@ -108,7 +110,8 @@ export function createPageRequests (deps: PageRequestsDeps): PageRequests {
       },
       asks: (url, type) => table?.handles(url) === true ? undefined : begun(url, type),
       load: async (url, type) => {
-        if (table?.handles(url) === true) return await table.serve(new Request(url.href), type)
+        // An address the app answers is never the browser's to fetch instead.
+        if (table?.handles(url) === true) return await table.serve(new Request(url.href), type).catch((error: unknown) => { throw notTheBrowsers(error) })
         const node = network.node()
         if (node === undefined) throw new TypeError('Failed to fetch')
         const rules = hooks()
@@ -152,6 +155,10 @@ export function createPageRequests (deps: PageRequestsDeps): PageRequests {
 
   return {
     add: (realm, contents) => {
+      // The next document of a window takes the place of the one before.
+      const at = pages.findIndex((page) => page.realm === realm)
+      if (at !== -1) pages.splice(at, 1)
+      dropGone(pages, (page) => page.realm)
       pages.push({ realm, contents })
       if (armed) install(realm, contents)
     },

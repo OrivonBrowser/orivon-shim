@@ -6,7 +6,7 @@ import { LISTEN, each, of, type SupportRow } from '../support-row.ts'
 const HOOKED = 'Once a listener is set, a request for another origin than the site\'s that a filter takes is shown to it: the pages\' `fetch` ' +
   'and `XMLHttpRequest` (under the browser\'s CORS rule, judged after `onHeadersReceived`), the elements that load an address (images, media, ' +
   'scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. So are those of a view in it: its `about:blank` or `data:` page\'s. Those requests go through ' +
-  'the shim\'s client, so they need the site\'s network permission for the host; an element whose host has none loads as the browser loads it. ' +
+  'the shim\'s client, so they need the site\'s network permission for the host; an element whose host has none loads as the browser loads it, and fails where a redirect, a hook or the proxy of the session had sent it another way. ' +
   'An element is asked for once and a cancelled one never, where a script sets its address or writes or copies its markup, and where it is a ' +
   'script of the page\'s own file that the build holds. An image, stylesheet or medium in the page\'s own file is asked for by the browser as it ' +
   'reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is ' +
@@ -32,7 +32,8 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('session')('different', 'defaultSession fromPartition', 'Each partition is a session of its own, as in Electron: its own cookie store, ' +
     '`webRequest` hooks, user agent, `fetch`, permission handlers and downloads, and in a window in it its own `localStorage`, `sessionStorage`, ' +
     '`indexedDB` and `caches`, under a prefix on every name; the same name answers the same session, and `\'\'` answers `defaultSession`. The ' +
-    'session of the first window, which is the tab, keeps the plain names, and `defaultSession` shares them where the tab is in another session. A ' +
+    'persistent session of the first window, which is the tab, keeps the plain names, and `defaultSession` shares them where they are another\'s; once ' +
+    'there is more than the default session, which one has them is written down and holds from one start to the next, whatever order the windows are made in. A ' +
     '`persist:` partition is back at the next start and any other starts empty. Cookies the site itself sets, service workers, files in the ' +
     'origin private file system and a `<webview>` of another site are not split by session. A frame of a window\'s page of the same ' +
     'origin shares its storage and cookies from the frame\'s `load` (a script of it that runs as it is parsed sees the plain names), and a worker ' +
@@ -62,7 +63,8 @@ export const MEMBERS: readonly SupportRow[] = [
     'finished file is handed to the browser. A navigation the server answers as an attachment is the browser\'s, with no event.',
     'will-download for download links and downloadURL', { events: ['will-download'] }),
   ...each('session')('different', 'downloadURL setDownloadPath getDownloadPath', 'As the `will-download` row says; `setDownloadPath` names the ' +
-    'folder a download with no save path is written to.', 'through will-download'),
+    'folder a download with no save path is written to. There is no save dialog: where a file of that name is there, the new one is ' +
+    'written as `name (1).ext` and `getSavePath()` answers that. A path the app set is written over.', 'through will-download'),
   ...each('session')('different', 'setProxy', 'What the page\'s own file names is fetched by the browser on the person\'s own route, so the app\'s proxy does not ' +
     'hide it. A proxy, a PAC script or `auto_detect` sends the session\'s requests that the shim can send ' +
     'through it: `net.fetch`, `net.request`, `session.fetch`, its downloads, and every request to another origin of its pages (`fetch`, asynchronous ' +
@@ -74,16 +76,17 @@ export const MEMBERS: readonly SupportRow[] = [
     'Chromium on purpose, rules that ask for a proxy and give none to use, for every address or for one scheme, make `setProxy` reject and keep ' +
     'what the session had, since those requests would leave without one. Nothing the shim sees is ' +
     'sent around it: a page of another site in a frame or a `<webview>`, a synchronous `XMLHttpRequest`, one with a name and password, and an ' +
-    '`EventSource` are refused. No name behind a proxy is looked up outside it, SOCKS4 excepted, which Chromium looks up too. A `WebSocket` under a PAC ' +
+    '`EventSource` and a `WebTransport` are refused. A WebRTC connection (`RTCPeerConnection`) is the browser\'s own and does not take it. No name behind a proxy is looked up outside it, SOCKS4 excepted, which Chromium looks up too. A `WebSocket` under a PAC ' +
     'script takes its proxy as it connects, and one the script sends `DIRECT` is as with no proxy. What the browser sends itself takes the ordinary route: an image, a ' +
     'stylesheet or a script the page\'s own file names, a stylesheet\'s `url()` and fonts, a navigation and a form, a worker\'s and a service ' +
     'worker\'s requests, those of a document in a sandboxed frame, and a `fetch` or a `WebSocket` the page kept before the first proxy was set. A page of ' +
     'another site already shown where the proxy takes its address is taken down as `setProxy` resolves (`did-fail-load`, ' +
     '`net::ERR_PROXY_CONNECTION_FAILED`). One the bypass rules send straight stays, and is taken down when it is heard to have moved where ' +
     'the proxy takes it, by when the first request of that move has left the ordinary way. Node\'s `http`, `https`, `net` and main\'s global `fetch` do not use it, as in Electron, and the site\'s own files ' +
-    'never do. `direct`, `system` and an empty configuration leave the ordinary route. A PAC script needs `\'unsafe-eval\'` in the site\'s ' +
-    '`script-src` (else `setProxy` rejects and says so), sees `127.0.0.1` as `myIpAddress()`, and one that cannot be had or fails fails the ' +
-    'request. `auto_detect` asks `http://wpad/wpad.dat`, and with no answer takes the ordinary route.',
+    'never do. `direct`, `system` and an empty configuration leave the ordinary route. A PAC script reaches nothing of the page: the shim runs it ' +
+    'itself, reading the part of JavaScript such scripts are written in (no classes, ' +
+    'destructuring, spread, getters or generators). It sees `127.0.0.1` as `myIpAddress()`, and one that cannot be had or fails (something not read, a run that does ' +
+    'not end) fails the request. `auto_detect` asks `http://wpad/wpad.dat`, and with no answer takes the ordinary route.',
     'the shim\'s requests go through it; the browser\'s own do not', { level: 'security' }),
   ...each('session')('different', 'forceReloadProxyConfig', 'Closes the connections of the proxy and reads a PAC script again.', 'reads the PAC script again'),
   ...each('session')('different', 'cookies.get cookies.set cookies.remove cookies.flushStore', 'A store of the session\'s own, never the person\'s ' +
@@ -97,12 +100,14 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('session')('different', 'clearStorageData', 'Clears the session\'s cookies and the browser storage of its pages, by `storages`: ' +
     '`cookies`, `localstorage`, `indexdb`, `cachestorage`, `serviceworkers` and `filesystem` (the last two the tab\'s), all of them with none ' +
     'named; `shadercache`, `websql` and `quotas` name nothing here. With `origin`, the cookies of its host, and the storage only for the site\'s ' +
-    'own origin. Where the tab is in another session than the default one, clearing the default session leaves the storage it shares with the tab.',
+    'own origin. Where the tab is in another session than the default one, clearing the default session leaves the storage it shares with the tab. ' +
+    'The cookies and storage of a shown page of another site are the browser\'s and are kept: a clearing that covers them warns once a page has been shown.',
     'clears the session\'s cookies and storage'),
   ...each('session')('different', 'clearData', 'Clears what `dataTypes` lists, or everything: `cookies`, `localStorage`, `indexedDB`, ' +
     '`serviceWorkers` (with `caches`) and `fileSystems`, of the session\'s storage as `clearStorageData` does; the HTTP `cache` is the browser\'s. ' +
     'With `origins`, the cookies of each origin\'s host and of the domains over it (Electron takes the whole registrable domain), and the storage ' +
-    'where the site\'s own origin is one; with `excludeOrigins`, every other. Both together throw, as in Electron.', 'clears the session\'s data'),
+    'where the site\'s own origin is one; with `excludeOrigins`, every other. Both together throw, as in Electron. The cookies and storage of a ' +
+    'shown page of another site are kept, with the same warning as `clearStorageData`.', 'clears the session\'s data'),
   ...each('session')('different', 'clearCache clearAuthCache clearHostResolverCache clearCodeCaches', 'Resolve: the shim keeps no answer, name or ' +
     'code of its own to drop but a proxy\'s password, which `clearAuthCache` forgets, and the browser\'s caches of the site, which is the app itself, are not a page\'s to drop.', 'resolves; the browser owns its caches'),
   ...each('session')('different', 'closeAllConnections', 'Closes the connections the shim\'s client holds open in the session, those of its `fetch` and ' +
@@ -133,10 +138,13 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('session')('different', 'webRequest.onErrorOccurred', `${HOOKED} \`error\` is Chromium's name for why: \`net::ERR_BLOCKED_BY_CLIENT\` ` +
     'for a request a hook cancelled, `net::ERR_ACCESS_DENIED` for a host the site was not granted. A WebSocket that fails for another reason, ' +
     'a host not granted included, says `net::ERR_FAILED`.', 'other origins and WebSockets'),
-  ...each('session')('inert', 'setDevicePermissionHandler setDisplayMediaRequestHandler setBluetoothPairingHandler setCertificateVerifyProc ' +
+  ...each('session')('inert', 'setDevicePermissionHandler setDisplayMediaRequestHandler setBluetoothPairingHandler ' +
     'setUSBProtectedClassesHandler',
-    'The handler is never called: permissions are the ones the person granted the site, and the browser checks certificates itself.', 'never called: ' +
+    'The handler is never called: permissions are the ones the person granted the site.', 'never called: ' +
     'the person grants permissions'),
+  ...each('session')('inert', 'setCertificateVerifyProc', 'The proc is never called, for the browser\'s requests or the shim\'s: a certificate is checked ' +
+    'against the trusted roots and no more, so an app that pins one is not protected by it. A console message says so.', 'never called: certificates are not pinned',
+    { level: 'security' }),
   ...each('session')('inert', 'setSpellCheckerLanguages flushStorageData preconnect', 'Do nothing: spell ' +
     'checking and storage are the browser\'s.', 'does nothing'),
   ...each('session')('inert', 'getSpellCheckerLanguages', 'Answers an empty list.', 'always empty', { returns: [] }),
@@ -153,7 +161,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'own files into the app\'s own pages, with Electron\'s manifest checks and messages. Content scripts run at their `run_at` in a scope of ' +
     'their own, but the page\'s `window` is the same object, so what one writes there the page reads; a frame takes them once it has loaded. ' +
     'The background runs in a hidden frame with `chrome.runtime`, `storage.local`, `tabs` and `scripting`; module service workers, module ' +
-    'scripts and `import()` run. A version 2 extension\'s `chrome.webRequest` hears the requests the app\'s `webRequest` hears, and a version ' +
+    'scripts and `import()` run. Each session keeps an extension\'s storage in its own folder, the default session\'s in `userData`. A version 2 extension\'s `chrome.webRequest` hears the requests the app\'s `webRequest` hears, and a version ' +
     '3 service worker\'s hears none, as in Electron. A `<webview>` of another site takes no content script, a `devtools_page` waits for ' +
     'developer tools, which are the browser\'s, and `chrome.webRequest` does not hear the loads of elements.',
     'extensions run in the app\'s own pages only'),
@@ -173,8 +181,10 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('session')('different', 'availableSpellCheckerLanguages', 'Reads an empty list: a page cannot list the browser\'s languages.', 'always empty'),
   ...each('session')('different', 'setSpellCheckerDictionaryDownloadURL setCodeCachePath', 'Check the address or the absolute path as Electron does ' +
     'and do nothing: the browser owns its dictionaries and its code cache.', 'does nothing'),
-  ...each('session')('inert', 'allowNTLMCredentialsForDomains setSSLConfig', 'Do nothing: sign-in to a server and TLS versions are the ' +
-    'browser\'s, for its own requests and the shim\'s.', 'does nothing: the browser\'s'),
+  ...each('session')('inert', 'allowNTLMCredentialsForDomains', 'Does nothing: sign-in to a server is the browser\'s, for its own requests and ' +
+    'the shim\'s.', 'does nothing: the browser\'s'),
+  ...each('session')('inert', 'setSSLConfig', 'Does nothing: the TLS versions and ciphers are not narrowed, for the browser\'s requests or the ' +
+    'shim\'s. A console message says so.', 'does nothing: TLS stays as it is', { level: 'security' }),
   ...each('session')('different', 'enableNetworkEmulation disableNetworkEmulation', 'Hold for `net`, the session\'s `fetch`, and `fetch`, ' +
     '`XMLHttpRequest` and new `WebSocket`s of its pages: `offline` fails them, `latency` delays them, the throughputs pace their bodies (a ' +
     '`WebSocket`\'s and an `XMLHttpRequest`\'s answer are not paced). Node\'s `http` and `navigator.onLine` do not change, as in Electron. ' +

@@ -4,7 +4,7 @@
 // must pass Node's own check, with every option the call carried).
 
 import * as nodeCrypto from 'node:crypto'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import shim, { checkPrime, checkPrimeSync, generatePrime, generatePrimeSync } from '../crypto.js'
 import { bitLength, randomBits } from '../crypto-prime-math.js'
 import { capturing, expectUncaught } from '../../tests/support/uncaught-capture.js'
@@ -83,6 +83,16 @@ describe('checkPrimeSync', () => {
     for (let candidate = 0n; candidate < 6000n; candidate++) {
       if (checkPrimeSync(candidate) !== nodeCrypto.checkPrimeSync(candidate)) throw new Error(`disagrees on ${String(candidate)}`)
     }
+  })
+
+  it('runs no fewer rounds than OpenSSL does, however few `checks` names', () => {
+    const random = vi.spyOn(globalThis.crypto, 'getRandomValues')
+    const draws = (options: object): number => { random.mockClear(); checkPrimeSync(2n ** 127n - 1n, options); return random.mock.calls.length }
+    const usual = draws({})
+    expect(draws({ checks: 1 })).toBeGreaterThanOrEqual(usual / 2)
+    expect(draws({ checks: 1 })).toBeGreaterThan(30)
+    expect(draws({ checks: 200 })).toBeGreaterThan(usual)
+    random.mockRestore()
   })
 
   it('finds the primes prime and the Carmichael numbers and strong pseudoprimes composite', () => {

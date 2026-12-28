@@ -7,11 +7,12 @@ import type { DuplexLike } from '../tls-engine/transport.js'
 import type { TcpSocket } from '../../contracts/handles.js'
 
 /** The stream as the connection a socket reads and writes: nothing is read before the socket asks for it. */
-function connectionOver (stream: DuplexLike): TcpSocket {
+function connectionOver (stream: DuplexLike, abandoned: () => void): TcpSocket {
   let settle: () => void = () => {}
   const closed = new Promise<void>((resolve) => { settle = resolve })
-  stream.on('close', () => { settle() })
   let over = false
+  // As Node's: a stream that closes with neither an end nor an error takes the socket with it.
+  stream.on('close', () => { settle(); if (!over) abandoned() })
   const readable = new ReadableStream<Uint8Array>({
     start (controller) {
       stream.on('data', (chunk) => {
@@ -51,7 +52,7 @@ export class JSStreamSocket extends Socket {
   constructor (stream: DuplexLike) {
     super()
     this.stream = stream
-    this.attachHandle(connectionOver(stream))
+    this.attachHandle(connectionOver(stream, () => { this.destroy() }))
   }
 }
 Object.defineProperty(JSStreamSocket, 'name', { value: 'JSStreamSocket', configurable: true })

@@ -4,6 +4,7 @@ import { connect } from 'node:net'
 import { createHash } from 'node:crypto'
 import { createServer } from '../server.js'
 import { fetchFrom, rawExchange, splitReply, startServer, stopServers, waitFor } from '../../tests/support/http-server-harness.js'
+import { captureUncaught } from '../../tests/support/uncaught-capture.js'
 
 afterEach(stopServers)
 
@@ -336,5 +337,45 @@ describe('server.close()', () => {
 
   it('splitReply keeps the harness honest', () => {
     expect(splitReply('a\r\n\r\nb')).toEqual({ head: 'a', body: 'b' })
+  })
+})
+
+describe('after a request that closes its connection', () => {
+  it.each([['1.1 with Connection: close', GET('/1', 'Connection: close\r\n')], ['1.0 without keep-alive', 'GET /1 HTTP/1.0\r\nHost: x\r\n\r\n']])('refuses a request sent later (%s)', async (_name, first) => {
+    const seen: string[] = []
+    const refused: (string | undefined)[] = []
+    const { server, port } = await startServer((req, res) => { seen.push(req.url!); setTimeout(() => res.end('x'), 100) })
+    server.on('clientError', (error: Error & { code?: string }, socket: { destroy: () => void }) => { refused.push(error.code); socket.destroy() })
+    await rawExchange(port, [first, GET('/2')], { gapMs: 20 })
+    expect(seen).toEqual(['/1'])
+    expect(refused).toEqual(['HPE_CLOSED_CONNECTION'])
+  })
+
+  it('ignores a blank line sent later', async () => {
+    const { port } = await startServer((_req, res) => { setTimeout(() => res.end('answered'), 100) })
+    const { data } = await rawExchange(port, [GET('/1', 'Connection: close\r\n'), '\r\n'], { gapMs: 20 })
+    expect(data).toContain('answered')
+  })
+})
+
+describe('a body listener that throws', () => {
+  it('is the uncaught exception, and the requests behind it are read as they were sent', async () => {
+    const seen: string[] = []
+    const { port } = await startServer((req, res) => {
+      seen.push(req.url!)
+      req.once('data', () => { if (req.url === '/1') throw new Error('data listener threw') })
+      req.on('end', () => res.end(`r${req.url}`))
+    })
+    const capture = captureUncaught()
+    try {
+      const head = 'POST /1 HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\n'
+      const { data } = await rawExchange(port, [head, 'abc' + GET('/2'), GET('/3', 'Connection: close\r\n')], { gapMs: 30 })
+      await capture.settle()
+      expect(seen).toEqual(['/1', '/2', '/3'])
+      expect([...data.matchAll(/\r\n\r\n(r\/\d)/g)].map((m) => m[1])).toEqual(['r/1', 'r/2', 'r/3'])
+      expect(capture.uncaught.map((error) => (error as Error).message)).toEqual(['data listener threw'])
+    } finally {
+      capture.dispose()
+    }
   })
 })

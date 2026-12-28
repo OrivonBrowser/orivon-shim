@@ -142,6 +142,57 @@ describe('http/client.ts against a real node:http server', () => {
     expect(parsed.contentLength).toBeUndefined()
   })
 
+  // Node writes these bodies bare, and the server reads them as the next request on the kept connection.
+  it.each(['GET', 'HEAD', 'DELETE', 'OPTIONS', 'TRACE'])('frames a %s body, so the server reads it as that request\'s body and nothing else', async (method) => {
+    const seen: Array<{ method: string | undefined, url: string | undefined, body: string, length: string | undefined, coding: string | undefined }> = []
+    const server = await withServer((req, res) => {
+      let body = ''
+      req.on('data', (chunk) => { body += String(chunk) })
+      req.on('end', () => {
+        seen.push({ method: req.method, url: req.url, body, length: req.headers['content-length'], coding: req.headers['transfer-encoding'] })
+        res.end()
+      })
+    })
+    activeServer = server
+    const http = createHttpModule({ connect: connectViaRealSocket(), defaultPort: server.port })
+    const send = async (path: string, finish: (req: ReturnType<typeof http.request>) => void): Promise<void> => {
+      const req = http.request({ host: '127.0.0.1', port: server.port, method, path })
+      const res = new Promise<IncomingMessage>((resolve) => req.once('response', resolve))
+      finish(req)
+      await collectBody(await res)
+    }
+    await send('/whole', (req) => { req.end('hello') })
+    await send('/written', (req) => { req.write('hel'); req.end('lo') })
+    await send('/none', (req) => { req.end() })
+
+    expect(seen).toEqual([
+      { method, url: '/whole', body: 'hello', length: '5', coding: undefined },
+      { method, url: '/written', body: 'hello', length: undefined, coding: 'chunked' },
+      { method, url: '/none', body: '', length: undefined, coding: undefined }
+    ])
+  })
+
+  it('refuses a body written after a head that could not say where it ends has gone out', async () => {
+    const server = await withServer((_req, res) => { res.end() })
+    activeServer = server
+    const http = createHttpModule({ connect: connectViaRealSocket(), defaultPort: server.port })
+    const req = http.request({ host: '127.0.0.1', port: server.port, method: 'GET', path: '/' })
+    req.on('error', () => {})
+    req.flushHeaders()
+    expect(() => req.write('hello')).toThrow(expect.objectContaining({ code: 'ERR_HTTP_BODY_NOT_ALLOWED' }))
+    req.destroy()
+  })
+
+  // The line goes out one byte a character: a character past a byte would arrive as a line break.
+  it.each([['path', '/a\u010d\u010aX-Two: 1'], ['path', '/a\r\nX-Two: 1'], ['method', 'GET\u010d\u010a']])('refuses a %s assigned to a request that cannot stand in its first line', (field, value) => {
+    const http = createHttpModule({ connect: async () => await new Promise<never>(() => {}), defaultPort: 80 })
+    const req = http.request({ host: '127.0.0.1', path: '/' })
+    req.on('error', () => {})
+    ;(req as unknown as Record<string, string>)[field] = value
+    expect(() => req.end()).toThrow(expect.objectContaining({ code: 'ERR_INVALID_CHAR' }))
+    req.destroy()
+  })
+
   it('reaches a real 404 and reads its body like any other status', async () => {
     const server = await withServer((_req, res) => {
       res.writeHead(404, { 'Content-Type': 'text/plain' })

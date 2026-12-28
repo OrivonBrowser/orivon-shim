@@ -37,10 +37,13 @@ export interface AppEvent {
   preventDefault (): void
 }
 
-/** `app.commandLine`: Chromium's command line. Here a list the app writes and reads back, and nothing else reads. */
+/**
+ * `app.commandLine`: Chromium's command line. Here a list the app writes and reads back; the proxy switches alone are
+ * read, by every session (`session-proxy.ts`).
+ */
 export interface AppCommandLine {
   appendSwitch (name: string, value?: string): void
-  /** Kept nowhere: no switch it holds is read. */
+  /** Kept nowhere. */
   appendArgument (value: string): void
   /** `true` once appended, until removed. */
   hasSwitch (name: string): boolean
@@ -121,7 +124,7 @@ export interface ElectronApp extends EventEmitter, AppLike, ElectronAppLinks {
   getLoginItemSettings (options?: object): LoginItemSettings
   /** Does nothing: the browser decides how the tab is drawn. After `ready` it throws, as Electron does. */
   disableHardwareAcceleration (): void
-  /** Does nothing: the tab is already sandboxed. After `ready` it throws, as Electron does. */
+  /** Every window, view and guest is then `sandbox: true`, so no page of another document is given Node. After `ready` it throws, as Electron does. */
   enableSandbox (): void
   /** Does nothing: there is no About panel. */
   setAboutPanelOptions (options: object): void
@@ -265,10 +268,18 @@ function countryOf (tag: string): string {
   }
 }
 
+/** Switches that restrict what an app's traffic shows or accepts, which nothing here applies: said by name as each is appended. */
+const UNAPPLIED_SWITCHES = ['host-resolver-rules', 'host-rules', 'force-webrtc-ip-handling-policy', 'webrtc-ip-handling-policy', 'ssl-version-min']
+
 function createCommandLine (): AppCommandLine {
   const switches = new Map<string, string>()
   return {
-    appendSwitch: (name, value) => { switches.set(String(name), value === undefined ? '' : String(value)) },
+    appendSwitch: (name, value) => {
+      if (UNAPPLIED_SWITCHES.includes(String(name))) {
+        console.warn(`app.commandLine.appendSwitch('${String(name)}'): this has no effect here. The browser's own setting applies.`)
+      }
+      switches.set(String(name), value === undefined ? '' : String(value))
+    },
     appendArgument: () => {},
     hasSwitch: (name) => switches.has(String(name)),
     getSwitchValue: (name) => switches.get(String(name)) ?? '',
@@ -314,12 +325,15 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
   let agent: string | undefined
   let requested = false
   let released = false
+  /** Released since the last request, so the lock has to be asked for again. */
+  let again = false
   const windows: QuitWindow[] = []
   const lock = createInstanceLock(env.global)
-  const held = (): boolean => released || lock.held()
+  const held = (): boolean => (released && !lock.taken()) || lock.held()
   /** `second-instance` tabs that asked before `ready`. */
   const waiting: Array<[string[], string, unknown]> = []
   let isReady = false
+  let sandboxForced = false
   let loading: Promise<void> | undefined
   let markReady = (): void => {}
   const whenReady = new Promise<void>((resolve) => { markReady = resolve })
@@ -398,22 +412,40 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
     getLocaleCountryCode (): string { return countryOf(localeOf(env.global)) }
     requestSingleInstanceLock (additionalData?: Record<string, unknown>): boolean {
       requested = true
-      if (released) void lock.acquire().then(() => { released = false })
-      if (held()) return true
       const process = env.global.process as { argv?: string[], cwd?: () => string } | undefined
-      try {
-        lock.announce({ argv: [...process?.argv ?? []], cwd: process?.cwd?.() ?? ROOT, additionalData })
-      } catch (error) {
-        env.report(error)
+      const announce = (): void => {
+        try {
+          lock.announce({ argv: [...process?.argv ?? []], cwd: process?.cwd?.() ?? ROOT, additionalData })
+        } catch (error) {
+          env.report(error)
+        }
       }
-      return false
+      const asking = again
+      again = false
+      const answer = (): boolean => {
+        if (held()) return true
+        announce()
+        return false
+      }
+      const now = answer()
+      // A refusal that arrives after `true` was answered is announced as a first request's is.
+      if (asking) {
+        void lock.acquire().then((known) => {
+          // Released again before the answer came: the next request asks.
+          if (!known) return
+          released = false
+          if (now && requested && !lock.held()) announce()
+        })
+      }
+      return now
     }
 
     hasSingleInstanceLock (): boolean { return requested && held() }
     releaseSingleInstanceLock (): void {
       if (!requested) return
       requested = false
-      released = true
+      released ||= lock.held()
+      again = true
       lock.release()
     }
     setAsDefaultProtocolClient (protocol: string): boolean { return links.setAsDefaultProtocolClient(protocol) }
@@ -426,7 +458,7 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
     }
 
     disableHardwareAcceleration (): void { beforeReady('disableHardwareAcceleration') }
-    enableSandbox (): void { beforeReady('enableSandbox') }
+    enableSandbox (): void { beforeReady('enableSandbox'); sandboxForced = true }
     setAboutPanelOptions (): void {}
     setBadgeCount (count?: number): boolean {
       const next = badgeCountOf(count)
@@ -487,6 +519,7 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
       })()
       return loading
     },
+    sandboxed: () => sandboxForced,
     ready: () => {
       if (isReady) return
       isReady = true

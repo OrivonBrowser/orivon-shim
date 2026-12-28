@@ -6,7 +6,7 @@ import { onReleased } from '../descriptors.js'
 import type { Call, OpenFile } from '../types.js'
 import { fail, isErrno } from './errno.js'
 import { RegularFile } from './file.js'
-import { MemoryFile, MemoryFs, SEAL_SEAL, type MemoryFileNode } from './memory.js'
+import { MemoryFile, MemoryFs, SEAL_GROW, SEAL_SEAL, SEAL_SHRINK, SEAL_WRITE, type MemoryFileNode } from './memory.js'
 import { ABANDONED_MS, unlinkFile } from './names.js'
 import { openPath } from './open.js'
 import { Right } from './positioned.js'
@@ -44,6 +44,16 @@ export function memoryFileFd (vfs: Vfs, sealable: boolean): MemoryFile {
   return file
 }
 
+/** A memfd that holds `bytes` and takes no more change: what the page's server sends. */
+export function sealedMemoryFile (vfs: Vfs, bytes: Uint8Array): MemoryFile {
+  const file = memoryFileFd(vfs, true)
+  anonymousFs(vfs).resize(file.node, bytes.length)
+  file.node.data.set(bytes)
+  file.node.written = true
+  file.node.seals = SEAL_SEAL | SEAL_SHRINK | SEAL_GROW | SEAL_WRITE
+  return file
+}
+
 const swept = new WeakMap<Vfs, Set<string>>()
 
 /** Removes the unnamed files a tab that died left in `folder`, the first time a family makes one there. */
@@ -57,7 +67,7 @@ async function sweep (vfs: Vfs, folder: string, key: string): Promise<void> {
     if (!name.startsWith(HIDDEN_PREFIX)) continue
     const path = join(folder, name)
     try {
-      if ((await vfs.stat('/', path, false)).mtimNs < before) await unlinkFile(vfs, '/', path)
+      if ((await vfs.stat('/', path, false, undefined)).mtimNs < before) await unlinkFile(vfs, undefined, '/', path)
     } catch (error) {
       // Another program closed it, or removed it, meanwhile.
       if (!isErrno(error, 'ENOENT')) throw error
@@ -69,7 +79,7 @@ async function sweep (vfs: Vfs, folder: string, key: string): Promise<void> {
 export async function openUnnamed (vfs: Vfs, call: Call, folder: string, rights: bigint, fdflags: number, exclusive: boolean): Promise<OpenFile> {
   const at = await vfs.stat('/', folder, true, call)
   if (at.filetype !== 3) fail('ENOTDIR')
-  const found = await vfs.resolve('/', folder, true)
+  const found = await vfs.resolve('/', folder, true, call)
   if (found.place.kind === 'memory') {
     const memory = vfs.memory(found.place)
     const name = `${HIDDEN_PREFIX}${++made}`
@@ -92,7 +102,7 @@ export async function openUnnamed (vfs: Vfs, call: Call, folder: string, rights:
   // The close waits for the removal: `rmdir` of the folder, called next, must find it empty.
   onReleased(file, async () => {
     if (!(file instanceof RegularFile) || file.node.unnamed !== true) return
-    await unlinkFile(vfs, '/', path).catch((error: unknown) => {
+    await unlinkFile(vfs, undefined, '/', path).catch((error: unknown) => {
       if (!isErrno(error, 'ENOENT')) console.error('orivon WASIX host: an unnamed file was not removed', error)
     })
   })
@@ -101,7 +111,7 @@ export async function openUnnamed (vfs: Vfs, call: Call, folder: string, rights:
 
 /** `linkat(.../proc/self/fd/N, to, AT_SYMLINK_FOLLOW)`: names a file that has none. */
 export async function linkUnnamed (vfs: Vfs, call: Call, file: OpenFile, toBase: string, to: string): Promise<void> {
-  const target = await vfs.resolve(toBase, to, false)
+  const target = await vfs.resolve(toBase, to, false, call)
   if (await exists(vfs, call, target.path)) fail('EEXIST')
   if (file instanceof MemoryFile) {
     const fs = unlinkable.get(file.node) ?? fail('ENOENT')

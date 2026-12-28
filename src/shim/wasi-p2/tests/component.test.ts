@@ -10,7 +10,7 @@ import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk
 import { hasJspi, jspiWebAssembly } from '../../wasi/tests/support/jspi.js'
 import { componentImports } from '../imports.js'
 import { InputStream, OutputStream } from '../io.js'
-import { runComponent, transpileCommand, unmarkedAsyncImports } from '../run.js'
+import { nodeTranspileCommand, runComponent, transpileCommand, unmarkedAsyncImports, unmarkedNodeAsyncImports } from '../run.js'
 import { createFakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
 import { createFakeTcpServer } from '../../tests/support/fake-tcp-server.js'
 import { LISTENER_TARGET, SOCKET_TARGET, coreModules, instantiateFrom, listenerFixture, socketFixture, tourFixture } from './support/component-fixture.js'
@@ -35,6 +35,21 @@ describe('jco\'s output as a port ships it', () => {
   })
 })
 
+describe('the import a local node has beyond WASI', () => {
+  const chain = (marked: boolean): string => `${tourFixture().glue}\nconst _chain = () => {};\n_chain.fnName = 'orivon:node/chain@0.1.0#request';${marked ? '\n_chain.manuallyAsync = true;' : ''}\n`
+
+  it('is named as asynchronous only for a node, which is refused output that lowers it synchronously', () => {
+    expect(unmarkedNodeAsyncImports(chain(false))).toEqual(['orivon:node/chain#request'])
+    expect(unmarkedNodeAsyncImports(chain(true))).toEqual([])
+    expect(unmarkedAsyncImports(chain(false))).toEqual([])
+    expect(unmarkedNodeAsyncImports(tourFixture().glue)).toEqual([])
+  })
+
+  it('is part of the command that transpiles a node, beside the command\'s own imports', () => {
+    expect(nodeTranspileCommand('/bin/node.wasm')).toBe(`${transpileCommand('/bin/node.wasm')} --async-imports 'orivon:node/chain#request'`)
+  })
+})
+
 describe('instantiation', () => {
   it('refuses output whose wasi:cli/run was not transpiled as asynchronous, naming the flag', async () => {
     const instantiate = async (): Promise<Record<string, unknown>> => ({ run: { run: () => undefined } })
@@ -51,7 +66,7 @@ describe.skipIf(!hasJspi)('a command component', () => {
     let stderr = ''
     const imports = componentImports({
       fs: disk.orivon.fs,
-      net: {} as never,
+      sockets: {} as never,
       preopens: { '/': '/orivon/app' },
       args: ['tour'],
       env: {},
@@ -73,7 +88,7 @@ describe.skipIf(!hasJspi)('a component that opens a socket', () => {
     let stdout = ''
     const imports = componentImports({
       fs: {} as never,
-      net: { connect, listen: vi.fn(), udpBind: vi.fn(), lookup: vi.fn() } as never,
+      sockets: { connect, listen: vi.fn(), udpBind: vi.fn(), lookup: vi.fn() } as never,
       preopens: {},
       args: ['socket'],
       env: {},
@@ -113,7 +128,7 @@ describe.skipIf(!hasJspi)('a component that listens', () => {
     let stdout = ''
     const imports = componentImports({
       fs: {} as never,
-      net: { connect: vi.fn(), listen, udpBind: vi.fn(), lookup: vi.fn() } as never,
+      sockets: { connect: vi.fn(), listen, udpBind: vi.fn(), lookup: vi.fn() } as never,
       preopens: {},
       args: ['listener'],
       env: {},

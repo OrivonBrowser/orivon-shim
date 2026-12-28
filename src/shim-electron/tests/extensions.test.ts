@@ -15,8 +15,11 @@ import { idOf, matchPattern } from '../extensions/manifest.js'
 import { createStore } from '../extensions/storage.js'
 import { createWebRequest, webRequestHooks } from '../web-request.js'
 import { rewriteDynamicImports, transformModule } from '../../shim/polyfills/module-esm-transform.js'
-import type { Contents } from '../extensions/host.js'
+import { contentContext, createChrome } from '../extensions/chrome-api.js'
+import { end } from '../extensions/hub.js'
+import type { Contents, ExtensionEnv, Loaded } from '../extensions/host.js'
 import type { RealmGlobal } from '../seams.js'
+import { sameWindow } from './support/same-window.js'
 
 const recorded = facts.facts.extensions
 // The app's paths are Linux's on every system. On Windows the folder is made on the working drive and named without its
@@ -48,12 +51,13 @@ function realm (): Record<string, any> {
   return vm.runInContext('this', context) as Record<string, any>
 }
 
-function host (): { model: ReturnType<typeof createExtensions>, session: object, errors: unknown[], frames: Array<Record<string, any>>, page: (address: string) => { contents: Contents, global: Record<string, any> }, other: object } {
+function host (): { model: ReturnType<typeof createExtensions>, session: object, errors: unknown[], frames: Array<Record<string, any>>, page: (address: string) => { contents: Contents, global: Record<string, any> }, other: object, second: object } {
   const errors: unknown[] = []
   const frames: Array<Record<string, any>> = []
   const pages: Array<{ contents: Contents, global: Record<string, any> }> = []
   const session = { persistent: true }
   const other = { persistent: false }
+  const second = { persistent: true }
   const files = extensionFiles(() => fs, () => nodeCrypto)
   const document = {
     documentElement: { appendChild: () => {} },
@@ -72,21 +76,23 @@ function host (): { model: ReturnType<typeof createExtensions>, session: object,
       report: (error) => { errors.push(error) },
       language: () => 'en-US',
       modules: () => ({ transform: transformModule, rewriteDynamicImports }),
-      contentsOf: (which) => which === session ? pages.map((each) => each.contents) : []
+      contentsOf: (which) => pages.map((each) => each.contents).filter((contents) => contents.session === which)
     },
     realmOf: (contents) => pages.find((each) => each.contents === contents)?.global as RealmGlobal | undefined,
     folder: () => posix.join(top, `user${String(made)}`),
     write: files.write,
+    own: (which) => which === second ? posix.join(top, `user${String(made)}`, 'Partitions', 'second') : undefined,
     persistent: (which) => (which as { persistent: boolean }).persistent
   })
   const page = (address: string): { contents: Contents, global: Record<string, any> } => {
     const global = realm()
     global.window = global
     const contents: Contents = { id: pages.length + 1, session, getURL: () => address, getTitle: () => 'T', reload: () => {}, loadURL: async () => {}, insertCSS: async () => '' }
-    pages.push({ contents, global })
-    return { contents, global }
+    const made = { contents, global }
+    pages.push(made)
+    return made
   }
-  return { model, session, errors, frames, page, other }
+  return { model, session, errors, frames, page, other, second }
 }
 
 const settle = async (): Promise<void> => { await new Promise((resolve) => { setTimeout(resolve, 30) }) }
@@ -272,6 +278,28 @@ describe('content scripts and the background', () => {
   })
 })
 
+describe('content scripts after a window loads another page', () => {
+  it('run in the new page, whose window object is the one the page before had', async () => {
+    const at = host()
+    await at.model.of(at.session).loadExtension(folder({
+      'manifest.json': manifest({ content_scripts: [{ matches: ['<all_urls>'], js: ['a.js'], run_at: 'document_start' }] }),
+      'a.js': 'results.push(document.title)'
+    }))
+    const page = at.page('https://app.example/')
+    const first = page.global
+    first['document'] = { title: 'first', readyState: 'complete' }
+    const frame = sameWindow(first)
+    page.global = frame.window
+    at.model.starting(page.contents)
+    const second = realm()
+    second['window'] = second
+    second['document'] = { title: 'second', readyState: 'complete' }
+    frame.load(second)
+    at.model.starting(page.contents)
+    expect([[...first['results'] as string[]], [...second['results'] as string[]], at.errors]).toEqual([['first'], ['second'], []])
+  })
+})
+
 describe('an extension page', () => {
   it('takes its styles and images inline and its scripts out, in order', async () => {
     const at = host()
@@ -313,6 +341,120 @@ describe('chrome.storage.local', () => {
     expect(seen).toEqual([{ a: { newValue: 1 } }, { a: { oldValue: 1 } }])
     expect(store.get('a')).toEqual({})
     expect(store.bytesInUse()).toBe(0)
+  })
+})
+
+describe('an extension loaded in two sessions', () => {
+  /** Loads `root` into `session`, has its content script read what is stored and add `name`, and answers what it read. */
+  async function visit (at: ReturnType<typeof host>, session: object, root: string, name: string): Promise<unknown> {
+    await at.model.of(session).loadExtension(root)
+    const page = at.page('https://app.example/')
+    Object.assign(page.contents, { session })
+    page.global['visitor'] = name
+    at.model.starting(page.contents)
+    await settle()
+    return page.global['results'][0]
+  }
+  const extension = (): string => folder({
+    'manifest.json': manifest({ content_scripts: [{ matches: ['<all_urls>'], js: ['a.js'] }] }),
+    'a.js': 'var as = visitor; chrome.storage.local.get().then(function (got) { results.push(Object.keys(got).sort().join()); var add = {}; add[as] = 1; chrome.storage.local.set(add) })'
+  })
+
+  it('keeps what each stores apart from the other', async () => {
+    const root = extension()
+    const at = host()
+    expect(await visit(at, at.session, root, 'first')).toBe('')
+    expect(await visit(at, at.second, root, 'other')).toBe('')
+    expect(await visit(at, at.session, root, 'again')).toBe('first')
+    expect(await visit(at, at.second, root, 'back')).toBe('other')
+    expect(at.errors).toEqual([])
+  })
+
+  it('gives a partition what was kept for every session in the app\'s folder, once', async () => {
+    const root = extension()
+    const at = host()
+    const loaded = await at.model.of(at.session).loadExtension(root)
+    const user = posix.join(top, `user${String(made)}`)
+    const id = loaded.id
+    // As a run that kept one folder for every session left it.
+    for (const [name, text] of [['Extension State', '{"version":"1"}'], ['Extension Settings', '{"kept":1}']] as const) {
+      fs.mkdirSync(posix.join(user, name), { recursive: true })
+      fs.writeFileSync(posix.join(user, name, `${id}.json`), text)
+    }
+    const next = host()
+    expect(await visit(next, next.second, root, 'other')).toBe('kept')
+    expect(await visit(next, next.session, root, 'first')).toBe('kept')
+  })
+})
+
+describe('a page of an extension that has gone', () => {
+  const background = 'var heard = []; chrome.runtime.onConnect.addListener((port) => { heard.push("connected"); port.onDisconnect.addListener(() => heard.push("disconnected")) })'
+
+  it('leaves nothing of itself on the extension\'s storage', () => {
+    const listeners = new Set<unknown>()
+    const loaded = {
+      extension: { id: 'a', url: 'chrome-extension://a/', manifest: {} }, read: { manifest: {} }, contexts: new Set(), registered: new Map(), dispose: [],
+      store: { onChange: (listener: unknown) => { listeners.add(listener); return () => { listeners.delete(listener) } } }
+    } as never as Loaded
+    const env = {} as ExtensionEnv
+    const context = contentContext(env, loaded, { realm: realm() as never, contents: { id: 1 } as Contents, frameId: 0, url: () => 'https://app.example/' })
+    createChrome(env, loaded, context)
+    expect(listeners.size).toBe(1)
+    end(loaded.contexts, context)
+    expect([listeners.size, loaded.contexts.size, loaded.dispose.length]).toEqual([0, 0, 0])
+  })
+
+  it('disconnects the ports its content script opened', async () => {
+    const at = host()
+    await at.model.of(at.session).loadExtension(folder({
+      'manifest.json': manifest({ background: { scripts: ['b.js'] }, content_scripts: [{ matches: ['<all_urls>'], js: ['c.js'] }] }),
+      'b.js': background,
+      'c.js': 'chrome.runtime.connect()'
+    }))
+    const page = at.page('https://app.example/')
+    at.model.starting(page.contents)
+    await settle()
+    page.global['dispatchEvent'](new Event('pagehide'))
+    await settle()
+    expect([...at.frames[0]?.['heard'] as string[]]).toEqual(['connected', 'disconnected'])
+    expect(at.errors).toEqual([])
+  })
+
+  it('tells the background when a page it connected to closes', async () => {
+    const at = host()
+    const page = at.page('https://app.example/')
+    await at.model.of(at.session).loadExtension(folder({
+      'manifest.json': manifest({ background: { scripts: ['b.js'] }, content_scripts: [{ matches: ['<all_urls>'], js: ['c.js'] }] }),
+      'b.js': 'var heard = []; chrome.runtime.onMessage.addListener((m, sender) => { chrome.tabs.connect(sender.tab.id).onDisconnect.addListener(() => heard.push("disconnected")) })',
+      'c.js': 'chrome.runtime.onConnect.addListener(() => {}); chrome.runtime.sendMessage("here")'
+    }))
+    at.model.starting(page.contents)
+    await settle()
+    page.global['dispatchEvent'](new Event('pagehide'))
+    await settle()
+    expect([...at.frames[0]?.['heard'] as string[]]).toEqual(['disconnected'])
+    expect(at.errors).toEqual([])
+  })
+
+  it('hears no more messages once it closed, though writing it took the listeners off its window', async () => {
+    const at = host()
+    await at.model.of(at.session).loadExtension(folder({
+      'manifest.json': manifest({ background: { scripts: ['b.js'] } }),
+      'b.js': 'var ask = () => chrome.runtime.sendMessage("x").then(() => "heard", (error) => error.message)',
+      'p.html': '<script src="p.js"></script>',
+      'p.js': 'chrome.runtime.onMessage.addListener((m, s, respond) => respond("here"))'
+    }))
+    await settle()
+    const id = at.model.of(at.session).getAllExtensions()[0]!.id
+    let events = new EventTarget()
+    const frame = realm()
+    frame['addEventListener'] = (type: string, listener: () => void) => { events.addEventListener(type, listener) }
+    frame['document'] = { open: () => { events = new EventTarget() }, write: () => {}, close: () => {}, readyState: 'loading' }
+    await at.model.pageAt(`chrome-extension://${id}/p.html`)!.write(frame as never)
+    const ask = async (): Promise<string> => await (at.frames[0]!['ask'] as () => Promise<string>)()
+    expect(await ask()).toBe('heard')
+    events.dispatchEvent(new Event('pagehide'))
+    expect(await ask()).toBe('Could not establish connection. Receiving end does not exist.')
   })
 })
 

@@ -16,7 +16,7 @@ export interface ElectronAppLinks {
    * behind it, is asked at the next click or key press, once for each scheme.
    */
   setAsDefaultProtocolClient(protocol: string, path?: string, args?: readonly string[]): boolean
-  /** Always `false`: an app cannot take itself back out. The person does that in Settings, under Apps. */
+  /** Always `false`: an app cannot take itself back out. The person does that in Settings, under Web3sites. */
   removeAsDefaultProtocolClient(protocol: string, path?: string, args?: readonly string[]): boolean
   /** As of `load()` and this app's own requests since (`false` before `load()`); a change the person makes in Settings is read the next time the app starts. */
   isDefaultProtocolClient(protocol: string, path?: string, args?: readonly string[]): boolean

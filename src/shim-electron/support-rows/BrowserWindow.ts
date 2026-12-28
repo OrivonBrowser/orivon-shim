@@ -30,13 +30,13 @@ export const ABOUT = 'The tab, and the windows painted in it'
 export const OWN: readonly SupportRow[] = [
   ...of('')('different', 'BrowserWindow',
     'The first window constructed is the tab: its size, frame and other options are not applied, but for `show`, `backgroundColor`, ' +
-    '`webPreferences.webSecurity`, `session`, `partition`, `preload` and `sandbox`, and `autoHideMenuBar`, `frame` and `titleBarStyle`, which its menu bar reads. A later window is painted inside the tab while it ' +
+    '`webPreferences.webSecurity`, `session`, `partition`, `preload`, `sandbox` and `javascript`, and `autoHideMenuBar`, `frame` and `titleBarStyle`, which its menu bar reads. A later window is painted inside the tab while it ' +
     'is shown (`show` left out shows it), at its size and place, over its `parent`, with `modal`, `alwaysOnTop` and its other window options; one ' +
     'made with `show: false` and never shown runs laid out and never painted. Its page is any the build lists, the one the first ' +
     'window shows among them, which then runs a second copy of it, with its preload, over the one main; `about:blank`; a `data:` address of HTML, which runs apart from the app, with no preload, and where ' +
     '`nodeIntegration: true` with `contextIsolation: false` and no `sandbox: true` gives `process`, `global`, `Buffer`, `require(\'electron\').ipcRenderer`, without `sendSync`, and Node\'s modules that need no files, storage or network (any other module, and the rest of Electron, refuses by name); ' +
     'or, under `web.embed`, another site. Any other address fails to load (`did-fail-load`) with an error that names it, and that window ' +
-    'is not painted. `webPreferences.session`, or else `partition`, puts the window in that session. The window\'s preload is the one the build bundled; a ' +
+    'is not painted. `webPreferences.session`, or else `partition`, puts the window in that session. With `javascript: false` the page\'s own scripts and `on...` attributes do not run, its preloads and main\'s `executeJavaScript` do; a page of another site shown in a `<webview>` runs its scripts all the same. The window\'s preload is the one the build bundled; a ' +
     '`webPreferences.preload` naming a file outside the app\'s install folder, or any where the build bundled none, is read from the app\'s files as ' +
     '`session.registerPreloadScript` reads one. With ' +
     '`webSecurity: false` the window\'s page reads other sites\' answers, as in Electron: its `fetch`, and its asynchronous `XMLHttpRequest`, send a ' +

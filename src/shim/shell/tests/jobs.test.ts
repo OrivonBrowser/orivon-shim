@@ -94,6 +94,14 @@ describe('programs beside the line', () => {
     expect(killed).toEqual([])
   })
 
+  it('stops a program its `timeout` gave up on', async () => {
+    const run = start('timeout 0.1 server; echo $?')
+    expect(await run.exit).toEqual({ code: 0, signal: null })
+    expect(run.out()).toBe('124\n')
+    expect(killed).toEqual(['server SIGTERM'])
+    expect(running.size).toBe(0)
+  })
+
   it('streams an endless left side and ends it by SIGPIPE', async () => {
     const run = start('watch | grep changed | head -n 2')
     expect(await run.exit).toEqual({ code: 0, signal: null })

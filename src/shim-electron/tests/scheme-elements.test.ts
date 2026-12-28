@@ -45,7 +45,8 @@ function page (answer: (url: URL) => Response | Promise<Response> = (url) => new
   } as unknown as ElementRealm
   wrapsOnce(Object.values(realm).filter((each): each is { prototype: object } => typeof each === 'function' && each !== realm.URL))
   installSchemeElements(realm, {
-    wants: (url) => url.protocol === 'app:',
+    wants: (url) => url.protocol === 'app:' || url.protocol === 'other:',
+    home: () => 'app://x/index.html',
     load: async (url) => { asked.push(url.href); return await answer(url) },
     ...more
   })
@@ -74,6 +75,14 @@ describe('elements that load a scheme of the app', () => {
     expect(asked.sort()).toEqual(['app://x/1.png', 'app://x/b.png'])
     expect(document.getElementById('s')!.outerHTML).toMatch(/blob:http:\/\/site\.test\/\d 1x, \/two\.png 2x/)
     expect(document.getElementById('a')!.getAttribute('src')).toBe('app://x/b.png')
+  })
+
+  it('a srcset keeps a data: address and an address with commas whole, beside one the shim loads', async () => {
+    const { document, asked } = page()
+    document.body.innerHTML = '<img id="s" srcset="app://x/1.png 1x, data:image/png;base64,AAAA 2x, https://img.test/w_1,h_2/a.jpg 3x">'
+    await settle()
+    expect(asked).toEqual(['app://x/1.png'])
+    expect(document.getElementById('s')!.outerHTML).toMatch(/blob:http:\/\/site\.test\/\d 1x, data:image\/png;base64,AAAA 2x, https:\/\/img\.test\/w_1,h_2\/a\.jpg 3x/)
   })
 
   it('an answer that is not ok, or a handler that fails, fires error', async () => {
@@ -122,6 +131,28 @@ describe('a frame, whose document would have the page\'s origin', () => {
     expect(theirs.written(frame, 'src')).toBe(`data:text/html;base64,${btoa('<p>theirs</p>')}`)
     expect(theirs.written(frame, 'sandbox')).toMatch(/allow-scripts/)
     expect(theirs.written(frame, 'sandbox')).not.toMatch(/allow-same-origin|allow-popups|allow-top-navigation/)
+  })
+
+  it('a frame at another scheme or host is kept apart from the page, as Electron keeps one of another origin, and what is no document is given as it is', async () => {
+    const given = page((url) => new Response('<p>y</p>', { headers: { 'content-type': url.pathname.endsWith('.pdf') ? 'application/pdf' : 'text/html' } }))
+    const frames = ['app://x/own.html', 'app://id/a.html', 'other://x/a.html', 'other://x/a.pdf'].map((src) => {
+      const frame = given.document.createElement('iframe')
+      given.document.body.appendChild(frame)
+      frame.src = src
+      return frame
+    })
+    await settle()
+    expect(frames.map((frame) => given.written(frame, 'src')!.split(':')[0])).toEqual(['blob', 'data', 'data', 'blob'])
+    expect(frames.map((frame) => frame.hasAttribute('sandbox'))).toEqual([false, true, true, false])
+  })
+
+  it('a frame of the app\'s own document is sandboxed as its answer\'s header says', async () => {
+    const given = page(() => new Response('<p>y</p>', { headers: { 'content-type': 'text/html', 'content-security-policy': 'sandbox allow-forms' } }))
+    const frame = given.document.createElement('iframe')
+    given.document.body.appendChild(frame)
+    frame.src = 'app://x/attachment.html'
+    await settle()
+    expect([given.written(frame, 'src')!.split(':')[0], given.written(frame, 'sandbox')]).toEqual(['data', 'allow-forms'])
   })
 
   it('a document an https handler makes is kept apart, and another site\'s own answer is left to the browser', async () => {

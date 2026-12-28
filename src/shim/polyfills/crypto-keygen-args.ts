@@ -149,7 +149,7 @@ function parseType (type: unknown, required: boolean, keyType: string, isPublic:
 
 /** The bytes of a passphrase: a string in `encoding` (utf8 by default), or a copy of a buffer. */
 function passphraseBytes (value: string | ArrayBuffer | ArrayBufferView, encoding: unknown): Uint8Array {
-  if (typeof value !== 'string') return (value instanceof ArrayBuffer ? new Uint8Array(value) : new Uint8Array(value.buffer, (value as ArrayBufferView).byteOffset, (value as ArrayBufferView).byteLength)).slice()
+  if (typeof value !== 'string') return (ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : new Uint8Array(value)).slice()
   const name = typeof encoding === 'string' && encoding !== '' ? (encoding === 'buffer' ? 'utf8' : encoding) : 'utf8'
   if (!Buffer.isEncoding(name)) throw codedError(TypeError, 'ERR_UNKNOWN_ENCODING', `Unknown encoding: ${name}`)
   return new Uint8Array(Buffer.from(value, name))

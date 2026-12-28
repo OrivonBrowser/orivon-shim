@@ -16,10 +16,17 @@ type Frame =
   | { readonly t: 'hello' }
   | { readonly t: 'bye' }
   | { readonly t: 'in', readonly datagram: Datagram }
+  /** The other end has a datagram of `size` bytes it was sent. */
+  | { readonly t: 'taken', readonly size: number }
   | { readonly t: 'out', readonly id: number, readonly datagram: Datagram }
   | { readonly t: 'sent', readonly id: number, readonly error?: unknown }
 
-interface Peer { readonly bus: OriginChannel<Frame>, ready: boolean }
+/** What one end may have on its way and not taken: about what a socket's receive buffer holds. Past it, datagrams drop. */
+const UNTAKEN_BYTES = 1 << 20
+/** Counted for a datagram beside its bytes, so a flood of empty ones is bounded too. */
+const DATAGRAM_BYTES = 256
+
+interface Peer { readonly bus: OriginChannel<Frame>, ready: boolean, untaken: number }
 
 class Share implements DatagramShare {
   readonly peers = new Set<Peer>()
@@ -32,9 +39,14 @@ class Share implements DatagramShare {
     const ready = [...this.peers].filter((peer) => peer.ready)
     if (ready.length === 0) return false
     const own = this.#handle === undefined && socket !== undefined && socket.listenerCount('message') > 0 ? 1 : 0
-    const at = this.#turn++ % (ready.length + own)
-    if (at >= ready.length) return false
-    ready[at]!.bus.postMessage({ t: 'in', datagram } satisfies Frame)
+    const room = ready.filter((peer) => peer.untaken < UNTAKEN_BYTES)
+    // With no room anywhere it is this socket's where it listens, and otherwise dropped.
+    if (room.length === 0) return own === 0
+    const at = this.#turn++ % (room.length + own)
+    if (at >= room.length) return false
+    const peer = room[at]!
+    peer.untaken += datagram.data.byteLength + DATAGRAM_BYTES
+    peer.bus.postMessage({ t: 'in', datagram } satisfies Frame)
     return true
   }
 
@@ -58,11 +70,12 @@ export function carryDatagram (socket: Socket): { passed: PassedDatagram, held: 
   host[kShare] = share
   share.writer ??= (socket as unknown as { writer: WritableStreamDefaultWriter<Datagram> }).writer
   const channel = `orivon-handle:${randomName()}`
-  const peer: Peer = { bus: originChannel(channel, 'pair'), ready: false }
+  const peer: Peer = { bus: originChannel(channel, 'pair'), ready: false, untaken: 0 }
   share.peers.add(peer)
   peer.bus.onmessage = ({ data: frame }) => {
     if (frame.t === 'hello') peer.ready = true
     else if (frame.t === 'bye') share.drop(peer)
+    else if (frame.t === 'taken') peer.untaken -= frame.size + DATAGRAM_BYTES
     else if (frame.t === 'out') {
       share.writer!.write(frame.datagram).then(
         () => { if (share.peers.has(peer)) peer.bus.postMessage({ t: 'sent', id: frame.id } satisfies Frame) },
@@ -109,7 +122,10 @@ export function receiveDatagram (passed: PassedDatagram): { socket: Socket, held
     refusals: new ReadableStream()
   }
   bus.onmessage = ({ data: frame }) => {
-    if (frame.t === 'in') { if (open) received.enqueue(frame.datagram) } else if (frame.t === 'sent') {
+    if (frame.t === 'in') {
+      bus.postMessage({ t: 'taken', size: frame.datagram.data.byteLength } satisfies Frame)
+      if (open) received.enqueue(frame.datagram)
+    } else if (frame.t === 'sent') {
       const waiting = sending.get(frame.id)
       sending.delete(frame.id)
       if (frame.error === undefined) waiting?.done()

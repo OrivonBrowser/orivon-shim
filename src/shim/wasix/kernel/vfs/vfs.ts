@@ -1,6 +1,7 @@
 // The file system a family of programs sees, over the site's orivon.fs: absolute paths as a program writes them, what is
 // at them, their listings and their times. Opening is open.ts; making and removing names is names.ts.
 
+import { resolve } from 'path/posix'
 import type { FileStat } from '../../../../contracts/handles.js'
 import { rootStat } from '../../../fs/root.js'
 import { diskNames } from '../../../fs/disk-names.js'
@@ -90,6 +91,12 @@ export function parentOf (path: string): string {
 }
 
 
+/** As for the Node side's fs (fs/paths.ts): a link kept in the app's files does not lead a program into what the person picked. */
+function refuseLinkIntoPicked (followed: ReadonlySet<string>, written: string, leadsTo: string): void {
+  if (!isPickedPath(leadsTo.slice(1)) || isPickedPath(written.slice(1))) return
+  if ([...followed].some((key) => !isPickedPath(key))) fail('EACCES')
+}
+
 /** What a file made with no name is called until it is linked (anonymous.ts): no listing shows it. */
 export const HIDDEN_PREFIX = '.#orivon-tmp-'
 const shown = (name: string): boolean => !name.startsWith(HIDDEN_PREFIX)
@@ -123,6 +130,8 @@ export class Vfs {
   /** Removes an empty folder in one step, where the browser can. */
   readonly removeFolder: (key: string) => Promise<boolean>
   readonly #entries: Remembered['entries']
+  /** A second name in a picked file's folder, which the page makes. */
+  readonly linkPicked: ((from: string, to: string) => Promise<void>) | undefined
 
   /** The site's own files that lie in shared memory (shared-reads.ts). */
   readonly sharedFiles: () => SharedFiles | undefined
@@ -138,6 +147,7 @@ export class Vfs {
   constructor (given: StoreFs, served?: Served) {
     const site = remembered(diskNames(given), given)
     this.removeFolder = site.removeFolder
+    this.linkPicked = (given as (StoreFs & { linkPicked?: (from: string, to: string) => Promise<void> }) | undefined)?.linkPicked
     this.#entries = site.entries
     this.release = site.release
     this.sharedFiles = () => {
@@ -158,7 +168,10 @@ export class Vfs {
   }
 
   memory (place: { readonly mount: string }): MemoryFs {
-    return this.#memory.get(place.mount) as MemoryFs
+    let found = this.#memory.get(place.mount)
+    // A folder mounted after this file system was made.
+    if (found === undefined) this.#memory.set(place.mount, found = new MemoryFs())
+    return found
   }
 
   /** What is at `from`, folders open and working folders included, is now at `to`; both are absolute paths. */
@@ -201,8 +214,9 @@ export class Vfs {
     return place.kind === 'files' ? linkAt(place.key) : undefined
   }
 
-  async resolve (base: string, path: string, followLast: boolean, call?: Call): Promise<Found> {
-    if (!meetsNoFile(path)) await loadLinks()
+  async resolve (base: string, path: string, followLast: boolean, call: Call | undefined): Promise<Found> {
+    // No link of the site's leads out of what the person picked, and a site with no files of its own may not read them.
+    if (!meetsNoFile(path) && !isPickedPath(resolve(base, path).slice(1))) await loadLinks()
     // A link followed may have been changed, and a folder passed through may be a link made since: then walked again.
     for (let round = 0; ; round++) {
       const followed = new Set<string>()
@@ -213,6 +227,7 @@ export class Vfs {
       })
       const last = round >= 2
       if (!last && await this.links.recheck(followed)) continue
+      refuseLinkIntoPicked(followed, resolve(base, path), walked.path)
       if (!await this.#areFolders(walked.folders, last, call)) continue
       for (const reached of [walked.path, ...walked.links]) {
         const from = !path.startsWith('/') && reached.startsWith(`${base}/`) ? base : ''
@@ -258,7 +273,7 @@ export class Vfs {
    * Runs `run` on where `path` leads. A link another part of the site made since the links were read shows as a file where a
    * folder should be, so then each folder on the way is looked at once, and `run` again.
    */
-  async at<T> (base: string, path: string, followLast: boolean, run: (found: Found) => Promise<T>, call?: Call): Promise<T> {
+  async at<T> (base: string, path: string, followLast: boolean, run: (found: Found) => Promise<T>, call: Call | undefined): Promise<T> {
     const found = await this.resolve(base, path, followLast, call)
     try {
       return await run(found)
@@ -293,11 +308,11 @@ export class Vfs {
 
   /** The folder a descriptor or a preopen is: `path` is absolute. */
   openDirectory (path: string, flags = 0): DirectoryFile {
-    return new DirectoryFile(path, flags, this.directories, async (now) => await this.stat('/', now, true))
+    return new DirectoryFile(path, flags, this.directories, async (now) => await this.stat('/', now, true, undefined))
   }
 
   /** `stat`, or with `follow` false `lstat`. `call` answers for the descriptors and the program behind `/dev` and `/proc`. */
-  async stat (base: string, path: string, follow: boolean, call?: Call, storedOnly = false): Promise<FullFilestat> {
+  async stat (base: string, path: string, follow: boolean, call: Call | undefined, storedOnly = false): Promise<FullFilestat> {
     return await this.at(base, path, follow, async (found) => {
       const stat = onItsDevice(found.place.kind === 'files' ? found.place.key : undefined, await this.#statFound(found, follow, call, storedOnly))
       if (stat === undefined) return await this.stat(base, path, follow, call, storedOnly)
@@ -364,7 +379,9 @@ export class Vfs {
     const names = BigInt(linkCount(fileAt(key)))
     if (target === undefined) {
       const node = this.nodes.find(key)
-      const about = fileStatOf(node, this.nodes.inoOf(key), stat, names, await recordedFields(key, stat))
+      // A file the host says may be run, as one the site serves a program; a mode the program set itself wins.
+      const runs = (stat.mode ?? 0) & 0o111 ? { mode: stat.mode as number } : {}
+      const about = fileStatOf(node, this.nodes.inoOf(key), stat, names, { ...runs, ...await recordedFields(key, stat) })
       // One that another part of the app bound, or a run before this one.
       return node?.socket !== true && await isSocketFile(this.fs, key, stat) ? { ...about, filetype: Filetypes.SOCKET, size: 0n } : about
     }
@@ -425,7 +442,7 @@ export class Vfs {
   }
 
   /** orivon.fs has no call that sets a time, so the times are kept here and hold until the file is next written. */
-  async setTimes (base: string, path: string, follow: boolean, set: NewTimes): Promise<void> {
+  async setTimes (base: string, path: string, follow: boolean, set: NewTimes, call: Call | undefined): Promise<void> {
     await this.at(base, path, follow, async ({ place }) => {
       if (place.kind === 'none') fail('ENOENT')
       if (place.kind === 'memory') {
@@ -440,7 +457,7 @@ export class Vfs {
         if (place.expected !== true) fail('ENOENT')
         return
       }
-      if (follow && await this.links.targetOf(place.key, stat) !== undefined) return await this.setTimes(base, path, follow, set)
+      if (follow && await this.links.targetOf(place.key, stat) !== undefined) return await this.setTimes(base, path, follow, set, call)
       const { atimNs, mtimNs } = timesAsked(timesOf(undefined, stat), set)
       const asked = (bit: number): boolean => (set.flags & bit) !== 0
       const atime = asked(Fst.ATIM | Fst.ATIM_NOW) ? atimNs : undefined
@@ -448,7 +465,7 @@ export class Vfs {
       if (isPickedPath(place.key)) holdTimes(this.nodes.of(place.key), stat, atime, mtime)
       else await keepSiteTimes(place.key, stat, atime, mtime)
       this.events.happened(eventPath(place) as string, stat.isDirectory, IN.ATTRIB)
-    })
+    }, call)
   }
 
   /** The names in the folder at `path`, `.` and `..` first. */
@@ -514,7 +531,7 @@ export class Vfs {
 
   #virtualNames (path: string, call: Call): string[] {
     if (path === ABOVE_ROOT) return ['app', PICKED_ROOT.slice(ABOVE_ROOT.length + 1)]
-    if (path === '/dev') return [...DEVICE_NAMES, 'fd', 'mqueue', 'ptmx', 'pts', 'shm']
+    if (path === '/dev') return [...DEVICE_NAMES, 'fd', 'mqueue', 'ptmx', 'pts', 'shm', ...(this.#memory.has('/dev/input') ? ['input'] : [])]
     if (path === '/dev/pts') return ['ptmx', ...ptyNumbers(call.kernel).map(String)]
     return [...call.fds.entries()].map(([fd]) => String(fd))
   }

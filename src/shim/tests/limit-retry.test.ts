@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { ADMITTED_AFTER_MS, createCallQueue, isTakenPort, retryLimited, retryLimitedInLine, retryLimitedListen } from '../limit-retry.js'
 
 const limited = (): Error => Object.assign(new Error('this origin is calling too frequently; wait and retry'), { code: 'limit' })
+const quota = (): Error => Object.assign(new Error('this write would exceed the app\'s declared storage quota'), { code: 'limit' })
+const noHandles = (): Error => Object.assign(new Error('origin holds 64 file handles'), { code: 'limit', platformCode: 'EMFILE' })
 const taken = (): Error => Object.assign(new Error('no free port in the granted range'), { code: 'limit', platformCode: 'EADDRINUSE' })
 
 describe('retryLimited', () => {
@@ -169,5 +171,28 @@ describe('createCallQueue: fs calls wait for room where Node would queue them', 
     const queue = createCallQueue(1)
     await expect(queue(async () => { throw new Error('boom') })).rejects.toThrow('boom')
     expect(await queue(async () => 'next')).toBe('next')
+  })
+})
+
+describe('a refusal no wait ends', () => {
+  it('is thrown at once for a full quota, in the line and out of it', async () => {
+    for (const retry of [retryLimited, retryLimitedInLine]) {
+      let calls = 0
+      const error = quota()
+      await expect(retry(async () => { calls += 1; throw error }, async () => undefined)).rejects.toBe(error)
+      expect(calls).toBe(1)
+    }
+  })
+
+  it('does not count a full handle table, which another call gives room back to', async () => {
+    let calls = 0
+    await expect(retryLimitedInLine(async () => { calls += 1; if (calls === 1) throw noHandles(); return 'opened' }, async () => undefined)).resolves.toBe('opened')
+  })
+
+  it('is not waited for where it answers a call that was first refused as too frequent', async () => {
+    let calls = 0
+    const error = quota()
+    await expect(retryLimitedInLine(async () => { calls += 1; throw calls === 1 ? limited() : error }, async () => undefined)).rejects.toBe(error)
+    expect(calls).toBe(2)
   })
 })

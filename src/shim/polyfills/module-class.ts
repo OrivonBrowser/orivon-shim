@@ -188,8 +188,8 @@ prototype._compile = function (this: Module, content: string, filename: string, 
   try {
     compiled = compileWrapper(filename, carried(rewritten ?? content), wrapState.patched ? Module.wrap(content) : undefined, rewritten === undefined ? [] : ['__ovImport'])
   } catch (error) {
-    // As in Node, a `.js` file whose package names no type is an ES module when only its syntax says so.
-    if (error instanceof SyntaxError && !filename.endsWith('.cjs') && compileImports.isModule?.(content) === true) return requireModule(this, content, filename)
+    // As in Node, a file that nothing calls CommonJS is an ES module when only its syntax says so.
+    if (error instanceof SyntaxError && format !== 'commonjs' && !filename.endsWith('.cjs') && compileImports.isModule?.(content) === true) return requireModule(this, content, filename)
     throw error
   }
   const require: CjsRequire = makeRequire(this, Module)

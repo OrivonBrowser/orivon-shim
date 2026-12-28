@@ -147,13 +147,17 @@ function fits (plan: LoadPlan): boolean {
 }
 
 /** The handles of a plan that was not committed are given up, so that the next attempt reads the files again. */
-function discard (state: State): void {
-  for (const { handle } of state.pending) {
+function forget (state: State, found: readonly Found[]): void {
+  for (const { handle } of found) {
     for (const map of [state.known.names, state.known.paths]) {
       for (const [key, value] of map) if (value === handle) map.delete(key)
     }
     state.libraries.delete(handle)
   }
+}
+
+function discard (state: State): void {
+  forget(state, state.pending)
   state.pending = []
 }
 
@@ -212,12 +216,15 @@ async function complain (call: Call, message: string): Promise<void> {
 export const librariesCalls: CallFamily = {
   $dl_lock: async (call) => {
     const state = stateOf(call.process)
-    await until(call, () => state.owner === undefined || state.owner === call.thread || state.owner.ended)
-    if (state.owner !== call.thread) {
+    // Taken in the same step as it is found free: two threads served in one turn would both find it so.
+    await until(call, () => {
+      if (state.owner === call.thread) return true
+      if (state.owner !== undefined && !state.owner.ended) return false
       discard(state)
       state.depth = 0
-    }
-    state.owner = call.thread
+      state.owner = call.thread
+      return true
+    })
     state.depth++
     return E.SUCCESS
   },
@@ -248,6 +255,8 @@ export const librariesCalls: CallFamily = {
       root = await plan(call.kernel, name, { cwd: call.process.cwd, libraryPath, runtimePath: program.info.dynamic?.runtimePath ?? [], origin: dirname(program.path), call }, state.known, found)
       if (!fits(planned(root, found))) throw new LibraryFailure(`too many libraries for one call at ${name}`)
     } catch (error) {
+      // What this plan found was never loaded.
+      forget(state, found)
       if (!(error instanceof LibraryFailure)) throw error
       // The C library and its parts are in the program: their names open it, unless the site has a file of that name.
       if (SYSTEM_LIBRARIES.test(name)) return answer(call, json(planned(MAIN_HANDLE, [])))

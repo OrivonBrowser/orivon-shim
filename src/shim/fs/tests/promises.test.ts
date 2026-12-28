@@ -132,7 +132,7 @@ describe('fs.promises', () => {
     await expect(promises.mkdir('plain')).resolves.toBeUndefined()
     await expect(promises.mkdir('plain2', { recursive: false })).resolves.toBeUndefined()
     await expect(promises.mkdir('plain3', 0o755)).resolves.toBeUndefined()
-    expect(mkdirCalls.map((call) => call.path)).toEqual(['torrents/abc/def', 'fresh/a/b', './fresh2/a', 'made', 'plain', 'plain2', 'plain3'])
+    expect(mkdirCalls.map((call) => call.path)).toEqual(['torrents/abc/def', 'fresh/a/b', 'fresh2/a', 'made', 'plain', 'plain2', 'plain3'])
   })
 
   it('mkdir checks its mode and recursive as Node does and keeps neither', async () => {

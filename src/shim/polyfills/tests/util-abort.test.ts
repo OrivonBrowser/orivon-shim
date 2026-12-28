@@ -136,6 +136,19 @@ describe('aborted holds its resource weakly', () => {
     expect(await Promise.race([promise, sleep(30).then(() => 'pending')])).toBe('pending')
   })
 
+  it('does not keep the resource alive through a callback that uses it', async () => {
+    for (const make of [aborted, node.aborted]) {
+      const controller = new AbortController()
+      let ref: WeakRef<object>
+      ;(() => {
+        const resource = { end () {} }
+        ref = new WeakRef(resource)
+        void make(controller.signal, resource).then(() => { resource.end() })
+      })()
+      expect(await collected(ref!)).toBe(true)
+    }
+  })
+
   it('answers as Node does when the resource is gone', async () => {
     const controller = new AbortController()
     let ref: WeakRef<object>

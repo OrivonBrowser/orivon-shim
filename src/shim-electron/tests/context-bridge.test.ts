@@ -47,6 +47,12 @@ describe('contextBridge', () => {
     expect(String(warned.mock.calls[1]?.[0])).toContain("'inherited'")
   })
 
+  it('copies an argument\'s own `__proto__` key as data, leaving the copy\'s prototype alone', () => {
+    const arg = JSON.parse('{"__proto__":{"admin":true}}') as unknown
+    const seen = createContextBridge({}).executeInMainWorld({ func: ((value: object) => [Object.keys(value), Object.getPrototypeOf(value) === Object.prototype]) as never, args: [arg] })
+    expect(seen).toEqual([['__proto__'], true])
+  })
+
   it('exposeInIsolatedWorld does the same in the one world there is, whatever the world id', () => {
     const global: RealmGlobal = {}
     const bridge = createContextBridge(global)

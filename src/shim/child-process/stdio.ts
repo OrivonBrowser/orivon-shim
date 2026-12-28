@@ -4,13 +4,33 @@
 // parent: the child's output is written into it, and its input read from it.
 
 import { inspectedString } from '../arg-errors.js'
+import type { LentFile, NodeFileHandle } from '../fs/handle.js'
+import { openFiles } from '../fs/open-files.js'
 import { codedError } from '../node-errors.js'
 import type { StdioMode } from './child.js'
 
 /** A descriptor or a stream that a child's stream is wired to. */
 export type Redirect =
-  | { readonly kind: 'fd', readonly fd: number }
+  | { readonly kind: 'fd', readonly fd: number, readonly held?: LentFile }
   | { readonly kind: 'stream', readonly stream: unknown }
+
+/**
+ * `redirect` with its own hold on the file, taken as `spawn` is called: Node's child gets a duplicate of the descriptor,
+ * so the parent may close its copy at once. A descriptor `fs` has no file for is left to `fs` to refuse.
+ */
+export function holdFile (redirect: Redirect): Redirect
+export function holdFile (redirect: Redirect | undefined): Redirect | undefined
+export function holdFile (redirect: Redirect | undefined): Redirect | undefined {
+  if (redirect?.kind !== 'fd') return redirect
+  const handle = openFiles.get(redirect.fd)?.handle
+  if (handle === undefined) return redirect
+  return { ...redirect, held: (handle.constructor as typeof NodeFileHandle).lend(handle) }
+}
+
+/** Lets the held file go, once nothing more is read or written for the child. */
+export function releaseFile (redirect: Redirect | undefined): void {
+  if (redirect?.kind === 'fd') redirect.held?.release()
+}
 
 export interface Stdio {
   readonly modes: [StdioMode, StdioMode, StdioMode]
@@ -137,6 +157,16 @@ async function files (): Promise<Fs> {
   return (await import('../fs/fs.js')) as unknown as Fs
 }
 
+/** `fs`'s calls on the held file, whose number the parent may have closed. */
+function heldFiles (held: LentFile): Fs {
+  return {
+    write: (_fd, buffer, offset, length, _position, callback) => { held.write(buffer, offset, length).then((written) => { callback(null, written) }, (error: Error) => { callback(error, 0) }) },
+    read: (_fd, buffer, offset, length, _position, callback) => { held.read(buffer, offset, length).then((read) => { callback(null, read) }, (error: Error) => { callback(error, 0) }) }
+  }
+}
+
+const filesOf = async (redirect: Redirect & { kind: 'fd' }): Promise<Fs> => redirect.held === undefined ? await files() : heldFiles(redirect.held)
+
 /** One chain per descriptor, so two streams of one file (stdout and stderr) are written in the order they came. */
 const chains = new Map<number, Promise<void>>()
 
@@ -163,28 +193,40 @@ export function writeTo (redirect: Redirect, data: Uint8Array): Promise<void> {
     })
   }
   const { fd } = redirect
-  const next = (chains.get(fd) ?? Promise.resolve()).then(async () => { await writeAll(await files(), fd, data) })
+  const next = (chains.get(fd) ?? Promise.resolve()).then(async () => { await writeAll(await filesOf(redirect), fd, data) })
   chains.set(fd, next)
   return next
 }
 
-/** Feeds `redirect`'s data to a child's standard input, then `end`. */
-export function readFrom (redirect: Redirect, post: (data: Uint8Array) => void, end: () => void): void {
+/** Feeds `redirect`'s data to a child's standard input, then `end`. No more is read until `post` calls `taken`. */
+export function readFrom (redirect: Redirect, post: (data: Uint8Array, taken: () => void) => void, end: () => void): void {
   if (redirect.kind === 'stream') {
-    const source = redirect.stream as { on?: (event: string, listener: (chunk?: unknown) => void) => unknown, readableEnded?: boolean }
-    if (typeof source.on !== 'function' || source.readableEnded === true) { end(); return }
-    source.on('data', (chunk) => { post(typeof chunk === 'string' ? new TextEncoder().encode(chunk) : new Uint8Array(chunk as Uint8Array)) })
-    source.on('end', () => { end() })
+    const source = redirect.stream as { on?: (event: string, listener: (chunk?: unknown) => void) => unknown, pause?: () => void, resume?: () => void, readableEnded?: boolean, destroyed?: boolean }
+    if (typeof source.on !== 'function' || source.readableEnded === true || source.destroyed === true) { end(); return }
+    source.on('data', (chunk) => {
+      let taken = false
+      let paused = false
+      post(typeof chunk === 'string' ? new TextEncoder().encode(chunk) : new Uint8Array(chunk as Uint8Array), () => {
+        taken = true
+        if (paused) source.resume?.()
+      })
+      if (!taken && source.pause !== undefined) { paused = true; source.pause() }
+    })
+    // A stream destroyed or failed closes without ending, and the child's input is over all the same.
+    let over = false
+    const finish = (): void => { if (!over) { over = true; end() } }
+    source.on('end', finish)
+    source.on('close', finish)
     return
   }
   const { fd } = redirect
-  void files().then((fs) => {
+  void filesOf(redirect).then((fs) => {
     const buffer = new Uint8Array(65536)
     const step = (): void => {
       fs.read(fd, buffer, 0, buffer.length, null, (error, read) => {
         if (error !== null || read <= 0) { end(); return }
-        post(buffer.slice(0, read))
-        step()
+        // The next read is its own turn, so a reader that takes at once does not deepen the stack.
+        post(buffer.slice(0, read), () => { queueMicrotask(step) })
       })
     }
     step()

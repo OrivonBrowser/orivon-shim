@@ -239,7 +239,7 @@ class TracingChannel {
     assertFunction(callback, 'callback')
     const tracing = this
     args[index] = function wrapped (this: unknown, error: unknown, result: unknown): unknown {
-      if (error !== undefined && error !== null) {
+      if (error) {
         context.error = error
         tracing.error.publish(context)
       } else {
@@ -253,7 +253,18 @@ class TracingChannel {
         }
       })
     }
-    return this.traceSync(fn, context, thisArg, ...args)
+    // Not traceSync: the result is what the callback is handed, never what fn returns.
+    return this.start.runStores(context, () => {
+      try {
+        return (fn as (...rest: unknown[]) => R).apply(thisArg, args)
+      } catch (error) {
+        context.error = error
+        this.error.publish(context)
+        throw error
+      } finally {
+        this.end.publish(context)
+      }
+    })
   }
 }
 

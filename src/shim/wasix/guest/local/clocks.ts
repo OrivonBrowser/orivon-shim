@@ -1,6 +1,7 @@
 // Clocks, randomness and yielding: answered without the kernel.
 
 import { Errno } from '../../../wasi/errno.js'
+import { realtimeMs } from '../../../wasi/time.js'
 import { E } from '../../errno.js'
 import type { LocalFamily } from '../types.js'
 
@@ -27,13 +28,14 @@ function nanoseconds (milliseconds: number): bigint {
 const processor = (id: number): boolean => id < 0 && id > -0x2000000 && ((id & 7) === 2 || (id & 7) === 6)
 
 export const clocksFunctions: LocalFamily = (guest) => {
-  // Every Worker shares this: its own origin plus its own time since. It never goes back.
+  // The monotonic clock. Every Worker shares it: its own origin plus its own time since. It never goes back.
   const now = (): number => performance.timeOrigin + performance.now()
 
   // What `clock_time_set` added, in nanoseconds: an offset for this process, not the machine's clock (the reference's way).
   const offsets = new BigInt64Array(guest.run.clockOffsets)
   const read = (id: number): bigint | undefined => {
-    if (id === REALTIME || id === MONOTONIC) return nanoseconds(now())
+    if (id === REALTIME) return nanoseconds(realtimeMs())
+    if (id === MONOTONIC) return nanoseconds(now())
     // Time on the engine less time blocked (cpu-time.ts).
     if (id === PROCESS_CPUTIME) return nanoseconds(guest.cpu.total())
     if (id === THREAD_CPUTIME) return nanoseconds(guest.cpu.thread(guest.run.cpuSlot))

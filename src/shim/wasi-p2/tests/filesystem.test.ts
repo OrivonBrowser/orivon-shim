@@ -4,6 +4,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Orivon } from '../../../contracts/capability-api.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { WasiTerminated } from '../../wasi/termination.js'
 import { type Descriptor, filesystemInterfaces } from '../filesystem.js'
@@ -59,6 +60,22 @@ describe('wasi:filesystem', () => {
     const entries = []
     for (let entry = stream.readDirectoryEntry(); entry !== undefined; entry = stream.readDirectoryEntry()) entries.push(entry)
     expect(entries.sort((x, y) => x.name.localeCompare(y.name))).toEqual([{ type: 'regular-file', name: 'a.txt' }, { type: 'directory', name: 'inner' }])
+  })
+
+  it('neither lists nor reaches the folders the shim keeps at the root', async () => {
+    const dir = await root()
+    mkdirSync(join(disk?.root ?? '', '.orivon-shim-links'))
+    writeFileSync(join(disk?.root ?? '', '.orivon-shim-links', 'kept'), 'k')
+    writeFileSync(join(disk?.root ?? '', 'mine.txt'), 'm')
+    // The stand-in broker refuses to list the root itself; answered here as a browser that lists it would.
+    vi.spyOn(disk?.orivon.fs as Orivon['fs'], 'readdir').mockResolvedValueOnce(['.orivon-shim-links', 'mine.txt'])
+    const stream = await dir.readDirectory()
+    const names = []
+    for (let entry = stream.readDirectoryEntry(); entry !== undefined; entry = stream.readDirectoryEntry()) names.push(entry.name)
+    expect(names).toEqual(['mine.txt'])
+    await expect(dir.statAt({}, '.orivon-shim-links')).rejects.toBe('no-entry')
+    await expect(dir.openAt({}, '.orivon-shim-links/kept', {}, { read: true })).rejects.toBe('no-entry')
+    await expect(dir.unlinkFileAt('.orivon-shim-links/kept')).rejects.toBe('no-entry')
   })
 
   it('creates, renames and removes, refusing as POSIX does', async () => {

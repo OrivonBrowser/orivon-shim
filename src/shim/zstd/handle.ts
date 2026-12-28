@@ -80,6 +80,35 @@ function pledgedSize (value: unknown): bigint | undefined {
   return BigInt(Math.trunc(value))
 }
 
+/** What a stream holds in the engine's memory, apart from the handle so that it can be freed once the handle is collected. */
+interface Held {
+  readonly compress: boolean
+  engine: ZstdEngine | undefined
+  /** The context, `0` before the engine is ready and after `close()`. */
+  ctx: number
+  /** The ZSTD_outBuffer (12 bytes) and ZSTD_inBuffer (12 bytes) the library is called with. */
+  io: number
+  outPtr: number
+  inPtr: number
+}
+
+/** Frees the context and the buffers held in the engine's memory. */
+function release (held: Held): void {
+  const engine = held.engine
+  if (engine === undefined) return
+  if (held.ctx !== 0) {
+    if (held.compress) engine.exports.ZSTD_freeCCtx(held.ctx)
+    else engine.exports.ZSTD_freeDCtx(held.ctx)
+  }
+  engine.free(held.io)
+  engine.free(held.outPtr)
+  engine.free(held.inPtr)
+  held.ctx = held.io = held.outPtr = held.inPtr = 0
+}
+
+/** A stream nobody closed has its memory freed when the handle is collected, as Node frees the C++ object. */
+const abandoned = new FinalizationRegistry<Held>(release)
+
 export class ZstdHandle implements ZlibHandle {
   [ownerSymbol]: ZlibBaseStream | undefined
   onerror: ((this: ZlibHandle, message: string, errno: number, code: string) => void) | undefined
@@ -92,22 +121,16 @@ export class ZstdHandle implements ZlibHandle {
   flushFlag = 0
 
   readonly #compress: boolean
-  #engine: ZstdEngine | undefined
-  /** The context, `0` before the engine is ready and after `close()`. */
-  #ctx = 0
+  readonly #held: Held
   #closed = false
   #writeState: Uint32Array | undefined
   #callback: ((this: ZstdHandle) => void) | undefined
   #pledged: bigint | undefined
   #params: Uint32Array | undefined
   #dictionary: Uint8Array | undefined
-  /** The ZSTD_outBuffer (12 bytes) and ZSTD_inBuffer (12 bytes) the library is called with. */
-  #io = 0
-  #outPtr = 0
   #outCap = 0
-  #inPtr = 0
   #inCap = 0
-  /** The input the copy at `#inPtr` was made from, and the offset and length the next call of the same write must have: set while a write has more to do. */
+  /** The input the copy at `inPtr` was made from, and the offset and length the next call of the same write must have: set while a write has more to do. */
   #inSource: Uint8Array | null = null
   #inBase = 0
   #nextInOff = 0
@@ -115,6 +138,8 @@ export class ZstdHandle implements ZlibHandle {
 
   constructor (compress: boolean) {
     this.#compress = compress
+    this.#held = { compress, engine: undefined, ctx: 0, io: 0, outPtr: 0, inPtr: 0 }
+    abandoned.register(this, this.#held, this)
   }
 
   /** `init(params, pledgedSrcSize, writeState, processCallback, dictionary)` of Node's `ZstdCompress` and `ZstdDecompress`. */
@@ -135,12 +160,12 @@ export class ZstdHandle implements ZlibHandle {
 
   /** Makes the context and applies the options, in the order Node's binding does: the dictionary, then the parameters, then the pledged size. */
   #create (engine: ZstdEngine): void {
-    this.#engine = engine
+    this.#held.engine = engine
     const e = engine.exports
     const ctx = (this.#compress ? e.ZSTD_createCCtx() : e.ZSTD_createDCtx()) >>> 0
     if (ctx === 0) throw codedError(Error, 'ERR_ZLIB_INITIALIZATION_FAILED', 'Initialization failed')
-    this.#ctx = ctx
-    this.#io = engine.alloc(24)
+    this.#held.ctx = ctx
+    this.#held.io = engine.alloc(24)
     const fail = (message: string): never => {
       this.#release()
       throw codedError(Error, 'ERR_ZLIB_INITIALIZATION_FAILED', message)
@@ -172,7 +197,7 @@ export class ZstdHandle implements ZlibHandle {
 
   /** The highest value this engine's library takes for a parameter (`ZSTD_cParam_getBounds`, `ZSTD_dParam_getBounds`). */
   #upperBound (key: number): number {
-    const engine = this.#engine!
+    const engine = this.#held.engine!
     const result = engine.alloc(12)
     if (this.#compress) engine.exports.ZSTD_cParam_getBounds(result, key)
     else engine.exports.ZSTD_dParam_getBounds(result, key)
@@ -183,42 +208,42 @@ export class ZstdHandle implements ZlibHandle {
 
   /** The unused output and input counts of the last write go in the stream's write state. */
   #process (flush: number, input: Uint8Array, inOff: number, inLen: number, out: Uint8Array, outOff: number, outLen: number): boolean {
-    const engine = this.#engine!
+    const engine = this.#held.engine!
     const e = engine.exports
     // The copy of the input is kept while the same write continues, so a large input is copied once, not once per output block.
     const continuing = this.#inSource === input && this.#nextInOff === inOff && this.#nextInLen === inLen
     if (!continuing) {
       if (inLen > this.#inCap) {
         // The old region is given back and forgotten before a new one is asked for: when the request fails, `close()` must not free an address that has been handed on.
-        engine.free(this.#inPtr)
-        this.#inPtr = this.#inCap = 0
+        engine.free(this.#held.inPtr)
+        this.#held.inPtr = this.#inCap = 0
         this.#inSource = null
-        this.#inPtr = engine.alloc(inLen)
+        this.#held.inPtr = engine.alloc(inLen)
         this.#inCap = inLen
       }
       // A view of any kind is read as bytes: the offsets and the length count bytes, as they do in Node's binding.
       const view: ArrayBufferView = input
       const bytes = view instanceof Uint8Array ? view : new Uint8Array(view.buffer, view.byteOffset, view.byteLength)
-      engine.heap().set(bytes.subarray(inOff, inOff + inLen), this.#inPtr)
+      engine.heap().set(bytes.subarray(inOff, inOff + inLen), this.#held.inPtr)
       this.#inBase = inOff
     }
     if (outLen > this.#outCap) {
-      engine.free(this.#outPtr)
-      this.#outPtr = this.#outCap = 0
-      this.#outPtr = engine.alloc(outLen)
+      engine.free(this.#held.outPtr)
+      this.#held.outPtr = this.#outCap = 0
+      this.#held.outPtr = engine.alloc(outLen)
       this.#outCap = outLen
     }
-    const io = this.#io
+    const io = this.#held.io
     const view = engine.view()
-    view.setUint32(io, this.#outPtr, true)
+    view.setUint32(io, this.#held.outPtr, true)
     view.setUint32(io + 4, outLen, true)
     view.setUint32(io + 8, 0, true)
-    view.setUint32(io + 12, inLen === 0 ? 0 : this.#inPtr + (inOff - this.#inBase), true)
+    view.setUint32(io + 12, inLen === 0 ? 0 : this.#held.inPtr + (inOff - this.#inBase), true)
     view.setUint32(io + 16, inLen, true)
     view.setUint32(io + 20, 0, true)
     const result = this.#compress
-      ? e.ZSTD_compressStream2(this.#ctx, io, io + 12, flush)
-      : e.ZSTD_decompressStream(this.#ctx, io, io + 12)
+      ? e.ZSTD_compressStream2(this.#held.ctx, io, io + 12, flush)
+      : e.ZSTD_decompressStream(this.#held.ctx, io, io + 12)
     if (e.ZSTD_isError(result) !== 0) {
       this.#inSource = null
       const code = e.ZSTD_getErrorCode(result)
@@ -228,7 +253,7 @@ export class ZstdHandle implements ZlibHandle {
     const done = engine.view()
     const produced = done.getUint32(io + 8, true)
     const consumed = done.getUint32(io + 20, true)
-    out.set(engine.heap().subarray(this.#outPtr, this.#outPtr + produced), outOff)
+    out.set(engine.heap().subarray(this.#held.outPtr, this.#held.outPtr + produced), outOff)
     const state = this.#writeState!
     state[0] = outLen - produced
     state[1] = inLen - consumed
@@ -251,7 +276,7 @@ export class ZstdHandle implements ZlibHandle {
   }
 
   writeSync (...args: Write): void {
-    if (this.#ctx === 0 && !this.#closed) {
+    if (this.#held.ctx === 0 && !this.#closed) {
       // Only a host that refused the synchronous compile at `init` gets here.
       zstdEngineSync(this.#compress ? 'zlib.zstdCompressSync' : 'zlib.zstdDecompressSync')
       this.#create(zstdEngineSync('zlib.zstd'))
@@ -275,13 +300,13 @@ export class ZstdHandle implements ZlibHandle {
       }
       if (done) this.#callback?.call(this)
     }
-    if (this.#ctx !== 0 || this.#closed) {
+    if (this.#held.ctx !== 0 || this.#closed) {
       later(() => { this.#frame.call(finish) })
       return
     }
     void loadZstdEngine().then((engine) => {
       try {
-        if (!this.#closed && this.#ctx === 0) this.#create(engine)
+        if (!this.#closed && this.#held.ctx === 0) this.#create(engine)
       } catch (error) {
         this.onerror?.call(this, (error as Error).message, 0, (error as { code: string }).code)
         return
@@ -294,36 +319,28 @@ export class ZstdHandle implements ZlibHandle {
   }
 
   reset (): void {
-    if (this.#ctx === 0) return
-    const e = this.#engine!.exports
+    if (this.#held.ctx === 0) return
+    const e = this.#held.engine!.exports
     this.#inSource = null
     if (this.#compress) {
-      e.ZSTD_CCtx_reset(this.#ctx, RESET_SESSION)
+      e.ZSTD_CCtx_reset(this.#held.ctx, RESET_SESSION)
       // A reset clears the pledged size in the library; the stream pledged it for every frame it makes.
-      if (this.#pledged !== undefined) e.ZSTD_CCtx_setPledgedSrcSize(this.#ctx, this.#pledged)
+      if (this.#pledged !== undefined) e.ZSTD_CCtx_setPledgedSrcSize(this.#held.ctx, this.#pledged)
     } else {
-      e.ZSTD_DCtx_reset(this.#ctx, RESET_SESSION)
+      e.ZSTD_DCtx_reset(this.#held.ctx, RESET_SESSION)
     }
   }
 
   close (): void {
     this.#closed = true
     this.#release()
+    abandoned.unregister(this)
     this.#frame.end()
   }
 
-  /** Frees the context and the buffers held in the engine's memory. */
   #release (): void {
-    const engine = this.#engine
-    if (engine === undefined) return
-    if (this.#ctx !== 0) {
-      if (this.#compress) engine.exports.ZSTD_freeCCtx(this.#ctx)
-      else engine.exports.ZSTD_freeDCtx(this.#ctx)
-    }
-    engine.free(this.#io)
-    engine.free(this.#outPtr)
-    engine.free(this.#inPtr)
-    this.#ctx = this.#io = this.#outPtr = this.#outCap = this.#inPtr = this.#inCap = 0
+    release(this.#held)
+    this.#outCap = this.#inCap = 0
     this.#inSource = null
   }
 }

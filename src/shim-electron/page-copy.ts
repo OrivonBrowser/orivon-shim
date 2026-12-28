@@ -30,6 +30,9 @@ function base64Of (bytes: Uint8Array): string {
   return btoa(text)
 }
 
+/** A media type: the only thing an answer says that is written into the copy. */
+const MEDIA_TYPE = /^[\w.+-]+\/[\w.+-]+$/
+
 /** The type of a font or a picture whose answer names none. */
 function typeOf (address: string, bytes: Uint8Array): string {
   const start = String.fromCharCode(...bytes.subarray(0, 4))
@@ -90,7 +93,7 @@ export async function copyOfPage ({ view, read }: CopyDeps, media: (query: strin
         own.data.set(address, data = read(address).then((got) => {
           if (got === null) return null
           own.size += got.bytes.length
-          const type = got.type === '' || got.type === 'application/octet-stream' || got.type === 'text/plain' ? typeOf(address, got.bytes) : got.type
+          const type = !MEDIA_TYPE.test(got.type) || got.type === 'application/octet-stream' || got.type === 'text/plain' ? typeOf(address, got.bytes) : got.type
           return `data:${type};base64,${base64Of(got.bytes)}`
         }))
       }

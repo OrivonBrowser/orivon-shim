@@ -84,6 +84,15 @@ describe('net.fetch to another origin', () => {
     expect(['webContents', 'webContentsId', 'initiatorOrigin'].filter((name) => name in heard[0]!)).toEqual([])
   })
 
+  it('sends Origin null once a redirect has left the origin main wrote it for', async () => {
+    const last = await server()
+    const first = await serve((_request, response) => { response.writeHead(307, { location: `${last.origin}/to` }).end() })
+    servers.push(first)
+    const { electron } = page([first, last])
+    await (await electron.net.fetch(`${first.origin}/from`, { headers: { Origin: first.origin } })).text()
+    expect([first.seen[0]?.headers.origin, last.seen[0]?.headers.origin]).toEqual([first.origin, 'null'])
+  })
+
   it('with credentials omit sends no cookie of the session and keeps none, and still reads the answer', async () => {
     const other = await server()
     const { electron } = page([other])

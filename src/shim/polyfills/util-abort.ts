@@ -1,8 +1,9 @@
 // `util.aborted`, `util.transferableAbortSignal` and `util.transferableAbortController`, from Node 24.11.1's
 // lib/internal/abort_controller.js, over the platform's `AbortSignal` and `AbortController`.
 //
-// `aborted(signal, resource)` settles when `signal` aborts, as long as `resource` is alive: nothing here holds `resource`
-// but a `WeakRef`, and a listener whose resource was collected is taken off the signal. The listener runs
+// `aborted(signal, resource)` settles when `signal` aborts, as long as `resource` is alive: the resource holds what
+// resolves the promise and the signal holds only a `WeakRef` to it, so a callback that uses the resource keeps neither
+// alive; a listener whose resource was collected is taken off the signal. The listener runs
 // whatever an earlier listener of the same event stops (events-resist.ts), as Node's does.
 //
 // A transferable signal is one Node can clone through a `MessagePort`. The platform's structured clone cannot carry an
@@ -39,30 +40,54 @@ const isPrototypeOf = Object.prototype.isPrototypeOf
 
 export { isTransferableAbortSignal }
 
+type Listener = (event: Event) => void
+
 /** A listener still on its signal when its resource was collected: taken off then. */
-interface Pending { readonly forget: WeakRef<() => void> }
-const forgetPending = new FinalizationRegistry<Pending>(({ forget }) => {
-  forget.deref()?.()
+interface Pending { readonly forget: WeakRef<() => void>, readonly kept: WeakRef<Set<() => void>> }
+const forgetPending = new FinalizationRegistry<Pending>(({ forget, kept }) => {
+  const remove = forget.deref()
+  if (remove === undefined) return
+  remove()
+  kept.deref()?.delete(remove)
 })
 /** Keeps a signal's removers as long as the signal, which the registry's weak reference does not. */
 const removers = new WeakMap<AbortSignal, Set<() => void>>()
+/** What resolves each pending `aborted` of a resource: as long as the resource, and no longer. */
+const waiting = new WeakMap<object, Set<Listener>>()
 
 /**
  * The listener of an `aborted` call, made where `resource` is not in scope: a closure keeps every variable its scope
- * holds, so one made next to the resource would keep the resource alive for as long as the signal keeps the listener.
+ * holds.
  */
-function resolveWhileAlive (held: WeakRef<object>, resolve: (event: unknown) => void): (event: Event) => void {
-  return (event) => { if (held.deref() !== undefined) resolve(event) }
+function resolveWhileAlive (held: WeakRef<object>, resolve: (event: unknown) => void): Listener {
+  const listener: Listener = (event) => {
+    const resource = held.deref()
+    if (resource === undefined) return
+    waiting.get(resource)?.delete(listener)
+    resolve(event)
+  }
+  return listener
 }
 
-/** The promise `aborted` hands back for a signal that has not aborted: nothing in it holds `resource` but `held`. */
+/** Puts on `signal` a listener that holds only `held`, and hands back what takes it off and the set it is noted in. */
+function listenWeakly (signal: AbortSignal, held: WeakRef<Listener>): Pending {
+  const kept = removers.get(signal) ?? new Set<() => void>()
+  removers.set(signal, kept)
+  const forget: () => void = addResistingListener(signal, 'abort', (event) => {
+    kept.delete(forget)
+    held.deref()?.(event)
+  })
+  kept.add(forget)
+  return { forget: new WeakRef(forget), kept: new WeakRef(kept) }
+}
+
+/** The promise `aborted` hands back for a signal that has not aborted: the signal holds nothing of `resource`'s. */
 function whenAborted (signal: AbortSignal, resource: object): Promise<void> {
   return new Promise<void>((resolve) => {
     const listener = resolveWhileAlive(new WeakRef(resource), resolve as (event: unknown) => void)
-    const forget = addResistingListener(signal, 'abort', listener)
-    const kept = removers.get(signal) ?? new Set()
-    removers.set(signal, kept.add(forget))
-    forgetPending.register(resource, { forget: new WeakRef(forget) })
+    const listeners = waiting.get(resource) ?? new Set<Listener>()
+    waiting.set(resource, listeners.add(listener))
+    forgetPending.register(resource, listenWeakly(signal, new WeakRef(listener)))
   })
 }
 

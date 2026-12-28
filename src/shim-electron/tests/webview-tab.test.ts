@@ -2,6 +2,7 @@
 // and an element whose page is the app's own is taken up as one of a framed page is.
 
 import { afterEach, describe, expect, it } from 'vitest'
+import { openShownPage } from '../shown-page.js'
 import type { BootConfig } from '../boot-contract.js'
 import { RUNTIME_GLOBAL } from '../seams.js'
 import { VIEW_MARK } from '../view-frame.js'
@@ -29,7 +30,7 @@ const MAIN = `(() => {
   const { app, BrowserWindow } = ${RUNTIME_GLOBAL}.runtime.require('electron')
   app.whenReady().then(() => {
     const window = globalThis.win = new BrowserWindow({ webPreferences: { webviewTag } })
-    window.webContents.on('will-attach-webview', (event, preferences, params) => { globalThis.asked = params; log('will-attach ' + params.src); if (params.src.endsWith('/no')) event.preventDefault() })
+    window.webContents.on('will-attach-webview', (event, preferences, params) => { globalThis.asked = params; log('will-attach ' + params.src); if (params.src.endsWith('/no')) event.preventDefault(); if (params.src.endsWith('/throws')) throw new Error('judged') })
     window.webContents.on('did-attach-webview', (event, guest) => {
       globalThis.guest = guest
       log('did-attach ' + guest.id)
@@ -62,12 +63,35 @@ describe('the <webview> of the tab\'s own page', () => {
     const { tab, log } = await open('', true)
     const { document } = tab
     await until('the page', () => document.readyState === 'complete')
-    const shown = document.createElement('webview')
-    shown.setAttribute(VIEW_MARK, '4')
-    shown.setAttribute('src', 'https://other.test/a')
-    document.documentElement.appendChild(shown)
+    const shown = openShownPage(tab.view as never, 'https://other.test/a', (made) => { made.setAttribute(VIEW_MARK, '4') }).element
     await new Promise((resolve) => { setTimeout(resolve, 20) })
     expect([partitionOf(shown), shown.isConnected, log]).toEqual([undefined, true, []])
+  })
+
+  it('takes an element of the page\'s that carries one of the shim\'s marks for the page\'s own', async () => {
+    const { tab, log } = await open('', false)
+    const { document } = tab
+    await until('the page', () => document.readyState === 'complete')
+    const marked = document.createElement('webview') as GuestElement
+    marked.setAttribute(VIEW_MARK, '4')
+    marked.setAttribute('src', 'https://other.test/a')
+    document.body.appendChild(marked)
+    await new Promise((resolve) => { setTimeout(resolve, 20) })
+    expect([partitionOf(marked), log]).toEqual(['persist:', []])
+  })
+
+  it.each([
+    ['main\'s handler throws', 'https://other.test/throws', ''],
+    ['the preload address cannot be read', 'https://other.test/a', 'file://[']
+  ])('shows nothing where %s', async (_what, src, preload) => {
+    const { tab, log } = await open('', true)
+    const { document } = tab
+    await until('the page', () => document.readyState === 'complete')
+    // As markup leaves it: no script made the element, so nothing has quietened it yet.
+    document.body.innerHTML = `<webview src="${src}"${preload === '' ? '' : ` preload="${preload}"`}></webview>`
+    const tag = dressGuest(document.querySelector('webview') as HTMLElement, tab.view)
+    await new Promise((resolve) => { setTimeout(resolve, 20) })
+    expect([partitionOf(tag), log.filter((line) => line.startsWith('did'))]).toEqual(['persist:', []])
   })
 
   it('made by a script begins nothing until main has let it, and then has the partition its page gave it', async () => {

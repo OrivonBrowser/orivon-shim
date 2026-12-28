@@ -155,6 +155,9 @@ function menuParams (event: any, page: Page, url: string): Record<string, unknow
   }
 }
 
+/** Set on a `navigate` event that a listener of `will-navigate` or `will-frame-navigate` refused. */
+const NAVIGATION_REFUSED = Symbol.for('orivon.electron.navigationRefused')
+
 export function createContentsEvents (to: EventTargets): ContentsEvents {
   const fire = (name: string, details: object, ...args: unknown[]): ElectronEvent => {
     const event = Object.assign(electronEvent(), details)
@@ -182,7 +185,12 @@ export function createContentsEvents (to: EventTargets): ContentsEvents {
   }
 
   const icons = (page: Page): string[] => Array.from((page.document?.querySelectorAll?.('link[rel~="icon" i]') ?? []) as ArrayLike<{ href: string }>, (link) => link.href)
-  const themeColor = (page: Page): string | null => (page.document?.querySelector?.('meta[name="theme-color" i]') as { content?: string } | null | undefined)?.content ?? null
+  /** The page's theme colour, `null` where it names none: what Electron gives is a colour, never the page's text. */
+  const themeColor = (page: Page): string | null => {
+    const content = (page.document?.querySelector?.('meta[name="theme-color" i]') as { content?: string } | null | undefined)?.content
+    const css = (page as { CSS?: { supports?: (property: string, value: string) => boolean } }).CSS
+    return content === undefined || css?.supports?.('color', content) === false ? null : content
+  }
 
   /** The `WebFrameMain` of the frame at `place`: its frames are listed in the order of the document's elements. */
   const frameAt = (place: FramePlace): unknown => {
@@ -253,7 +261,12 @@ export function createContentsEvents (to: EventTargets): ContentsEvents {
       const details = { url, isSameDocument: inPlace, isMainFrame: true, frame: to.frame(), initiator: to.frame() }
       fire('did-start-navigation', details, url, inPlace, true, ...ids())
       if (inPlace || event.downloadRequest != null || (event.navigationType !== 'push' && event.navigationType !== 'replace')) return
-      const cancel = (asked: ElectronEvent): void => { if (asked.defaultPrevented) event.preventDefault() }
+      const cancel = (asked: ElectronEvent): void => {
+        if (!asked.defaultPrevented) return
+        event.preventDefault()
+        // A served page takes the navigation as its own, and asks this whichever of the two listened first (`served-page.ts`).
+        event[NAVIGATION_REFUSED] = true
+      }
       cancel(fire('will-frame-navigate', details))
       cancel(fire('will-navigate', details, url, false, true, ...ids()))
     }

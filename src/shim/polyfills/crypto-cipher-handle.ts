@@ -3,7 +3,7 @@
 // how an authenticated mode's tag is set and read, what `update` and `final` fail with.
 
 import { codedError } from '../node-errors.js'
-import { CipherContext, cryptoEngine } from '../crypto-engine/engine.js'
+import { CipherContext, cryptoEngine, MOST_COUNTED } from '../crypto-engine/engine.js'
 import {
   cryptoError, invalidIv, invalidKeyLength, invalidMessageLength, invalidState, invalidTag, unknownCipher, unsupportedCipher
 } from './crypto-cipher-errors.js'
@@ -15,6 +15,13 @@ const EMPTY = new Uint8Array(0)
 export const UNSET = -1
 
 const CANNOT_UPDATE = 'Trying to add data in unsupported state'
+
+/** The modes that need a piece in one call of the library: every other reads it the same from several. */
+const WHOLE_MODES: ReadonlySet<CipherRow['mode']> = new Set(['ccm', 'wrap', 'xts'])
+
+function refuseTooLong (data: Uint8Array): void {
+  if (data.length > MOST_COUNTED) throw codedError(RangeError, 'ERR_OUT_OF_RANGE', 'data is too long')
+}
 
 const validGcmTag = (length: number): boolean => length === 4 || length === 8 || (length >= 12 && length <= 16)
 
@@ -108,12 +115,13 @@ export class CipherHandle {
   update (data: Uint8Array): Uint8Array {
     const { context } = this
     if (context === undefined) throw new Error(CANNOT_UPDATE)
+    refuseTooLong(data)
     const ccm = this.row.mode === 'ccm'
     if (ccm && data.length > this.mostCcm) throw invalidMessageLength()
     if (this.blocksOnly && data.length % 16 !== 0) throw new Error(CANNOT_UPDATE)
     // Key wrap asks for the length of its output before it writes it, and fails there when the input is wrong.
     if (this.encrypt && this.row.mode === 'wrap' && context.update(data, false).result !== 1) throw this.refusedUpdate()
-    const { result, bytes } = context.update(data, true)
+    const { result, bytes } = context.update(data, true, !WHOLE_MODES.has(this.row.mode))
     if (result !== 1) {
       // Counter-with-CBC-MAC checks its tag in this call, and reports it in `final`.
       if (!this.encrypt && ccm) {
@@ -181,6 +189,7 @@ export class CipherHandle {
   setAAD (aad: Uint8Array, plaintextLength: number): boolean {
     const { context } = this
     if (context === undefined || !this.authenticated) return false
+    refuseTooLong(aad)
     try {
       if (this.row.mode === 'ccm') {
         if (plaintextLength < 0) throw codedError(TypeError, 'ERR_MISSING_ARGS', 'options.plaintextLength required for CCM mode with AAD')

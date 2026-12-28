@@ -177,7 +177,7 @@ import {
 import type { NodeDirent } from './stats.js'
 import { Buffer } from 'buffer'
 import { encodingOf } from '../encoding.js'
-import { pathText, toLinkedConfinedPath, type PathLike, throughNewLinksSync } from './paths.js'
+import { fsError, pathText, toLinkedConfinedPath, type PathLike, throughNewLinksSync } from './paths.js'
 import { isRootPath, rootIsDirectoryError } from './root.js'
 import { readdirRecursiveCallback, readdirRecursiveSync, wantsRecursive } from './readdir-recursive.js'
 import { guardedSync, readWholeSync, retriedSync } from './sync-orivon.js'
@@ -318,6 +318,11 @@ export function readFileSync (path: PathLike | number, options?: ReadFileOptions
   if (installed !== undefined) return decodeFile(installed, encodingOf(options))
   const flag = typeof options === 'object' && options !== null ? options.flag : undefined
   if (flag !== undefined && flag !== 'r' && syncFsHasOpen()) return decodeFile(readFlaggedSync(path, flag), encodingOf(options))
+  // A page opens nothing synchronously, so a link is told here: following the last name leads elsewhere.
+  if (typeof flag === 'number' && (flag & FS_CONSTANTS.O_NOFOLLOW) !== 0 && !isPicked(path) &&
+    toLinkedConfinedPath(path, 'open', false) !== toLinkedConfinedPath(path, 'open')) {
+    throw fsError('ELOOP', 'too many symbolic links encountered', 'open', pathText(path))
+  }
   // Still the one call with no async core to share: ADR-0016's synchronous
   // exception exists because orivon.fs.readFileSync itself is the only
   // synchronous orivon.fs entry point, so there is no async do*() version

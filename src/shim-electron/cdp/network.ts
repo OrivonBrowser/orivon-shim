@@ -7,6 +7,8 @@ import type { CdpEnv, Command, Params } from './types.js'
 
 export interface NetworkCommands {
   readonly commands: Record<string, Command>
+  /** Reports the requests of a page that loads, while the domain is enabled. */
+  newDocument (): void
   reset (): void
 }
 
@@ -35,6 +37,7 @@ export function networkCommands (env: CdpEnv): NetworkCommands {
   const bodies = new Map<string, Body>()
   let made = 0
   let off: (() => void) | undefined
+  let enabled = false
   const now = (): number => Date.now() / 1000
 
   const keep = (id: string, body: Body): void => {
@@ -60,9 +63,9 @@ export function networkCommands (env: CdpEnv): NetworkCommands {
     }
   }
 
-  const install = (): (() => void) => {
+  const install = (): (() => void) | undefined => {
     const page = env.page() as Record<string, any> | undefined
-    if (page === undefined) return () => {}
+    if (page === undefined) return undefined
     const fetched = page.fetch as ((...args: unknown[]) => Promise<Response>) | undefined
     const proto = page.XMLHttpRequest?.prototype as Record<string, any> | undefined
     const wrapped = async function (this: unknown, ...args: unknown[]): Promise<Response> {
@@ -128,9 +131,11 @@ export function networkCommands (env: CdpEnv): NetworkCommands {
     ...(cookie.sameSite === 'lax' ? { sameSite: 'Lax' } : cookie.sameSite === 'strict' ? { sameSite: 'Strict' } : cookie.sameSite === 'no_restriction' ? { sameSite: 'None' } : {})
   })
 
+  const disable = (): void => { enabled = false; off?.(); off = undefined; bodies.clear() }
+
   const commands: Record<string, Command> = {
-    'Network.enable': () => { off ??= install(); return {} },
-    'Network.disable': () => { off?.(); off = undefined; bodies.clear(); return {} },
+    'Network.enable': () => { enabled = true; off ??= install(); return {} },
+    'Network.disable': () => { disable(); return {} },
     'Network.getResponseBody': (params) => {
       const body = bodies.get(String(params.requestId))
       if (body === undefined) throw refuse('webContents.debugger.sendCommand', 'invalid-usage', 'no resource with given identifier found.')
@@ -166,5 +171,11 @@ export function networkCommands (env: CdpEnv): NetworkCommands {
     }
   }
 
-  return { commands, reset: () => { off?.(); off = undefined; bodies.clear() } }
+  const newDocument = (): void => {
+    if (!enabled) return
+    off?.()
+    off = install()
+  }
+
+  return { commands, newDocument, reset: disable }
 }

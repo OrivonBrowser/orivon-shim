@@ -11,6 +11,7 @@ import { expect, it } from 'vitest'
 import { deflateRawSync } from 'node:zlib'
 import { orivonShimPlugin } from '../../bundler/esbuild-plugin.js'
 import { unpack } from './support/runtime-source.js'
+import { STAND_INS, WINDOW_PART_BANNER, WINDOW_PART_FOOTER, windowPartAlone, withoutWindowPart } from './support/window-part-build.js'
 
 // test:changed reads src/shim/ src/contracts/
 
@@ -18,6 +19,8 @@ const ENTRY = fileURLToPath(new URL('../runtime.ts', import.meta.url))
 const GENERATED = fileURLToPath(new URL('../runtime.generated.json', import.meta.url))
 const WASIX_ENTRY = fileURLToPath(new URL('../runtime-wasix.ts', import.meta.url))
 const WASIX_GENERATED = fileURLToPath(new URL('../runtime-wasix.generated.json', import.meta.url))
+const PART_ENTRY = fileURLToPath(new URL('../../wasix/kernel/window/part.ts', import.meta.url))
+const PART_GENERATED = fileURLToPath(new URL('../runtime-wasix-window.generated.json', import.meta.url))
 const NOTICES = fileURLToPath(new URL('../runtime-notices.generated.js', import.meta.url))
 const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
 const SELF_LAUNCH = fileURLToPath(new URL('../launch-self.ts', import.meta.url))
@@ -51,8 +54,8 @@ function packageFolders (inputs: readonly string[]): string[] {
 
 /**
  * The WASIX Worker runs the kernel and a WebAssembly program, no code of an app, so nothing there asks `path` to match a
- * glob or reads how Node itself was built (`process.config`, `process.moduleLoadList`, the flags `NODE_OPTIONS` may hold):
- * both stay out of a script the Worker parses before it runs.
+ * glob, calls `buffer.transcode` or reads how Node itself was built (`process.config`, `process.moduleLoadList`, the flags
+ * `NODE_OPTIONS` may hold): all of it stays out of a script the Worker parses before it runs.
  */
 function kernelAlone (): Plugin {
   return {
@@ -60,6 +63,8 @@ function kernelAlone (): Plugin {
     setup (build) {
       build.onResolve({ filter: /(^|\/)path-glob\.js$/ }, () => ({ path: 'path-glob', namespace: 'no-glob' }))
       build.onLoad({ filter: /.*/, namespace: 'no-glob' }, () => ({ contents: 'export function matchGlobPattern () { throw new Error("no glob matching in the WASIX runtime") }', loader: 'js' }))
+      build.onResolve({ filter: /(^|\/)buffer-transcode\.js$/ }, () => ({ path: 'buffer-transcode', namespace: 'no-transcode' }))
+      build.onLoad({ filter: /.*/, namespace: 'no-transcode' }, () => ({ contents: 'export function createTranscode () { return () => { throw new Error("no buffer.transcode in the WASIX runtime") } }', loader: 'js' }))
       build.onLoad({ filter: /[\\/]process-identity\.generated\.json$/ }, ({ path }) => {
         const recorded = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
         return { contents: JSON.stringify({ ...recorded, config: { target_defaults: {}, variables: {} }, moduleLoadList: [], allowedNodeEnvironmentFlags: [] }), loader: 'json' }
@@ -73,14 +78,14 @@ async function bundle (entry: string = ENTRY): Promise<{ source: string, package
     entryPoints: [entry],
     bundle: true,
     platform: 'browser',
-    format: 'esm',
+    ...entry === PART_ENTRY ? { format: 'iife', globalName: 'orivonWindows', banner: { js: WINDOW_PART_BANNER }, footer: { js: WINDOW_PART_FOOTER } } : { format: 'esm' },
     target: 'es2022',
     minify: true,
     // The notices stay: the script is text inside the bundles that hold it, and the licence of each engine whose module it carries (Brotli's, zstd's) goes with it.
     legalComments: 'eof',
     write: false,
     absWorkingDir: REPO_ROOT,
-    plugins: [selfLaunch(), ...entry === WASIX_ENTRY ? [kernelAlone()] : [], orivonShimPlugin({ asyncContext: true })],
+    plugins: [selfLaunch(), entry === PART_ENTRY ? windowPartAlone() : withoutWindowPart(), ...entry === WASIX_ENTRY ? [kernelAlone()] : [], ...entry === PART_ENTRY ? [] : [orivonShimPlugin({ asyncContext: true })]],
     logLevel: 'silent',
     metafile: true
   })
@@ -121,7 +126,7 @@ it('runtime.generated.json is the current bundle of runtime.ts', async () => {
 }, 60_000)
 
 it('runtime-notices.generated.js holds every legal comment of both scripts', async () => {
-  const fresh = noticesModule([(await bundle()).source, (await bundle(WASIX_ENTRY)).source])
+  const fresh = noticesModule([(await bundle()).source, (await bundle(WASIX_ENTRY)).source, (await bundle(PART_ENTRY)).source])
   if (process.env.ORIVON_WRITE_WORKER_RUNTIME === '1') writeFileSync(NOTICES, fresh)
   expect(readFileSync(NOTICES, 'utf8') === fresh, 'stale: rerun with ORIVON_WRITE_WORKER_RUNTIME=1').toBe(true)
   expect(fresh).toContain('OpenSSL')
@@ -134,7 +139,27 @@ it('runtime-wasix.generated.json is the current bundle of runtime-wasix.ts, hold
   // The licence notices of a build name the packages of the whole runtime's list alone.
   expect((await bundle()).packages).toEqual(expect.arrayContaining(packages))
   // What makes it worth having: a Worker parses the whole script before it runs, and the whole runtime is megabytes.
-  expect(source.length).toBeLessThan(1_250_000)
+  // What every program carries; the part for windows is a bundle of its own (kernel/window/).
+  // In it: timers of a program's own, spare Workers, and 3 kB that make, at run time, the calls through a pointer of another type that no rewritten module foresaw;
+  // 30 kB that follow the files a program maps in its own memory, and put code a program made in its table;
+  // 2 kB for a connection that leaves from another port and netlink dumps asked as AF_PACKET; and 11 kB that join small writes
+  // and let threads read shipped files by themselves. A default route, a wide UDP socket beside a loopback one and a program served packed
+  // alone are another few hundred bytes. 2 kB, here and in a guest's script, let a thread on ARM write to memory another has just grown.
+  expect(source.length).toBeLessThan(1_278_000)
+}, 30_000)
+
+it('runtime-wasix-window.generated.json is the current bundle of the window part, and holds none of the kernel it is put before', async () => {
+  const { source, packages, inputs } = await bundle(PART_ENTRY)
+  expectCurrent(PART_GENERATED, source, packages)
+  expect(packages).toEqual([])
+  // Its own modules, and the stand-ins for what the kernel's script holds: a module named in neither is a second copy of it.
+  const own = [...Object.keys(STAND_INS), 'wasix/kernel/window/part', 'wasix/kernel/input/event-file', 'wasix/kernel/input/joystick-file', 'wasix/kernel/input/opened', 'wasix/kernel/input/state',
+    'wasix/kernel/input/protocol', 'wasix/kernel/sockets/page-files', 'wasix/kernel/sockets/page-pipes', 'wasix/kernel/sockets/page-protocol']
+  const files = inputs.filter((input) => !input.startsWith('window-given:'))
+  expect(files.filter((input) => !own.includes(input.replace(/^src\/shim\//, '').replace(/\.ts$/, '')))).toEqual([])
+  // And the kernel's script holds none of those.
+  const kernel = (await bundle(WASIX_ENTRY)).inputs.map((input) => input.replace(/^src\/shim\//, '').replace(/\.ts$/, ''))
+  expect(kernel.filter((input) => own.includes(input) && !input.startsWith('wasix/kernel/input/protocol') && !input.endsWith('page-protocol'))).toEqual([])
 }, 30_000)
 
 it('holds no copy of its own text, and starts a thread nested in a thread from its own URL', async () => {

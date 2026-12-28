@@ -5,8 +5,9 @@
 
 import type { Datagram, UdpSocket as NetUdp } from '../../../../contracts/handles.js'
 import { LIMITS } from '../../../../contracts/limits.js'
-import { addressGot, type IpAddress, isLoopback, isUnspecified, type SocketNet } from '../../../wasi-p2/addresses.js'
+import { addressGot, formatAddress, type IpAddress, isLoopback, isUnspecified, type SocketNet } from '../../../wasi-p2/addresses.js'
 import { openAtScope } from '../../../bind-scope.js'
+import { DatagramNames } from '../../../wasi-p2/by-name.js'
 import { appliesTtl, bindOn, bindPlace, ipFamily, type IpFamily, noIPv6, type Outgoing, sharedPort, speaksIPv6, takesFamily } from '../browser-members.js'
 import { createWarnOnce } from '../../../warn-once.js'
 import { portReleased } from '../../../port-releases.js'
@@ -15,7 +16,7 @@ import { type Endpoint, anyAddress, familyOf, isAny, isHere, isStandIn, loopback
 import { E, fail, failWith, socketErrno } from './errnos.js'
 import type { FamilyNet, Target } from './family.js'
 import { DEFAULT_TTL, Option, SocketOptions } from './options.js'
-import { isOwn, localAddresses } from './local-addresses.js'
+import { isElsewhere, isOwn, localAddresses } from './local-addresses.js'
 import { joinParts } from './held-output.js'
 import { type Change, broadcastsTo, changeGroups, joinedBeforeBind, sourceOf } from './udp-groups.js'
 import { Groups, isMulticast } from './groups.js'
@@ -58,10 +59,16 @@ export class UdpSocket extends Socket {
   #takesTtl = false
   readonly groups = new Groups()
   readonly #member: UdpMember = {
+    loopbackOnly: () => this.options.onLoopbackDevice || (this.#local !== undefined && isLoopback(unmapped(this.#local.address))),
     connectedTo: () => this.#peer === undefined ? undefined : { address: unmapped(this.#peer.address), port: this.#peer.port },
     joined: () => this.groups.size > 0,
     heard: (data, address, port) => { if (this.groups.size === 0 || this.groups.hears(undefined, address)) this.#arrived(data, { address, port }, { at: Date.now() }) },
-    fault: (errno) => { if (!this.released) this.#fault(errno) }
+    fault: (errno) => { if (!this.released) this.#fault(errno) },
+    moved: (to) => {
+      this.#outside = to
+      this.#sixOutside = speaksIPv6(to.handle)
+      this.#takesTtl = appliesTtl(to.handle)
+    }
   }
 
   /** Why there is no outside socket under a bound one. */
@@ -147,11 +154,16 @@ export class UdpSocket extends Socket {
 
   /** Binds where the program has not, so a send or a connect has a port of its own. */
   async #autobind (): Promise<void> {
-    await this.#binding
-    if (this.#local === undefined) await this.#open({ address: anyAddress(this.#ip()), port: 0 }, true)
+    await this.#open({ address: anyAddress(this.#ip()), port: 0 }, true)
   }
 
+  /** The only bind there is: another thread's is waited for, and looked at before one more is made. */
   async #open (at: Endpoint, automatic: boolean): Promise<void> {
+    while (this.#binding !== undefined) await this.#binding.catch(() => {})
+    if (this.#local !== undefined) {
+      if (!automatic) fail('INVAL')
+      return
+    }
     this.#binding = this.#bindPort(at, automatic)
     try {
       await this.#binding
@@ -183,13 +195,15 @@ export class UdpSocket extends Socket {
         // A group or a broadcast address is asked to be wide.
         if (!many) this.net.tellOfWiderReach(at.address, port, outside.handle.localAddress)
         const real = unmapped(at.address)
-        if (real.tag === 'ipv4' && !many) address = seenBy(this.#ip(), addressGot(real, outside.handle.localAddress))
+        if (real.tag === 'ipv4' && !many && !this.options.onLoopbackDevice) address = seenBy(this.#ip(), addressGot(real, outside.handle.localAddress))
       } catch (error) {
         const absent = noIPv6(error)
         if (absent !== undefined) { release?.(); fail(absent) }
         const errno = socketErrno(error)
         // A port the program asked for and may not have is its error; one it did not ask for stays in the family.
-        if (errno !== E.ACCES || (!automatic && !isLoopback(unmapped(at.address)))) { release?.(); failWith(errno) } else refused = errno
+        // Port 0 takes one of the granted ports outside; with all in use the socket has none, where Linux would still find one.
+        if (errno === E.ADDRINUSE && at.port === 0) refused = E.ACCES as number
+        else if (errno !== E.ACCES || (!automatic && !isLoopback(unmapped(at.address)))) { release?.(); failWith(errno) } else refused = errno
       }
     }
     if (port === 0) port = this.net.virtualPort('udp')
@@ -220,21 +234,55 @@ export class UdpSocket extends Socket {
   /** The family's outside socket on the port, where sockets share it, or a new one. */
   async #openOutside (net: SocketNet, at: Endpoint, ip: IpFamily, many: boolean, reusePort: boolean): Promise<UdpOutside> {
     const ports = this.net.outside.udp
-    const held = at.port === 0 || !reusePort ? undefined : ports.get(at.port, ip)
+    const confined = this.options.onLoopbackDevice
+    // The loopback's own broadcast address is this computer alone, as any address of 127.0.0.0/8 is.
+    const scope = !confined && !isLoopback(unmapped(at.address)) ? 'network' : 'local'
+    const where = many || isStandIn(at.address) || (unmapped(at.address).tag === 'ipv6' && ip === 'ipv4') || (confined && !isLoopback(unmapped(at.address))) ? {} : bindPlace(unmapped(at.address))
+    const place = `${scope} ${where.address ?? ''}`
+    const held = at.port === 0 || !reusePort ? undefined : ports.get(at.port, ip, (each) => each.serves(place))
     if (held !== undefined) return held
-    const scope = many || !isLoopback(unmapped(at.address)) ? 'network' : 'local'
-    const place = many || isStandIn(at.address) || (unmapped(at.address).tag === 'ipv6' && ip === 'ipv4') ? {} : bindPlace(unmapped(at.address))
     await portReleased('udp', at.port)
     const bind = async (reuse: boolean): Promise<NetUdp> =>
-      await openAtScope(async (s) => await bindOn(net, at.port, s, ip, { ...(s === 'local' && scope === 'network' ? {} : place), ...sharedPort(reuse, at.port) }), scope)
+      await openAtScope(async (s) => await bindOn(net, at.port, s, ip, { ...(s === 'local' && scope === 'network' ? {} : where), ...sharedPort(reuse, at.port) }), scope)
     // Few ports may be shared outside, on a site that may look for devices; elsewhere the socket is the only one that has it.
-    const handle = await bind(reusePort).catch(async (error: unknown) => {
+    const open = async (): Promise<NetUdp> => await bind(reusePort).catch(async (error: unknown) => {
       if (!reusePort || at.port === 0 || socketErrno(error) === E.ADDRINUSE) throw error
       return await bind(false)
     })
-    const found: UdpOutside = new UdpOutside(handle, sameAddress, () => { ports.delete(handle.localPort, ip, found) }, this.net.outside.echoes)
-    ports.set(handle.localPort, ip, found)
-    return found
+    const keep = (handle: NetUdp): UdpOutside => {
+      const found: UdpOutside = new UdpOutside(handle, sameAddress, () => { ports.delete(handle.localPort, ip, found) }, this.net.outside.echoes, new DatagramNames(this.net.names), place)
+      found.standIn = isStandIn(at.address)
+      ports.set(handle.localPort, ip, found)
+      return found
+    }
+    // The stand-in has no address of this computer to bind, so it is opened on every one, which the family's own
+    // loopback socket on the port keeps from opening. On Linux the two stand side by side: here one wide socket serves both.
+    const mine = isStandIn(at.address) && at.port !== 0 ? ports.get(at.port, ip, (each) => each.movable) : undefined
+    try {
+      return keep(await open())
+    } catch (error) {
+      if (mine !== undefined) return await this.#widen(net, mine, async () => keep(await open()), keep, at.port, ip, error)
+      // The computer opens one of the two alone: they share it, and one kept to the loopback still hears only that.
+      const loopbackBeside = scope === 'local' && at.port !== 0 ? ports.get(at.port, ip, (each) => each.standIn) : undefined
+      const beside = loopbackBeside ?? (reusePort && at.port !== 0 && socketErrno(error) === E.ADDRINUSE ? ports.get(at.port, ip) : undefined)
+      if (beside === undefined) throw error
+      return beside
+    }
+  }
+
+  /** Puts a wide socket where the family's loopback one on the port was, and its sockets on it; the old one again where none opens. */
+  async #widen (net: SocketNet, mine: UdpOutside, wide: () => Promise<UdpOutside>, keep: (handle: NetUdp) => UdpOutside, port: number, ip: IpFamily, refused: unknown): Promise<UdpOutside> {
+    const members = await mine.handOver()
+    const give = (to: UdpOutside): UdpOutside => {
+      for (const each of members) { to.join(each); each.moved(to) }
+      return to
+    }
+    try {
+      return give(await wide())
+    } catch {
+      give(keep(await openAtScope(async (s) => await bindOn(net, port, s, ip), 'local')))
+      throw refused
+    }
   }
 
   #fault (errno: number): void {
@@ -247,7 +295,7 @@ export class UdpSocket extends Socket {
     if (this.released) return
     const from = { address: seenBy(this.#ip(), sender.address), port: sender.port }
     if (this.#peer !== undefined && !(sameAddress(from.address, this.#peer.address) && from.port === this.#peer.port)) return
-    if (this.#queuedBytes >= this.options.buffer(Option.RECV_BUF_SIZE) || cost(data) > this.net.budget.room) return
+    if (this.#queuedBytes >= this.options.buffer(Option.RECV_BUF_SIZE) || cost(data) > this.net.budget.roomFor(this.#queuedBytes)) return
     this.net.budget.take(cost(data))
     this.#queue.push({ data: data.slice(), from, packet })
     this.#queuedBytes += cost(data)
@@ -259,7 +307,10 @@ export class UdpSocket extends Socket {
     if (familyOf(to.address) !== this.#ip()) fail('AFNOSUPPORT')
     const real = unmapped(to.address)
     if (this.#ip() === 6 && real.tag === 'ipv4' && this.options.flag(Option.ONLY_V6)) fail('NETUNREACH')
-    if (!this.options.flag(Option.BROADCAST) && await broadcastsTo(this.net, to.address)) fail('ACCES')
+    const broadcast = await broadcastsTo(this.net, to.address)
+    if (broadcast && !this.options.flag(Option.BROADCAST)) fail('ACCES')
+    // A group or a broadcast address is left to the send, which keeps it on this computer.
+    if (this.options.onLoopbackDevice && !broadcast && !isMulticast(real) && await isElsewhere(this.net, real)) fail('NETUNREACH')
     await this.#autobind()
     this.#peer = isUnspecified(real) ? { address: seenBy(this.#ip(), loopbackAddress(familyOf(real))), port: to.port } : to
     // Datagrams from anyone else are no longer this socket's.
@@ -355,8 +406,9 @@ export class UdpSocket extends Socket {
     // A datagram to ::1 where nobody of the family listens is lost, as on Linux, where nothing IPv6 goes outside.
     if (to.address.tag === 'ipv6' && !this.#sixOutside && isHere(to.address)) return data.length
     if (this.#ip() === 6 && to.address.tag === 'ipv6' && !this.#sixOutside) fail('NETUNREACH')
+    if (this.options.onLoopbackDevice && await isElsewhere(this.net, to.address)) fail('NETUNREACH')
     if (this.#outside === undefined) return failWith(this.#refused !== 0 ? this.#refused : E.NETUNREACH)
-    const host = this.net.names.hostFor(isHere(to.address) ? loopbackAddress(familyOf(to.address)) : to.address)
+    const host = formatAddress(isHere(to.address) ? loopbackAddress(familyOf(to.address)) : to.address)
     if (this.#outside?.refused.has(`${host}:${to.port}`) === true) fail('ACCES')
     await this.#room(call, flags)
     if (ttl !== undefined && !this.#takesTtl) warn('IP_TTL on a datagram', 'this browser sends it with the usual one')
@@ -388,12 +440,13 @@ export class UdpSocket extends Socket {
     const packet = { at: Date.now(), to: to.address, ttl: hops ?? Number(DEFAULT_TTL), tos: flags.tos ?? Number(this.options.kept.get('0:1') ?? 0) }
     for (const datagram of datagrams) for (const socket of heard) socket.deliver(datagram, { address: sent.from, port: local.port }, packet)
     const outside = this.#outside
-    // A hop limit of zero stays on this computer, as does a send by the loopback card.
-    if (outside === undefined || hops === 0 || sent.loopback || (to.address.tag === 'ipv6' && !this.#sixOutside)) {
-      if (heard.length === 0 && !sent.loopback && hops !== 0) failWith(this.#refused !== 0 ? this.#refused : E.NETUNREACH)
+    // A hop limit of zero stays on this computer, as does a send by the loopback card or from a socket kept to it.
+    const stays = sent.loopback || this.options.onLoopbackDevice
+    if (outside === undefined || hops === 0 || stays || (to.address.tag === 'ipv6' && !this.#sixOutside)) {
+      if (heard.length === 0 && !stays && hops !== 0) failWith(this.#refused !== 0 ? this.#refused : E.NETUNREACH)
       return
     }
-    const host = this.net.names.hostFor(to.address)
+    const host = formatAddress(to.address)
     if (this.#outside?.refused.has(`${host}:${to.port}`) === true) fail('ACCES')
     await this.#room(call, flags)
     for (const datagram of datagrams) {

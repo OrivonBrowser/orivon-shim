@@ -11,6 +11,7 @@ import { handleOf } from './crypto-key-handle.js'
 import { type Digest, defaultDigest, resolveDigest } from './crypto-sign-digest.js'
 import { type Description, OPENSSL, openssl } from './crypto-sign-failure.js'
 import type { RsaKey } from './crypto-key-encoding.js'
+import { KeysFailure } from '../crypto-engine/keys-engine.js'
 
 const PKCS1 = 1
 const NO_PADDING = 3
@@ -85,7 +86,7 @@ const publicOperation = (key: RsaKey, value: bigint): bigint => bytesToBigInt(rs
 
 // What OpenSSL's public operation refuses before it computes: a modulus above 16384 bits, an exponent not below the
 // modulus, and above 3072 bits of modulus an exponent of more than 64 bits. The private operation has no such limits.
-// Every public operation of this build asks `publicKeyFault` first, so a crafted key never reaches an exponentiation.
+// Every public operation of this build asks `publicKeyFault` first, so a key above those limits never reaches an exponentiation.
 const MAX_MODULUS_BITS = 16384
 const SMALL_MODULUS_BITS = 3072
 const MAX_EXPONENT_BITS = 64
@@ -192,7 +193,14 @@ export function verifyRsa (key: RsaKey, digest: Digest | undefined, message: Uin
   if (signature.length !== size) return false
   const value = bytesToBigInt(signature)
   if (value >= key.n) return false
-  const signed = bigIntToBytes(publicOperation(key, value), size)
+  let signed: Uint8Array
+  try {
+    signed = bigIntToBytes(publicOperation(key, value), size)
+  } catch (error) {
+    // An even modulus, which the engine can raise nothing to.
+    if (error instanceof KeysFailure) return false
+    throw error
+  }
   const hash = hashed ? message : mode.digest.hash(message)
   if (mode.pss) return checkPss(key, mode, hash, signed)
   const expected = encodeV15(mode.digest, hash, size)

@@ -70,7 +70,7 @@ export function relayedSocket (channel: string, addresses: RelayedAddresses, con
     id: `cluster-relay:${channel}`,
     closed,
     close: async () => {
-      link.close(false)
+      link.close(false, undefined, true)
       if (!readEnded) { readEnded = true; controller.close() }
       writeEnded = true
       finish()

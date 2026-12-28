@@ -92,6 +92,8 @@ export function createPickedChannel (post: (message: PickedCall) => void): Picke
           await ask('rename', [from, to])
         }
       }
+      // A second name in a picked file's folder; the site's own files make theirs themselves (../fs/link-changes.ts).
+      Object.assign(routed, { linkPicked: async (from: string, to: string) => { await ask('link', [from, to]) } })
       // The app's own files alone: whoever removes a picked folder does so in steps (../wasix/kernel/browser-members.ts).
       return typeof rmdir === 'function' ? Object.assign(routed, { rmdir: async (path: string) => { await rmdir.call(own, path) } }) : routed
     }

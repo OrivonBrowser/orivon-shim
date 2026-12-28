@@ -138,6 +138,20 @@ describe('rmdir', () => {
     })
   }
 
+  for (const [name, remove] of forms) {
+    it(`is still the one step once the app keeps a link somewhere else (${name})`, async () => {
+      const { disk, fs } = await load({ withSync: true })
+      await fs.promises.mkdir('target')
+      await fs.promises.symlink('target', 'link')
+      await fs.promises.mkdir('empty')
+      disk.calls.length = 0
+      await remove(fs, 'empty')
+      const asked = disk.calls.filter((call) => !call.includes('.orivon'))
+      expect(asked).toContain('rmdir empty')
+      expect(asked.filter((call) => call.startsWith('rm '))).toStrictEqual([])
+    })
+  }
+
   it('looks and then removes where the browser has none, on a page and in a Worker', async () => {
     const page = await load({ without: ['rmdir'] })
     await page.fs.promises.mkdir('a')

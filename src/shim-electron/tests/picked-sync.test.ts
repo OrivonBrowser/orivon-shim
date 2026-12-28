@@ -95,6 +95,50 @@ describe('a picked file', () => {
     expect(writePickedSync(path, bytes('z'))).toBe(true)
   })
 
+  it('writes all of what it was given, however little each write takes', async () => {
+    const root = folder({ 'a.txt': 'x' })
+    const handle = fileHandle(join(root, 'a.txt'))
+    const few: FileHandle['write'] = async ({ position, data }) => await handle.write({ position, data: data.subarray(0, 4) })
+    const path = await holdPickedFile({ ...handle, write: few }, 'a.txt', report)
+    writePickedSync(path, bytes('ten bytes!'))
+    await held<FileHandle>(path).stat()
+    expect(readFileSync(join(root, 'a.txt'), 'utf8')).toBe('ten bytes!')
+  })
+
+  it('reports a write that takes nothing more as a disk with no space left', async () => {
+    const root = folder({ 'a.txt': 'x' })
+    const handle = fileHandle(join(root, 'a.txt'))
+    const path = await holdPickedFile({ ...handle, write: async () => 0 }, 'a.txt', report)
+    writePickedSync(path, bytes('y'))
+    await held<FileHandle>(path).stat()
+    await vi.waitFor(() => { expect(report).toHaveBeenCalledWith(expect.stringContaining('failed'), expect.objectContaining({ platformCode: 'ENOSPC' })) })
+    expect(() => writePickedSync(path, bytes('z'))).toThrow(/no space/)
+  })
+
+  it('holds no byte of an asynchronous write that the file did not take', async () => {
+    const root = folder({ 'a.txt': 'abc' })
+    const handle = fileHandle(join(root, 'a.txt'))
+    const path = await holdPickedFile({ ...handle, write: async ({ position, data }) => await handle.write({ position, data: data.subarray(0, 1) }) }, 'a.txt', report)
+    expect(await held<FileHandle>(path).write({ position: 3, data: bytes('def') })).toBe(1)
+    expect(() => readPickedSync(path)).toThrow(/EAGAIN/)
+  })
+
+  it.each(['write', 'truncate'] as const)('keeps nothing of a read made in the background that a %s overtook', async (how) => {
+    const root = folder({ 'a.txt': 'old content' })
+    const handle = fileHandle(join(root, 'a.txt'))
+    let release = (): void => {}
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const slow = { ...handle, read: async (opts: Parameters<FileHandle['read']>[0]) => { const read = await handle.read(opts); await gate; return read } }
+    const path = await holdPickedFile(slow, 'a.txt', report, HOLD_LIMITS, false)
+    expect(() => readPickedSync(path)).toThrow(/EAGAIN/)
+    await new Promise((resolve) => { setTimeout(resolve, 30) })
+    const file = held<FileHandle>(path)
+    const changed = how === 'write' ? file.write({ position: 0, data: bytes('NEW') }) : file.truncate(3)
+    release()
+    await changed
+    await vi.waitFor(() => { expect(text(readPickedSync(path))).toBe(how === 'write' ? 'NEW content' : 'old') })
+  })
+
   it('a file made empty for a save is there at once', () => {
     const root = folder({ 'out': '' })
     const path = holdEmptyFile(fileHandle(join(root, 'out')), 'out', report)

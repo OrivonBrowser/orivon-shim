@@ -40,7 +40,8 @@ export interface Fdstat {
 const IOVEC_SIZE = 8
 export const DIRENT_SIZE = 24
 
-const utf8 = new TextDecoder('utf-8', { fatal: true })
+// A byte order mark that begins a name is part of it.
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const utf8Encoder = new TextEncoder()
 
 export class InvalidUtf8 extends Error {}

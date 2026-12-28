@@ -4,7 +4,8 @@
 import { unsigned } from '../../../wasi/memory.js'
 import { PathError } from '../../../wasi/fds.js'
 import { E } from '../errno.js'
-import { createTimer, deleteTimer, Notify, nowMs, TIMERS_MOST, timersOf, type Countdown } from '../posix-timers.js'
+import { clockReadsMs, offsetMs } from '../clock.js'
+import { createTimer, deleteTimer, Notify, TIMERS_MOST, timersOf, type Countdown } from '../posix-timers.js'
 import { SIGNAL_MOST } from '../signals.js'
 import type { Call } from '../types.js'
 import type { LinuxCalls } from './linux.js'
@@ -17,11 +18,10 @@ const pointer = (value: bigint): number => unsigned(Number(BigInt.asIntN(32, val
 
 /** What a clock reads now, in milliseconds, with what `clock_time_set` added to it. */
 function clockMs (call: Call, clock: number): number {
-  const offsets = new BigInt64Array(call.process.clockOffsets)
-  const set = clock < offsets.length ? Number(Atomics.load(offsets, clock)) / 1e6 : 0
+  const set = offsetMs(call.process.clockOffsets, clock)
   const { cpu } = call.process
   const processor = clock === Clock.PROCESS_CPU || clock === Clock.THREAD_CPU
-  return (processor ? cpu.total() : nowMs()) + set
+  return (processor ? cpu.total() : clockReadsMs(clock)) + set
 }
 
 /** A `timespec` in milliseconds, or undefined where Linux answers EINVAL. */

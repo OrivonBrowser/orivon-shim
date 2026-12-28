@@ -4,17 +4,44 @@
 // A connection that was accepted outlives the listener that took it: its server stays open until it has closed.
 
 import type { Datagram, TcpServer, TcpSocket, UdpSocket as NetUdp } from '../../../../contracts/handles.js'
-import { formatAddress, isLoopback, parseAddress, type IpAddress } from '../../../wasi-p2/addresses.js'
-import type { BindScope } from '../../../../contracts/index.js'
+import { formatAddress, isLoopback, isUnspecified, parseAddress, type IpAddress } from '../../../wasi-p2/addresses.js'
 import { releasingPort } from '../../../port-releases.js'
+import type { DatagramNames } from '../../../wasi-p2/by-name.js'
 import { groupsOf, type IpFamily } from '../browser-members.js'
 import type { AcceptQueue } from './accept-queue.js'
+import { isStandIn, sameAddress, unmapped } from './address.js'
 import { E, socketErrno } from './errnos.js'
 import { type Membership, groupKey } from './groups.js'
 
+/** A socket of the family that takes connections of a listener outside: the address it bound, and whether it is kept to the loopback. */
+export interface Listening {
+  readonly queue: AcceptQueue
+  readonly at: IpAddress
+  readonly onLoopbackDevice: () => boolean
+}
+
+/**
+ * The sockets a connection that reached `local` (undefined where the browser reports none) may go to. One bound to the
+ * loopback, or kept to it, hears this computer alone; one bound to that very address comes before one bound to every
+ * address, as Linux has it. One bound to another address takes none, unless it is an address no browser could open: the
+ * family's stand-in for the computer's own, or one of the other IP version.
+ */
+function reachedBy (listening: readonly Listening[], local: IpAddress | undefined): readonly Listening[] {
+  const loopback = local !== undefined && isLoopback(local)
+  const kept = (each: Listening): boolean => each.onLoopbackDevice() || isLoopback(unmapped(each.at))
+  const allowed = loopback ? listening : listening.filter((each) => !kept(each))
+  const tiers = [
+    allowed.filter((each) => local !== undefined && sameAddress(unmapped(each.at), local)),
+    loopback ? allowed.filter(kept) : [],
+    allowed.filter((each) => isUnspecified(each.at))
+  ]
+  return tiers.find((tier) => tier.length > 0) ??
+    allowed.filter((each) => local === undefined || isStandIn(each.at) || unmapped(each.at).tag !== local.tag)
+}
+
 export class TcpOutside {
   readonly #users = new Set<object>()
-  readonly #queues: AcceptQueue[] = []
+  readonly #listening: Listening[] = []
   /** Connections taken and not yet closed: closing the server would reset them. */
   readonly #open = new Set<TcpSocket>()
   #reader: ReadableStreamDefaultReader<TcpSocket> | undefined
@@ -22,12 +49,22 @@ export class TcpOutside {
   #pumping = false
   #closed = false
 
-  constructor (readonly server: TcpServer, readonly scope: BindScope, private readonly gone: () => void) {}
+  /** Whether it is open on every interface, so that any bind is reached by it. */
+  readonly #wide: boolean
+  /** The one address it is open on, where it is not wide. */
+  readonly #opened: IpAddress | undefined
+
+  /** `place` is what was asked of orivon.net for it: the scope, and the one address where one was named. */
+  constructor (readonly server: TcpServer, private readonly place: string, private readonly gone: () => void) {
+    const opened = parseAddress(server.localAddress)
+    this.#wide = opened !== undefined && isUnspecified(opened)
+    this.#opened = opened === undefined || this.#wide ? undefined : unmapped(opened)
+  }
 
   get used (): boolean { return this.#users.size > 0 }
 
-  /** Whether a socket that asks for `scope` is reached as far as it asks. */
-  covers (scope: BindScope): boolean { return this.scope === 'network' || scope === 'local' }
+  /** Whether a socket that asks for `place` is reached by this listener as far as it asks. */
+  serves (place: string): boolean { return this.#wide || this.place === place }
 
   join (user: object): void { this.#users.add(user) }
 
@@ -36,29 +73,31 @@ export class TcpOutside {
     this.#closeIfUnused()
   }
 
-  /** `queue` takes connections from now on. */
-  listen (queue: AcceptQueue): void {
-    queue.onRoom = () => { this.#wake?.() }
-    this.#queues.push(queue)
+  /** Takes connections from now on. */
+  listen (listening: Listening): void {
+    listening.queue.onRoom = () => { this.#wake?.() }
+    this.#listening.push(listening)
     this.#wake?.()
     if (!this.#pumping) void this.#pump()
   }
 
   unlisten (queue: AcceptQueue, reset: readonly TcpSocket[]): void {
-    const at = this.#queues.indexOf(queue)
-    if (at !== -1) this.#queues.splice(at, 1)
+    const at = this.#listening.findIndex((each) => each.queue === queue)
+    if (at !== -1) this.#listening.splice(at, 1)
     for (const handle of reset) this.#open.delete(handle)
     this.#wake?.()
     this.#closeIfUnused()
   }
 
-  /** The next listener with room, each in turn; undefined where all are full. */
-  #next (): AcceptQueue | undefined {
-    const at = this.#queues.findIndex((queue) => !queue.full)
-    if (at === -1) return undefined
-    const [queue] = this.#queues.splice(at, 1)
-    this.#queues.push(queue as AcceptQueue)
-    return queue
+  /** The listener that takes a connection to `address`, those it may go to each in turn; undefined where it may go to none. */
+  #next (address: string): AcceptQueue | undefined {
+    const parsed = parseAddress(address)
+    const tier = reachedBy(this.#listening, parsed === undefined || isUnspecified(parsed) ? this.#opened : unmapped(parsed))
+    const next = tier.find((each) => !each.queue.full) ?? tier[0]
+    if (next === undefined) return undefined
+    this.#listening.splice(this.#listening.indexOf(next), 1)
+    this.#listening.push(next)
+    return next.queue
   }
 
   async #pump (): Promise<void> {
@@ -66,13 +105,13 @@ export class TcpOutside {
     this.#reader = this.server.connections.getReader()
     try {
       for (;;) {
-        while (!this.#closed && this.#queues.length > 0 && this.#queues.every((queue) => queue.full)) {
+        while (!this.#closed && this.#listening.length > 0 && this.#listening.every(({ queue }) => queue.full)) {
           await new Promise<void>((resolve) => { this.#wake = resolve })
         }
         const { done, value } = await this.#reader.read()
         if (done) break
-        const queue = this.#next() ?? this.#queues[0]
-        // Nobody listens: what arrives while the server waits for its last connections is turned away.
+        const queue = this.#next(value.localAddress)
+        // Nobody listens there: what arrives while the server waits for its last connections, too, is turned away.
         if (queue === undefined) { value.close().catch(() => {}); continue }
         this.#open.add(value)
         const closed = (): void => { this.#open.delete(value); this.#closeIfUnused() }
@@ -81,7 +120,7 @@ export class TcpOutside {
       }
     } catch (error) {
       const errno = socketErrno(error)
-      for (const queue of this.#queues) queue.fail(errno)
+      for (const { queue } of this.#listening) queue.fail(errno)
       this.gone()
     } finally {
       this.#reader.releaseLock()
@@ -103,10 +142,14 @@ export class TcpOutside {
 export interface UdpMember {
   /** The sender it is connected to, where it is. */
   readonly connectedTo: () => { readonly address: IpAddress, readonly port: number } | undefined
+  /** Whether it is bound to the loopback, or kept to it, and so hears this computer alone. */
+  readonly loopbackOnly: () => boolean
   /** Whether it joined a group: what no connected socket takes, each such socket hears. */
   readonly joined: () => boolean
   readonly heard: (data: Uint8Array, address: IpAddress, port: number) => void
   readonly fault: (errno: number) => void
+  /** The socket behind it is now this one (`handOver`). */
+  readonly moved: (to: UdpOutside) => void
 }
 
 /** How long the last datagram sent is given to leave before the handle is closed (../../../wasi-p2/release.ts). */
@@ -141,9 +184,12 @@ export class UdpOutside {
   #changing: Promise<void> | undefined
   #receiving = false
 
+  /** Whether a socket that asks for `place` shares this one. */
+  serves (place: string): boolean { return this.place === place }
+
   /** `echoes` is the family's: what one of its ports sent to a group comes back on another. */
   constructor (readonly handle: NetUdp, private readonly same: (a: IpAddress, b: IpAddress) => boolean, private readonly gone: () => void,
-    private readonly echoes: Echo[]) {
+    private readonly echoes: Echo[], private readonly names: DatagramNames, private readonly place: string) {
     this.writer = handle.writable.getWriter()
     void this.#refusals()
   }
@@ -165,6 +211,22 @@ export class UdpOutside {
     return closed
   }
 
+  /** Opened on every address for the stand-in, which is no address of this computer. */
+  standIn = false
+
+  /** Whether every member hears this computer alone, and none holds a group, so another socket can take them. */
+  get movable (): boolean { return this.#joins.size === 0 && this.#members.every((each) => each.loopbackOnly()) }
+
+  /** Takes every member out and closes the handle, so that a socket on the same port can be opened in its place. */
+  async handOver (): Promise<UdpMember[]> {
+    const members = this.#members.splice(0)
+    this.gone()
+    const closed = this.#close()
+    releasingPort('udp', this.handle.localPort, closed)
+    await closed
+    return members
+  }
+
   /** Writes one datagram; `many` is given where it goes to many, so its own copy is known when it comes back. */
   async write (datagram: Datagram, many?: ToMany): Promise<void> {
     if (many !== undefined) {
@@ -172,7 +234,8 @@ export class UdpOutside {
       this.echoes.splice(0, this.echoes.length - MOST_ECHOES)
       if (many.group !== undefined) this.#choose(many.own, many.group.card, many.group.loop)
     }
-    const sending = this.#changing === undefined ? this.writer.write(datagram) : this.#changing.then(async () => { await this.writer.write(datagram) })
+    const named = this.names.addressed(datagram)
+    const sending = this.#changing === undefined ? this.writer.write(named) : this.#changing.then(async () => { await this.writer.write(named) })
     this.sending = sending.catch(() => {})
     await sending
   }
@@ -228,14 +291,18 @@ export class UdpOutside {
    * one for the same sender, as SO_REUSEPORT has it.
    */
   #pick (address: IpAddress, port: number): readonly UdpMember[] {
-    const connected = this.#members.find((each) => {
+    // What this computer sends is the loopback socket's where one is here, as Linux gives it to the address bound.
+    const here = isLoopback(unmapped(address))
+    const kept = this.#members.filter((each) => each.loopbackOnly() === here)
+    const members = here && kept.length === 0 ? this.#members : kept
+    const connected = members.find((each) => {
       const peer = each.connectedTo()
       return peer !== undefined && peer.port === port && this.same(peer.address, address)
     })
     if (connected !== undefined) return [connected]
-    const joined = this.#members.filter((each) => each.joined())
+    const joined = members.filter((each) => each.joined())
     if (joined.length > 0) return joined
-    const open = this.#members.filter((each) => each.connectedTo() === undefined)
+    const open = members.filter((each) => each.connectedTo() === undefined)
     return open.slice(port % Math.max(1, open.length)).slice(0, 1)
   }
 
@@ -247,7 +314,8 @@ export class UdpOutside {
         if (done) break
         const address = parseAddress(value.address)
         if (address === undefined || this.#echoed(value.data, address, value.port)) continue
-        for (const each of this.#pick(address, value.port)) each.heard(value.data, address, value.port)
+        const from = parseAddress(this.names.sender(value.address, value.port)) ?? address
+        for (const each of this.#pick(from, value.port)) each.heard(value.data, from, value.port)
       }
     } catch (error) {
       for (const each of [...this.#members]) each.fault(socketErrno(error))
@@ -262,8 +330,13 @@ export class UdpOutside {
         if (done) break
         // One too many in a moment is lost on its way, as in a full queue of the network, and the next may leave.
         if (value.code === 'limit') continue
-        const errno = socketErrno(value)
-        if (errno === E.ACCES && this.refused.size < MOST_REFUSED) this.refused.add(`${value.address}:${value.port}`)
+        const asked = this.names.refused(value)
+        if ('resend' in asked) {
+          for (const datagram of asked.resend) this.writer.write(datagram).catch((error: unknown) => { for (const each of [...this.#members]) each.fault(socketErrno(error)) })
+          continue
+        }
+        const errno = socketErrno(asked.report)
+        if (errno === E.ACCES && this.refused.size < MOST_REFUSED) this.refused.add(`${asked.report.address}:${asked.report.port}`)
         for (const each of [...this.#members]) each.fault(errno)
       }
     } catch {}
@@ -280,21 +353,28 @@ export class UdpOutside {
 
 /** What is open outside, by port and IP version: one for IPv6 alone leaves the port's IPv4 half free, as on Linux. */
 class HeldPorts<T> {
-  readonly #held = new Map<string, T>()
+  /** A port is open once for each place its sockets bound. */
+  readonly #held = new Map<string, readonly T[]>()
 
-  /** The one that serves `ip` on the port. One asked for both versions takes what there is: a second would not open beside it. */
-  get (port: number, ip: IpFamily): T | undefined {
+  /** The first that serves `ip` on the port and `accepts`. One asked for both versions takes what there is: a second would not open beside it. */
+  get (port: number, ip: IpFamily, accepts: (held: T) => boolean = () => true): T | undefined {
     const versions = ip === 'both' ? ['both', 'ipv4', 'ipv6'] : [ip, 'both']
-    return versions.map((version) => this.#held.get(`${port} ${version}`)).find((found) => found !== undefined)
+    return versions.flatMap((version) => this.#held.get(`${port} ${version}`) ?? []).find(accepts)
   }
 
   /** Whether any version of the port is held. */
   has (port: number): boolean { return this.get(port, 'both') !== undefined }
 
-  set (port: number, ip: IpFamily, held: T): void { this.#held.set(`${port} ${ip}`, held) }
+  set (port: number, ip: IpFamily, held: T): void {
+    const at = `${port} ${ip}`
+    this.#held.set(at, [...this.#held.get(at) ?? [], held])
+  }
 
   delete (port: number, ip: IpFamily, held: T): void {
-    if (this.#held.get(`${port} ${ip}`) === held) this.#held.delete(`${port} ${ip}`)
+    const at = `${port} ${ip}`
+    const rest = (this.#held.get(at) ?? []).filter((each) => each !== held)
+    if (rest.length > 0) this.#held.set(at, rest)
+    else this.#held.delete(at)
   }
 }
 

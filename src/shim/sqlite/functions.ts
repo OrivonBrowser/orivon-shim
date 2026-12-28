@@ -30,7 +30,8 @@ const INT64_MAX = 2n ** 63n - 1n
 const INT64_MIN = -(2n ** 63n)
 const POINTER_BYTES = 4
 const encoder = new TextEncoder()
-const decoder = new TextDecoder()
+// A byte order mark that begins a text is part of it, as in Node.
+const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
 
 type Sqlite3 = DatabaseState['sqlite3']
 

@@ -2,7 +2,9 @@
 // Runs a WASIX program in a tab of full Chromium, as a page that is cross-origin isolated runs it:
 //   node scripts/wasix-tab.mjs <folder> <program.wasm> [args]
 // The folder's files are the program's `/`, in memory. PLAYWRIGHT names the playwright package to drive the browser with,
-// where it is not one of this package's own; CHROMIUM a browser to use in place of playwright's.
+// where it is not one of this package's own; CHROMIUM a browser to use in place of playwright's. SERVE=echo or
+// SERVE=script serves the program a socket at /run/user/1000/wayland-0 (wasix-tab/server.ts); ENV="K=V K=V" is its environment.
+// KERNEL=worker puts the kernel in a Worker of its own.
 
 import { createServer } from 'node:http'
 import { readFileSync, readdirSync } from 'node:fs'
@@ -16,10 +18,12 @@ const [folder, program, ...args] = process.argv.slice(2)
 if (program === undefined) { process.stderr.write('usage: wasix-tab.mjs <folder> <program.wasm> [args]\n'); process.exit(64) }
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT ?? 'playwright')
 const root = fileURLToPath(new URL('../', import.meta.url))
-const built = await esbuild.build({
-  entryPoints: [join(root, 'scripts/wasix-tab/page.ts')], bundle: true, platform: 'browser', format: 'iife', target: 'es2022', write: false,
-  absWorkingDir: root, logLevel: 'error', alias: { 'path/posix': join(root, 'src/shim/polyfills/path.ts') }, define: { GUEST: JSON.stringify(await buildGuest(esbuild)), 'process.env.NODE_ENV': '"production"' }
+const bundle = (entry, define) => esbuild.build({
+  entryPoints: [join(root, entry)], bundle: true, platform: 'browser', format: 'iife', target: 'es2022', write: false,
+  absWorkingDir: root, logLevel: 'error', alias: { 'path/posix': join(root, 'src/shim/polyfills/path.ts') }, define: { ...define, 'process.env.NODE_ENV': '"production"' }
 })
+const pageServer = await bundle('scripts/wasix-tab/server.ts', {})
+const built = await bundle('scripts/wasix-tab/page.ts', { GUEST: JSON.stringify(await buildGuest(esbuild)), SERVER: JSON.stringify(pageServer.outputFiles[0].text) })
 /** What the page may ask for, by its path: nothing else of this computer is served. */
 const served = new Map(readdirSync(join(root, 'src/shim/wasix/programs')).map((name) => [`programs/${name}`, join(root, 'src/shim/wasix/programs', name)]))
 const files = readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
@@ -42,8 +46,11 @@ try {
   const page = await browser.newPage()
   page.on('pageerror', (error) => process.stderr.write(`page: ${error}\n`))
   await page.goto(`http://127.0.0.1:${server.address().port}/`)
-  const { output, status } = await page.evaluate((what) => globalThis.run(what), { program, args, env: [], files })
+  const serve = process.env.SERVE === undefined ? {} : { serve: { path: '/run/user/1000/wayland-0', kind: process.env.SERVE } }
+  const env = (process.env.ENV ?? '').split(' ').filter((entry) => entry !== '')
+  const { output, status, seen } = await page.evaluate((what) => globalThis.run(what), { program, args, env, files, ...serve, worker: process.env.KERNEL === 'worker' })
   process.stdout.write(output)
+  if (seen !== undefined && seen.length > 0) process.stdout.write(`server saw: ${seen.join(' | ')}\n`)
   process.stderr.write(`${browser.version()}: ended with ${JSON.stringify(status)}\n`)
   code = status.code ?? 1
 } finally {

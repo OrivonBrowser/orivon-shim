@@ -12,7 +12,7 @@ import { BytesFile } from '../../file.js'
 import { MemoryFile } from '../../memory.js'
 import { Positioned } from '../../positioned.js'
 import { machineOf } from '../machine.js'
-import { noteOpenedAt, openedPath } from '../opened.js'
+import { noteReopened, openedPath } from '../opened.js'
 import { file, folder, lines, link, text, type Asker, type MadeDirectory, type MadeNode } from '../node.js'
 import { factsOf, statLine, statmLine } from './facts.js'
 import { mountinfoText, mountsText, mountstatsText } from './mounts.js'
@@ -51,8 +51,7 @@ function identity (open: OpenFile): number {
 function reopened (open: OpenFile, flags: number, rights: bigint): OpenFile | undefined {
   if (!(open instanceof MemoryFile)) return undefined
   const again = open.reopen(flags, rights)
-  const path = openedPath(open)
-  if (path !== undefined) noteOpenedAt(again, path)
+  noteReopened(again, open)
   return again
 }
 

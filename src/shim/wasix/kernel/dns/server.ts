@@ -9,7 +9,7 @@ import type { FamilyNet, Target } from '../sockets/family.js'
 import { Groups } from '../sockets/groups.js'
 import type { Reachable } from '../sockets/udp.js'
 import type { Listener } from '../sockets/tcp.js'
-import { RCODE, emptyReply, readQuery, replyFrom, type Query } from './message.js'
+import { RCODE, emptyReply, readQuery, replyFrom, type Query, MOST_MESSAGE } from './message.js'
 
 export const NAME_SERVER: Endpoint = { address: { tag: 'ipv4', val: [127, 0, 0, 53] }, port: 53 }
 
@@ -45,7 +45,8 @@ class NameServer {
     if (dns === undefined || this.#asking >= LIMITS.dnsQueries) return emptyReply(query, RCODE.SERVFAIL)
     this.#asking++
     const found = await this.#ask(query, dns).finally(() => { this.#asking-- })
-    const reply = found === undefined ? emptyReply(query, RCODE.SERVFAIL) : replyFrom(query, found)
+    const made = found === undefined ? undefined : replyFrom(query, found)
+    const reply = made === undefined || made.length > MOST_MESSAGE ? emptyReply(query, RCODE.SERVFAIL) : made
     return datagram && reply.length > query.udpLimit ? emptyReply(query, reply[3]! & 15, true) : reply
   }
 

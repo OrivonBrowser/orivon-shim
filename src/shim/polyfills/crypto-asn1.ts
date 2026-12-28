@@ -131,22 +131,26 @@ export function bigIntToBytes (value: bigint, length?: number): Uint8Array {
 
 export const asBigInt = (node: Asn1): bigint => bytesToBigInt(node.content)
 
+/** The integer the low seven bits of `bytes` hold, big-endian: through its binary text, for the reason `bytesToBigInt` gives. */
+function sevenBitBigInt (bytes: Uint8Array): bigint {
+  return BigInt(`0b${Array.from(bytes, (byte) => (byte & 0x7f).toString(2).padStart(7, '0')).join('')}`)
+}
+
 /** The dotted text of an object identifier, an arc of any size exact (past 2^53 it is a `bigint`); an encoding `c2i_ASN1_OBJECT` refuses is a `DerError`. */
 export function objectIdOf (node: Asn1): string {
   const fault = objectFault(node.content)
   if (fault !== undefined) refuse(fault)
   const arcs: Array<number | bigint> = []
+  let start = 0
   let small = 0
-  let big: bigint | undefined
-  for (const byte of node.content) {
-    if (big === undefined) {
-      small = small * 128 + (byte & 0x7f)
-      if (small > 2 ** 45) big = BigInt(small)
-    } else {
-      big = big * 128n + BigInt(byte & 0x7f)
-    }
-    if ((byte & 0x80) === 0) { arcs.push(big ?? small); small = 0; big = undefined }
-  }
+  node.content.forEach((byte, at) => {
+    small = small * 128 + (byte & 0x7f)
+    if ((byte & 0x80) !== 0) return
+    // Six bytes of seven bits each fit a number; a longer arc is read whole.
+    arcs.push(at - start < 6 ? small : sevenBitBigInt(node.content.subarray(start, at + 1)))
+    start = at + 1
+    small = 0
+  })
   // The first sub-identifier carries two arcs: 0 and 1 take below 40, 2 takes the rest.
   const first = arcs.shift()!
   const head = first < 40 ? [0, first] : first < 80 ? [1, BigInt(first) - 40n] : [2, BigInt(first) - 80n]

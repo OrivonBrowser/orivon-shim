@@ -163,3 +163,25 @@ describe('createSafeStorage -- the names it has and lacks (A169)', () => {
     expect(typeof storage[method]).toBe('function')
   })
 })
+
+describe('the key file', () => {
+  /** The web's locks, as far as one name of them goes. */
+  const locks = () => {
+    let tail: Promise<unknown> = Promise.resolve()
+    return { request: async (_name: string, run: () => Promise<void>) => { const next = tail.then(run); tail = next.catch(() => {}); await next } }
+  }
+
+  it('that is empty holds no key, so one is made', async () => {
+    const { storage, files } = await opened(new Map([['/s/Local State', '']]))
+    expect(storage.isEncryptionAvailable()).toBe(true)
+    expect(JSON.parse(files.get('/s/Local State') as string)).toHaveProperty('os_crypt.encrypted_key')
+  })
+
+  it('is made by one tab at a time, so two of them hold the same key', async () => {
+    const files = new Map([['/s/Local State', '']])
+    const held = locks()
+    const tabs = [node(files), node(files)].map(({ layer }) => createSafeStorage(sealing(), { node: () => layer, folder: () => '/s', warn: () => {}, locks: () => held }))
+    await Promise.all(tabs.map(async (tab) => { await (tab as unknown as { [OPEN_KEY]: () => Promise<void> })[OPEN_KEY]() }))
+    expect(tabs[1]?.decryptString(tabs[0]?.encryptString('word') as Buffer)).toBe('word')
+  })
+})

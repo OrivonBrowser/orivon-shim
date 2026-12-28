@@ -6,8 +6,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { pictureOptionsOf, keepPictureOptions } from '../contents-picture-options.js'
 import { addContentsPictures, cssColor, PAINT_HEARD } from '../contents-pictures.js'
 import { changedArea, partOf, watchFrames } from '../frame-subscription.js'
+import { copyOfPage } from '../page-copy.js'
 import { copyPage, svgAddress, type PageView } from '../page-picture-copy.js'
 import { styleText } from '../page-picture-style.js'
+import { printToPdf, readPdfOptions } from '../print-pdf.js'
 
 const page = (html: string, head = ''): PageView => {
   document.head.innerHTML = head
@@ -31,6 +33,21 @@ describe('copyPage', () => {
     expect(svg).toMatch(/<input[^>]*id="b"[^>]*checked=""/)
     expect(svg).toMatch(/<textarea[^>]*>a note<\/textarea>/)
     expect(svg).toMatch(/<option[^>]*id="d"[^>]*selected=""/)
+  })
+
+  it('takes a drawing only from a file of the page\'s own origin, and nothing of it that acts on the page around it', async () => {
+    ;(window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM.setURL('http://site.test/page')
+    const view = page('<svg><use href="/sprite.svg#a"></use><use href="http://other.test/sprite.svg#a"></use></svg>')
+    const asked: string[] = []
+    const drawing = '<svg xmlns="http://www.w3.org/2000/svg"><g id="a"><style>body{color:red}</style><foreignObject><p>words</p></foreignObject><script>1</script><path d="M0 0" onclick="x()" fill="url(http://other.test/f#g)" style="fill:blue"/><rect fill="url(#grad)"/><a href="http://other.test/"><circle r="1"/></a></g></svg>'
+    const svg = await copyPage({ view, media: () => true, data: async () => 'data:,', text: async (address) => { asked.push(address); return drawing } }).svg
+    expect(asked).toEqual(['http://site.test/sprite.svg'])
+    const defs = /<defs>(.*)<\/defs>/s.exec(svg)?.[1] ?? ''
+    expect(defs).toContain('d="M0 0"')
+    expect(defs).toContain('style="fill:blue"')
+    expect(defs).toContain('fill="url(#grad)"')
+    expect(defs).toContain('<circle')
+    expect(defs).not.toMatch(/<style|<foreignObject|<script|onclick|other\.test/)
   })
 
   it('places a scrolled box with a mark the browser scrolls to', async () => {
@@ -65,6 +82,46 @@ describe('copyPage', () => {
 
   it('is loaded from an address with nothing in it an address may not hold', () => {
     expect(svgAddress('<a b="#1">50%\n</a>')).toBe('data:image/svg+xml;charset=utf-8,%3ca b=%22%231%22%3e50%25%0a%3c/a%3e')
+  })
+})
+
+describe('what a copy takes from what it reads', () => {
+  it('names a type only where the answer names a media type, and reads the bytes where it names none', async () => {
+    const view = page('<object data="https://pictures.example/a"></object><object data="https://pictures.example/b"></object>')
+    const read = async (address: string): Promise<{ bytes: Uint8Array, type: string }> => ({
+      bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]), type: address.endsWith('/a') ? 'image/x-own+type.v2' : 'image/png" title="two words'
+    })
+    const svg = await (await copyOfPage({ view, read }, () => true)).svg
+    expect(svg).toContain('data:image/x-own+type.v2;base64,iVBORw==')
+    expect(svg).toContain('data:image/png;base64,iVBORw==')
+    expect(svg).not.toContain('two words')
+  })
+
+  it('leaves a text of the page that reads like a place for a picture as it is', async () => {
+    const view = page('<p title="orivon-picture:0;">orivon-picture:0;</p><object data="a.png"></object>')
+    const svg = await copy(view)
+    expect(svg).toContain('title="orivon-picture:0;">orivon-picture:0;</p>')
+    expect(svg).toContain('src="data:read,')
+  })
+})
+
+describe('the frame a copy is laid out in', () => {
+  it('may load nothing but what the copy holds', async () => {
+    const root = document.documentElement
+    const policies: Array<string | null> = []
+    vi.spyOn(root, 'appendChild').mockImplementation((frame) => {
+      policies.push((frame as Element).getAttribute('csp'))
+      queueMicrotask(() => { frame.dispatchEvent(new Event('load')) })
+      return frame
+    })
+    const source = {
+      apart: false, document, navigator, title: '', url: '', scale: () => 1,
+      rule: async () => ({ margins: {}, base: 'https://app.example/' }),
+      copy: async () => ({ svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', width: 10, height: 10 })
+    }
+    await expect(printToPdf({ page: source, host: document }, readPdfOptions({}))).rejects.toThrow('could not be laid out')
+    expect(policies).toEqual(["default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'"])
+    vi.restoreAllMocks()
   })
 })
 

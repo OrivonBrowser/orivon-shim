@@ -1,7 +1,9 @@
 // A download of the app's own: what `will-download` hands its listeners, and what carries it out. The bytes are read
 // through the page or the session, so the app can name where they go, watch them and stop them. A save path is
 // written with `fs`, under a `.crdownload` name until the file is whole; a file with no save path, or one saved in
-// `app.getPath('downloads')`, is handed to the browser too, which is what puts it in the person's downloads.
+// `app.getPath('downloads')`, is handed to the browser too, which is what puts it in the person's downloads. In the
+// folder of `session.setDownloadPath` a file the app did not name takes a name nothing there has (`name (1).ext`),
+// since there is no dialog to ask the person whether to replace one.
 
 import { handToBrowser } from './downloads-out.js'
 import { EventEmitter } from './emitter.js'
@@ -9,9 +11,15 @@ import { EventEmitter } from './emitter.js'
 export type DownloadState = 'progressing' | 'completed' | 'cancelled' | 'interrupted'
 
 /** The members of `fs.promises` a download writes with. */
+export interface DownloadFile {
+  /** As Node's: it may take only some of the bytes, and says how many. */
+  write: (data: Uint8Array) => Promise<{ readonly bytesWritten: number }>
+  close: () => Promise<void>
+}
+
 export interface DownloadFs {
   mkdir: (path: string, options: { recursive: true }) => Promise<unknown>
-  open: (path: string, flags: 'w' | 'a') => Promise<{ write: (data: Uint8Array) => Promise<unknown>, close: () => Promise<void> }>
+  open: (path: string, flags: 'w' | 'wx' | 'a') => Promise<DownloadFile>
   rename: (from: string, to: string) => Promise<void>
   rm: (path: string, options: { force: true }) => Promise<void>
   stat: (path: string) => Promise<{ readonly size: number }>
@@ -41,6 +49,8 @@ export interface DownloadDeps {
 }
 
 const PART = '.crdownload'
+/** The most names tried for one file, so a folder that answers every name as taken ends the download. */
+const MOST_NAMES = 1000
 const TYPES: Readonly<Record<string, string>> = {
   'text/plain': 'txt', 'text/html': 'html', 'text/css': 'css', 'text/csv': 'csv', 'text/javascript': 'js',
   'application/json': 'json', 'application/pdf': 'pdf', 'application/zip': 'zip', 'application/xml': 'xml',
@@ -176,38 +186,101 @@ export async function * partsOf (response: Response, signal: AbortSignal): Async
   }
 }
 
+/** Writes all of `bytes`, or rejects with `ENOSPC` where no more goes in. */
+export async function writeWhole (file: DownloadFile, bytes: Uint8Array): Promise<void> {
+  for (let done = 0; done < bytes.length;) {
+    const { bytesWritten } = await file.write(bytes.subarray(done))
+    if (bytesWritten <= 0) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
+    done += bytesWritten
+  }
+}
+
+/** The paths a download under way has taken. */
+const taken = new Set<string>()
+
+const codeOf = (error: unknown): unknown => (error as { code?: unknown } | null)?.code
+
+const isThere = async (fs: DownloadFs, path: string): Promise<boolean> => await fs.stat(path).then(() => true, (error: unknown) => {
+  if (codeOf(error) === 'ENOENT') return false
+  throw error
+})
+
+/** The `at`th name for `path`: `name (at).ext`. */
+function numbered (path: string, at: number): string {
+  if (at === 0) return path
+  const start = path.lastIndexOf('/') + 1
+  const dot = path.lastIndexOf('.')
+  const end = dot > start ? dot : path.length
+  return `${path.slice(0, end)} (${String(at)})${path.slice(end)}`
+}
+
+/** Takes the first name for `path` with no file there and no download under way, and opens its part file, which only this download has. */
+async function takeName (fs: DownloadFs, path: string): Promise<{ path: string, file: Awaited<ReturnType<DownloadFs['open']>> }> {
+  for (let at = 0; at < MOST_NAMES; at++) {
+    const name = numbered(path, at)
+    if (taken.has(name) || await isThere(fs, name) || taken.has(name)) continue
+    taken.add(name)
+    try {
+      return { path: name, file: await fs.open(name + PART, 'wx') }
+    } catch (error) {
+      taken.delete(name)
+      if (codeOf(error) !== 'EEXIST') throw error
+    }
+  }
+  throw new Error(`no free name to save ${path} as`)
+}
+
 /** Reads and writes `item` to its end. */
 async function carryOut (deps: DownloadDeps, request: DownloadRequest, item: DownloadItem, response: Response): Promise<DownloadState> {
   const state = item[STATE]
   const clock = deps.clock ?? Date.now
   const downloads = deps.downloads().replace(/\/+$/, '')
-  if (state.savePath === '' && request.folder !== undefined) state.savePath = `${request.folder.replace(/\/+$/, '')}/${state.filename}`
-  const path = state.savePath
+  const chosen = state.savePath === '' && request.folder !== undefined ? `${request.folder.replace(/\/+$/, '')}/${state.filename}` : undefined
+  let path = chosen ?? state.savePath
   const handed = path === '' || path.slice(0, path.lastIndexOf('/')) === downloads
   const fs = path === '' ? undefined : deps.fs()
   if (path !== '' && fs === undefined) throw new Error(`no file system to save ${path} with`)
   await fs?.mkdir(path.slice(0, path.lastIndexOf('/')) || '/', { recursive: true })
-  const file = await fs?.open(path + PART, 'w')
+  const named = chosen === undefined || fs === undefined ? undefined : await takeName(fs, chosen)
+  if (named !== undefined) path = state.savePath = named.path
+  const part = path + PART
+  const file = named?.file ?? await fs?.open(part, 'w')
   const parts: Uint8Array[] = []
   let whole = false
   try {
     const began = clock()
-    for await (const part of partsOf(response, state.stop.signal)) {
+    for await (const bytes of partsOf(response, state.stop.signal)) {
       while (state.paused) await new Promise<void>((resolve) => { state.wake = resolve })
       if (state.state !== 'progressing') break
-      await file?.write(part)
-      if (handed) parts.push(part)
-      state.received += part.length
+      if (file !== undefined) await writeWhole(file, bytes)
+      if (handed) parts.push(bytes)
+      state.received += bytes.length
       state.rate = Math.round(state.received * 1000 / Math.max(1, clock() - began))
       item.emit('updated', event(), 'progressing')
     }
     whole = state.state === 'progressing' && (state.total === 0 || state.received >= state.total)
   } finally {
     await file?.close()
-    if (!whole) await fs?.rm(path + PART, { force: true })
+    if (!whole) {
+      await fs?.rm(part, { force: true })
+      if (named !== undefined) taken.delete(named.path)
+    }
   }
   if (!whole) return state.state === 'cancelled' ? 'cancelled' : 'interrupted'
-  await fs?.rename(path + PART, path)
+  if (named !== undefined && fs !== undefined) {
+    try {
+      // A file put there while this one was on its way stays too.
+      const busy = async (): Promise<boolean> => await isThere(fs, path) || (path !== named.path && taken.has(path))
+      for (let at = 1; at < MOST_NAMES && await busy(); at++) path = numbered(chosen!, at)
+      if (await busy()) throw new Error(`no free name to save ${chosen!} as`)
+      state.savePath = path
+      await fs.rename(part, path)
+    } finally {
+      taken.delete(named.path)
+    }
+  } else {
+    await fs?.rename(part, path)
+  }
   const document = handed ? request.document() : undefined
   if (document !== undefined) {
     handToBrowser(document, path === '' ? state.filename : path.slice(path.lastIndexOf('/') + 1), new Blob(parts as BlobPart[], { type: state.mime }))

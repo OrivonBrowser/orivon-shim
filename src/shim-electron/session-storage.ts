@@ -16,6 +16,22 @@ export const PARTITION_ROOT = 'orivon-partition/'
 const MEMORY_ROOT = `${PARTITION_ROOT}m/`
 const LOCK = 'orivon-partition-run:'
 
+/** Where the persistent session that has the plain names is written, as JSON: its folder, `''` for the default one. */
+const BARE_OWNER = `${PARTITION_ROOT}bare`
+
+/** The session an earlier page wrote down as the plain names' own, or `undefined`. */
+export function bareOwner (native: NativeStorages): string | undefined {
+  try {
+    const folder: unknown = JSON.parse(native.localStorage?.getItem(BARE_OWNER) ?? 'null')
+    return typeof folder === 'string' ? folder : undefined
+  } catch { return undefined }
+}
+
+export function writeBareOwner (native: NativeStorages, folder: string): void {
+  // A full or refused storage leaves the order of the windows to decide, as it did before anything was written.
+  try { native.localStorage?.setItem(BARE_OWNER, JSON.stringify(folder)) } catch { /* see above */ }
+}
+
 /** The storage of one page's realm as the browser gives it, read before anything replaces it. */
 export interface NativeStorages {
   readonly localStorage: Storage | undefined

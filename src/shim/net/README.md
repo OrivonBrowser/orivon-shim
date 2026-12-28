@@ -45,9 +45,14 @@ options change nothing and report no error.
 shim's own ([`../tls-engine/`](../tls-engine/README.md), `route.ts` says which). On the browser's route a custom
 `checkServerIdentity` runs here, in Node's order, and a failing verdict closes the handle before the dial settles,
 so a queued write never reaches an unverified peer (`tls-options.ts`). One that throws instead of returning an error
-is, as in Node, the process's uncaught exception, and the socket reports no error and never `'secureConnect'`.
+is, as in Node, the process's uncaught exception, and the socket reports no error and never `'secureConnect'`. An
+`'uncaughtException'` listener (or capture callback) finds the socket open; with none, where Node would end, the
+connection closes and nothing is sent.
 A check that returns an error, or a verification that fails, emits `'connect'` and `'ready'` first (Node's connection
 was made), then `'error'` and `'close'`, and sends no byte.
+
+**A `'connect'` or `'secureConnect'` listener that destroys its socket has turned the peer away.** What was written
+while the socket was connecting never leaves, on any route, in whichever order the write and the listener were added.
 
 **[`tls.ts`](tls.ts)'s `Server` is a `net.Server`** whose listen call is `orivon.net.listen`, with each accepted
 socket upgraded on the shim's own TLS (`server.ts`'s `kSecureAccept` is the seam): `'connection'` carries the plain
@@ -106,8 +111,12 @@ would otherwise fill the origin's slots and fail its file calls. A socket destro
 the lookup is called as `lookup(host, { family, hints, all? }, callback)`, `'lookup'` is emitted for each answer, and the
 addresses are dialled one at a time with `connectionAttempt`, `connectionAttemptFailed` and `connectionAttemptTimeout`,
 each address but the last given `autoSelectFamilyAttemptTimeout` ms (`net.setDefaultAutoSelectFamily*` set the defaults,
-[`auto-select-family.ts`](auto-select-family.ts)). Several failures are one `AggregateError`. Any other connect gives
+[`auto-select-family.ts`](auto-select-family.ts)), counted while the browser is asked and not while the dial waits for its
+turn or the limiter. Several failures are one `AggregateError`. Any other connect gives
 the name to the browser, which resolves it, checks every answer against the grants and tries the addresses itself.
+Where someone listens for `'lookup'` on such a connect, the shim asks `dns.lookup` first and announces each address
+before anything is dialled, so a listener that destroys the socket stops the connect; an address the browser then
+reaches that was not among them is announced once connected, with what was written still held.
 The grants are why the two differ: a grant of a host name authorises the name, never an address it resolved to, so an
 address the connect picks is judged by the grants that cover that address, and one that names only the host refuses it
 as `EACCES`, as it would any connect to that address. Then the connect goes on by the name, and the browser picks the
@@ -150,7 +159,9 @@ refuses the name before any dial. The address the browser picks for a name is on
 answer `orivon.net.lookup` hides, a second resolution that differs, a lookup that failed and left the name to the
 browser), so it is checked once connected (`Socket#dialByName`): a handle on a listed address is closed and the socket
 destroyed with `ERR_IP_BLOCKED` before the app sees `connect`, and the connect callback is not called. That address did get
-its TCP handshake, which is the difference from a screen made before the dial. A server checks the remote address of each
+its TCP handshake, which is the difference from a screen made before the dial. Where the browser reports no address
+for a name it dialled, as through the person's proxy or a tunnel, a list with any rule in it cannot be applied, and the
+connect fails with `ERR_IP_BLOCKED` naming the host. A server checks the remote address of each
 accepted handle after its `maxConnections` check and closes a listed one with no `connection` and no `drop`; a listed TLS client is
 closed before any byte of its handshake is answered, as Node closes it. The `http` and `https` modules pass the option on as [`../http/README.md`](../http/README.md) says.
 
@@ -329,7 +340,8 @@ knows `.eth` names and says what it was asked, and a DNS server in the test proc
 ### `dns`: the DNS client, `Resolver` and `lookupService`
 
 **[`dns-client.ts`](dns-client.ts) sends a query the way c-ares sends it for Node 24.11.1.** The message is built by
-`dns-packet` (MIT, a runtime dependency) and sent over this folder's own `dgram` to the servers of the channel, one at a
+`dns-packet` (MIT, a runtime dependency) and read by it through [`dns-wire.ts`](dns-wire.ts), which first checks that the
+message holds what it states; it is sent over this folder's own `dgram` to the servers of the channel, one at a
 time, so the site's UDP permissions decide what is reached, as for any datagram; an answer with the truncation bit set is
 asked again of the same server over this folder's own `net`, with the two-byte length prefix, which may arrive in pieces. A
 query makes `tries` times as many attempts as the channel has servers, each full turn's worth waiting twice as long as the

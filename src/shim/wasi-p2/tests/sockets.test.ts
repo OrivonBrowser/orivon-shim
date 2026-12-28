@@ -41,9 +41,56 @@ function createTcp (interfaces: Interfaces): TcpSocket {
   return fn<(family: string) => TcpSocket>(interfaces, 'wasi:sockets/tcp-create-socket', 'createTcpSocket')('ipv4')
 }
 
+describe('TCP keep-alive', () => {
+  const kept = (): ReturnType<typeof createFakeTcpSocket>['socket'] & { setKeepAlive: ReturnType<typeof vi.fn> } => {
+    const { socket } = createFakeTcpSocket({ remoteAddress: '93.184.216.34', remotePort: 443 })
+    return Object.assign(socket, { setKeepAlive: vi.fn(async () => {}) })
+  }
+
+  it('turns on what was set before the connect on the connection once there is one, after the idle time asked', async () => {
+    const connection = kept()
+    const socket = createTcp(socketInterfaces(fakeNet({ connect: async () => connection })))
+    socket.setKeepAliveIdleTime(30_000_000_000n)
+    socket.setKeepAliveEnabled(true)
+    socket.startConnect({}, v4(10, 0, 0, 7, 8080))
+    await socket.subscribe().block()
+    socket.finishConnect()
+    expect(connection.setKeepAlive).toHaveBeenCalledWith(true, 30_000)
+  })
+
+  it('tells a connected socket a new idle time, and leaves one with keep-alive off alone', async () => {
+    const connection = kept()
+    const socket = createTcp(socketInterfaces(fakeNet({ connect: async () => connection })))
+    socket.startConnect({}, v4(10, 0, 0, 7, 8080))
+    await socket.subscribe().block()
+    socket.finishConnect()
+    socket.setKeepAliveIdleTime(60_000_000_000n)
+    expect(connection.setKeepAlive).not.toHaveBeenCalled()
+    socket.setKeepAliveEnabled(true)
+    socket.setKeepAliveIdleTime(90_000_000_000n)
+    expect(connection.setKeepAlive.mock.calls).toEqual([[true, 60_000], [true, 90_000]])
+  })
+
+  it('gives an accepted connection its listener\'s keep-alive', async () => {
+    const server = createFakeTcpServer({ localAddress: '127.0.0.1', localPort: 4009 })
+    const socket = createTcp(socketInterfaces(fakeNet({ listen: async () => server.server })))
+    socket.setKeepAliveEnabled(true)
+    socket.startBind({}, v4(127, 0, 0, 1, 4009))
+    socket.finishBind()
+    socket.startListen()
+    await socket.finishListen()
+    const connection = kept()
+    server.deliver(connection)
+    await socket.subscribe().block()
+    const [peer] = socket.accept()
+    expect(peer.keepAliveEnabled()).toBe(true)
+    expect(connection.setKeepAlive).toHaveBeenCalledWith(true)
+  })
+})
+
 describe('TCP', () => {
-  it('connects by the name the program resolved, so the broker checks the host grant', async () => {
-    const net = fakeNet()
+  it('connects by the name the program resolved where the address is refused, so the broker checks the host grant', async () => {
+    const net = fakeNet({ connect: vi.fn(async ({ host }: { host: string }) => { if (host !== 'example.com') throw Object.assign(new Error('no'), { code: 'denied' }); return createFakeTcpSocket({ remoteAddress: '93.184.216.34', remotePort: 443 }).socket }) })
     const interfaces = socketInterfaces(net)
     expect(await resolve(interfaces, 'example.com')).toEqual([{ tag: 'ipv4', val: [93, 184, 216, 34] }])
     const socket = createTcp(interfaces)
@@ -51,7 +98,7 @@ describe('TCP', () => {
     expect(() => socket.finishConnect()).toThrow('would-block')
     await socket.subscribe().block()
     const [input, output]: [InputStream, OutputStream] = socket.finishConnect()
-    expect(net.connect).toHaveBeenCalledWith({ host: 'example.com', port: 443, signal: expect.any(AbortSignal) })
+    expect(net.connect.mock.calls.map(([asked]) => (asked as { host: string }).host)).toEqual(['93.184.216.34', 'example.com'])
     expect(input.read(1n)).toEqual(new Uint8Array(0))
     expect(output.checkWrite()).toBeGreaterThan(0n)
     expect(socket.remoteAddress()).toEqual(v4(93, 184, 216, 34, 443))
@@ -202,7 +249,7 @@ describe('UDP', () => {
     expect(net.udpBind).not.toHaveBeenCalled()
   })
 
-  it('binds, receives what arrives from its connected peer only, and sends by the resolved name', async () => {
+  it('binds, receives what arrives from its connected peer only, and sends to the address it names', async () => {
     const fake = createFakeUdpSocket({ localAddress: '0.0.0.0', localPort: 5353 })
     const net = fakeNet({ udpBind: vi.fn(async () => fake.socket as OrivonUdpSocket) })
     const interfaces = socketInterfaces(net)
@@ -219,7 +266,7 @@ describe('UDP', () => {
     expect(outgoing.checkSend()).toBeGreaterThan(0n)
     expect(outgoing.send([{ data: new Uint8Array([7]) }])).toBe(1n)
     await vi.waitFor(() => { expect(fake.sent).toHaveLength(1) })
-    expect(fake.sent[0]).toMatchObject({ address: 'example.com', port: 53 })
+    expect(fake.sent[0]).toMatchObject({ address: '93.184.216.34', port: 53 })
     expect(() => socket.stream(undefined)).toThrow('not-supported')
   })
 })
@@ -328,18 +375,6 @@ describe('what a dropped or failing socket leaves behind', () => {
 })
 
 describe('resolved names', () => {
-  it('connects by the name resolved last when several share the address', async () => {
-    const net = fakeNet({ lookup: vi.fn(async () => [{ address: '93.184.216.34', family: 'IPv4' as const }]) })
-    const interfaces = socketInterfaces(net)
-    await resolve(interfaces, 'api.example.test')
-    await resolve(interfaces, 'cdn.other.test')
-    const socket = createTcp(interfaces)
-    socket.startConnect({}, v4(93, 184, 216, 34, 443))
-    await socket.subscribe().block()
-    socket.finishConnect()
-    expect(net.connect).toHaveBeenCalledWith({ host: 'cdn.other.test', port: 443, signal: expect.any(AbortSignal) })
-  })
-
   it('names a resolver that found nothing as name-unresolvable, and one that failed for now as temporary', async () => {
     const failing = (platformCode: string): Interfaces => socketInterfaces(fakeNet({ lookup: async () => { throw Object.assign(new Error('dns'), { code: 'unreachable', platformCode }) } }))
     await expect(resolve(failing('ENOTFOUND'), 'nowhere.test')).rejects.toBe('name-unresolvable')

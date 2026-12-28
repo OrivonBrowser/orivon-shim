@@ -5,8 +5,13 @@
 // It follows RFC 6265 as Chromium's store does, for the parts a request of the app's own meets: host-only and domain
 // cookies, the default path, `Secure`, the `__Secure-` and `__Host-` prefixes, `Max-Age` before `Expires`, and a
 // `SameSite=None` cookie that must be `Secure`. A request the app makes from its main process has no page behind it,
-// so every `SameSite` value is sent. The one thing it does not know is the public suffix list: a domain such as
-// `co.uk` is taken for any other with a dot.
+// so every `SameSite` value is sent; one of a page of another site carries `SameSite=None` cookies alone. An address
+// that is not secure replaces and removes no `Secure` cookie, and the jar keeps as many cookies, each as long, as
+// Chromium does. It does not have the whole public suffix list: it refuses a `Domain` of the common suffixes only
+// (`public-suffix.ts`), and two hosts of one site are known for such where one is under the other or a domain cookie
+// covers both.
+
+import { isPublicSuffix } from './public-suffix.js'
 
 export type SameSite = 'unspecified' | 'no_restriction' | 'lax' | 'strict'
 
@@ -68,12 +73,18 @@ export interface CookieJar {
   clear (host?: string): CookieChange[]
   /** Removes the cookies `matches` answers `true` for, given a test of whether a cookie's domain is a host or a domain over it. */
   clearWhere (matches: (covers: (host: string) => boolean) => boolean): CookieChange[]
-  /** The value of the `Cookie` header `url` carries, or an empty string; with `scripts`, only the cookies a page's script may read. */
-  header (url: string | URL, only?: { readonly scripts: boolean }): string
+  /**
+   * The value of the `Cookie` header `url` carries, or an empty string; with `scripts`, only the cookies a page's script
+   * may read; with `from`, as a request of a page of that origin carries them (`null`: an origin of its own).
+   */
+  header (url: string | URL, only?: { readonly scripts?: boolean, readonly from?: string | undefined }): string
   /** Stores what a page's script wrote to `document.cookie` at `url`: never an `HttpOnly` cookie, nor over one. */
   setFromDocument (url: string | URL, line: string): CookieChange[]
-  /** Stores what each `Set-Cookie` line of an answer from `url` says. A line that cannot be read or is refused is skipped. */
-  setFromResponse (url: string | URL, lines: readonly string[]): CookieChange[]
+  /**
+   * Stores what each `Set-Cookie` line of an answer from `url` says. A line that cannot be read or is refused is skipped,
+   * and so, with `from`, is one a page of that origin may not set: of another site, all but `SameSite=None`.
+   */
+  setFromResponse (url: string | URL, lines: readonly string[], from?: string): CookieChange[]
   /** Takes out the cookies that have run out, and answers them. */
   purge (): CookieChange[]
   /** The cookies a restart keeps: those with an expiry that has not passed. */
@@ -87,6 +98,10 @@ interface Entry {
   created: number
 }
 
+/** Chromium's limits: the bytes of one name and value, the cookies of one domain, and of the jar. */
+const MAX_BYTES = 4096
+const MAX_PER_DOMAIN = 180
+const MAX_COOKIES = 3300
 const SAME_SITE: readonly SameSite[] = ['unspecified', 'no_restriction', 'lax', 'strict']
 const BAD_TEXT = /[\u0000-\u0008\u000a-\u001f\u007f;]/
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/
@@ -118,7 +133,16 @@ const domainMatches = (cookie: Cookie, host: string): boolean => {
 const pathMatches = (cookiePath: string, requestPath: string): boolean =>
   cookiePath === requestPath || (requestPath.startsWith(cookiePath) && (cookiePath.endsWith('/') || requestPath[cookiePath.length] === '/'))
 
-const keyOf = (cookie: Cookie): string => `${cookie.domain}\n${cookie.path}\n${cookie.name}`
+/** Whether a page of origin `from` is of the same site as `url`, as far as `cookie` shows it: the scheme counts. */
+function onSite (from: string, url: URL, cookie: Cookie): boolean {
+  const page = parse(from)
+  if (page === undefined || page.protocol !== url.protocol) return false
+  const [a, b] = [page.hostname, url.hostname]
+  return a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`) || (!cookie.hostOnly && domainMatches(cookie, a))
+}
+
+/** What makes a cookie the one a new value replaces. */
+export const keyOf = (cookie: Cookie): string => `${cookie.domain}\n${cookie.path}\n${cookie.name}`
 const copy = (cookie: Cookie): Cookie => ({ ...cookie })
 
 /** The entries `url` carries, longer paths first and then the older. */
@@ -156,12 +180,16 @@ export function createCookieJar (clock: () => number = Date.now): CookieJar {
     if (!sendsTo(url) || url.hostname === '') throw new Error(`Failed to set cookie: the url ${url.href} has no host to set it for`)
     if (BAD_TEXT.test(name) || name.includes('=')) throw new Error('Failed to set cookie with an invalid name')
     if (BAD_TEXT.test(value)) throw new Error('Failed to set cookie with an invalid value')
+    if (new TextEncoder().encode(name + value).length > MAX_BYTES) throw new Error('Failed to set cookie: its name and value are too long')
+    // With no name the value is all a server reads, so it must not pass for a prefixed cookie.
+    if (name === '' && /^__(secure|host)-/i.test(value)) throw new Error('Failed to set cookie: a cookie with no name cannot begin with a prefix')
     const host = url.hostname
     let domain = host
     let hostOnly = true
     if (wanted.domain !== undefined && wanted.domain !== '') {
       const named = wanted.domain.toLowerCase().replace(/^\./, '')
-      const own = isIp(host) || isIp(named) || !named.includes('.')
+      // A suffix names the host alone, and only where it is the host.
+      const own = isIp(host) || isIp(named) || !named.includes('.') || isPublicSuffix(named)
       if (own ? named !== host : !(host === named || host.endsWith(`.${named}`))) throw new Error('Failed to set cookie with an invalid domain attribute')
       if (!own) { domain = `.${named}`; hostOnly = false }
     }
@@ -174,6 +202,20 @@ export function createCookieJar (clock: () => number = Date.now): CookieJar {
     const cookie: Cookie = { name, value, domain, hostOnly, path, secure, httpOnly: wanted.httpOnly, session: wanted.expirationDate === undefined, sameSite: wanted.sameSite }
     if (wanted.expirationDate !== undefined) cookie.expirationDate = wanted.expirationDate
     return cookie
+  }
+
+  /** Whether `cookie`, from `url`, would replace or hide a `Secure` cookie, which only a secure address may. */
+  const overSecure = (url: URL, cookie: Cookie): boolean => !isSecureContext(url) && [...entries.values()].some(({ cookie: old }) =>
+    old.secure && old.name === cookie.name && pathMatches(old.path, cookie.path) &&
+    (domainMatches(old, cookie.domain.replace(/^\./, '')) || domainMatches(cookie, old.domain.replace(/^\./, ''))))
+
+  /** Takes out the oldest cookie of those `among`, one that is not `Secure` first, once there are more than `limit`. */
+  const evict = (among: (cookie: Cookie) => boolean, limit: number): CookieChange[] => {
+    const found = [...entries].filter(([, { cookie }]) => among(cookie))
+    if (found.length <= limit) return []
+    const [key, { cookie }] = found.sort(([, a], [, b]) => Number(a.cookie.secure) - Number(b.cookie.secure) || a.created - b.created)[0]!
+    entries.delete(key)
+    return [{ cookie: copy(cookie), cause: 'evicted', removed: true }]
   }
 
   /** Stores `cookie`, or, when its expiry is past, only takes out the one it names. */
@@ -189,6 +231,7 @@ export function createCookieJar (clock: () => number = Date.now): CookieJar {
     if (!expired) {
       entries.set(key, { cookie, created: old?.created ?? sequence++ })
       changes.push({ cookie: copy(cookie), cause: 'explicit', removed: false })
+      changes.push(...evict((each) => each.domain === cookie.domain, MAX_PER_DOMAIN), ...evict(() => true, MAX_COOKIES))
     }
     return changes
   }
@@ -238,7 +281,7 @@ export function createCookieJar (clock: () => number = Date.now): CookieJar {
       const sameSite = details.sameSite ?? 'unspecified'
       if (!SAME_SITE.includes(sameSite)) throw new TypeError(`Failed to set cookie: the sameSite ${String(sameSite)} is none of ${SAME_SITE.join(', ')}`)
       const expiry = details.expirationDate
-      return store(make(url, {
+      const cookie = make(url, {
         name: details.name ?? '',
         value: details.value ?? '',
         domain: details.domain,
@@ -247,7 +290,9 @@ export function createCookieJar (clock: () => number = Date.now): CookieJar {
         httpOnly: details.httpOnly === true,
         expirationDate: typeof expiry === 'number' && Number.isFinite(expiry) ? expiry : undefined,
         sameSite
-      }, false))
+      }, false)
+      if (overSecure(url, cookie)) throw new Error('Failed to set cookie: it would overwrite a Secure cookie from an address that is not secure')
+      return store(cookie)
     },
 
     get (filter) {
@@ -288,7 +333,11 @@ export function createCookieJar (clock: () => number = Date.now): CookieJar {
     header (address, only) {
       const url = parse(address)
       if (url === undefined) return ''
-      return carried(entries.values(), url, clock()).filter(({ cookie }) => only?.scripts !== true || !cookie.httpOnly).map(({ cookie }) => cookie.name === '' ? cookie.value : `${cookie.name}=${cookie.value}`).join('; ')
+      const from = only?.from
+      return carried(entries.values(), url, clock())
+        .filter(({ cookie }) => only?.scripts !== true || !cookie.httpOnly)
+        .filter(({ cookie }) => from === undefined || cookie.sameSite === 'no_restriction' || onSite(from, url, cookie))
+        .map(({ cookie }) => cookie.name === '' ? cookie.value : `${cookie.name}=${cookie.value}`).join('; ')
     },
 
     setFromDocument (address, line) {
@@ -297,18 +346,22 @@ export function createCookieJar (clock: () => number = Date.now): CookieJar {
       if (url === undefined || wanted === undefined || wanted.httpOnly) return []
       try {
         const cookie = make(url, wanted, true)
-        return entries.get(keyOf(cookie))?.cookie.httpOnly === true ? [] : store(cookie)
+        return entries.get(keyOf(cookie))?.cookie.httpOnly === true || overSecure(url, cookie) ? [] : store(cookie)
       } catch { return [] }
     },
 
-    setFromResponse (address, lines) {
+    setFromResponse (address, lines, from) {
       const url = parse(address)
       const changes: CookieChange[] = []
       if (url === undefined) return changes
       for (const line of lines) {
         const wanted = read(line)
         if (wanted === undefined) continue
-        try { changes.push(...store(make(url, wanted, true))) } catch { /* a cookie the store refuses is dropped, as a browser drops it */ }
+        try {
+          const cookie = make(url, wanted, true)
+          if (from !== undefined && cookie.sameSite !== 'no_restriction' && !onSite(from, url, cookie)) continue
+          if (!overSecure(url, cookie)) changes.push(...store(cookie))
+        } catch { /* a cookie the store refuses is dropped, as a browser drops it */ }
       }
       return changes
     },

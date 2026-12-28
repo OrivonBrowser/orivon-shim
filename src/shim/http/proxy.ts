@@ -11,6 +11,7 @@ import { isIPv4 } from '../net/isip.js'
 export const kProxyConfig: unique symbol = Symbol('kProxyConfig')
 
 export interface ProxyConfig {
+  /** The proxy's scheme, host and port, for messages: never its user name or password. */
   readonly href: string
   readonly protocol: string
   readonly auth: string | undefined
@@ -19,7 +20,8 @@ export interface ProxyConfig {
 }
 
 function invalidConfig (url: string): Error {
-  return codedError(Error, 'ERR_PROXY_INVALID_CONFIG', `Invalid proxy URL: ${url}`)
+  // A URL can carry a password before its '@': it is left out.
+  return codedError(Error, 'ERR_PROXY_INVALID_CONFIG', `Invalid proxy URL: ${url.replace(/\/\/[^/?#]*@/, '//')}`)
 }
 
 /** The proxy `env` names for requests of `protocol`, or null for none. */
@@ -39,7 +41,7 @@ export function parseProxyConfigFromEnv (env: Record<string, string | undefined>
   const { hostname, port, username, password } = parsed
   const noProxy = env.no_proxy || env.NO_PROXY
   return {
-    href: proxyUrl,
+    href: `${parsed.protocol}//${parsed.host}`,
     protocol: parsed.protocol,
     auth: username || password ? `Basic ${Buffer.from(`${decodeURIComponent(username)}:${decodeURIComponent(password)}`).toString('base64')}` : undefined,
     bypassList: noProxy ? noProxy.split(',').map((entry) => entry.trim().toLowerCase()) : [],
@@ -58,8 +60,8 @@ function ipToInt (ip: string): number {
 
 function bypasses (entry: string, host: string, hostWithPort: string): boolean {
   if (entry === '*' || entry === host || entry === hostWithPort) return true
-  // As curl: a leading dot is stripped before matching suffixes.
-  if (entry.startsWith('.') && host.endsWith(entry.slice(1))) return true
+  // As curl, and stricter than Node: '.example.com' is that name and what is under it, never 'evilexample.com'.
+  if (entry.startsWith('.') && (host === entry.slice(1) || host.endsWith(entry))) return true
   if (entry.startsWith('*.') && host.endsWith(entry.slice(1))) return true
   if (entry.includes('-') && isIPv4(host)) {
     const [start, end] = entry.split('-').map((part) => part.trim())

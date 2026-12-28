@@ -43,6 +43,19 @@ describe('process fields', () => {
     expect(process.umask()).toBe(0o022)
   })
 
+  it('reads an umask given as an octal string, returns a number, and refuses what Node refuses', () => {
+    const { process } = install()
+    const umask = process.umask as (mask?: unknown) => number
+    expect(umask('077')).toBe(0o022)
+    expect(umask()).toBe(0o077)
+    expect(umask(0o1022)).toBe(0o077)
+    expect(umask()).toBe(0o022)
+    for (const [value, code] of [['8', 'ERR_INVALID_ARG_VALUE'], ['', 'ERR_INVALID_ARG_VALUE'], ['0o77', 'ERR_INVALID_ARG_VALUE'], [-1, 'ERR_OUT_OF_RANGE'], [1.5, 'ERR_OUT_OF_RANGE'], [2 ** 32, 'ERR_OUT_OF_RANGE'], [null, 'ERR_INVALID_ARG_TYPE'], [{}, 'ERR_INVALID_ARG_TYPE']] as const) {
+      expect(() => umask(value)).toThrow(expect.objectContaining({ code }))
+    }
+    expect(umask()).toBe(0o022)
+  })
+
   it('reports the Node version the shim\'s surface is measured against, as Node writes it', () => {
     const { process } = install()
     expect(process.version).toBe(`v${NODE_BUILTIN_EXPORTS.nodeVersion}`)

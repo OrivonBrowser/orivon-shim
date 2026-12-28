@@ -29,6 +29,8 @@ export class OnRead {
     let data = chunk ?? this.rest
     this.rest = undefined
     while (data !== undefined && data.length > 0) {
+      // A destroyed socket gives nothing more, what was already read included.
+      if ((socket as { destroyed?: boolean }).destroyed === true) return false
       if (this.stopped) { this.rest = data; return false }
       const { buffer, callback } = this.option
       const into = typeof buffer === 'function' ? buffer() : buffer

@@ -153,7 +153,7 @@ export const fileDescriptorCalls: CallFamily = {
       file.node.times = timesAsked(file.node.times, set)
       vfsFor(call.kernel).events.used(file, IN.ATTRIB)
     } else if (file instanceof DirectoryFile) {
-      await vfsFor(call.kernel).setTimes('/', file.base(), true, set)
+      await vfsFor(call.kernel).setTimes('/', file.base(), true, set, call)
     } else if (file.kind !== 'device' && file.kind !== 'terminal') {
       fail('EINVAL')
     }

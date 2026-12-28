@@ -46,6 +46,8 @@ export const LIMITS = {
   siteWriteBytes: 1 << 16,
   /** Bytes the pipes and sockets of a family hold between them; past it a write waits as for its own full buffer. */
   familyBufferBytes: 1 << 26,
+  /** What each of them may hold whatever the others hold, as Linux's PIPE_BUF, so that no peer can stop them all. */
+  ownBufferBytes: 4096,
   /** Pseudo terminals a family holds open at once. */
   pseudoTerminals: 256,
   /** The most one write copies out of a program at a time. */

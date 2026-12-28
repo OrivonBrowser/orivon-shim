@@ -96,7 +96,9 @@ describe('a request a cookie applies to', () => {
     await cookies.set({ url: origin, name: 'a', value: '1' })
     await fetch(`${origin}/post`, { method: 'POST', body: 'payload é', headers: { Origin: 'https://www.youtube.com', Referer: 'https://www.youtube.com/' } })
     await fetch(`${origin}/form`, { method: 'POST', body: new URLSearchParams({ a: 'b c' }) })
-    expect(seen[0]).toMatchObject({ method: 'POST', body: 'payload é', headers: { 'content-type': 'text/plain;charset=UTF-8', 'content-length': '10', origin: 'https://www.youtube.com', referer: 'https://www.youtube.com/', cookie: 'a=1' } })
+    expect(seen[0]).toMatchObject({ method: 'POST', body: 'payload é', headers: { 'content-type': 'text/plain;charset=UTF-8', 'content-length': '10', origin: 'https://www.youtube.com', referer: 'https://www.youtube.com/' } })
+    // As Electron: with an `Origin` of another site, the cookies go only with `credentials: 'include'`.
+    expect([seen[0]?.headers.cookie, seen[1]?.headers.cookie]).toEqual([undefined, 'a=1'])
     expect(seen[1]).toMatchObject({ body: 'a=b+c', headers: { 'content-type': 'application/x-www-form-urlencoded;charset=UTF-8' } })
   })
 

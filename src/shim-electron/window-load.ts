@@ -160,6 +160,8 @@ export function arrivedAddress (previous: string, entry: string, here: { readonl
   const from = parsed(entry)
   const known = parsed(previous)
   if (from === undefined || known === undefined || known.protocol === 'data:' || known.protocol === 'about:') return here.href
+  // Only a page beside the one before it can be named after it: another origin's address is its own.
+  if (from.origin !== parsed(here.href)?.origin) return here.href
   const path = relativePath(from.pathname, here.pathname)
   const to = new URL(path === '' ? known.href : path, known)
   to.search = here.search
@@ -193,6 +195,8 @@ export interface LoadTarget {
   open: () => void
   /** Called as the page's document goes: what was bound to it is dropped, and what main sends waits for the next. */
   leave?: (() => void) | undefined
+  /** Called before a load moves the address to another document: `IpcSide.flush`. */
+  flush?: (() => void) | undefined
   /** Called as each document is let go, before any script of a held page runs. */
   starting?: (() => void) | undefined
   /** What a held page waits for before it is let go: what it may read at once must be there. */
@@ -205,6 +209,8 @@ export interface LoadTarget {
   readonly nodeModules?: (() => boolean) | undefined
   /** Whether the page's scripts have none of Node's globals and no `orivon`. */
   readonly bare?: (() => boolean) | undefined
+  /** Whether the page's own scripts are left unrun. */
+  readonly noScripts?: (() => boolean) | undefined
   /** Called just before `dom-ready` is emitted: what the parsed document says of itself comes first. */
   ready?: (() => void) | undefined
 }
@@ -350,7 +356,9 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
       if (page === undefined || turn !== at) { byPage = true; continue }
       const location = (seat.realm() as PageWindow | undefined)?.location
       if (byPage && location !== undefined) {
-        address = arrivedAddress(address, entry, location)
+        // A page that knows its own address (one not the app's own, or one served to it) says it.
+        const own = (seat.realm() as { [APP_ADDRESS]?: (href: string) => string } | undefined)?.[APP_ADDRESS]?.(location.href)
+        address = own ?? arrivedAddress(address, entry, location)
         first = { url: parsed(address), entry: location.href }
       } else {
         moving = true
@@ -368,6 +376,7 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
       if (target.windowPreload?.() === false) page.windowPreload = false
       if (target.nodeModules?.() === true) page.nodeModules = true
       if (target.bare?.() === true) page.bare = true
+      if (target.noScripts?.() === true) page.noScripts = true
       page.release()
       await unlessGone(run, page.whenDomReady())
       if (turn !== at) { byPage = true; continue }
@@ -399,7 +408,9 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
 
   seat.onShown?.((name, args) => {
     // The page's own address from here on, which the load under way names in its `did-navigate` too.
-    if ((name === 'address' || name === 'did-navigate' || name === 'did-navigate-in-page') && typeof args[0] === 'string') address = args[0]
+    // A move inside one of its frames (`isMainFrame` false) is not the page's.
+    const own = name === 'address' || name === 'did-navigate' || (name === 'did-navigate-in-page' && args[1] !== false)
+    if (own && typeof args[0] === 'string') address = args[0]
     if (name !== 'address') fire(contents, name, ...args)
   })
 
@@ -454,6 +465,8 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
   async function newDocument (run: Run, url: string): Promise<void> {
     loading = true
     await nextTask()
+    // What the page sent is heard while the address is still the one it was sent from.
+    target.flush?.()
     if (run.aborted) await run.cut
     fire(contents, 'did-start-loading')
     address = url

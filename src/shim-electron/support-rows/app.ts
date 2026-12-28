@@ -55,10 +55,14 @@ export const MEMBERS: readonly SupportRow[] = [
     'the person chooses which site opens {0} links', { permission: 'protocols' }),
   ...of('app')('different', 'commandLine.appendSwitch commandLine.appendArgument commandLine.hasSwitch commandLine.getSwitchValue ' +
     'commandLine.removeSwitch commandLine userAgentFallback',
-    'Kept and read back, and change nothing: there is no Chromium of the app\'s to pass a switch to, and the browser sends its own user agent.',
-    'kept and read back; changes nothing'),
-  ...of('app')('different', 'disableHardwareAcceleration enableSandbox', 'Do nothing before `ready`, and throw after it as Electron\'s do: the ' +
-    'browser decides how the tab is drawn, and the tab is sandboxed already.', 'does nothing'),
+    'Kept and read back. `proxy-server`, `proxy-pac-url`, `proxy-auto-detect`, `proxy-bypass-list` and `no-proxy-server` give every session ' +
+    'its proxy, as `session.setProxy` does; no other switch changes anything, and one that restricts traffic (`host-resolver-rules`, ' +
+    '`force-webrtc-ip-handling-policy`, `ssl-version-min`) warns. The browser sends its own user agent.',
+    'kept and read back; only the proxy switches act'),
+  ...of('app')('different', 'disableHardwareAcceleration', 'Does nothing before `ready`, and throws after it as Electron\'s does: the ' +
+    'browser decides how the tab is drawn.', 'does nothing'),
+  ...of('app')('works', 'enableSandbox', 'Every window, view and guest is then `sandbox: true`, so none is given Node whatever its ' +
+    '`webPreferences` say. After `ready` it throws, as Electron\'s does.', ''),
   ...of('app')('different', 'getGPUFeatureStatus getAppMetrics', '`getGPUFeatureStatus` answers every feature as `enabled`, and `getAppMetrics` one ' +
     'process, the tab\'s, with no usage measured.', 'answers fixed values'),
   ...of('app')('different', 'quit exit relaunch',
@@ -97,7 +101,9 @@ export const MEMBERS: readonly SupportRow[] = [
     '`session.fetch` to another origin offer it through `select-client-certificate`, asked once for a host and port; Node\'s `tls` and `https` do not, ' +
     'as in Electron. A window\'s loads and its pages\' `fetch` do not use it, the event fires whether or not the server asks, and its `webContents` is `null`.',
     'kept for the run, for the app\'s net requests'),
-  ...of('app')('inert', 'configureHostResolver setAccessibilitySupportEnabled setAccessibilitySupportFeatures setClientCertRequestPasswordHandler', 'Do nothing: name resolution and accessibility are the browser\'s, and it asks for a certificate password ' +
+  ...of('app')('inert', 'configureHostResolver', 'Does nothing: names are resolved by the browser, so a secure DNS server set here is not used. A ' +
+    'console message says so.', 'does nothing: the browser resolves names', { level: 'security' }),
+  ...of('app')('inert', 'setAccessibilitySupportEnabled setAccessibilitySupportFeatures setClientCertRequestPasswordHandler', 'Do nothing: accessibility is the browser\'s, and it asks for a certificate password ' +
     'itself.', 'does nothing'),
   ...of('app')('inert', 'configureWebAuthn getCurrentActivityType getJumpListSettings invalidateCurrentActivity isActive isHidden isInApplicationsFolder isSecureKeyboardEntryEnabled moveToApplicationsFolder resignCurrentActivity setActivationPolicy setJumpList setSecureKeyboardEntryEnabled setToastActivatorCLSID setUserActivity showEmojiPanel startAccessingSecurityScopedResource startAppShimServer stopAppShimServer updateCurrentActivity runningUnderARM64Translation toastActivatorCLSID', 'Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.', '', { level: 'full' }),
   ...of('app')('different', 'accessibilitySupportEnabled', 'Reads `false`, and setting it does nothing: accessibility support is the browser\'s.', 'always false'),

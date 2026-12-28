@@ -17,13 +17,19 @@
 // as it reads it, before any script sees the element. Such an element is not loaded again: the listener is asked, and one
 // it cancels is taken away. A script held for the page host is left to it: it is asked for as it is put in the page.
 
+import { isNotTheBrowsers } from './client-fetch.js'
 import { givenApart, inertType, sourceOf } from './answer-source.js'
 import { servedPath } from './file-response.js'
+import { sandboxOf } from './page-policy.js'
+import { markOf, setMark } from './realm-mark.js'
 import type { ResourceType } from './web-request-filter.js'
+import { srcsetCandidates, srcsetOf } from './srcset.js'
 
 export interface ElementDeps {
   /** Whether the shim loads `url` for an element of this kind. */
   readonly wants: (url: URL, type: ResourceType) => boolean
+  /** The address the app knows this page by, whose scheme and host are the ones a framed document may share. */
+  readonly home: () => string | undefined
   readonly load: (url: URL, type: ResourceType) => Promise<Response>
   /** The address the browser loads itself in place of the shim, as the frame of another site; `undefined` where the shim loads `url`. Rejects where the app stops it. */
   readonly goes?: ((url: URL, type: ResourceType) => Promise<URL | undefined>) | undefined
@@ -71,7 +77,7 @@ const KEPT = new Set([...APART.split(' '), 'allow-popups'])
 const apartOf = (tokens: string | null): string => tokens === null ? APART : tokens.split(/\s+/).filter((token) => KEPT.has(token.toLowerCase())).join(' ')
 
 const NAMES = ['src', 'srcset', 'href', 'poster']
-const installed = new WeakSet<object>()
+const INSTALLED = Symbol('orivon.electron.schemeElements')
 
 interface Held {
   /** What the page wrote, which every read answers. */
@@ -83,8 +89,8 @@ interface Held {
 
 export function installSchemeElements (realm: ElementRealm, deps: ElementDeps): void {
   const { document, Element: ElementClass, MutationObserver: Observer } = realm
-  if (document?.documentElement == null || ElementClass === undefined || Observer === undefined || installed.has(realm)) return
-  installed.add(realm)
+  if (document?.documentElement == null || ElementClass === undefined || Observer === undefined || markOf(realm, INSTALLED) !== undefined) return
+  setMark(realm, INSTALLED)
   const PageURL = realm.URL ?? URL
   const PageEvent = realm.Event ?? Event
   const native = {
@@ -111,21 +117,23 @@ export function installSchemeElements (realm: ElementRealm, deps: ElementDeps): 
 
   /** The frames whose document is kept apart from the page, with the `sandbox` the page gave each. */
   const apart = new WeakMap<Element, { sandbox: string | null, watch: MutationObserver }>()
-  const keepApart = (frame: Element): void => {
+  /** `allowed`: what the document's own `sandbox` header leaves it, where it has one. */
+  const keepApart = (frame: Element, allowed?: readonly string[]): void => {
     const held = apart.get(frame)
     if (held !== undefined) return
+    const narrowed = (tokens: string | null): string => allowed === undefined ? apartOf(tokens) : apartOf(tokens).split(' ').filter((token) => allowed.includes(token.toLowerCase())).join(' ')
     const sandbox = native.get.call(frame, 'sandbox')
     // What the page writes there later is taken the same way: a frame that loads again reads the attribute again.
     const watch = new Observer(() => {
       const now = native.get.call(frame, 'sandbox')
-      const wanted = apartOf(now)
+      const wanted = narrowed(now)
       if (now === wanted) return
       const entry = apart.get(frame)
       if (entry !== undefined) entry.sandbox = now
       native.set.call(frame, 'sandbox', wanted)
     })
     apart.set(frame, { sandbox, watch })
-    native.set.call(frame, 'sandbox', apartOf(sandbox))
+    native.set.call(frame, 'sandbox', narrowed(sandbox))
     watch.observe(frame, { attributes: true, attributeFilter: ['sandbox'] })
   }
   /** The frame is given another address: its `sandbox` is the page's again. */
@@ -147,8 +155,14 @@ export function installSchemeElements (realm: ElementRealm, deps: ElementDeps): 
     if (name === 'src') letIn(element)
   }
 
+  const sameApp = (address: string): boolean => {
+    const home = resolve(deps.home() ?? '')
+    const to = resolve(address)
+    return home !== undefined && to !== undefined && home.protocol === to.protocol && home.host.toLowerCase() === to.host.toLowerCase()
+  }
+
   /** The address to give the element for `url`: the site's own for a file it serves, else a `blob:` of the answer, or a `data:` of a document that is not the app's. `apart`: its document is not the app's own. */
-  const addressFor = async (url: URL, type: ResourceType): Promise<{ address: string, blob: boolean, apart?: boolean }> => {
+  const addressFor = async (url: URL, type: ResourceType): Promise<{ address: string, blob: boolean, apart?: boolean, allowed?: readonly string[] | undefined }> => {
     const to = await deps.goes?.(url, type)
     if (to !== undefined) return to.href === url.href || !deps.wants(to, type) ? { address: to.href, blob: false } : await addressFor(to, type)
     const answer = await deps.load(url, type)
@@ -158,7 +172,13 @@ export function installSchemeElements (realm: ElementRealm, deps: ElementDeps): 
       await answer.body?.cancel().catch(() => {})
       return { address: path.split('/').map(encodeURIComponent).join('/'), blob: false }
     }
-    const { own, site } = sourceOf(url.href, answer)
+    const source = sourceOf(url.href, answer)
+    const { site } = source
+    const framed = type === 'subFrame' || type === 'object'
+    // A document of another scheme or host is of another origin in Electron, so it is not the app's to share its page's.
+    // A `sandbox` header: the browser gives a `blob:` none of the answer's headers, so the frame says it.
+    const allowed = framed ? sandboxOf(answer.headers.get('content-security-policy')) : undefined
+    const own = source.own && (!framed || (sameApp(answer.url === '' ? url.href : answer.url) && (allowed === undefined || allowed.includes('allow-same-origin'))))
     if (own) return { address: PageURL.createObjectURL(await answer.blob()), blob: true }
     const frame = type === 'subFrame'
     if (frame || type === 'object') {
@@ -172,7 +192,7 @@ export function installSchemeElements (realm: ElementRealm, deps: ElementDeps): 
       }
     }
     const given = await givenApart(answer, frame)
-    return typeof given === 'string' ? { address: given, blob: false, apart: frame } : { address: PageURL.createObjectURL(given), blob: true }
+    return typeof given === 'string' ? { address: given, blob: false, apart: frame, allowed } : { address: PageURL.createObjectURL(given), blob: true }
   }
 
   const keep = (element: Element, address: string): void => {
@@ -191,17 +211,13 @@ export function installSchemeElements (realm: ElementRealm, deps: ElementDeps): 
     if (tagOf(element) === 'source' && parent !== null && typeof parent.load === 'function') parent.load()
   }
 
-  /** The candidates of a `srcset`, each with its descriptor. */
-  const candidatesOf = (value: string): Array<{ url: string, rest: string }> =>
-    [...value.matchAll(/\s*([^\s,][^\s]*?)(\s+[^,]*)?\s*(?:,|$)/g)].map((match) => ({ url: match[1] ?? '', rest: (match[2] ?? '').trim() }))
-
   const fail = (element: Element): void => { element.dispatchEvent(new PageEvent('error')) }
 
   /** Starts loading what `value` names for `name`, and answers whether the shim took it. */
   const take = (element: Element, name: string, value: string): boolean => {
     const type = typeOf(element, name)
     if (type === undefined) return false
-    const candidates = name === 'srcset' ? candidatesOf(value) : [{ url: value, rest: '' }]
+    const candidates = name === 'srcset' ? srcsetCandidates(value) : [{ url: value, rest: '' }]
     if (!candidates.some((candidate) => wanted(candidate.url, type) !== undefined)) return false
     const held: Held = { given: value }
     let map = state.get(element)
@@ -214,20 +230,21 @@ export function installSchemeElements (realm: ElementRealm, deps: ElementDeps): 
       try {
         const parts = await Promise.all(candidates.map(async (candidate) => {
           const url = wanted(candidate.url, type)
-          if (url === undefined) return { address: candidate.url, rest: candidate.rest, apart: false }
-          const { address, blob, apart } = await addressFor(url, type)
+          if (url === undefined) return { address: candidate.url, rest: candidate.rest, apart: false, allowed: undefined }
+          const { address, blob, apart, allowed } = await addressFor(url, type)
           if (blob) { keep(element, address); held.blob = address }
-          return { address, rest: candidate.rest, apart }
+          return { address, rest: candidate.rest, apart, allowed }
         }))
         if (state.get(element)?.get(name) !== held) return
-        if (parts.some((part) => part.apart === true)) keepApart(element)
-        held.wrote = parts.map((part) => part.rest === '' ? part.address : `${part.address} ${part.rest}`).join(', ')
+        for (const part of parts) if (part.apart === true) keepApart(element, part.allowed)
+        held.wrote = srcsetOf(parts.map((part) => ({ url: part.address, rest: part.rest })))
         native.set.call(element, name, held.wrote)
         reload(element)
       } catch (error) {
         if (state.get(element)?.get(name) !== held) return
-        // A request a hook or the manifest refused loads as the browser loads it; the rest fail.
-        if ((error as { cause?: { code?: unknown } } | null)?.cause?.code === 'EACCES') native.set.call(element, name, value)
+        // A request the manifest refused at the address the element names loads as the browser loads it; the rest fail,
+        // one a proxy or a hook had sent another way among them.
+        if ((error as { cause?: { code?: unknown } } | null)?.cause?.code === 'EACCES' && !isNotTheBrowsers(error)) native.set.call(element, name, value)
         else fail(element)
       }
     })()

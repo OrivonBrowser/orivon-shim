@@ -21,11 +21,14 @@
 import type { ResourceType } from './web-request-filter.js'
 import { guardMessages } from './apart-messages.js'
 import { loadBundle, createPageHost, freshScript } from './page-hold.js'
-import { createLinker, moduleToolkit, type Linker, type Toolkit } from './esm-link.js'
+import { createLinker, ENGINE_IMPORT, moduleToolkit, type EngineImport, type Linker, type Toolkit } from './esm-link.js'
 import { sourceOf } from './answer-source.js'
+import { pagePolicy, policiesOf, sandboxOf } from './page-policy.js'
 import { holdScripts } from './held-script.js'
+import { meetsIntegrity } from './integrity.js'
 import { netErrorCode } from './protocol-callbacks.js'
 import { openToSchemes, type SchemeRealm } from './scheme-fetch.js'
+import { srcsetCandidates, srcsetOf } from './srcset.js'
 import { typeOfPath } from './file-response.js'
 import type { SchemeTable } from './protocol.js'
 import { HELD_KIND_ATTRIBUTE, RUNTIME_GLOBAL, type BootEnv, type BootStep, type RealmGlobal, type RuntimeEnv } from './seams.js'
@@ -99,6 +102,9 @@ function enctypeOf (source: { form?: { enctype?: string } | null, enctype?: stri
   return button !== '' ? button : (source?.form ?? source)?.enctype ?? 'application/x-www-form-urlencoded'
 }
 
+/** Set by `web-contents-events.ts` on a `navigate` event main's listeners refused. */
+const NAVIGATION_REFUSED = Symbol.for('orivon.electron.navigationRefused')
+
 /** `env` is the tab's: its realm, its config and its `orivon`. */
 export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedPages {
   const tab = env.global
@@ -115,6 +121,12 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
       await answer.body?.cancel().catch(() => {})
       return { ...said, write: async () => {}, watch: () => {}, apart: { site: source.site } }
     }
+    // The handler's header, which no browser applies to what the shim writes (`page-policy.ts`). A `sandbox` there gives
+    // the document an origin of its own, as it does in Electron.
+    const header = answer.headers.get('content-security-policy')
+    const sandbox = sandboxOf(header)
+    const ownDocument = source.own && (sandbox === undefined || sandbox.includes('allow-same-origin'))
+    const scripts = sandbox === undefined || sandbox.includes('allow-scripts')
     const html = await answer.text().catch((error: unknown) => { throw loadError(address, error) })
     const site = new URL(tab.location?.href ?? '').origin
     const appOrigin = `${at.protocol}//${at.host}`
@@ -139,12 +151,13 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
       try { to = new URL(value, base) } catch { return undefined }
       if (!schemes.handles(to)) return undefined
       // A page apart from the app reads what it is given here, so it is given its own address's alone.
-      if (!source.own && (to.protocol !== at.protocol || to.host !== at.host)) return undefined
-      const given = await schemes.serve(new Request(to.href), type)
-      if (!given.ok) return undefined
+      if (!ownDocument && (to.protocol !== at.protocol || to.host !== at.host)) return undefined
+      let left = false
+      const given = await schemes.serve(new Request(to.href), type, undefined, { moved: (next) => { left ||= next.protocol !== at.protocol || next.host !== at.host } })
+      if (!given.ok || (!ownDocument && left)) return undefined
       const bytes = new Uint8Array(await given.arrayBuffer())
       // A frame apart from the app is given the bytes: it may not read the site's files.
-      for (const path of source.own ? new Set([to.pathname, folder + to.pathname]) : []) {
+      for (const path of ownDocument ? new Set([to.pathname, folder + to.pathname]) : []) {
         const found = await fetchSite(path)
         if (found !== undefined && sameBytes(found, bytes)) return { path: path + to.search + to.hash }
       }
@@ -159,7 +172,8 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
       const found = [...text.matchAll(/url\(\s*(['"]?)(?!data:|#)([^'")]+)\1\s*\)/g)]
       const addresses = await Promise.all(found.map(async (match) => await addressOf(match[2] ?? '', base)))
       let index = 0
-      return text.replace(/url\(\s*(['"]?)(?!data:|#)([^'")]+)\1\s*\)/g, () => `url("${addresses[index++] ?? ''}")`)
+      // The document is parsed again as it is written into the frame, where this text would end its `<style>`.
+      return text.replace(/url\(\s*(['"]?)(?!data:|#)([^'")]+)\1\s*\)/g, () => `url("${addresses[index++] ?? ''}")`).replace(/<\/(style)/gi, '<\\/$1')
     }
 
     const Parser = (tab as unknown as { DOMParser: typeof DOMParser }).DOMParser
@@ -167,24 +181,24 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
     const declared = parsed.querySelector('base[href]')?.getAttribute('href')
     const base = declared === null || declared === undefined ? at : new URL(declared, at)
     // In a frame apart from the app the scripts are held as that frame is made (`isolated-page.ts`).
-    if (source.own) holdScripts(parsed)
+    if (ownDocument) holdScripts(parsed)
+    const policy = pagePolicy(policiesOf(parsed, header), at.href)
     await Promise.all(Array.from(parsed.querySelectorAll(RESOURCES), async (element) => {
       const tag = element.localName
       for (const name of ['src', 'poster', 'href', 'srcset']) {
         const value = element.getAttribute(name)
         if (value === null || (name === 'href') !== (tag === 'link')) continue
         if (name === 'srcset') {
-          const parts = await Promise.all(value.split(',').map(async (part) => {
-            const [one = '', ...rest] = part.trim().split(/\s+/)
-            return [await addressOf(one, base, kindOf(element)), ...rest].join(' ')
-          }))
-          element.setAttribute(name, parts.join(', '))
+          const candidates = srcsetCandidates(value)
+          const given = await Promise.all(candidates.map(async ({ url, rest }) => ({ url: await addressOf(url, base, kindOf(element)), rest })))
+          if (given.some((candidate, at) => candidate.url !== candidates[at]?.url)) element.setAttribute(name, srcsetOf(given))
           continue
         }
         const found = await resolve(value, base, name === 'poster' ? 'image' : kindOf(element)).catch(() => undefined)
         if (found === undefined) continue
         if ('path' in found) element.setAttribute(name, found.path)
         else if (tag === 'link' && /(^|\s)stylesheet(\s|$)/i.test(element.getAttribute('rel') ?? '')) {
+          if (!await meetsIntegrity(element.getAttribute('integrity'), found.bytes)) continue
           const style = parsed.createElement('style')
           style.textContent = await rewriteCss(new TextDecoder().decode(found.bytes), new URL(value, base))
           element.replaceWith(style)
@@ -201,18 +215,17 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
       if (linkers.has(frame)) return linkers.get(frame)
       const view = frame as unknown as { eval: (code: string) => unknown }
       const toolkit = moduleToolkit((frame as unknown as RealmGlobal)[RUNTIME_GLOBAL]?.runtime?.require('module'))
-      const native = (address: string): Promise<Record<string, unknown>> =>
-        (view.eval('(function (address) { return import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ address) })') as (address: string) => Promise<Record<string, unknown>>)(address)
+      const native = view.eval(ENGINE_IMPORT) as EngineImport
       const made = toolkit === undefined ? undefined : {
         toolkit,
         linker: createLinker(toolkit, {
           evaluate: (code) => view.eval(code),
           // A file of the site with the same bytes is the module the page's own tags load.
-          outside: async (url) => {
+          outside: async (url, type) => {
             const to = new URL(url)
-            if (!schemes.handles(to)) return await native(url)
+            if (!schemes.handles(to)) return await native(url, type)
             const found = await resolve(url, to, 'script').catch(() => undefined)
-            return found !== undefined && 'path' in found ? await native(found.path) : undefined
+            return found !== undefined && 'path' in found ? await native(found.path, type) : undefined
           },
           read: async (url) => {
             const given = await schemes.serve(new Request(url), 'script')
@@ -230,7 +243,8 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
       const view = frame as unknown as Window & typeof globalThis
       const document = view.document
       const module = held.getAttribute(HELD_KIND_ATTRIBUTE) === 'module'
-      if (!module && held.hasAttribute('nomodule')) return
+      if (!scripts || (!module && held.hasAttribute('nomodule'))) return
+      const nonce = held.nonce || held.getAttribute('nonce') || ''
       const src = held.getAttribute('src')
       const fire = (type: 'load' | 'error'): void => { held.dispatchEvent(new view.Event(type)) }
       const insert = async (): Promise<void> => {
@@ -263,10 +277,19 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
       }
       try {
         if (src === null) {
+          if (!await policy.inline(nonce, held.textContent ?? '')) {
+            view.console?.warn('Refused to run an inline script: it violates the Content Security Policy of the page.')
+            return
+          }
           await evaluate(held.textContent ?? '', `${toApp(view.location.href)}#inline`, base.href)
           return
         }
         const to = new URL(src, base)
+        if (!policy.external(to, nonce, held.getAttribute('integrity'))) {
+          view.console?.warn(`Refused to load the script '${to.href}': it violates the Content Security Policy of the page.`)
+          fire('error')
+          return
+        }
         if (!schemes.handles(to)) {
           await insert()
           return
@@ -277,6 +300,8 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
         } else if ('path' in found) {
           held.setAttribute('src', found.path)
           await insert()
+        } else if (!await meetsIntegrity(held.getAttribute('integrity'), found.bytes)) {
+          fire('error')
         } else {
           await evaluate(new TextDecoder().decode(found.bytes), to.href, to.href)
           fire('load')
@@ -347,11 +372,12 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
         if (to.origin !== site && !schemes.handles(to)) return
         asked.preventDefault()
         const posted = asked.formData == null ? undefined : postedForm(asked.formData, enctypeOf(asked.sourceElement))
-        env.task(() => { go(toApp(to.href), posted) })
+        // In a task: a listener of `will-navigate` added after this one is asked first.
+        env.task(() => { if ((asked as unknown as Record<symbol, unknown>)[NAVIGATION_REFUSED] !== true) go(toApp(to.href), posted) })
       })
     }
 
-    const apart = source.own ? undefined : { html: text, address: at.href, base: at.href, origin: appOrigin }
+    const apart = ownDocument ? undefined : { html: text, address: at.href, base: at.href, origin: appOrigin, policy: header, scripts }
     return { ...said, write, watch, ...(apart === undefined ? {} : { apart }) }
   }
 

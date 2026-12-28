@@ -24,6 +24,7 @@ import { seedEnvironmentData } from './environment-data.js'
 import { type NodeMessagePort, setPortMail, wrapPort } from './node-port.js'
 import { wrapPortsDeep } from './deep-ports.js'
 import { registerBuiltin } from '../polyfills/cjs-builtins.js'
+import { createRequire } from '../polyfills/module.js'
 import { heldProgram, programAt } from './held-program.js'
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from './symbols.js'
 import { followDirectory, installLinkHub } from './thread-hub.js'
@@ -46,17 +47,26 @@ function markedOnClose (port: NodeMessagePort, markEnd: () => boolean): NodeMess
 /**
  * Runs `code` as Node runs a worker's string: a script in the thread's global scope (so `var` and function
  * declarations are globals and `this` is the global object), with `require`, `module`, `exports`, `__filename` and
- * `__dirname` globals beside it. Needs the site's policy to allow `'unsafe-eval'`; under one that does not, the
- * engine's `EvalError` reaches the caller and nothing else runs.
+ * `__dirname` globals beside it. Where the string is the text of `file`, these are that file's, as for a worker's main
+ * module. Needs the site's policy to allow `'unsafe-eval'`; under one that does not, the engine's `EvalError` reaches
+ * the caller and nothing else runs.
  */
-export function runWorkerScript (scope: ForkScope, code: string, cwd: string): void {
+export function runWorkerScript (scope: ForkScope, code: string, cwd: string, file?: string): void {
   const global = scope as unknown as Record<string, unknown> & { eval: (code: string) => unknown }
-  const module = { id: EVAL_FILENAME, path: '.', exports: {}, filename: `${cwd}/${EVAL_FILENAME}`, loaded: false, children: [], paths: [] }
+  const folder = file?.slice(0, file.lastIndexOf('/'))
+  const module = { id: file === undefined ? EVAL_FILENAME : '.', path: folder ?? '.', exports: {}, filename: file ?? `${cwd}/${EVAL_FILENAME}`, loaded: false, children: [], paths: [] }
   global.module = module
   global.exports = module.exports
-  global.__filename = EVAL_FILENAME
-  global.__dirname = '.'
+  global.__filename = file ?? EVAL_FILENAME
+  global.__dirname = folder ?? '.'
+  if (file !== undefined) global.require = Object.assign(createRequire(file), { main: module })
   global.eval(code)
+}
+
+/** A module's text imported from a blob: address, which resolves no relative or bare specifier. */
+async function importText (source: string, load: (url: string) => Promise<unknown>): Promise<void> {
+  const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }))
+  try { await load(url) } finally { URL.revokeObjectURL(url) }
 }
 
 /**
@@ -81,7 +91,7 @@ export async function runThread (start: ThreadStart, parent: ParentChannel, scop
     },
     onMessage: (handler) => { parent.onMessage(handler) }
   }
-  const { proc, liveness, crash } = setupChildProcess(scope, ending, start)
+  const { proc, liveness, feedStdin, crash } = setupChildProcess(scope, ending, start)
   // What Node's process lacks or refuses in a worker (abort, chdir, the id setters, ...), applied after the fork's own.
   restrictThreadProcess(proc, start.threadId)
   // The thread cannot chdir: its directory is the process's, which the root announces down the control port.
@@ -92,8 +102,8 @@ export async function runThread (start: ThreadStart, parent: ParentChannel, scop
   // Node's stdin option: false (the default) never provides data, so a thread reading it sees EOF at once.
   if (!start.stdin) proc.stdin.push(null)
   parent.onMessage((message) => {
-    if (message.type === 'stdin') proc.stdin.push(Buffer.from(message.data))
-    else if (message.type === 'stdin-end') proc.stdin.push(null)
+    if (message.type === 'stdin') feedStdin(message.data)
+    else if (message.type === 'stdin-end') feedStdin(null)
   })
 
   // A ref'd parentPort listener is what keeps a thread running on its own, as Node's does; unref()/close() release it.
@@ -131,7 +141,8 @@ export async function runThread (start: ThreadStart, parent: ParentChannel, scop
       globals.deferPorts = start.evalSource === undefined
       try { for (const [name, exports] of Object.entries(await loadBuiltins())) registerBuiltin(name, exports) } finally { globals.deferPorts = false }
     }
-    if (start.evalSource !== undefined) runWorkerScript(scope, start.evalSource, start.cwd)
+    if (start.evalModule === true) await importText(start.evalSource!, load)
+    else if (start.evalSource !== undefined) runWorkerScript(scope, start.evalSource, start.cwd, start.evalFile)
     else {
       programAt(scope, start.url)
       await loadModule(start.url, load)

@@ -61,6 +61,9 @@ const METHODS = 'adjustSelection canGoBack canGoForward canGoToOffset centerSele
 /** Those that answer a promise. */
 const PROMISES = 'capturePage executeJavaScript insertCSS insertText loadURL print printToPDF removeInsertedCSS send sendInputEvent sendToFrame setVisualZoomLevelLimits'
 
+/** Marks the element whose shadow tree holds the shim's own relay, which is no `<webview>` of the page's. */
+export const RELAY_MARK = 'data-orivon-electron-relay'
+
 /** Every method of the element that is asked of its guest. */
 export const TAG_METHODS: readonly string[] = `${METHODS} ${PROMISES}`.split(' ')
 
@@ -114,6 +117,8 @@ export function installTags (page: RealmGlobal, host: TagHost): Tags | undefined
   const live = new Set<HTMLElement>()
   let frame: number | undefined
   let stopped = false
+  /** The shadow tree of each element that was given one here, a closed one among them. */
+  const closed = new WeakMap<Element, ShadowRoot>()
 
   /** `value` in objects of the page's own; what cannot be copied (a `NativeImage`) goes as it is. */
   const own = (value: unknown): unknown => {
@@ -217,8 +222,16 @@ export function installTags (page: RealmGlobal, host: TagHost): Tags | undefined
     attach(tag)
   }
 
+  // An observer of the document sees into no shadow tree, so each is watched as it is made.
+  const roots = new WeakSet<Node>()
+  const watched = { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] }
+  /** Whether the page has any shadow tree: until then no added element is searched for one. */
+  let shadowed = false
+  /** The shadow trees of `node` and of what it holds that can be reached: those of an open mode, and every one made from here on. */
+  const shadowsOf = (node: Node): ShadowRoot[] => !shadowed ? [] : [node as Element, ...Array.from((node as Partial<Element>).querySelectorAll?.('*') ?? [])]
+    .flatMap((element) => { const root = closed.get(element) ?? element.shadowRoot; return root === null || root === undefined || element.hasAttribute?.(RELAY_MARK) === true ? [] : [root] })
   const inside = (node: Node): HTMLElement[] =>
-    [...(node.nodeName === 'WEBVIEW' ? [node as HTMLElement] : []), ...Array.from((node as Partial<Element>).querySelectorAll?.<HTMLElement>('webview') ?? [])]
+    [...(node.nodeName === 'WEBVIEW' ? [node as HTMLElement] : []), ...Array.from((node as Partial<Element>).querySelectorAll?.<HTMLElement>('webview') ?? []), ...shadowsOf(node).flatMap(inside)]
   const claim = (tag: HTMLElement): void => {
     try { if (host.native?.(tag) !== true) take(tag) } catch (error) { host.report(error) }
   }
@@ -230,10 +243,38 @@ export function installTags (page: RealmGlobal, host: TagHost): Tags | undefined
         continue
       }
       for (const node of Array.from(removedNodes)) for (const tag of inside(node)) if (!tag.isConnected) drop(tag)
-      for (const node of Array.from(addedNodes)) for (const tag of inside(node)) if (tag.isConnected) claim(tag)
+      for (const node of Array.from(addedNodes)) {
+        for (const root of shadowsOf(node)) watch(root)
+        for (const tag of inside(node)) if (tag.isConnected) claim(tag)
+      }
     }
   })
-  observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] })
+  const watch = (root: ShadowRoot): void => {
+    shadowed = true
+    if (roots.has(root)) return
+    roots.add(root)
+    observer.observe(root, watched)
+    for (const tag of inside(root)) if (tag.isConnected) claim(tag)
+  }
+  observer.observe(document, watched)
+  const elements = view.Element?.prototype
+  const attachShadow = elements?.attachShadow
+  if (typeof attachShadow === 'function') {
+    // orivon:locked-global -- the page's own `Element.prototype`, its method wrapped and left configurable and writable
+    Object.defineProperty(elements, 'attachShadow', {
+      ...Object.getOwnPropertyDescriptor(elements, 'attachShadow'),
+      value: function (this: Element, init: ShadowRootInit): ShadowRoot {
+        const root = attachShadow.call(this, init)
+        if (!stopped && !this.hasAttribute(RELAY_MARK)) {
+          closed.set(this, root)
+          watch(root)
+        }
+        return root
+      }
+    })
+  }
+  shadowed = shadowed || Array.from(document.querySelectorAll('*')).some((element) => element.shadowRoot !== null && element.shadowRoot !== undefined)
+  for (const root of shadowsOf(document.documentElement)) watch(root)
 
   // The browser's own element is what `createElement` makes where it has one, and is left to it.
   const createElement = document.createElement

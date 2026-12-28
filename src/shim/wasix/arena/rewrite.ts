@@ -5,6 +5,7 @@ import { MalformedModule, Reader } from '../module-info.js'
 import { ARRAY_TYPE, blockType, extended, FUNC_TYPE, HEADER_BYTES, I32, importedFunctions, instruction, joined, leb, type MemoryInstruction, SECTION, type Section, sections, typeCount, Unknown } from '../wasm-code.js'
 import { accessHelper, bulkHelper, inline } from './emit.js'
 import { ARENA_IMPORT, ARENA_PAGES, OWN_PAGES } from './layout.js'
+import { Writer } from './writer.js'
 
 /** `inline` puts the check where the instruction was; `helper` calls a function that holds it. */
 export type ArenaForm = 'inline' | 'helper'
@@ -110,22 +111,27 @@ export class Scratch {
   }
 }
 
-function replacement (found: MemoryInstruction, form: ArenaForm, scratch: Scratch, helpers: Helpers): number[] {
+function replace (out: Writer, found: MemoryInstruction, form: ArenaForm, scratch: Scratch, helpers: Helpers): void {
   if (found.kind === 'bulk') {
     const key = `bulk ${found.code} ${found.segment}`
-    return helpers.call(key, () => ({ params: found.params, results: [], body: bulkHelper(found) }))
+    out.put(helpers.call(key, () => ({ params: found.params, results: [], body: bulkHelper(found) })))
+    return
   }
   // A wait or a notify costs far more than a call.
   if (form === 'helper' || (found.kind === 'atomic' && found.params.length === 3)) {
     const key = JSON.stringify([found.op, found.tail, found.offset, found.align])
-    return helpers.call(key, () => ({ params: found.params, results: found.results, body: accessHelper(found) }))
+    out.put(helpers.call(key, () => ({ params: found.params, results: found.results, body: accessHelper(found) })))
+    return
   }
   const [address, ...rest] = scratch.take([I32, ...found.params.slice(1)])
-  return inline(found, address as number, rest)
+  inline(out, found, address as number, rest)
 }
 
-/** A function's body with its memory instructions replaced, or undefined when it has none. */
-function rewritten (bytes: Uint8Array, start: number, end: number, params: number, form: ArenaForm, helpers: Helpers): Uint8Array | undefined {
+/**
+ * Writes into `out` a function's body, size first, with its memory instructions replaced. False, and nothing written,
+ * when it has none. `code` is room to write in, taken from the start each time.
+ */
+function rewritten (bytes: Uint8Array, start: number, end: number, params: number, form: ArenaForm, helpers: Helpers, code: Writer, out: Writer): boolean {
   const body = new Reader(bytes, start, end)
   const groups = body.unsigned()
   let declared = 0
@@ -133,20 +139,26 @@ function rewritten (bytes: Uint8Array, start: number, end: number, params: numbe
   for (let group = 0; group < groups; group++) { declared += body.unsigned(); blockType(body) }
   const codeAt = body.at
   const scratch = new Scratch(params + declared)
-  const parts: Array<Uint8Array | number[]> = []
+  code.at = 0
   let copied = codeAt
+  let changed = false
   while (body.at < end) {
     const at = body.at
     const found = instruction(body)
     if (found === undefined) continue
     if (found.kind !== 'bulk' && found.memory !== 0) throw new Unknown()
-    parts.push(bytes.subarray(copied, at), replacement(found, form, scratch, helpers))
+    code.copy(bytes, copied, at)
+    replace(code, found, form, scratch, helpers)
     copied = body.at
+    changed = true
   }
-  if (parts.length === 0) return undefined
+  if (!changed) return false
+  code.copy(bytes, copied, end)
   const locals = joined([leb(groups + scratch.types.length), bytes.subarray(groupsAt, codeAt), ...scratch.types.map((type) => [1, type])])
-  const changed = joined([locals, ...parts, bytes.subarray(copied, end)])
-  return joined([leb(changed.length), changed])
+  out.unsigned(locals.length + code.at)
+  out.put(locals)
+  out.put(code.taken())
+  return true
 }
 
 /**
@@ -176,21 +188,23 @@ function rewrite (bytes: Uint8Array, form: ArenaForm): Uint8Array {
   const reader = new Reader(bytes, code.body, code.end)
   const count = reader.unsigned()
   const helpers = new Helpers(importedFunctions(bytes, importSection) + count)
-  const bodies: Uint8Array[] = []
+  // Room for what an access grows to, so that it is not copied again and again as it grows.
+  const bodies = new Writer((code.end - code.body) * 3)
+  const room = new Writer(1 << 16)
   for (let index = 0; index < count; index++) {
     const sizeAt = reader.at
     const size = reader.unsigned()
     const start = reader.at
     reader.at = start + size
-    const change = (as: ArenaForm): Uint8Array | undefined => rewritten(bytes, start, start + size, counts[index] as number, as, helpers)
-    let body = change(form)
-    if (body !== undefined && body.length > MOST_FUNCTION) body = change('helper')
-    bodies.push(body ?? bytes.subarray(sizeAt, start + size))
+    const from = bodies.at
+    const change = (as: ArenaForm): boolean => rewritten(bytes, start, start + size, counts[index] as number, as, helpers, room, bodies)
+    if (!change(form)) bodies.copy(bytes, sizeAt, start + size)
+    else if (bodies.at - from > MOST_FUNCTION) { bodies.at = from; change('helper') }
   }
 
   const added = helpers.list
   const signatures = added.map(({ params, results }) => [FUNC_TYPE, params.length, ...params, results.length, ...results])
-  const codeBody = joined([leb(count + added.length), ...bodies, ...added.map(({ body }) => joined([leb(body.length), body]))])
+  const codeBody = joined([leb(count + added.length), bodies.taken(), ...added.map(({ body }) => joined([leb(body.length), body]))])
   const replaced = new Map<Section, Uint8Array>([
     [types, extended(bytes, types, signatures)],
     [importSection, imports(bytes, importSection)],

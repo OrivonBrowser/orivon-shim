@@ -93,6 +93,8 @@ export interface IpcSide {
    * only messages reach (`isolated-page.ts`), and has an `ipcRenderer` of its own. `undefined` gives them back.
    */
   relay (to: ((channel: string, args: readonly unknown[], ports: readonly unknown[]) => void) | undefined): void
+  /** Delivers to main now what the page has sent and main has not heard: called before a load moves the address, which main's listeners read. */
+  flush (): void
   /** The page's document is gone: `ipcRenderer` loses its listeners, and what is sent waits for the next `open()`. */
   reset (): void
 }

@@ -5,6 +5,7 @@
 import { Buffer } from 'buffer'
 
 import { base64, decodeImage, jpegOf, pngOf, type Pixels } from './image-codecs.js'
+import { percentBytes, percentText } from './data-url.js'
 
 export interface Size { width: number, height: number }
 export interface Rectangle extends Size { x: number, y: number }
@@ -102,7 +103,7 @@ function fromDataUrl (url: unknown): Pixels | null {
   if (match === null) return null
   const [, type = '', body = ''] = match
   try {
-    return decodeImage(/;\s*base64\s*$/i.test(type) ? Buffer.from(decodeURIComponent(body), 'base64') : Buffer.from(decodeURIComponent(body), 'latin1'))
+    return decodeImage(/;\s*base64\s*$/i.test(type) ? Buffer.from(percentText(body), 'base64') : Buffer.from(percentBytes(body)))
   } catch {
     return null
   }

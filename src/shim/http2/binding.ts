@@ -11,6 +11,7 @@ import { Buffer } from 'buffer'
 import { observed, record } from '../polyfills/perf-entries.js'
 import { frameHere, fromEventLoop } from '../uncaught.js'
 import { Turns } from './turns.js'
+import { HeaderText } from './header-text.js'
 import { frameParts } from './frames-out.js'
 import { destroyResource, inResource, resourceFrame, resourceId } from './resources.js'
 import constantsFile from '../polyfills/http2-constants.generated.json' with { type: 'json' }
@@ -50,6 +51,8 @@ const DATA_FLAG_EOF = 0x01
 const DATA_FLAG_NO_END_STREAM = 0x02
 const NV_FLAG_NO_INDEX = 0x01
 const CANCEL = 8
+const STREAM_STATE_IDLE = 1
+const STREAM_STATE_CLOSED = 7
 const ENHANCE_YOUR_CALM = 11
 
 const OPTION_EMPTY_PAYLOAD = 0x1
@@ -174,7 +177,12 @@ export class StreamHandle {
   destroy (): void {
     if (this.destroyed) return
     if (this.session.pendingRst.includes(this.number)) this.flushRstStream()
+    this.session.leave(this.number, { complete: !this.writable && this.queue.length === 0, code: this.closedCode })
     this.destroyed = true
+    // What the stream still held is not read now: it stops counting against the session's memory.
+    this.session.tracked -= this.available
+    this.available = 0
+    this.clearHeaders()
     this.session.removeStream(this.number)
     this.recordStatistics()
     destroyResource(this.frame)
@@ -395,6 +403,9 @@ export class StreamHandle {
   }
 }
 
+/** A destroyed stream that nghttp2 still holds: whether all it wrote went, and the code it was closed with. */
+interface Leftover { complete: boolean, code: number }
+
 interface Ping { callback: Callback, start: number }
 
 /** The callback of a ping or of settings, run as its resource's, which ends with it. */
@@ -416,6 +427,9 @@ export class SessionHandle {
   readonly maxHeaderPairs: number
   readonly streams = new Map<number, StreamHandle>()
   readonly pendingRst: number[] = []
+  readonly headerText = new HeaderText()
+  /** Streams destroyed here that nghttp2 still holds open, with what it is to be told when it asks for their data. */
+  private readonly left = new Map<number, Leftover>()
   /** The callbacks of the writes that went into the batch on its way to the socket. */
   written: Array<(status: number) => void> = []
   /** Bytes held outside nghttp2: streams, headers, queued data. */
@@ -434,6 +448,8 @@ export class SessionHandle {
   private socket: any
   private onSocketData: ((chunk: any) => void) | undefined
   private gracefulClose = false
+  /** Whether either end asked for the session to go: what ends it otherwise is nghttp2 finding the protocol broken. */
+  private goawaySaid = false
   private rejectedStreams = 0
   private invalidFrames = 0
   private receiveError: string | undefined
@@ -443,6 +459,8 @@ export class SessionHandle {
   /** Streams nghttp2 closed whose callback still waits for its turn: they no longer count against the peer's limit. */
   private closesWaiting = 0
   private flushTurns: (() => void) | undefined
+  /** True until the ticks of callbacks delivered to a socket that is going away have run. */
+  ticksOwed = false
   private readonly maxOutstandingPings: number
   private readonly maxOutstandingSettings: number
   private readonly maxMemory: number
@@ -521,6 +539,16 @@ export class SessionHandle {
     })
   }
 
+  leave (id: number, leftover: Leftover): void {
+    if (!this.alive) return
+    const e = engine()
+    const out = e.alloc(6 * 8)
+    e.exports.h2_stream_state(this.pointer, id, out)
+    const state = e.view().getFloat64(out, true)
+    e.release(out)
+    if (state !== STREAM_STATE_IDLE && state !== STREAM_STATE_CLOSED) this.left.set(id, leftover)
+  }
+
   removeStream (id: number): void {
     if (this.streams.delete(id)) this.tracked -= STREAM_BYTES
   }
@@ -551,7 +579,13 @@ export class SessionHandle {
     this.onSocketData = (chunk: any) => { this.onData(chunk) }
     socket.on('data', this.onSocketData)
     // What was read reaches the app before what the socket says next.
-    this.flushTurns = () => { this.turns.flush() }
+    this.flushTurns = () => {
+      if (!this.turns.pending) return
+      this.turns.flush()
+      // Delivered without a turn between them, what they queued with nextTick has not run: the socket's end waits for it.
+      this.ticksOwed = true
+      process.nextTick(() => { this.ticksOwed = false })
+    }
     for (const name of ['end', 'error', 'close']) socket.prependListener(name, this.flushTurns)
     // A socket an app paused (or one that was read before) still has to be read.
     if (typeof socket.resume === 'function') socket.resume()
@@ -567,6 +601,20 @@ export class SessionHandle {
     // The next read waits until what this one produced was delivered and answered.
     if (this.turns.active && !this.closing) this.stopReading()
     else this.maybeStopReading()
+    this.maybeHangUp()
+  }
+
+  /**
+   * A session nghttp2 ended by itself reads and writes no more, and no callback says so: its socket is closed. Node 24
+   * leaves it open, for as long as the peer cares to.
+   */
+  private maybeHangUp (): void {
+    if (!this.alive || this.closing || this.gracefulClose || this.goawaySaid || this.writeInProgress || this.turns.active) return
+    const { h2_want_write: wantWrite, h2_want_read: wantRead } = engine().exports
+    if (wantWrite(this.pointer) || wantRead(this.pointer)) return
+    const socket = this.socket
+    if (socket === undefined || socket.destroyed === true || socket.writableEnded === true) return
+    socket.end(() => { socket.destroy() })
   }
 
   /** A callback of the ported JavaScript, in its turn when a read or an earlier callback is ahead of it. */
@@ -596,6 +644,7 @@ export class SessionHandle {
       // A close that waited for these callbacks may have nothing left to write that would report it.
       this.maybeNotifyGracefulClose()
       this.resumeReading()
+      this.maybeHangUp()
     })
   }
 
@@ -690,6 +739,7 @@ export class SessionHandle {
       this.afterWrite(syncStatus)
     }
     this.maybeStopReading()
+    this.maybeHangUp()
     return 0
   }
 
@@ -719,6 +769,7 @@ export class SessionHandle {
       return
     }
     if (!this.writeScheduled) this.maybeScheduleWrite()
+    this.maybeHangUp()
   }
 
   private resumeReading (): void {
@@ -799,6 +850,7 @@ export class SessionHandle {
 
   goaway (code: number, lastStreamId: number, data: ArrayBufferView | undefined): void {
     if (this.destroyed || !this.alive) return
+    this.goawaySaid = true
     this.scope(() => {
       const e = engine()
       const bytes = data === undefined ? new Uint8Array(0) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
@@ -974,6 +1026,7 @@ export class SessionHandle {
   }
 
   onGoaway (code: number, lastStreamId: number, data: Buffer | undefined): void {
+    this.goawaySaid = true
     this.emit(() => { run(() => callbacks.goaway!.call(this, code, lastStreamId, data), undefined) })
   }
 
@@ -1044,6 +1097,7 @@ export class SessionHandle {
   }
 
   onStreamClose (id: number, code: number): void {
+    this.left.delete(id)
     const stream = this.streams.get(id)
     if (stream === undefined || stream.destroyed) return
     const close = (): void => {
@@ -1082,7 +1136,14 @@ export class SessionHandle {
 
   dataRead (id: number, target: number, length: number, flags: number): number {
     const stream = this.streams.get(id)
-    return stream === undefined ? 0 : stream.read(target, length, flags)
+    if (stream !== undefined) return stream.read(target, length, flags)
+    // A read of no bytes that ends nothing is taken for an empty frame and asked for again, without end.
+    const left = this.left.get(id)
+    engine().exports.h2_submit_rst_stream(this.pointer, id, left?.complete === true ? left.code : left?.code || CANCEL)
+    if (left?.complete !== true) return ERR_DEFERRED
+    const view = engine().view()
+    view.setUint32(flags, view.getUint32(flags, true) | DATA_FLAG_EOF, true)
+    return 0
   }
 }
 
@@ -1105,8 +1166,12 @@ const session = (user: number): SessionHandle => sessions.get(user)!
 
 setNghttp2Host({
   on_begin_headers: (user, id, category) => session(user!).onBeginHeaders(id!, category!),
-  on_header: (user, id, name, nameLength, value, valueLength, flags) =>
-    session(user!).onHeader(id!, engine().latin1(name!, nameLength!), engine().latin1(value!, valueLength!), flags!),
+  on_header: (user, id, name, nameLength, value, valueLength, flags) => {
+    const e = engine()
+    const held = session(user!)
+    const read = (pointer: number, length: number): string => e.latin1(pointer, length)
+    return held.onHeader(id!, held.headerText.read(e.heap(), name!, nameLength!, read), held.headerText.read(e.heap(), value!, valueLength!, read), flags!)
+  },
   on_frame_recv: (user, type, flags, id, length) => session(user!).onFrameReceive(type!, flags!, id!, length!),
   on_goaway: (user, code, last, data, length) => {
     session(user!).onGoaway(code! >>> 0, last!, length! > 0 ? Buffer.from(engine().bytes(data!, length!)) : undefined)

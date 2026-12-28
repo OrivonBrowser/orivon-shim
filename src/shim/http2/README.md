@@ -7,6 +7,7 @@ Node's `http2` over the shim's sockets. The module itself is `../polyfills/http2
 | `core.js`, `compat.js`, `util.js` | Node 24.11.1's `lib/internal/http2`, with the module plumbing replaced |
 | `binding.ts` | The `Http2Session` and `Http2Stream` handles those files drive (what `src/node_http2.cc` is in Node) |
 | `turns.ts` | The callbacks of one read, delivered one to a turn of the loop, as `MakeCallback` separates them in Node |
+| `header-text.ts` | The strings of header fields, one for each field of the HPACK table a peer refers to again |
 | `frames-out.ts` | How each frame is written to the socket: in parts, or one buffer for a socket of `net`'s |
 | `resources.ts` | The `async_hooks` resources of `http2`, under Node's names |
 | `internals.ts`, `errors.ts` | The internals of Node the three files require |
@@ -17,6 +18,9 @@ reaches the network is what those sockets may reach. Nothing here imports the br
 
 A page cannot run its microtasks between two callbacks of one call, so `binding.ts` queues them (`turns.ts`): the socket is
 not read, and nothing is written, until the queue is delivered. A stream's callbacks run in the context it was made in.
+A session nghttp2 ends on its own (a frame over the size limit, a header block that does not decompress) closes its
+socket, which Node 24 leaves open.
+
 A session records Node's `http2` performance entries
 (`../polyfills/perf-entries.ts`).
 

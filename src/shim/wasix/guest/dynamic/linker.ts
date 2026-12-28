@@ -10,6 +10,7 @@ import { dataOf, growMemory, STACK_SIZE } from '../../memory-size.js'
 import type { FunctionType, ImportInfo, ModuleInfo } from '../../module-info.js'
 import { isInvoke } from '../exceptions.js'
 import type { Link } from '../link.js'
+import { byName } from '../names.js'
 import { isScalar, lateBound } from '../trampoline.js'
 import { MAIN_HANDLE } from './log.js'
 import { ModuleSymbols, sameType, Symbol as Flags } from './module-symbols.js'
@@ -361,9 +362,9 @@ export class Linker {
 
   #instantiate (handle: number, module: WebAssembly.Module, symbols: ModuleSymbols, placement: Placement, unresolved: Unresolved[]): WebAssembly.Instance {
     if (handle !== MAIN_HANDLE) this.#checkSwitcher(module)
-    const imports: Record<string, Record<string, unknown>> = {}
+    const imports = byName<Record<string, unknown>>()
     for (const entry of symbols.info.imports) {
-      const from = imports[entry.module] ??= {}
+      const from = imports[entry.module] ??= byName()
       from[entry.name] = this.#importOf(handle, entry, symbols, placement, unresolved)
     }
     const instance = new this.#wasm.Instance(module, imports as WebAssembly.Imports)
@@ -386,7 +387,7 @@ export class Linker {
     if (module === 'env') {
       if (entry.kind === 'memory') return name === ARENA_IMPORT.name ? this.#arena : this.#memory
       if (entry.kind === 'table') return this.table
-      if (entry.kind === 'tag') return this.#tags[name]
+      if (entry.kind === 'tag') return Object.hasOwn(this.#tags, name) ? this.#tags[name] : undefined
       if (name === '__stack_pointer') return this.#stackPointer
       if (name === '__asyncify_state' || name === '__asyncify_data') return (this.#need(MAIN_HANDLE).instance.exports as Record<string, unknown>)[name]
       if (entry.kind === 'global') {
@@ -401,8 +402,8 @@ export class Linker {
     if (module !== 'GOT.mem' && module !== 'GOT.func') return this.#link(module, name)
     if (entry.kind !== 'global') throw new LinkError(`the import ${module}.${name} is not a global`)
     const known: Record<string, number> = handle === MAIN_HANDLE ? { __stack_low: this.#stackLow, __stack_high: this.#stackHigh, __heap_base: this.#heapBase } : {}
-    const global = this.#global(entry.value as 'i32', entry.mutable, known[name] ?? 0)
-    if (module === 'GOT.mem' && name in known) return global
+    const global = this.#global(entry.value as 'i32', entry.mutable, Object.hasOwn(known, name) ? known[name] as number : 0)
+    if (module === 'GOT.mem' && Object.hasOwn(known, name)) return global
     // A thread-local symbol's address depends on the storage this thread is about to allocate, so every
     // entry is filled in after the group of libraries is in place.
     unresolved.push({ module: symbols, kind: module, name, global })

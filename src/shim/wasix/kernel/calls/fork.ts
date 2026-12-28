@@ -6,6 +6,7 @@ import type { KernelProcess } from '../process.js'
 import { Errno } from '../../../wasi/errno.js'
 import { PathError } from '../../../wasi/fds.js'
 import { holdUntilReady } from '../early-signals.js'
+import { giveBack, lend } from '../lend.js'
 import { callerSignals, processSignals, threadSignals } from '../signal-state.js'
 import type { Entry } from '../../messages.js'
 import { live } from '../call.js'
@@ -14,6 +15,7 @@ import { forkLibraries, rebuiltLibraries } from './libraries.js'
 import { programToShare } from '../programs/index.js'
 import { maximumFor } from '../process.js'
 import { mappingsFor } from '../shared/mappings.js'
+import { usesArena } from '../shared/program.js'
 import { NEVER, type Call, type CallFamily, type ExitStatus, type Process, type Program } from '../types.js'
 
 const PAGE = 65_536
@@ -106,7 +108,7 @@ function borrow (call: Call, pidAt: number): number {
   const child = startChild(call, { memory: process.rawMemory, threadless: true })
   call.memory.u32(pidAt, child.pid)
   if (process.signals.handled) holdUntilReady(child, true)
-  thread.borrowed = child
+  lend(call.kernel, thread, child)
   // A child with no thread of its own ends with the program that lends it one.
   const gone = (): void => { call.kernel.endProcess(child, PARENT_ENDED) }
   process.cleanups.add(gone)
@@ -123,6 +125,8 @@ export const forkCalls: CallFamily = {
   // A first shared mapping: the program is compiled again with the arena and its thread goes on in that.
   $share_memory: async (call, from: number, length: number) => {
     const { process, thread } = call
+    // What the library does before a first thread, in a program that was started with the arena.
+    if (usesArena(process.program)) return Errno.SUCCESS
     // Another thread would go on in the module that has no arena.
     if (process.threads.size !== 1) return Errno.BUSY
     const saved = call.memory.bytes(from, length).slice()
@@ -140,7 +144,7 @@ export const forkCalls: CallFamily = {
     const child = thread.borrowed
     call.kernel.endProcess(child ?? call.process, { code: code >>> 0 })
     if (child === undefined) return NEVER
-    thread.borrowed = undefined
+    giveBack(call.kernel, thread)
     return Errno.SUCCESS
   },
 

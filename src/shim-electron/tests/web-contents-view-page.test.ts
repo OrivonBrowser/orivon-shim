@@ -97,3 +97,37 @@ describe('a view that loads a page the build lists', () => {
     expect(there(electronOf(frame).getCurrentWebContents())).toBe(panel.webContents)
   })
 })
+
+describe('a view asked for an address whose path ends like a listed page\'s', () => {
+  const ASKED = 'https://docs.example.com/help/static/panel.html'
+  /** Loads the address in a view, the app answering `https` itself or not, and says how it went and which frame it got. */
+  async function load (handled: boolean): Promise<{ said: string, framed: string | null | undefined }> {
+    const main = `(() => {
+      const { app, BrowserWindow, WebContentsView, protocol } = ${RUNTIME_GLOBAL}.runtime.require('electron')
+      app.whenReady().then(async () => {
+        ${handled ? "protocol.handle('https', () => new Response('<p></p>', { headers: { 'content-type': 'text/html' } }))" : ''}
+        const window = new BrowserWindow()
+        window.loadURL('file://${APP}/static/main.html')
+        const view = new WebContentsView()
+        view.webContents.loadURL('${ASKED}').then(() => log('loaded'), (error) => log('refused ' + error.message))
+        log('asked ' + view.webContents.id)
+      })
+    })()`
+    const site: Site = { config: CONFIG, files: { 'orivon-electron/main.js': main }, log: [], pages }
+    const tab = await openTab(site, MAIN_PAGE)
+    await until('main', () => site.log.some((line) => line.startsWith('asked')))
+    const id = Number(site.log.find((line) => line.startsWith('asked'))!.slice('asked '.length))
+    if (!handled) await until('the answer', () => site.log.some((line) => line.startsWith('refused') || line === 'loaded'))
+    return { said: site.log.find((line) => line.startsWith('refused')) ?? '', framed: frameOf(tab, id, VIEW_MARK)?.getAttribute('src') }
+  }
+
+  it('takes it for the other site\'s it is', async () => {
+    const { said, framed } = await load(false)
+    expect(said).toContain('another site')
+    expect(framed).toBeUndefined()
+  })
+
+  it('shows the app\'s page where the app answers that address itself', async () => {
+    expect((await load(true)).framed).toContain('/static/panel.html')
+  })
+})

@@ -14,6 +14,7 @@
 // them the server's answer. The listeners are asked for headers once its connection is made, so a host the site has no
 // permission for is known before any of them is: that socket is the browser's after all, with one warning.
 
+import { isBadPort } from './bad-ports.js'
 import { DISCONNECTED, HEARS, emulationOf } from './net-emulation.js'
 import type { PageContents, PageNetwork } from './page-requests.js'
 import type { ProxyRoute } from './proxy-route.js'
@@ -68,9 +69,12 @@ function read (realm: PageRealm, args: readonly unknown[]): Asked | undefined {
 }
 
 function headerRecord (raw: readonly string[]): Record<string, string> {
-  const headers: Record<string, string[]> = {}
-  for (let at = 0; at + 1 < raw.length; at += 2) (headers[(raw[at] ?? '').toLowerCase()] ??= []).push(raw[at + 1] ?? '')
-  return Object.fromEntries(Object.entries(headers).map(([name, values]) => [name, values.join(', ')]))
+  const headers = new Map<string, string[]>()
+  for (let at = 0; at + 1 < raw.length; at += 2) {
+    const name = (raw[at] ?? '').toLowerCase()
+    headers.set(name, [...headers.get(name) ?? [], raw[at + 1] ?? ''])
+  }
+  return Object.fromEntries([...headers].map(([name, values]) => [name, values.join(', ')]))
 }
 
 const setCookies = (raw: readonly string[]): string[] => raw.filter((_, at) => at % 2 === 1 && raw[at - 1]?.toLowerCase() === 'set-cookie')
@@ -135,7 +139,9 @@ function heardSocket (realm: PageRealm, deps: SocketHooksDeps, hooks: RequestHoo
   }
   let head: AnswerHead = { status: 101, statusText: 'Switching Protocols', httpVersion: '1.1', raw: [] }
   const browsers = (): void => {
-    follow(Reflect.construct(underlying, asked.protocols.length === 0 ? [asked.url.href] : [asked.url.href, asked.protocols]) as WebSocket)
+    // Kept for `close`: a socket closed while it is connecting never opens.
+    dialing = Reflect.construct(underlying, asked.protocols.length === 0 ? [asked.url.href] : [asked.url.href, asked.protocols]) as WebSocket
+    follow(dialing)
   }
   /** Says once a host why the listeners could not change the headers of this socket, and what would let them. */
   const warnUnchanged = (): void => {
@@ -164,6 +170,7 @@ function heardSocket (realm: PageRealm, deps: SocketHooksDeps, hooks: RequestHoo
   const open = async (): Promise<void> => {
     if (await trip?.beforeRequest(outgoing) === 'cancel') { refuse('net::ERR_BLOCKED_BY_CLIENT'); return }
     if (controller.signal.aborted) return
+    if (isBadPort(asked.url)) { refuse('net::ERR_UNSAFE_PORT'); return }
     if (emulationOf(deps.contents.session)?.offline === true) { refuse(DISCONNECTED); return }
     // Read here, not at `new`: a proxy set while a listener was deciding covers this socket too.
     let route = proxyFor(deps, asked.url)

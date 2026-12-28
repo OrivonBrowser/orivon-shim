@@ -71,6 +71,26 @@ describe('Worker', () => {
     await worker.terminate()
   })
 
+  it('takes workerData and the transferred buffers as they are when `new Worker` is called, as Node does', async () => {
+    const seen: unknown[] = []
+    threadModules.set(`${ORIGIN}/slice.js`, (scope) => {
+      const { parentPort, workerData } = threadGlobals(scope)
+      parentPort.postMessage(workerData)
+    })
+    const options = { workerData: { id: 0 } }
+    const buffer = new Uint8Array([7, 8]).buffer
+    const threads = [1, 2].map((id) => { options.workerData.id = id; return new Worker('/slice.js', options) })
+    const given = new Worker('/slice.js', { workerData: { buffer, list: [buffer] }, transferList: [buffer] })
+    expect(buffer.byteLength).toBe(0)
+    options.workerData.id = 9
+    for (const worker of [...threads, given]) seen.push(await new Promise((resolve) => worker.once('message', resolve)))
+    expect(seen.slice(0, 2)).toEqual([{ id: 1 }, { id: 2 }])
+    const got = seen[2] as { buffer: ArrayBuffer, list: ArrayBuffer[] }
+    expect([...new Uint8Array(got.buffer)]).toEqual([7, 8])
+    expect(got.list[0]).toBe(got.buffer)
+    await Promise.all([...threads, given].map(async (worker) => await worker.terminate()))
+  })
+
   it('wraps a port that arrives in a message one level deep, the same wrapper for the same web port', async () => {
     threadModules.set(`${ORIGIN}/port.js`, (scope) => {
       const globals = threadGlobals(scope)

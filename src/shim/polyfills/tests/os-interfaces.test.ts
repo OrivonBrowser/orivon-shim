@@ -1,5 +1,5 @@
-// `os.networkInterfaces()` answers at once and the browser's `localAddresses()` later: asked once, only where the site
-// holds a permission to listen on the network, and until the answer is there, or without it, loopback alone.
+// `os.networkInterfaces()` answers at once and the browser's `localAddresses()` later: asked only where the site holds
+// a permission to listen on the network, and until the answer is there, or without it, loopback alone.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
@@ -28,7 +28,7 @@ const load = async (): Promise<typeof import('../os.js')> => await import('../os
 const settled = async (): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, 0)) }
 
 describe('os.networkInterfaces over orivon.net.localAddresses', () => {
-  it.each(['tcp.listen.network', 'udp.bind.network'])('with %s, lists loopback at first and the computer\'s addresses once the browser answers, asking once', async (held) => {
+  it.each(['tcp.listen.network', 'udp.bind.network'])('with %s, lists loopback at first and the computer\'s addresses once the browser answers, asking once for calls close together', async (held) => {
     const seen = install([held])
     const os = await load()
     expect(Object.keys(os.networkInterfaces())).toEqual(['lo'])
@@ -54,6 +54,43 @@ describe('os.networkInterfaces over orivon.net.localAddresses', () => {
     os.networkInterfaces()
     await settled()
     expect(Object.keys(os.networkInterfaces())).toEqual(['lo', 'eth0'])
+  })
+
+  it('asks again at a later call, so an address that changes, or an empty first answer, is not kept', async () => {
+    const seen = install(['tcp.listen.network'])
+    let addresses: unknown[] = []
+    ;(globalThis as GlobalWithOrivon).orivon!.net.localAddresses = (async () => { seen.asked++; return addresses }) as never
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+    try {
+      const os = await load()
+      os.networkInterfaces()
+      await settled()
+      expect(Object.keys(os.networkInterfaces())).toEqual(['lo'])
+      addresses = [{ address: '10.0.0.5', family: 'IPv4' }]
+      now.mockReturnValue(1_010_000)
+      os.networkInterfaces()
+      await settled()
+      expect(os.networkInterfaces().eth0?.[0]?.address).toBe('10.0.0.5')
+      expect(seen.asked).toBe(2)
+    } finally {
+      now.mockRestore()
+    }
+  })
+
+  it('asks again when the page comes online', async () => {
+    const listeners: Array<() => void> = []
+    vi.stubGlobal('addEventListener', (type: string, listener: () => void) => { if (type === 'online') listeners.push(listener) })
+    try {
+      const seen = install(['tcp.listen.network'])
+      const os = await load()
+      os.networkInterfaces()
+      await settled()
+      for (const listener of listeners) listener()
+      await settled()
+      expect(seen.asked).toBe(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('lists loopback alone in a browser without the call', async () => {

@@ -82,11 +82,11 @@ describe('a path under the virtual root', () => {
     expect(calls.map(({ args }) => args[0])).toEqual(['u', 'v'])
   })
 
-  it('leaves a relative path exactly as written', async () => {
+  it('gives a relative path its one spelling', async () => {
     const calls = installFakeOrivon()
     const { promises } = await import('../fs.js')
     await promises.readFile('./a/../b')
-    expect(calls[0]?.args[0]).toBe('./a/../b')
+    expect(calls[0]?.args[0]).toBe('b')
   })
 })
 

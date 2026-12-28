@@ -137,3 +137,14 @@ describe('the legacy argument forms', () => {
     expect([mine, theirs]).toEqual([7, 7])
   })
 })
+
+describe('a stack printed in colour', () => {
+  // A wanted difference from Node 24.11.1, whose own loop runs until memory ends on these lines.
+  it('marks a file directly inside node_modules, scoped or not, and ends', () => {
+    for (const path of ['left-pad.js', '@scope/name.js', '@name.js']) {
+      const error = new Error('x')
+      error.stack = `Error: x\n    at https://app.example/node_modules/${path}:1:2`
+      expect(inspect(error, { colors: true })).toContain(`${path}:1:2`)
+    }
+  })
+})

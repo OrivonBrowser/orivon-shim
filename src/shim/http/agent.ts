@@ -14,6 +14,7 @@ import { AsyncResource } from '../polyfills/async-resource.js'
 import { invalidArgType, outOfRangeError } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
 import { isIP } from '../net/isip.js'
+import { blockListOption, isBlocked } from '../net/block-list-option.js'
 import { pinNames } from '../pin-names.js'
 import { checkShouldUseProxy, kProxyConfig, parseProxyConfigFromEnv, type ProxyConfig } from './proxy.js'
 import type { ClientRequest, RequestSocket } from './client.js'
@@ -154,6 +155,17 @@ function asyncReset (socket: PooledSocket): void {
   ;(socket as { [kAsyncReset]?: () => void })[kAsyncReset]?.()
 }
 
+/**
+ * Whether the `blockList` of the request these are the options of holds the address `socket` is connected to: the list
+ * is checked at a dial, so such a socket is closed rather than handed to it. `https` takes no list, as Node's.
+ */
+function barred (agent: Agent, socket: PooledSocket, options: ConnectionOptions | undefined): boolean {
+  if (options === undefined || agent.protocol === 'https:') return false
+  const screen = blockListOption(options as { readonly blockList?: unknown })
+  const address = (socket as { remoteAddress?: unknown }).remoteAddress
+  return screen !== undefined && typeof address === 'string' && isBlocked(screen, address, isIP(address))
+}
+
 /** A socket has finished a request: the next one waiting for this origin takes it, else it is kept or closed. */
 function freed (agent: Agent, socket: PooledSocket, options: ConnectionOptions): void {
   const name = agent.getName(options)
@@ -161,6 +173,8 @@ function freed (agent: Agent, socket: PooledSocket, options: ConnectionOptions):
 
   const requests = agent.requests[name]
   if (requests?.length) {
+    // Its close opens another for the one waiting.
+    if (barred(agent, socket, requests[0]?.[kRequestOptions])) { socket.destroy(); return }
     const request = requests.shift() as WaitingRequest
     const context = request[kRequestAsyncResource]
     if (context) {
@@ -279,7 +293,11 @@ proto.addRequest = function addRequest (this: Agent, request: ClientRequest, opt
   let socket: PooledSocket | undefined
   if (freeSockets) {
     // A socket destroyed while it waited is dropped wherever it sits: its 'close' has not yet removed it.
-    for (let at = freeSockets.length - 1; at >= 0; at--) if ((freeSockets[at] as PooledSocket).destroyed) freeSockets.splice(at, 1)
+    for (let at = freeSockets.length - 1; at >= 0; at--) {
+      const free = freeSockets[at] as PooledSocket
+      if (barred(this, free, options)) free.destroy()
+      if (free.destroyed) freeSockets.splice(at, 1)
+    }
     socket = this.scheduling === 'fifo' ? freeSockets.shift() : freeSockets.pop()
     if (!freeSockets.length) delete this.freeSockets[name]
   }
@@ -379,6 +397,8 @@ proto.removeSocket = function removeSocket (this: Agent, socket: PooledSocket, o
   let forOptions: ConnectionOptions | undefined = options
   if (this.requests[name]?.length) {
     request = this.requests[name][0]
+    // Its own options: a `blockList` is no part of the name, and the new socket's dial is checked against it.
+    forOptions = request?.[kRequestOptions] ?? options
   } else {
     for (const origin of Object.keys(this.requests)) {
       if (this.sockets[origin]?.length) break

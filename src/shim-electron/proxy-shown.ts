@@ -12,6 +12,9 @@ export function watchShown (session: unknown, check: () => void): () => void {
   return () => { checks.delete(check) }
 }
 
+/** Whether `session` has shown a page of another site in this run. */
+export const hasShown = (session: object): boolean => watched.has(session)
+
 export function sweepShown (session: object): void {
   for (const check of [...watched.get(session) ?? []]) check()
 }

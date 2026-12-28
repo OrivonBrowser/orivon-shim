@@ -6,6 +6,7 @@
 // in the order sent.
 
 import { originChannel, type OriginChannel } from '../origin-channel.js'
+import { linger, type Linger } from './linger.js'
 
 /** Bytes either end may have sent and the other not yet taken. */
 export const RELAY_WINDOW = 256 * 1024
@@ -52,6 +53,7 @@ export class RelayLink {
   #closed = false
   /** Settles once every `send` so far has posted its bytes or given up; undefined while none is under way. */
   #sending: Promise<void> | undefined
+  #lingering: Linger | undefined
 
   constructor (name: string, events: LinkEvents) {
     this.#events = events
@@ -103,17 +105,25 @@ export class RelayLink {
   /** This end will send no more: said behind the bytes still waiting for room, as a FIN goes behind what was written. */
   end (): void { this.#behindSent(() => { this.#post({ t: 'e' }) }) }
 
-  /** A reset leaves at once and gives up what waits; a close without one goes behind it. `done` runs once it has left. */
-  close (reset: boolean, done: () => void = () => {}): void {
-    const leave = (): void => {
+  /**
+   * A reset leaves at once and gives up what waits; a close without one goes behind it, and becomes a reset where the
+   * other end takes none of it for `LINGER_IDLE_MS`. `done` runs once it has left.
+   */
+  close (reset: boolean, done: () => void = () => {}, lingers = false): void {
+    let left = false
+    const leave = (hard: boolean): void => {
+      if (left) return
+      left = true
+      this.#lingering?.stop()
       if (!this.#closed) {
-        this.#post({ t: 'x', r: reset })
+        this.#post({ t: 'x', r: hard })
         this.#dispose()
       }
       done()
     }
-    if (reset) leave()
-    else this.#behindSent(leave)
+    if (reset) { leave(true); return }
+    this.#behindSent(() => { leave(false) })
+    if (lingers && !left && !this.#closed) this.#lingering = linger(() => { leave(true) })
   }
 
   #behindSent (what: () => void): void {
@@ -127,6 +137,7 @@ export class RelayLink {
 
   #dispose (): void {
     this.#closed = true
+    this.#lingering?.stop()
     for (const resolve of this.#waiting.splice(0)) resolve()
     // Frames already posted are delivered after the sender closes; the delay keeps the close behind the last one.
     setTimeout(() => { this.#channel.close() }, 0)
@@ -138,6 +149,7 @@ export class RelayLink {
     else if (frame.t === 'd') this.#events.data(frame.b)
     else if (frame.t === 'a') {
       this.#credit += frame.n
+      this.#lingering?.moved()
       for (const resolve of this.#waiting.splice(0)) resolve()
     } else if (frame.t === 'e') this.#events.end()
     else {

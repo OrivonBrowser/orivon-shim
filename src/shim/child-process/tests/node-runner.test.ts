@@ -53,6 +53,7 @@ describe('node -e, -p, stdin and a file, beside Node', () => {
     ['-r', ['-r', './lib.js', '-e', 'console.log(1)']],
     ['stdin with a dash', ['-', 'x', 'y'], 'console.log(process.argv.slice(1))'],
     ['stdin with no script', [], 'console.log(6 * 7)'],
+    ['a long program on stdin, not all ASCII', ['-'], `console.log('${'\u00e9'.repeat(200000)}'.split('\u00e9').length)`],
     ['a file with a require of its own', ['main.js', 'a', 'b']],
     ['a file named without its extension', ['main']],
     ['an ES module file', ['mod.mjs']],
@@ -75,6 +76,12 @@ describe('node -e, -p, stdin and a file, beside Node', () => {
       expect(shim.status).toBe(node.status)
       expect(shim.stderr).toContain(args[0] === '-e' ? 'Error: boom' : 'Cannot find module')
     }
+  })
+
+  it('imports no module from another origin', () => {
+    const shim = runner(['--import', 'https://other.test/x.mjs', '-e', 'console.log(1)'])
+    expect({ status: shim.status, stdout: shim.stdout }).toEqual({ status: 1, stdout: '' })
+    expect(shim.stderr).toContain('Cannot find module')
   })
 
   // The line ends as the host's.

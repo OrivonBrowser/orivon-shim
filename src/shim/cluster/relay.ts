@@ -7,6 +7,7 @@
 import { createServer } from '../net/net.js'
 import type { Server } from '../net/server.js'
 import type { Socket } from '../net/socket.js'
+import { endThenDestroy, type Linger } from './linger.js'
 import { randomName, RelayLink } from './relay-link.js'
 import type { Channel, Intercom } from './utils.js'
 
@@ -24,18 +25,12 @@ interface Relayed {
   readonly worker: RelayWorker
   /** Settles when every chunk read from the socket is on the link. */
   sent: Promise<void>
-}
-
-/**
- * Closes a connection whose worker closed its end without a reset. What the worker wrote before it closed is still on its
- * way to the socket (a window of it may be queued behind a client that is slow to read), and a socket destroyed now would
- * drop it: the socket ends after its last write, then is released, as Node's descriptor close sends what was written.
- */
-function endThenDestroy (socket: Socket): void {
-  if (socket.destroyed) return
-  socket.end()
-  if (socket.writableFinished) socket.destroy()
-  else socket.once('finish', () => { socket.destroy() })
+  /** The worker's end is listening. */
+  open?: true
+  /** Set once the socket has closed: whether with an error. */
+  hadError?: boolean
+  /** Set once the worker closed its end: what it wrote before is still on its way to the client. */
+  closing?: Linger
 }
 
 export class RelayHandle {
@@ -114,6 +109,12 @@ export class RelayHandle {
   }
 
   distribute (socket: Socket): void {
+    // A client may reset before any worker takes the connection: that fails nothing here, and nothing waits for it.
+    socket.on('error', () => {})
+    socket.once('close', () => {
+      const at = this.#pending.indexOf(socket)
+      if (at !== -1) this.#pending.splice(at, 1)
+    })
     this.#pending.push(socket)
     this.#dispatch()
   }
@@ -144,18 +145,20 @@ export class RelayHandle {
     const channel = `orivon-cluster:${this.#nonce}:${this.#connections++}`
     const link: RelayLink = new RelayLink(channel, {
       open: () => { this.#bridge(relayed) },
-      data: (bytes) => { socket.write(bytes, () => { link.ack(bytes.length) }) },
+      data: (bytes) => { socket.write(bytes, () => { relayed.closing?.moved(); link.ack(bytes.length) }) },
       end: () => { socket.end() },
-      close: (reset) => { if (reset) socket.destroy(); else endThenDestroy(socket) }
+      // What the worker wrote before it closed is sent first, as Node's descriptor close sends what was written.
+      close: (reset) => {
+        if (reset) socket.destroy()
+        else if (!socket.destroyed) relayed.closing = endThenDestroy(socket, () => { socket.end() }, () => { socket.destroy() })
+      }
     })
     const relayed: Relayed = { socket, link, worker, sent: Promise.resolve() }
     this.#relayed.add(relayed)
     socket.once('close', (hadError: boolean) => {
-      // Held until the close has left the link, which waits for the client's last bytes: a worker taken out meanwhile resets it.
-      const over = (): void => { link.close(hadError, () => { this.#forget(relayed) }) }
-      // A connection that ended well can still have its last bytes waiting for room on the link: those go first.
-      if (hadError) over()
-      else void relayed.sent.then(over)
+      relayed.hadError = hadError
+      // Before the worker's end is open nobody would hear it: `#bridge` says it then.
+      if (relayed.open) this.#closed(relayed)
     })
     const sent = this.#intercom.sendHelper(worker.process, {
       act: 'newconn',
@@ -169,7 +172,7 @@ export class RelayHandle {
       if (reply.accepted !== true) {
         this.#forget(relayed)
         link.close(false)
-        this.#pending.unshift(socket)
+        if (!socket.destroyed) this.#pending.unshift(socket)
         this.#dispatch()
       }
       this.handoff(worker)
@@ -177,8 +180,17 @@ export class RelayHandle {
     if (!sent) {
       this.#forget(relayed)
       link.close(false)
-      this.#pending.unshift(socket)
+      if (!socket.destroyed) this.#pending.unshift(socket)
     }
+  }
+
+  #closed (relayed: Relayed): void {
+    const { link, hadError = false } = relayed
+    // Held until the close has left the link, which waits for the client's last bytes: a worker taken out meanwhile resets it.
+    const over = (): void => { link.close(hadError, () => { this.#forget(relayed) }) }
+    // A connection that ended well can still have its last bytes waiting for room on the link: those go first.
+    if (hadError) over()
+    else void relayed.sent.then(over)
   }
 
   #forget (relayed: Relayed): void {
@@ -188,6 +200,10 @@ export class RelayHandle {
   /** The worker's end is open: bytes of the socket go to it, and its bytes to the socket. */
   #bridge (relayed: Relayed): void {
     const { socket, link } = relayed
+    relayed.open = true
+    // What the client did while the worker was not yet listening: neither event comes again.
+    if (relayed.hadError !== undefined) { this.#closed(relayed); return }
+    if (socket.readableEnded) link.end()
     socket.on('data', (chunk: Uint8Array) => {
       socket.pause()
       // It rejects only where the link has closed, and what closed it says what becomes of the socket: destroying here would
@@ -196,6 +212,5 @@ export class RelayHandle {
     })
     // 'end' is read while the last chunk may still wait for room: the worker hears of it after that chunk.
     socket.on('end', () => { void relayed.sent.then(() => { link.end() }) })
-    socket.on('error', () => {})
   }
 }

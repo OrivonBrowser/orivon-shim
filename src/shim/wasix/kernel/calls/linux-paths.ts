@@ -10,6 +10,7 @@ import { live } from '../call.js'
 import { discardFile } from '../descriptors.js'
 import type { Call } from '../types.js'
 import { openUnnamed } from '../vfs/anonymous.js'
+import { makeFifo } from '../vfs/names.js'
 import { openPath } from '../vfs/open.js'
 import { fail, isErrno } from '../vfs/errno.js'
 import { Filetypes } from '../vfs/filestat.js'
@@ -51,7 +52,7 @@ const tellOfMoves: LinuxHandler = (call, at) => {
 async function openPathOnly (call: Call, base: string, path: string, flags: number): Promise<number> {
   const vfs = vfsFor(call.kernel)
   const follow = (flags & O.NOFOLLOW) === 0
-  const found = await vfs.resolve(base, path, follow)
+  const found = await vfs.resolve(base, path, follow, call)
   const stat = await vfs.stat(base, path, follow, call)
   const directory = stat.filetype === Filetypes.DIRECTORY
   if ((flags & O.DIRECTORY) !== 0 && !directory) return -E.NOTDIR
@@ -71,7 +72,7 @@ const openat: LinuxHandler = async (call, dirfd, pathPtr, flagsArg) => {
   if ((flags & O.PATH) !== 0) return await openPathOnly(call, base, path, flags)
   if ((flags & O.DIRECTORY) === 0 || (flags & O.WRONLY) === 0 || (flags & O.CREAT) !== 0) return -E.INVAL
   const vfs = vfsFor(call.kernel)
-  const folder = await vfs.resolve(base, path, true)
+  const folder = await vfs.resolve(base, path, true, call)
   const rights = WRITE_RIGHTS | ((flags & O.RDONLY) !== 0 ? READ_RIGHTS : 0n)
   const file = await openUnnamed(vfs, call, folder.path, rights, flags & O.FDFLAGS, (flags & O.EXCL) !== 0)
   return call.fds.add(file, { closeOnExec: (flags & O.CLOEXEC) !== 0 })
@@ -87,7 +88,7 @@ const mknodat: LinuxHandler = async (call, dirfd, pathPtr, modeArg, _dev, types)
   if (path === '') return -E.NOENT
   const vfs = vfsFor(call.kernel)
   const base = from(call, dirfd, path)
-  const found = await vfs.resolve(base, path, false)
+  const found = await vfs.resolve(base, path, false, call)
   try {
     await vfs.stat(base, path, false, call, true)
     return -E.EXIST
@@ -103,7 +104,7 @@ const mknodat: LinuxHandler = async (call, dirfd, pathPtr, modeArg, _dev, types)
   if (kind === S_IF.FIFO && found.place.kind === 'files' && isPickedPath(found.place.key)) return -E.PERM
   willCreate(call.thread, int(modeArg))
   if (kind === S_IF.FIFO) {
-    vfs.fifos.make(found.place)
+    makeFifo(vfs, found)
     const fifo = vfs.fifos.at(found.place)
     if (fifo !== undefined) fifo.mode = takeMode(call, 0o666)
   } else {

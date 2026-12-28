@@ -19,12 +19,12 @@ import { fetchFrom } from './support/http-server-harness.js'
 const APP = fileURLToPath(new URL('./support/apps/express-socketio-app.mjs', import.meta.url))
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 
-/** The two support files that stand in for the broker keep Node's own builtins; the shim's plugin would otherwise map them into the shim. */
+/** The support files that stand in for the broker keep Node's own builtins; the shim's plugin would otherwise map them into the shim. */
 const realNodeImporters: esbuild.Plugin = {
   name: 'real-node-for-the-host-side',
   setup (build) {
     build.onResolve({ filter: /^(node:)?(fs|fs\/promises|os|path|net|stream|events|buffer|util)$/ }, (args) => {
-      if (!/(express-socketio-host\.mjs|real-disk-fs\.ts|real-tcp-listen\.ts)$/.test(args.importer)) return undefined
+      if (!/(express-socketio-host\.mjs|real-disk-fs\.ts|confined\.ts|real-tcp-listen\.ts)$/.test(args.importer)) return undefined
       return { path: args.path.startsWith('node:') ? args.path : `node:${args.path}`, external: true }
     })
   }

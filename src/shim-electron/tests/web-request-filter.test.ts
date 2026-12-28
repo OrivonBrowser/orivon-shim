@@ -91,3 +91,14 @@ describe('a filter', () => {
     expect(() => parseFilter({ urls: ['<all_urls>'], types: ['fetch'] }, () => {})).toThrow(new TypeError('Invalid type fetch'))
   })
 })
+
+describe('a pattern of a scheme of the app\'s', () => {
+  const every = (pattern: string, address: string): boolean => parsePattern(pattern).matches(new URL(address))
+
+  it('leaves the fragment out and reads the host in any case', () => {
+    expect(every('app://bundle/api/delete', 'app://bundle/api/delete#x')).toBe(true)
+    expect(every('app://Bundle/api/*', 'app://BUNDLE/api/delete')).toBe(true)
+    expect(every('app://bundle/api/delete', 'app://bundle/api/Delete')).toBe(false)
+    expect(every('app://bundle/api/delete', 'app://other/api/delete')).toBe(false)
+  })
+})

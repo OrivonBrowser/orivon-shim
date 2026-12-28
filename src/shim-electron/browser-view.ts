@@ -82,6 +82,7 @@ export function createBrowserViews (deps: BrowserViewDeps) {
     constructor (options: object = {}) {
       this.webContentsView = new deps.WebContentsView(options)
       all.add(this)
+      ;(this.webContentsView.webContents as { once?: (event: string, run: () => void) => void }).once?.('destroyed', () => { all.delete(this) })
     }
 
     get webContents (): unknown { return this.webContentsView.webContents }

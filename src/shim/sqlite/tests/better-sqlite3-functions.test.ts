@@ -2,6 +2,7 @@
 // messages, how values cross in both directions, and what an exception does.
 
 import { beforeAll, describe, expect, it } from 'vitest'
+import { Buffer } from 'buffer'
 import Database, { SqliteError } from '../better-sqlite3.js'
 import { collectGarbage } from '../../tests/support/collect-garbage.js'
 import { loadTestEngine } from './support/engine.js'
@@ -79,7 +80,7 @@ describe('the arguments of a call', () => {
     const db = new Database(':memory:')
     const seen = capture(db)
     db.prepare("select g(1, 1.5, 'h\u00e9llo', x'0102', null, '', x'')").get()
-    expect(seen).toEqual([[1, 1.5, 'h\u00e9llo', new Uint8Array([1, 2]), null, '', new Uint8Array(0)]])
+    expect(seen).toEqual([[1, 1.5, 'h\u00e9llo', Buffer.from([1, 2]), null, '', Buffer.alloc(0)]])
   })
 
   it('an INTEGER past 2^53 is a number that has lost precision, as better-sqlite3 hands it', () => {
@@ -154,9 +155,9 @@ describe('the result of a call', () => {
   it('a string is TEXT, and a buffer is BLOB', () => {
     expect(resultOf('h\u00e9llo \u{1F600}')).toEqual({ type: 'text', value: 'h\u00e9llo \u{1F600}' })
     expect(resultOf('')).toEqual({ type: 'text', value: '' })
-    expect(resultOf(new Uint8Array([1, 2, 3]))).toEqual({ type: 'blob', value: new Uint8Array([1, 2, 3]) })
-    expect(resultOf(new Uint8Array(0))).toEqual({ type: 'blob', value: new Uint8Array(0) })
-    expect(resultOf(new Uint8Array([9, 1, 2, 9]).subarray(1, 3)).value).toEqual(new Uint8Array([1, 2]))
+    expect(resultOf(new Uint8Array([1, 2, 3]))).toEqual({ type: 'blob', value: Buffer.from([1, 2, 3]) })
+    expect(resultOf(new Uint8Array(0))).toEqual({ type: 'blob', value: Buffer.alloc(0) })
+    expect(resultOf(new Uint8Array([9, 1, 2, 9]).subarray(1, 3)).value).toEqual(Buffer.from([1, 2]))
   })
 
   it('null and undefined are NULL', () => {

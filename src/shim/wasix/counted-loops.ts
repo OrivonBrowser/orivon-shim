@@ -76,13 +76,13 @@ export class Loops {
     this.#value3 = value
   }
 
-  /** A set of a local, and whether it steps it: one in a block of the loop may not happen in a round. */
+  /** A set of a local, and whether it steps it from its own value: one in a block of the loop may not happen in a round. */
   #noteSet (local: number): void {
     const innermost = this.#loops[this.#loops.length - 1]
     if (innermost === undefined) return
     const sets = innermost.sets ??= new Map()
     sets.set(local, (sets.get(local) ?? 0) + 1)
-    const steps = this.#op3 === OP.I32_ADD && this.#op1 === OP.GET && this.#op2 === OP.I32_CONST && this.#value2 !== 0
+    const steps = this.#op3 === OP.I32_ADD && this.#op1 === OP.GET && this.#value1 === local && this.#op2 === OP.I32_CONST && this.#value2 !== 0
     if (steps && this.#open[this.#open.length - 1] === innermost) (innermost.stepped ??= new Set()).add(local)
   }
 

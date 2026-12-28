@@ -19,6 +19,8 @@
 // them, in the view's session.
 
 import { guardMessages } from './apart-messages.js'
+import { heardBy } from './scheme-hooks.js'
+import { webRequestHooks } from './web-request.js'
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
 import type { SchemeTable } from './protocol.js'
@@ -27,12 +29,13 @@ import { openIsolatedPage } from './isolated-page.js'
 import type { PostedForm } from './served-page.js'
 import type { ShownListener } from './shown-events.js'
 import { proxyRefusal } from './proxy-page.js'
+import { sessionProxy } from './session.js'
 import { openShownPage, refuseUnlisted, type ShownPage } from './shown-page.js'
 import { otherSite } from './tab-page.js'
 import { matchPage } from './window-load.js'
 import type { Orivon } from '../contracts/capability-api.js'
 import { VIEW_MARK, addViewFrame, clipTo, frameHost, placeFrame, VIEW_PAINT_MARK, readViewAddress, type FramePlace, type ViewLoadOptions, type ViewPage } from './view-frame.js'
-import type { WebContents } from './web-contents.js'
+import { scriptsOf, type WebContents } from './web-contents.js'
 import type { PageSeat, PageWindow } from './window-load.js'
 import type { Area } from './window-stack.js'
 
@@ -71,7 +74,7 @@ export interface ViewDeps {
   /** Waits for the boot of a listed page's frame to join the app, as a later window's does. */
   readonly join: (frame: ListedFrame) => Promise<FrameJoin>
   /** Called with the realm of a page no boot holds, before any of it is written: the origin it has in Electron, and whether it keeps web security. */
-  readonly openPage?: ((realm: RealmGlobal, contents: WebContents, page: { readonly origin: string, readonly cors: boolean, readonly apart?: boolean }) => void) | undefined
+  readonly openPage?: ((realm: RealmGlobal, contents: WebContents, page: { readonly origin: string, readonly cors: boolean, readonly apart?: boolean, readonly allows?: (url: URL, redirected: boolean) => boolean }) => void) | undefined
   /** The address of the runtime script, which a page with an origin of its own starts with. */
   readonly runtime?: string | undefined
   /** The schemes the app's `protocol` serves. */
@@ -251,6 +254,13 @@ export function createViews (deps: ViewDeps): Views {
     return false
   }
 
+  /** Lets go of the element that paints `view`, and of the view. */
+  const unpaint = (view: ViewLike): void => {
+    painters.get(view)?.remove()
+    painters.delete(view)
+    coloured.delete(view)
+  }
+
   class View extends EventEmitter implements ViewLike {
     readonly [VIEW]: ViewState = {
       parent: undefined, children: [], bounds: { ...EMPTY }, visible: true, background: undefined, radius: 0, image: undefined, window: undefined, frame: undefined, emulated: undefined
@@ -279,6 +289,7 @@ export function createViews (deps: ViewDeps): Views {
       if (at === -1) return
       children.splice(at, 1)
       view[VIEW].parent = undefined
+      if ((view as { webContents?: { isDestroyed?: () => boolean } }).webContents?.isDestroyed?.() === true) unpaint(view)
       layout()
     }
 
@@ -411,7 +422,9 @@ export function createViews (deps: ViewDeps): Views {
 
     /** What `address` names, before anything of the page showing is given up; throws for one a view cannot show. */
     const read = (address: string, options?: unknown): ViewPage | undefined =>
-      otherSite(deps.tab, address) && matchPage(address, deps.listed) === undefined ? undefined : readViewAddress(address, options as ViewLoadOptions | undefined, deps.listed)
+      otherSite(deps.tab, address) && !ownPage(address) ? undefined : readViewAddress(address, options as ViewLoadOptions | undefined, deps.listed)
+    /** Another site's address is the app's page only where the app answers it itself: a path alone says nothing. */
+    const ownPage = (address: string): boolean => matchPage(address, deps.listed) !== undefined && deps.schemes?.()?.handles(new URL(address)) === true
 
     const open = (address: string, options?: unknown): void => {
       const page = read(address, options)
@@ -421,6 +434,9 @@ export function createViews (deps: ViewDeps): Views {
       const mine = last = { address, options }
       // A page of another site is a `<webview>` of the tab, under the `web.embed` grant.
       if (page === undefined) {
+        if (deps.schemes?.()?.handles(new URL(address)) === true) {
+          console.warn(`A view shows '${new URL(address).origin}' from the network: the app's \`protocol\` handler for it is not asked, as it would be for a window.`)
+        }
         const mayFail = failed
         void refuseUnlisted(deps.orivon, address).then(() => {
           if (contents.isDestroyed() || last !== mine) return
@@ -438,12 +454,17 @@ export function createViews (deps: ViewDeps): Views {
           tab: deps.tab,
           runtime: deps.runtime,
           lay: (made) => { mark(made); hold(made) },
-          network: (global, origin) => { deps.openPage?.(global, contents, { origin, cors: webSecurity, apart: true }) },
-          schemes: deps.schemes,
+          network: (global, origin, allows) => { deps.openPage?.(global, contents, { origin, cors: webSecurity, apart: true, allows }) },
+          proxied: () => sessionProxy((contents as { session?: unknown }).session) !== undefined,
+          // What the app serves is heard by the hooks of the view's session too, as in a window's page.
+          schemes: () => {
+            const table = deps.schemes?.()
+            return table === undefined ? undefined : heardBy(table, () => webRequestHooks((contents as { session?: { webRequest?: unknown } }).session?.webRequest), contents)
+          },
           go: leave,
           reload,
           report: deps.report
-        }, page.page)
+        }, { ...page.page, scripts: scriptsOf(contents) })
         seated(shown.global, shown.host)
         return
       }
@@ -491,7 +512,16 @@ export function createViews (deps: ViewDeps): Views {
       },
       close: () => {
         discard()
-        failed(refuse('webContents.loadURL', 'invalid-usage', 'the view was closed before its page had loaded.'))
+        const closed = refuse('webContents.loadURL', 'invalid-usage', 'the view was closed before its page had loaded.')
+        failed(closed)
+        // Nothing of the frame's window is held from here on, nor the view where nothing else holds it.
+        host = undefined
+        last = undefined
+        joined = Promise.reject(closed)
+        joined.catch(() => {})
+        const at = made.indexOf(view.webContents)
+        if (at !== -1) made.splice(at, 1)
+        if (view[VIEW].parent === undefined) unpaint(view)
       }
     }
   }

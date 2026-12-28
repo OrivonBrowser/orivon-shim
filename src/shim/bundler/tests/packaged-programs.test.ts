@@ -21,7 +21,7 @@ async function built (contents: string): Promise<string> {
 describe('the carried programs', () => {
   it('are each under a megabyte, with their licences', () => {
     const files = packagedPrograms()
-    expect(files.map((file) => file.name).sort()).toEqual(['DejaVuSans.ttf.gz', 'LICENSE.dash.txt', 'LICENSE.dejavu.txt', 'LICENSE.toybox.txt', 'dash.wasm.gz', 'toybox.wasm.gz'].map((name) => `orivon-programs/${name}`).sort())
+    expect(files.map((file) => file.name).sort()).toEqual(['DejaVuSans.ttf.gzip', 'LICENSE.dash.txt', 'LICENSE.dejavu.txt', 'LICENSE.toybox.txt', 'dash.wasm.gzip', 'toybox.wasm.gzip'].map((name) => `orivon-programs/${name}`).sort())
     for (const file of files) expect(statSync(file.path).size, file.name).toBeLessThan(1024 * 1024)
   })
 

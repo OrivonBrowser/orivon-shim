@@ -32,9 +32,9 @@ export async function renameUnlessThere (vfs: Vfs, call: Call, fromBase: string,
       const { key } = found.place
       await intoExpected(vfs, found.path, async () => { await (await openHandleAt(vfs.fs, key, 'wx')).close() })
       return key
-    })
+    }, call)
   try {
-    await renamePath(vfs, fromBase, source, toBase, target)
+    await renamePath(vfs, call, fromBase, source, toBase, target)
   } catch (error) {
     // A step after the move may be what failed: what is at the new name is then the file, and no claim.
     if (claimed !== undefined && await there(fromBase, source).catch(() => false)) await ask(async () => { await vfs.fs.rm(claimed) }).catch(() => {})

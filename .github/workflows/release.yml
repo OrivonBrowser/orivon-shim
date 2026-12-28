@@ -49,17 +49,12 @@ jobs:
         with:
           ref: refs/tags/${{ github.event.release.tag_name }}
 
-      # registry-url points npm at the public registry. Trusted publishing needs Node 22.14 or later.
+      # registry-url points npm at the public registry. Trusted publishing needs Node 22.14 and npm 11.5.1 or later:
+      # this exact release ships such an npm, so the job installs none of its own.
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '22'
+          node-version: '24.11.1'
           registry-url: https://registry.npmjs.org
-
-      # Node 22 ships npm 10; trusted publishing needs npm 11.5.1 or later.
-      - name: npm 11
-        run: |
-          npm install --global npm@^11.5.1
-          npm --version
 
       # `npm publish` runs `prepack`, which builds dist/ with the development dependencies (esbuild).
       - run: npm ci

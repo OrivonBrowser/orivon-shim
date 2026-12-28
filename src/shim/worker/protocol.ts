@@ -8,6 +8,8 @@ import type { OriginCarried, OriginStart } from './origin-link.js'
 import type { PickedCall, PickedReply } from './picked-protocol.js'
 import type { PageMail } from './page-wait.js'
 import type { PortMail } from './node-port.js'
+import type { PageDevice } from '../wasix/kernel/input/protocol.js'
+import type { PageSocket } from '../wasix/kernel/sockets/page-protocol.js'
 import type { RealmsKnown } from './realm-views.js'
 import type { Prepared } from '../wasix/kernel/programs/prepare.js'
 import type { ThreadIdBlock } from './thread-hub.js'
@@ -21,6 +23,19 @@ export type SpawnProgram =
   | { readonly kind: 'threaded', readonly bytes?: Uint8Array, readonly path: string, readonly key?: string, readonly prepared?: Prepared }
 
 export interface ServedFile { readonly path: string, readonly bytes: Uint8Array }
+
+/** A file that is there from the start and fetched when first opened (later-files.ts); the URLs are whole. */
+export interface LaterFile {
+  readonly path: string
+  readonly url?: string
+  readonly sha256: string
+  readonly size: number
+  readonly mtime?: number
+  readonly executable?: boolean
+  readonly pieces?: { readonly size: number, readonly parts: ReadonlyArray<{ readonly url: string, readonly sha256: string }> }
+  /** The file is bytes of a pack, which is fetched and checked in its place; `sha256` only names it. */
+  readonly in?: { readonly pack: LaterFile, readonly offset: number }
+}
 
 /** Runs a WASI program: a preview1 module compiled on the page, or a component's jco output the Worker imports. */
 export interface SpawnStart {
@@ -56,6 +71,15 @@ export interface SpawnStart {
   readonly returnPrepared?: boolean
   /** Files the program sees among the app's, read-only; `path` is from their root. */
   readonly files?: readonly ServedFile[]
+  /** Files among the app's too, fetched as they are opened; `ahead` names those to fetch before, `path` or `path#piece`. */
+  readonly later?: readonly LaterFile[]
+  /** The packs `later` files lie in, so that `ahead` may name one. */
+  readonly packs?: readonly LaterFile[]
+  readonly ahead?: readonly string[]
+  /** Unix socket paths the page serves a WASIX program, each with the kernel's end of its port. */
+  readonly sockets?: readonly PageSocket[]
+  /** Input devices the page serves a WASIX program, each with the kernel's end of its port. */
+  readonly devices?: readonly PageDevice[]
   /** The files the `prepare` before this named are among `files` too. */
   readonly filesAhead?: true
 }
@@ -135,6 +159,10 @@ export interface ThreadStart {
   readonly stderr: boolean
   /** The code of a thread started with `eval: true`, which runs as a CommonJS script in place of the module at `url`. */
   readonly evalSource?: string
+  /** The file `evalSource` is the text of, where it is one: what the script's `require` and `__filename` are read against. */
+  readonly evalFile?: string
+  /** `evalSource` is an ES module, which is imported and not run as a script. */
+  readonly evalModule?: boolean
   /** The thread's end of its control channel to the process's thread hub (`./thread-hub.ts`). */
   readonly control?: MessagePort
   /** What is known of the site's other realms (realm-views.ts). */
@@ -176,6 +204,8 @@ export type ToWorker =
   /** The page has taken the last chunk of `stream`: the Worker may send the next. */
   | { readonly type: 'ack', readonly stream: StreamName }
   | { readonly type: 'ipc', readonly message: unknown }
+  /** This package's own message on a fork's channel (a handle, its acknowledgement, a signal): the app's messages are all `ipc`, so none can be taken for one. */
+  | { readonly type: 'ipc-shim', readonly message: unknown }
   | { readonly type: 'disconnect' }
   /** A signal for a WASIX program, and a new size of the terminal it is shown in. */
   | { readonly type: 'signal', readonly signal: number, readonly group?: true }
@@ -215,8 +245,11 @@ export interface WireError {
 export type FromWorker =
   | PickedAsk
   /** `takesSignals` is set when the program can be sent a `signal` message: a WASIX one, which may also be `resize`d. */
-  | { readonly type: 'started', readonly takesSignals?: boolean, readonly prepared?: Prepared }
+  /** `ownSignals`: the child's runtime reports what it listens for as `ipc-shim`, and takes a signal there. */
+  | { readonly type: 'started', readonly takesSignals?: boolean, readonly ownSignals?: boolean, readonly prepared?: Prepared }
   | { readonly type: 'output', readonly stream: StreamName, readonly data: Uint8Array }
+  /** The child has read `bytes` of its `stdin` messages; sent first with `0`, so the parent knows to wait. */
+  | { readonly type: 'stdin-ack', readonly bytes: number }
   /** `signal` is set when the child did not end by returning or calling exit. */
   /** `endMarked`: a thread's runtime posted its end mark, so its last message is still on the way if it has not arrived. */
   /** `orphans`: the child left children running, so its Worker stays until it says `gone`. */
@@ -226,6 +259,7 @@ export type FromWorker =
   /** An uncaught error or rejection, raw rather than a WireError: Chromium structured-clones an Error, which a worker_threads.Worker's 'error' event wants as itself, not a plain record. */
   | { readonly type: 'crash', readonly error: unknown }
   | { readonly type: 'ipc', readonly message: unknown }
+  | { readonly type: 'ipc-shim', readonly message: unknown }
   | { readonly type: 'disconnect' }
   | PipeMessage
   | OriginCarried

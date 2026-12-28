@@ -70,7 +70,10 @@ async function fetchText (layer: RouteLayer, address: string, timeout: number, r
       const location = answer.headers?.location as string | undefined
       if (answer.statusCode >= 300 && answer.statusCode < 400 && location !== undefined && redirects > 0) {
         answer.destroy()
-        resolve(fetchText(layer, new URL(location, url).href, timeout, redirects - 1))
+        const next = new URL(location, url)
+        // A script asked for securely is not fetched in the clear: whoever is on the way would write it.
+        if (url.protocol === 'https:' && next.protocol !== 'https:') { reject(new Error('the proxy script was sent to an address that is not secure')); return }
+        resolve(fetchText(layer, next.href, timeout, redirects - 1))
         return
       }
       if (answer.statusCode !== 200) {

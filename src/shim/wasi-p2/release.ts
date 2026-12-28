@@ -4,7 +4,7 @@
 // FIN behind every write queued on it, and time is the only fence past that: a transferred stream settles when a chunk
 // is posted, so a write cannot be seen to land. The handle is closed after the peer has ended its side or the grace
 // has passed, never sooner than the fence. A peer that takes nothing for the whole grace is given up on with a reset,
-// so that it never reads a cut stream as a whole one.
+// so that it never reads a cut stream as a whole one. The handle is closed whether or not the reset is ever answered.
 
 /** The least a socket that wrote waits after its writer's close before its handle is closed, whatever its peer has done. */
 const WRITE_FENCE_MS = 250
@@ -19,6 +19,8 @@ export interface WrittenSocket {
   readonly peerEnded: Promise<unknown>
   /** Closes the handle and gives up the read side. */
   readonly release: () => void
+  /** The handle's own reset (`TcpSocket.reset`), which drops a write under way; without it the writer is aborted. */
+  readonly reset?: (() => Promise<void>) | undefined
   readonly graceMs: number
   readonly fenceMs?: number
   /** When a write last settled, on `performance.now()`'s clock. */
@@ -36,7 +38,7 @@ async function within (promise: Promise<unknown>, ms: number): Promise<void> {
  * Settles once what was written has gone, or has been given up: the caller's program may end then. `release` follows
  * later, in the background.
  */
-export async function releaseBehindWrites ({ writer, peerEnded, release, graceMs, fenceMs = WRITE_FENCE_MS, lastProgress }: WrittenSocket): Promise<void> {
+export async function releaseBehindWrites ({ writer, peerEnded, release, reset, graceMs, fenceMs = WRITE_FENCE_MS, lastProgress }: WrittenSocket): Promise<void> {
   const began = performance.now()
   let timer: ReturnType<typeof setTimeout> | undefined
   writer.close().catch(() => {})
@@ -53,10 +55,11 @@ export async function releaseBehindWrites ({ writer, peerEnded, release, graceMs
   const gone = await Promise.race([closed, stalled])
   clearTimeout(timer)
   if (!gone) {
-    // The handle is closed only once the reset is in: a close that overtook it would end the peer's stream cleanly.
-    const reset = writer.abort(Object.assign(new Error('reset'), { code: 'reset' }))
-    void reset.catch(() => {}).then(release)
-    await within(reset, RESET_MS)
+    // The handle is closed once the reset is in: a close that overtook it would end the peer's stream cleanly. An abort
+    // waits for the write under way, which may never end, so the close waits for it one more grace and no longer.
+    const sent = reset !== undefined ? reset() : writer.abort(Object.assign(new Error('reset'), { code: 'reset' }))
+    void within(sent, graceMs).then(release)
+    await within(sent, RESET_MS)
     return
   }
   const fence = new Promise<void>((resolve) => { setTimeout(resolve, Math.min(fenceMs, graceMs)) })

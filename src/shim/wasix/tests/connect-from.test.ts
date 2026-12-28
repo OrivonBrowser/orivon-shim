@@ -73,4 +73,36 @@ describe('a connection of a bound socket', () => {
     await connected(family, 5000)
     expect(from).toEqual([undefined])
   })
+
+  it('leaves from another where the port the system chose is taken', async () => {
+    const taken = (localPort: number | undefined): boolean => localPort !== undefined
+    const from: Array<number | undefined> = []
+    const net = {
+      listen: async () => ({ connections: new ReadableStream(), localAddress: '0.0.0.0', localPort: 41_000, close: async () => {} }),
+      connect: async ({ localPort }: { localPort?: number }) => {
+        from.push(localPort)
+        if (taken(localPort)) throw Object.assign(new Error('limit'), { code: 'limit', platformCode: 'EADDRINUSE' })
+        return loopbackPair({ address: parseAddress('10.0.0.5')!, port: 40_000 }, peer)[0]
+      }
+    }
+    const family = new FamilyNet(net as unknown as SocketNet)
+    await connected(family, 0)
+    expect(from).toEqual([41_000, undefined])
+    from.length = 0
+    expect(await errnoOf(async () => await connected(family, 5000))).toBe(E.ADDRINUSE)
+    expect(from).toEqual([5000])
+  })
+
+  it('binds to port 0 where every granted port is in use, and connects', async () => {
+    const from: Array<number | undefined> = []
+    const net = {
+      listen: async () => { throw Object.assign(new Error('no free port in the granted range'), { code: 'limit', platformCode: 'EADDRINUSE' }) },
+      connect: async ({ localPort }: { localPort?: number }) => {
+        from.push(localPort)
+        return loopbackPair({ address: parseAddress('10.0.0.5')!, port: 40_000 }, peer)[0]
+      }
+    }
+    await connected(new FamilyNet(net as unknown as SocketNet), 0)
+    expect(from).toEqual([undefined])
+  })
 })

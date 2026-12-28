@@ -435,6 +435,8 @@ describe('webContents.setWindowOpenHandler', () => {
     return event
   }
 
+  const linkTo = (href: string, target: string | null) => ({ href, getAttribute: (name: string) => name === 'target' ? target : null })
+
   it('leaves window.open alone until a handler is set', () => {
     const { realm, contents } = make()
     const own = realm.open
@@ -492,7 +494,7 @@ describe('webContents.setWindowOpenHandler', () => {
     const asked: Details[] = []
     let action: 'allow' | 'deny' = 'deny'
     contents.setWindowOpenHandler((details) => { asked.push(details); return { action } })
-    const link = { href: 'https://example.com/out', target: '_BLANK' }
+    const link = linkTo('https://example.com/out', '_BLANK')
 
     const denied = click(link)
     realm.fire('click', denied)
@@ -504,10 +506,69 @@ describe('webContents.setWindowOpenHandler', () => {
     expect(allowed.prevented).toBe(0)
     expect(asked).toEqual(Array(2).fill({ url: 'https://example.com/out', frameName: '', features: '', disposition: 'foreground-tab', referrer: { url: '', policy: 'strict-origin-when-cross-origin' } }))
 
-    for (const quiet of [click({ href: 'https://example.com/in', target: '' }), click(null), click(link, { defaultPrevented: true }), click(link, { button: 1 })]) {
+    for (const quiet of [click(linkTo('https://example.com/in', null)), click(null), click(link, { defaultPrevented: true }), click(link, { button: 1 })]) {
       realm.fire('click', quiet)
       expect(quiet.prevented).toBe(0)
     }
     expect(asked).toHaveLength(2)
+  })
+
+  it('is asked about a link with a named target, a <base> target, a middle click and a modified one', () => {
+    const { realm, contents } = make()
+    const asked: Details[] = []
+    contents.setWindowOpenHandler((details) => { asked.push(details); return { action: 'deny' } })
+    const named = click(linkTo('https://example.com/named', 'other'))
+    realm.fire('click', named)
+    const middle = click(linkTo('https://example.com/middle', null), { button: 1 })
+    realm.fire('auxclick', middle)
+    const held = Object.assign(click(linkTo('https://example.com/held', '_self')), { ctrlKey: true })
+    realm.fire('click', held)
+    Object.assign(realm.document as object, { querySelector: (selector: string) => selector === 'base[target]' ? { getAttribute: () => '_blank' } : null })
+    const based = click(linkTo('https://example.com/based', null))
+    realm.fire('click', based)
+    expect([named, middle, held, based].map((event) => event.prevented)).toEqual([1, 1, 1, 1])
+    expect(asked.map(({ url, frameName, disposition }) => [url, frameName, disposition])).toEqual([
+      ['https://example.com/named', 'other', 'foreground-tab'],
+      ['https://example.com/middle', '', 'background-tab'],
+      ['https://example.com/held', '', 'background-tab'],
+      ['https://example.com/based', '', 'foreground-tab']
+    ])
+  })
+
+  it('leaves a link and a window.open that name a frame of the page to the browser', () => {
+    const { realm, contents } = make()
+    let asked = 0
+    contents.setWindowOpenHandler(() => { asked++; return { action: 'deny' } })
+    Object.assign(realm.document as object, { querySelectorAll: () => [{ getAttribute: (name: string) => name === 'name' ? 'preview' : null }] })
+    const inside = click(linkTo('https://example.com/in', 'preview'))
+    realm.fire('click', inside)
+    expect(open(realm, 'https://example.com/in', 'preview')).toBe(realm.popup)
+    expect([asked, inside.prevented]).toEqual([0, 0])
+  })
+
+  it('is asked about a form that names another window, clicked or submitted by code, and not about one that stays', () => {
+    const { realm, contents } = make()
+    const asked: Details[] = []
+    let sent = 0
+    class Form {
+      constructor (readonly attributes: Record<string, string>) {}
+      getAttribute (name: string): string | null { return this.attributes[name] ?? null }
+      submit (): void { sent++ }
+    }
+    Object.assign(realm, { HTMLFormElement: Form })
+    contents.setWindowOpenHandler((details) => { asked.push(details); return { action: 'deny' } })
+    const submit = (form: Form) => {
+      const event = { defaultPrevented: false, target: form, prevented: 0, preventDefault () { event.prevented++ } }
+      realm.fire('submit', event)
+      return event.prevented
+    }
+    const away = new Form({ target: '_blank', method: 'post', action: 'https://example.com/post' })
+    expect(submit(away)).toBe(1)
+    away.submit()
+    const stays = new Form({ method: 'post', action: '/here' })
+    expect(submit(stays)).toBe(0)
+    stays.submit()
+    expect(sent).toBe(1)
+    expect(asked.map(({ url }) => url)).toEqual(['https://example.com/post', 'https://example.com/post'])
   })
 })

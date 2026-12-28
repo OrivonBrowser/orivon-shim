@@ -1,6 +1,7 @@
 // What one family of programs may hold of the `resources` the app's manifest declares. The member of `orivon.app` read
 // here is newer than the contracts copy, and provisional.
 
+import { TAB_THREADS } from '../cpu-time.js'
 import { type Resources, UNDECLARED } from './limits.js'
 
 interface Source {
@@ -71,9 +72,8 @@ async function read (source: Source): Promise<Resources> {
  * computer's memory, at 6 MB a thread. PROVISIONAL: a count of what one tab holds on other computers would settle it.
  */
 export function threadCeiling (deviceMemory: number | undefined = (globalThis.navigator as { deviceMemory?: number } | undefined)?.deviceMemory): number {
-  const tab = 800
-  if (deviceMemory === undefined) return tab
-  return Math.min(tab, Math.max(64, Math.floor(deviceMemory * 1024 * 2 / 3 / 6)))
+  if (deviceMemory === undefined) return TAB_THREADS
+  return Math.min(TAB_THREADS, Math.max(64, Math.floor(deviceMemory * 1024 * 2 / 3 / 6)))
 }
 
 const told = new Set<string>()

@@ -5,6 +5,7 @@
 import { cutPages, measure, type Cut, type Measured } from './print-breaks.js'
 import { writePdf, type PdfLink, type PdfPage, type PdfPicture, type PdfWord } from './pdf-writer.js'
 import { loadSvg } from './page-picture.js'
+import { inertText } from './trusted-text.js'
 import type { PageView } from './page-picture-copy.js'
 import type { PictureSource } from './picture-source.js'
 import { PAPERS, type Sides } from './print-paper.js'
@@ -77,6 +78,14 @@ export function readPdfOptions (options: Record<string, any>): PdfSettings {
   return settings
 }
 
+/** Where the element a link inside the page names is: the fragment as written first, then decoded, as HTML looks it up. */
+export function targetOf (targets: ReadonlyMap<string, number>, href: string): number | undefined {
+  const fragment = href.slice(1)
+  const written = targets.get(fragment)
+  if (written !== undefined) return written
+  try { return targets.get(decodeURIComponent(fragment)) } catch { return undefined }
+}
+
 /** The pages of `count` that `ranges` ("1-5, 8, 11-") asks for, from 0. */
 export function pagesOf (ranges: string, count: number): number[] {
   if (ranges.trim() === '') return Array.from({ length: count }, (_, at) => at)
@@ -95,8 +104,10 @@ export function pagesOf (ranges: string, count: number): number[] {
 
 /** What a copy holds none of, or nothing in: taken out of one that another site's page has written. */
 const NEVER = 'script, iframe, frame, object, embed, link, meta, base'
-/** The document such a copy is put in: nothing loads there but the pictures and the fonts the copy holds. */
-const EMPTY = '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; font-src data:; style-src \'unsafe-inline\'">'
+/** Nothing loads where a copy is laid out but the pictures and the fonts the copy holds. */
+const HELD_ONLY = "default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'"
+/** The document a copy that is not the app's is put in. */
+const EMPTY = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${HELD_ONLY}">`
 
 /**
  * Lays an SVG document out in a hidden frame of the app's own origin, and hands its first element to `use`. One whose text is
@@ -111,18 +122,20 @@ async function laidOut<T> (host: Document, svg: string, width: number, height: n
   frame.setAttribute('aria-hidden', 'true')
   // Nothing in it runs: neither a handler written in the page's markup, a second time, nor one of a template.
   frame.setAttribute('sandbox', 'allow-same-origin')
+  // Set on the frame, since an SVG document at a `blob:` address has nowhere of its own to say it.
+  frame.setAttribute('csp', HELD_ONLY)
   frame.tabIndex = -1
   frame.style.cssText = `position:fixed!important;left:0!important;top:0!important;width:${String(width)}px!important;height:${String(height)}px!important;border:0!important;visibility:hidden!important;pointer-events:none!important;z-index:-1!important`
   try {
     await new Promise<void>((resolve) => {
       frame.addEventListener('load', () => { resolve() }, { once: true })
-      if (address === undefined) frame.srcdoc = EMPTY
+      if (address === undefined) frame.srcdoc = inertText(view, EMPTY)
       else frame.src = address
       host.documentElement.appendChild(frame)
     })
     const inner = frame.contentWindow as PageView | null
     if (apart && inner !== null) {
-      const { documentElement } = new view.DOMParser().parseFromString(svg, 'image/svg+xml')
+      const { documentElement } = new view.DOMParser().parseFromString(inertText(view, svg), 'image/svg+xml')
       for (const element of Array.from(documentElement.querySelectorAll(NEVER))) element.remove()
       for (const node of Array.from(inner.document.childNodes)) inner.document.removeChild(node)
       inner.document.append(inner.document.importNode(documentElement, true))
@@ -195,12 +208,13 @@ export interface PrintDeps {
 /** The header and the footer of a page, over its margins, laid out as the browser's own page for them lays them out. */
 function marginPage (host: Document, templates: { readonly top: string, readonly bottom: string }, values: Readonly<Record<string, string>>, width: number, height: number, margins: Sides): string {
   const made = host.implementation.createHTMLDocument('')
+  const view = host.defaultView ?? globalThis
   const header = made.createElement('div')
   const footer = made.createElement('div')
   header.id = 'header'
   footer.id = 'footer'
-  header.innerHTML = templates.top === '' ? '<div class="date text left"></div><div class="title text center"></div>' : templates.top
-  footer.innerHTML = templates.bottom === '' ? '<div class="url text left grow"></div><div class="text right"><span class="pageNumber"></span>/<span class="totalPages"></span></div>' : templates.bottom
+  header.innerHTML = inertText(view, templates.top === '' ? '<div class="date text left"></div><div class="title text center"></div>' : templates.top)
+  footer.innerHTML = inertText(view, templates.bottom === '' ? '<div class="url text left grow"></div><div class="text right"><span class="pageNumber"></span>/<span class="totalPages"></span></div>' : templates.bottom)
   const body = made.createElement('div')
   body.setAttribute('style', `display:flex;flex-direction:column;width:${String(width)}px;height:${String(height)}px;font:81.25% system-ui, sans-serif;line-height:normal`)
   const middle = made.createElement('div')
@@ -277,7 +291,7 @@ export async function printToPdf (deps: PrintDeps, settings: PdfSettings): Promi
     return page === -1 ? undefined : { page, y: placing.paper - placing.top - (top - (cuts[at] as Cut).top) * unit }
   }
   const linkOf = (href: string): PdfLink['to'] | undefined => {
-    if (href.startsWith('#')) { const top = measured.targets.get(decodeURIComponent(href.slice(1))); return top === undefined ? undefined : placeOf(top) }
+    if (href.startsWith('#')) { const top = targetOf(measured.targets, href); return top === undefined ? undefined : placeOf(top) }
     try { return new URL(href, ruled.base).href } catch { return undefined }
   }
 

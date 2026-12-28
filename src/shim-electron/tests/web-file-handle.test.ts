@@ -54,6 +54,20 @@ describe('a saved-to file as a FileHandle', () => {
     expect(await file.stat()).toEqual({ size: 6, isFile: true, isDirectory: false, mtimeMs: 42 })
   })
 
+  it('answers the size an open writer has reached without committing, so appends share one writer', async () => {
+    const web = fakeWebFile('one,')
+    const file = fileHandleFromWeb(web.handle)
+    for (const part of ['two,', 'three']) await file.write({ position: (await file.stat()).size, data: new TextEncoder().encode(part) })
+    expect(await file.stat()).toMatchObject({ size: 13, isFile: true })
+    expect(web.log).toEqual(['createWritable'])
+    await file.truncate(3)
+    expect((await file.stat()).size).toBe(3)
+    await file.truncate(13)
+    await file.close()
+    expect(web.committed().slice(0, 3)).toBe('one')
+    expect((await file.stat()).size).toBe(13)
+  })
+
   it('parallel writes share one writer instead of racing to open two', async () => {
     const web = fakeWebFile('')
     const file = fileHandleFromWeb(web.handle)
@@ -79,23 +93,41 @@ describe('a saved-to file as a FileHandle', () => {
     await expect(file.closed).resolves.toBeUndefined()
   })
 
-  it('a commit that throws keeps the pending writes, and the next commit tries them again', async () => {
-    let failures = 1
-    let committed = ''
-    let pending = ''
+  it.each(['write', 'truncate', 'close'] as const)('a save after a failed %s goes through a writer of its own, the failed one being lost', async (step) => {
+    let full = true
+    let committed = 'old'
+    let opened = 0
+    let aborted = 0
     const handle: WebFileHandle = {
       name: 'x', getFile: async () => new File([committed], 'x'),
-      createWritable: async () => ({
-        write: async ({ data }) => { pending += new TextDecoder().decode(data) },
-        truncate: async () => {},
-        close: async () => { if (failures-- > 0) throw Object.assign(new Error('disk full'), { name: 'QuotaExceededError' }); committed = pending }
-      })
+      createWritable: async () => {
+        opened++
+        let pending = committed
+        // As the platform's stream: once a call has failed, every later one on it fails too.
+        let failure: Error | undefined
+        const call = async (name: string, act: () => void): Promise<void> => {
+          if (failure === undefined && full && name === step) failure = Object.assign(new Error('disk full'), { name: 'QuotaExceededError' })
+          if (failure !== undefined) throw failure
+          act()
+        }
+        return {
+          write: async ({ data }) => { await call('write', () => { pending = new TextDecoder().decode(data) }) },
+          truncate: async () => { await call('truncate', () => { pending = '' }) },
+          close: async () => { await call('close', () => { committed = pending }) },
+          abort: async () => { aborted++ }
+        }
+      }
     }
     const file = fileHandleFromWeb(handle)
-    await file.write({ position: 0, data: new TextEncoder().encode('kept') })
-    await expect(file.sync()).rejects.toMatchObject({ code: 'limit' })
-    expect(committed).toBe('')
-    await file.sync()
-    expect(committed).toBe('kept')
+    const save = async (): Promise<void> => {
+      await file.truncate(0)
+      await file.write({ position: 0, data: new TextEncoder().encode('new') })
+      await file.sync()
+    }
+    await expect(save()).rejects.toMatchObject({ code: 'limit' })
+    full = false
+    expect(new TextDecoder().decode(await file.read({ position: 0, length: 3 }))).toBe('old')
+    await save()
+    expect([committed, opened, aborted]).toEqual(['new', 2, 1])
   })
 })

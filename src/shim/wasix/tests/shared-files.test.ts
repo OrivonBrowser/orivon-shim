@@ -116,9 +116,9 @@ describe('rmdir while another program writes', () => {
         await fs.rename(from, to)
       }
     }))
-    await makeDirectory(vfs, '/', '/d')
+    await makeDirectory(vfs, undefined, '/', '/d')
     intrude = async () => { await writeFile(join(root, 'd', 'precious'), 'data') }
-    await expect(removeDirectory(vfs, '/', '/d')).rejects.toMatchObject(refusal('ENOTEMPTY'))
+    await expect(removeDirectory(vfs, undefined, '/', '/d')).rejects.toMatchObject(refusal('ENOTEMPTY'))
     expect(await readFile(join(root, 'd', 'precious'), 'utf8')).toBe('data')
   })
 })
@@ -222,7 +222,7 @@ describe('a write at a place in a file that is open to append', () => {
 
   it('goes there once the file is deleted', async () => {
     const { vfs, file } = await appending()
-    await unlinkFile(vfs, '/', 'log')
+    await unlinkFile(vfs, undefined, '/', 'log')
     await file.overwrite(1, bytes('XY'))
     expect(await all(file)).toBe('aXYdef')
     await file.write(noCall, bytes('g'))
@@ -233,7 +233,7 @@ describe('a write at a place in a file that is open to append', () => {
   it('goes there once another file is renamed over it', async () => {
     const { vfs, root, file } = await appending()
     await put(vfs, '/other', 'the other')
-    await renamePath(vfs, '/', 'other', '/', 'log')
+    await renamePath(vfs, undefined, '/', 'other', '/', 'log')
     await file.overwrite(1, bytes('XY'))
     expect(await all(file)).toBe('aXYdef')
     await done(file)
@@ -244,7 +244,7 @@ describe('a write at a place in a file that is open to append', () => {
     for (let round = 0; round < 20; round++) {
       const { vfs, file } = await appending()
       await file.overwrite(0, bytes('a'))
-      await Promise.all([file.write(noCall, bytes('g')), unlinkFile(vfs, '/', 'log')])
+      await Promise.all([file.write(noCall, bytes('g')), unlinkFile(vfs, undefined, '/', 'log')])
       await file.overwrite(1, bytes('XY'))
       expect(await all(file)).toBe('aXYdefg')
       await done(file)
@@ -299,8 +299,8 @@ describe('more open files than the browser gives handles', () => {
     const gone = await open(vfs, '/gone')
     const old = await open(vfs, '/old')
     const many = []
-    await unlinkFile(vfs, '/', '/gone')
-    await renamePath(vfs, '/', '/new', '/', '/old')
+    await unlinkFile(vfs, undefined, '/', '/gone')
+    await renamePath(vfs, undefined, '/', '/new', '/', '/old')
     for (let i = 0; i < 60; i++) many.push(await open(vfs, `/m${i}`, CREAT, WRITE))
     expect(text(await gone.read(noCall, 100))).toBe('removed')
     expect(text(await old.read(noCall, 100))).toBe('replaced')
@@ -319,7 +319,7 @@ describe('more open files than the browser gives handles', () => {
     const { vfs } = await world()
     for (let i = 0; i < 64; i++) {
       await open(vfs, `/f${i}`, CREAT, WRITE)
-      await unlinkFile(vfs, '/', `/f${i}`)
+      await unlinkFile(vfs, undefined, '/', `/f${i}`)
     }
     const started = performance.now()
     await expect(open(vfs, '/one-more', CREAT, WRITE)).rejects.toMatchObject(refusal('EMFILE'))
@@ -340,36 +340,36 @@ describe('paths', () => {
   it('refuses .. and . after what is no folder', async () => {
     const { vfs } = await world()
     await put(vfs, '/file', 'x')
-    await expect(vfs.stat('/', 'nothing/../file', true)).rejects.toMatchObject(refusal('ENOENT'))
-    await expect(vfs.stat('/', 'file/../file', true)).rejects.toMatchObject(refusal('ENOTDIR'))
+    await expect(vfs.stat('/', 'nothing/../file', true, undefined)).rejects.toMatchObject(refusal('ENOENT'))
+    await expect(vfs.stat('/', 'file/../file', true, undefined)).rejects.toMatchObject(refusal('ENOTDIR'))
     await expect(open(vfs, 'file/.')).rejects.toMatchObject(refusal('ENOTDIR'))
-    await expect(makeDirectory(vfs, '/', 'nothing/.')).rejects.toMatchObject(refusal('ENOENT'))
-    await makeDirectory(vfs, '/', '/d')
-    expect((await vfs.stat('/', 'd/../file', true)).size).toBe(1n)
+    await expect(makeDirectory(vfs, undefined, '/', 'nothing/.')).rejects.toMatchObject(refusal('ENOENT'))
+    await makeDirectory(vfs, undefined, '/', '/d')
+    expect((await vfs.stat('/', 'd/../file', true, undefined)).size).toBe(1n)
   })
 
   it('does not show a program the folders the shim keeps, in any case of letters', async () => {
     const { vfs, root } = await world()
     await put(vfs, '/a', 'x')
-    await makeSymlink(vfs, 'a', '/', '/l')
+    await makeSymlink(vfs, undefined, 'a', '/', '/l')
     for (const path of ['/.orivon-shim-links', '/.ORIVON-SHIM-ROOT', `/orivon/app/.orivon-shim-links/${entryNameFor('l')}`]) {
-      await expect(vfs.stat('/', path, true)).rejects.toMatchObject(refusal('ENOENT'))
+      await expect(vfs.stat('/', path, true, undefined)).rejects.toMatchObject(refusal('ENOENT'))
     }
-    await expect(renamePath(vfs, '/', '/.orivon-shim-links', '/', '/gone')).rejects.toMatchObject(refusal('ENOENT'))
+    await expect(renamePath(vfs, undefined, '/', '/.orivon-shim-links', '/', '/gone')).rejects.toMatchObject(refusal('ENOENT'))
     expect(existsSync(join(root, LINK_DIR))).toBe(true)
   })
 
   it('refuses a link target past PATH_MAX', async () => {
     const { vfs } = await world()
-    await expect(makeSymlink(vfs, 'x/'.repeat(2049), '/', '/l')).rejects.toMatchObject(refusal('ENAMETOOLONG'))
+    await expect(makeSymlink(vfs, undefined, 'x/'.repeat(2049), '/', '/l')).rejects.toMatchObject(refusal('ENAMETOOLONG'))
   })
 
   it('moves a working folder with its rename', async () => {
     const { vfs } = await world()
-    await makeDirectory(vfs, '/', '/a')
+    await makeDirectory(vfs, undefined, '/', '/a')
     let cwd = '/orivon/app/a'
     vfs.onMoved = (moved) => { cwd = moved(cwd) }
-    await renamePath(vfs, '/', '/a', '/', '/b')
+    await renamePath(vfs, undefined, '/', '/a', '/', '/b')
     expect(cwd).toBe('/orivon/app/b')
   })
 })

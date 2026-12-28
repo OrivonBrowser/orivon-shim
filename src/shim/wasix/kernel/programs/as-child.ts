@@ -2,7 +2,8 @@
 // folder, making a pipe. This answers such a call for a table and a folder that no running thread has yet, by handing
 // the other part's own function a memory with the path written in it.
 
-import { encodeUtf8, GuestMemory } from '../../../wasi/memory.js'
+import { bytesOfText } from '../../../fs/name-bytes.js'
+import { GuestMemory } from '../../../wasi/memory.js'
 import { PathError } from '../../../wasi/fds.js'
 import type { Call, CallFunction, DescriptorTable, Process } from '../types.js'
 import { NEVER } from '../types.js'
@@ -37,7 +38,7 @@ export function scratch (call: Call, fds: DescriptorTable, cwd: string): Scratch
   return {
     call: { kernel: call.kernel, process, fds, thread: call.thread, memory, wait: async (sources, check, options) => await call.wait(sources, check, options) },
     text (value) {
-      const bytes = encodeUtf8(value)
+      const bytes = bytesOfText(value)
       const at = place(bytes.length + 1)
       memory.bytes(at, bytes.length).set(bytes)
       return [at, bytes.length]

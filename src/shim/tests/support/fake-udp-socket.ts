@@ -11,6 +11,8 @@ export interface FakeUdpSocket {
   readonly sent: Datagram[]
   /** Simulates an inbound datagram arriving from the network. */
   deliver (datagram: Datagram): void
+  /** Simulates the broker refusing a datagram. */
+  refuse (refusal: SendRefusal): void
   closed (): boolean
 }
 
@@ -25,7 +27,8 @@ export function createFakeUdpSocket (opts: { localAddress?: string, localPort?: 
     write (datagram) { sent.push(datagram) }
   })
 
-  const refusals = new ReadableStream<SendRefusal>({ start () {} })
+  let refusalController!: ReadableStreamDefaultController<SendRefusal>
+  const refusals = new ReadableStream<SendRefusal>({ start (controller) { refusalController = controller } })
 
   let didClose = false
   const socket: UdpSocket = {
@@ -45,6 +48,7 @@ export function createFakeUdpSocket (opts: { localAddress?: string, localPort?: 
     socket,
     sent,
     deliver: (datagram) => readableController.enqueue(datagram),
+    refuse: (refusal) => refusalController.enqueue(refusal),
     closed: () => didClose
   }
 }

@@ -40,6 +40,7 @@ import { readdirSync } from 'fs'
 import { clearScreenDown, cursorTo, moveCursor } from '../polyfills/readline-callbacks.js'
 import { kSetLine } from '../polyfills/readline-interface.js'
 import { commonPrefix, kSubstringSearch } from '../polyfills/readline-utils.js'
+import { listedKeys } from '../polyfills/listed-keys.js'
 
 // The two tests of an identifier's code points are in the package but not in its types.
 const { isIdentifierChar, isIdentifierStart } = acorn as unknown as { isIdentifierChar: (code: number) => boolean, isIdentifierStart: (code: number) => boolean }
@@ -407,7 +408,7 @@ function isNotLegacyObjectPrototypeMethod (str: string): boolean {
 
 /** The own string-keyed names of `obj`, enumerable or not, with no array index: what the engine's `GetOwnNonIndexProperties` answers. */
 function getOwnNonIndexProperties (obj: object): string[] {
-  return Object.getOwnPropertyNames(obj).filter((name) => !(/^(?:0|[1-9]\d*)$/.test(name) && Number(name) < 2 ** 32 - 1))
+  return listedKeys(obj).filter((name): name is string => typeof name === 'string' && !(/^(?:0|[1-9]\d*)$/.test(name) && Number(name) < 2 ** 32 - 1))
 }
 
 function filteredOwnPropertyNames (obj: Any): string[] {

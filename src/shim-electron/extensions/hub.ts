@@ -16,6 +16,8 @@ export interface Context {
   readonly message: Set<Function>
   readonly connect: Set<Function>
   readonly ports: Set<Port>
+  /** What takes off the listeners the context put on what outlives it. */
+  readonly ended: Array<() => void>
   dead: boolean
   /** Answers once the context has run its scripts, so a message waits for its listeners. */
   readonly ready: Promise<void>
@@ -29,8 +31,17 @@ export function copyFor (context: Context, value: unknown): unknown {
   return text === undefined ? undefined : context.json().parse(text)
 }
 
-export function newContext (given: Omit<Context, 'message' | 'connect' | 'ports' | 'dead'>): Context {
-  return { ...given, message: new Set(), connect: new Set(), ports: new Set(), dead: false }
+export function newContext (given: Omit<Context, 'message' | 'connect' | 'ports' | 'ended' | 'dead'>): Context {
+  return { ...given, message: new Set(), connect: new Set(), ports: new Set(), ended: [], dead: false }
+}
+
+/** A context whose page went, or whose extension was unloaded: the other end of each port hears it, and nothing keeps it. */
+export function end (contexts: Set<Context>, context: Context): void {
+  if (context.dead) return
+  for (const port of [...context.ports]) port.disconnect()
+  context.dead = true
+  contexts.delete(context)
+  for (const off of context.ended.splice(0)) off()
 }
 
 export interface Port {
@@ -126,7 +137,7 @@ export function connect (from: Context, targets: readonly Context[], name: strin
           for (const other of others()) {
             if (!other.open) continue
             // A port with several receivers closes for the caller only once they all have.
-            if (made !== own && others().some((each) => each !== made && each.open)) continue
+            if (made !== own && sides.some((each) => each !== made && each.open)) continue
             other.context.task(() => { other.open = false; other.context.ports.delete(other.port); fire(other.context, other.disconnect, other.port) })
           }
         })

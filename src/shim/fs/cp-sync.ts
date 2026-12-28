@@ -6,6 +6,8 @@
 import { dirname, isAbsolute, join } from 'path/posix'
 import { codedError } from '../node-errors.js'
 import { doCopyFileSync } from './copy-sync.js'
+import { isPicked } from './sync-target.js'
+import { sameFile } from './picked.js'
 import {
   doLstatSync, doMkdirSync, doReaddirSync, doReadlinkSync, doStatSync, doSymlinkSync, doUnlinkSync, doUtimesSync, findStatSync
 } from './core-sync.js'
@@ -56,7 +58,7 @@ function checkPaths (src: string, dest: string, opts: ResolvedCpOptions): void {
   }
   const srcIsDir = found.stat.isDirectory
   if (target !== undefined) {
-    if (target.identity === found.identity) throw plain('ERR_FS_CP_EINVAL', `src and dest cannot be the same ${dest}`)
+    if (sameFile(target.identity, found.identity)) throw plain('ERR_FS_CP_EINVAL', `src and dest cannot be the same ${dest}`)
     // A link at the destination is a non-directory here, even one that leads to a folder.
     const targetIsDir = findStatSync(dest, 'lstat', API, false).stat.isDirectory
     if (srcIsDir && !targetIsDir) throw plain('ERR_FS_CP_DIR_TO_NON_DIR', `Cannot overwrite non-directory ${dest} with directory ${src}`)
@@ -72,7 +74,7 @@ function checkPaths (src: string, dest: string, opts: ResolvedCpOptions): void {
       } catch {
         break
       }
-      if (above.identity === found.identity) throw plain('ERR_FS_CP_EINVAL', `Cannot copy ${folder} to a subdirectory of self ${dest}`)
+      if (sameFile(above.identity, found.identity)) throw plain('ERR_FS_CP_EINVAL', `Cannot copy ${folder} to a subdirectory of self ${dest}`)
     }
     if (!opts.recursive) throw plain('ERR_FS_EISDIR', `Recursive option not enabled, cannot copy a directory: ${folder}`)
   }
@@ -98,7 +100,8 @@ function copyOne (src: string, dest: string, opts: ResolvedCpOptions): void {
 function onFile (destStat: NodeStats | undefined, src: string, dest: string, opts: ResolvedCpOptions, viaFolder: boolean): void {
   if (destStat === undefined) return copyOne(src, dest, opts)
   if (opts.force) {
-    doUnlinkSync(dest)
+    // As cp.ts: a picked file is written over where it is.
+    if (!isPicked(dest)) doUnlinkSync(dest)
     return copyOne(src, dest, opts)
   }
   if (!opts.errorOnExist) return

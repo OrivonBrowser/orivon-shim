@@ -6,10 +6,12 @@
 import type { Datagram, UdpSocket as OrivonUdpSocket } from '../../contracts/handles.js'
 import {
   type IpAddressFamily, type IpSocketAddress, type ResolvedNames, type SocketNet,
-  addressOf, formatAddress, isIpv4Mapped, isUnspecified, reportedAddress, scopeOf, socketFailure
+  addressOf, formatAddress, isIpv4Mapped, isUnspecified, reportedAddress, socketFailure
 } from './addresses.js'
 import { Pollable, Signal } from './io.js'
-import { openAtScope } from '../bind-scope.js'
+import { openBound } from '../bind-scope.js'
+import { bindTargetOf } from './bind-target.js'
+import { DatagramNames } from './by-name.js'
 import { portReleased, releasingPort } from '../port-releases.js'
 
 interface IncomingDatagram { data: Uint8Array, remoteAddress: IpSocketAddress }
@@ -35,14 +37,14 @@ export class IncomingDatagramStream {
   readonly #signal = new Signal()
   #failure: unknown
 
-  constructor (socket: OrivonUdpSocket, family: IpAddressFamily, remote: IpSocketAddress | undefined) {
+  constructor (socket: OrivonUdpSocket, names: DatagramNames, family: IpAddressFamily, remote: IpSocketAddress | undefined) {
     void (async () => {
       const reader = socket.readable.getReader()
       try {
         for (;;) {
           const { done, value } = await reader.read()
           if (done) break
-          const from = reportedAddress(value.address, value.port, family)
+          const from = reportedAddress(names.sender(value.address, value.port), value.port, family)
           if ((remote !== undefined && !sameAddress(from, remote)) || this.#queue.length >= RECEIVE_QUEUE) continue
           this.#queue.push({ data: value.data, remoteAddress: from })
           this.#signal.notify()
@@ -66,18 +68,32 @@ export class IncomingDatagramStream {
 
 export class OutgoingDatagramStream {
   readonly #writer: WritableStreamDefaultWriter<Datagram>
-  readonly #names: ResolvedNames
+  readonly #names: DatagramNames
   readonly #family: IpAddressFamily
   readonly #remote: IpSocketAddress | undefined
   readonly #signal = new Signal()
   #inFlight = 0
   #failure: unknown
 
-  constructor (socket: OrivonUdpSocket, names: ResolvedNames, family: IpAddressFamily, remote: IpSocketAddress | undefined) {
+  constructor (socket: OrivonUdpSocket, names: DatagramNames, family: IpAddressFamily, remote: IpSocketAddress | undefined) {
     this.#writer = socket.writable.getWriter()
     this.#names = names
     this.#family = family
     this.#remote = remote
+    void this.#resendRefused(socket)
+  }
+
+  /** A refused datagram is lost without an error here, unless the name its address came from still reaches it. */
+  async #resendRefused (socket: OrivonUdpSocket): Promise<void> {
+    const reader = socket.refusals.getReader()
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        const asked = this.#names.refused(value)
+        if ('resend' in asked) for (const datagram of asked.resend) this.#writer.write(datagram).catch((error: unknown) => { this.#failure = socketFailure(error) })
+      }
+    } catch {}
   }
 
   checkSend (): bigint {
@@ -100,7 +116,7 @@ export class OutgoingDatagramStream {
       const to = destinations[index] as IpSocketAddress
       const address = addressOf(to)
       this.#inFlight++
-      void this.#writer.write({ data: datagram.data.slice(), address: this.#names.hostFor(address), port: to.val.port, family: address.tag === 'ipv4' ? 'IPv4' : 'IPv6' })
+      void this.#writer.write(this.#names.addressed({ data: datagram.data.slice(), address: formatAddress(address), port: to.val.port, family: address.tag === 'ipv4' ? 'IPv4' : 'IPv6' }))
         .catch((error: unknown) => { this.#failure = socketFailure(error) })
         .finally(() => {
           this.#inFlight--
@@ -153,7 +169,7 @@ export class UdpSocket {
     this.#pending = (async () => {
       if (before !== undefined) await before
       if (this.#dropped()) return
-      const socket = await openAtScope((scope) => this.#net.udpBind({ port, scope }), scopeOf(addressOf(localAddress)))
+      const socket = await openBound((scope, chosen) => this.#net.udpBind({ port, scope, ...chosen }), bindTargetOf(addressOf(localAddress)))
       // Dropped meanwhile: the port is let go rather than held until the child exits.
       if (this.#dropped()) await socket.close().catch(() => {})
       else this.#socket = socket
@@ -175,7 +191,8 @@ export class UdpSocket {
     if (remoteAddress !== undefined) checkRemote(remoteAddress, this.#family)
     this.#streamed = true
     this.#remote = remoteAddress
-    return [new IncomingDatagramStream(this.#socket, this.#family, remoteAddress), new OutgoingDatagramStream(this.#socket, this.#names, this.#family, remoteAddress)]
+    const names = new DatagramNames(this.#names)
+    return [new IncomingDatagramStream(this.#socket, names, this.#family, remoteAddress), new OutgoingDatagramStream(this.#socket, names, this.#family, remoteAddress)]
   }
 
   localAddress (): IpSocketAddress {

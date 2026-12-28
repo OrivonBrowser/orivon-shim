@@ -1,13 +1,17 @@
 // Picked handles over a real folder, so what a pick holds and writes is judged against what Node reads of the same files.
 
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync, promises } from 'node:fs'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import type { DirectoryHandle, FileHandle } from '../../../contracts/handles.js'
 
 export const stat = (at: string) => {
   const stats = statSync(at)
   return { size: stats.size, isFile: stats.isFile(), isDirectory: stats.isDirectory(), mtimeMs: stats.mtimeMs }
 }
+
+/** Every path under `root`, sorted, with `/` between its names on every system, as the shim writes them. */
+export const tree = (root: string): string[] =>
+  (readdirSync(root, { recursive: true }) as string[]).map((name) => name.replaceAll(sep, '/')).sort()
 
 export function fileHandle (at: string): FileHandle {
   return {
@@ -47,6 +51,7 @@ export function directoryHandle (root: string): DirectoryHandle {
     writeFile: async (path: string, data: Uint8Array) => { await promises.writeFile(of(path), data) },
     mkdir: async (path: string, opts?: { recursive?: boolean }) => { await promises.mkdir(of(path), opts) },
     rm: async (path: string, opts?: { recursive?: boolean }) => { await promises.rm(of(path), opts) },
+    rmdir: async (path: string) => { await promises.rmdir(of(path)) },
     rename: async (from: string, to: string) => { await promises.rename(of(from), of(to)) },
     open: async (path: string, flags: string) => {
       const handle = await promises.open(of(path), flags)

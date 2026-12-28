@@ -12,6 +12,7 @@
 // connection runs the shim's own TLS (../tls-engine/README.md), so every option,
 // event and method of Node's server works.
 
+import { planConnect, type LookupPlan } from './connect-lookup.js'
 import { Socket, kDial, socketOptionsFrom, type NetDialFn, type SocketOptions } from './socket.js'
 import { born, rootFrame } from './frames.js'
 import { Server as NetServer, kSecureAccept, kListenKind, type NetListenFn, type SecureAcceptFn, type ServerOptions } from './server.js'
@@ -31,14 +32,15 @@ import { isIP } from './isip.js'
 import { refusedConnect } from './refused.js'
 import { refuseShim, type OrivonShimError } from '../errors.js'
 import { otherTlsMember } from './module-refusals.js'
-import { frameHere, fromEventLoop, throwUncaught } from '../uncaught.js'
+import { ConnectAbandoned } from './connect-lookup.js'
+import { frameHere, fromEventLoop, throwUncaught, uncaughtIsTaken } from '../uncaught.js'
 import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import { pinNames } from '../pin-names.js'
 import { checkServerIdentity } from './tls-identity.js'
 import { SecureContext, convertALPNProtocols, getCiphers, tlsExports } from './tls-context.js'
 import { createSecureContext } from '../tls-engine/secure-context.js'
-import { X509Certificate } from '../polyfills/crypto-x509.js'
+import { X509Certificate, certificateFromDer } from '../polyfills/crypto-x509.js'
 import { nodePeerCertificate, planTls, verdictFor, type TlsPlan, type TlsVerdict } from './tls-options.js'
 import { isVerificationCode, verificationError } from './tls-verify-errors.js'
 import { getCACertificates } from './tls-ca-certificates.js'
@@ -70,6 +72,15 @@ interface HandshakeState {
 }
 
 /**
+ * An address as `servername` is not sent, so the browser would check the certificate for `host`. Where the two differ
+ * and the app has no check of its own, Node's default one runs here, on the address.
+ */
+function identityPlan (plan: TlsPlan, servername: unknown, host: string): TlsPlan {
+  if (plan.checkServerIdentity !== undefined || typeof servername !== 'string' || isIP(servername) === 0 || servername === host) return plan
+  return { ...plan, broker: { ...plan.broker, rejectUnauthorized: false }, checkServerIdentity }
+}
+
+/**
  * The dial a TLSSocket connects through: connectSecure with the planned
  * options, then the verdict. A failing verdict closes the handle and rejects
  * the dial, so net.Socket's queued writes never reach an unverified peer --
@@ -79,24 +90,33 @@ function secureDial (dial: SecureDialFn, plan: TlsPlan | OrivonShimError, state:
   return async ({ host, port, signal, localPort }) => {
     if (plan instanceof Error) throw plan
     const servername = servernameNow()
+    const held = identityPlan(plan, servername, host)
     // `app.importCertificate`'s choice (`src/shim-electron/client-certificates.ts`), for a request Chromium would make
     // in Electron that brings no certificate of its own.
     const choose = chromium && plan.broker.cert === undefined && plan.broker.pfx === undefined
       ? (globalThis as { [key: symbol]: ((host: string, port: number) => Promise<{ pfx: Uint8Array, passphrase: string } | undefined>) | undefined })[Symbol.for('orivon.tls.clientCertificate')]
       : undefined
     const chosen = choose === undefined ? undefined : await choose(typeof servername === 'string' && servername !== '' ? servername : host, port)
-    const handle = await dial({ ...plan.broker, ...chosen, host, port, ...(signal === undefined ? {} : { signal }), ...(localPort === undefined ? {} : { localPort }) })
+    const handle = await dial({ ...held.broker, ...chosen, host, port, ...(signal === undefined ? {} : { signal }), ...(localPort === undefined ? {} : { localPort }) })
+    // Given up while the browser dialled: the socket may be on another connect by now, whose peer this one is not.
+    if (signal?.aborted === true) {
+      handle.close().catch(() => {})
+      throw new ConnectAbandoned()
+    }
     // Node checks identity against `servername || host`.
     const identity = typeof servername === 'string' && servername !== '' ? servername : host
-    const verdict = verdictFor(handle, plan, identity)
+    const verdict = verdictFor(handle, held, identity)
     state.handle = handle
     state.verdict = verdict
     if (verdict.thrown !== undefined) {
       // Node does not catch what a check throws (../net/tests/tls-identity-failure.test.ts): it is the process's uncaught
-      // exception, and the socket stays open without a verdict, whatever `rejectUnauthorized` says. What was written
-      // before the check is written, as it is there.
+      // exception. A listener that takes it finds the socket open without a verdict, what was written before the check
+      // written, as there. With none, Node's process ends: here the unchecked connection closes before a byte leaves.
+      const taken = uncaughtIsTaken()
       throwUncaught(verdict.thrown.value)
-      return handle
+      if (taken) return handle
+      handle.close().catch(() => {})
+      throw new ConnectAbandoned()
     }
     if (verdict.error !== undefined) {
       state.failure = verdict.error
@@ -287,9 +307,14 @@ class NodeTLSSocket extends Socket {
     return this
   }
 
-  /** The browser verifies the certificate for the name it is dialled by, so this socket never dials an address of its own choosing. */
-  protected override resolvePlan (): undefined {
-    return undefined
+  /**
+   * The browser verifies the certificate for the name it is dialled by, so this socket never dials an address of its own
+   * choosing: an app's own `lookup` is asked about the name (`connect-lookup.ts`), and `family` is not applied.
+   */
+  protected override resolvePlan (options: ConnectTarget, host: string): LookupPlan | undefined {
+    if (options.lookup === undefined || options.lookup === null) return undefined
+    const plan = planConnect(options, host)
+    return plan?.custom === true ? { ...plan, byName: true } : undefined
   }
 
   /** A TLS connection is a TCP handle with a TLS one over it, which is what reads it. */
@@ -378,13 +403,17 @@ class NodeTLSSocket extends Socket {
   /** The peer's certificate as `crypto.X509Certificate`; undefined when it showed none, or once destroyed. */
   getPeerX509Certificate (): X509Certificate | undefined {
     const raw = this.destroyed ? undefined : this.getPeerCertificate()?.raw
-    return raw === undefined ? undefined : new X509Certificate(raw as Buffer)
+    return raw === undefined ? undefined : certificateFromDer(raw as Buffer)
   }
 
   /** Our own certificate as `crypto.X509Certificate`; undefined when there is none, or once destroyed. */
   getX509Certificate (): X509Certificate | undefined {
     if (this.destroyed) return undefined
-    const raw = this.engine === undefined ? this.tlsOptions.cert : this.engine.certificate().raw
+    if (this.engine !== undefined) {
+      const der = this.engine.certificate().raw as Buffer | undefined
+      return der === undefined ? undefined : certificateFromDer(der)
+    }
+    const raw = this.tlsOptions.cert
     const one = Array.isArray(raw) ? raw[0] : raw
     return one === undefined || one === null ? undefined : new X509Certificate(one as Buffer)
   }

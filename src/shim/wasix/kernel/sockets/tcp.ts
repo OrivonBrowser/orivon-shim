@@ -6,9 +6,10 @@
 import type { TcpServer, TcpSocket as NetSocket } from '../../../../contracts/handles.js'
 import { addressGot, isLoopback, isUnspecified, parseAddress, type SocketNet } from '../../../wasi-p2/addresses.js'
 import { openAtScope } from '../../../bind-scope.js'
+import { dialResolvedAddress } from '../../../wasi-p2/by-name.js'
 import type { BindScope } from '../../../../contracts/index.js'
 import { bindPlace, ipFamily, listenOn, noIPv6, takesFamily } from '../browser-members.js'
-import { connectFromPort } from '../../../from-port.js'
+import { connectFromPort, portDenied, portTaken } from '../../../from-port.js'
 import { portReleased } from '../../../port-releases.js'
 import type { Call, Readiness } from '../types.js'
 import { AcceptQueue } from './accept-queue.js'
@@ -20,7 +21,7 @@ import { E, fail, failWith, socketErrno } from './errnos.js'
 import type { FamilyNet, Target } from './family.js'
 import { loopbackPair } from './loopback.js'
 import { Option, SocketOptions } from './options.js'
-import { isOwn } from './local-addresses.js'
+import { isElsewhere, isOwn } from './local-addresses.js'
 import { type ReceiveFlags, type Received, type SendFlags, NONBLOCK, SOCKET_STREAM, STATUS, Socket } from './socket.js'
 
 function joined (parts: readonly Uint8Array[], length: number): Uint8Array {
@@ -49,6 +50,8 @@ export class TcpSocket extends Socket {
   #outside: TcpOutside | undefined
   /** The port a bind named, or a listener outside picked: what a connect of this socket goes out from. */
   #ownPort: number | undefined
+  /** The system chose the port (a bind to port 0), so a connection may leave from another where this one is taken. */
+  #anyPort = false
   /** Why there is no outside listener under a bound socket: 0 where there is one, or none was asked yet. */
   #refused = 0
   /** Set while a bound socket has not asked for its outside listener: a bind to a named port asks at listen. */
@@ -160,7 +163,11 @@ export class TcpSocket extends Socket {
     if (familyOf(at.address) !== family) fail('INVAL')
     if (family === 6 && this.options.flag(Option.ONLY_V6) && unmapped(at.address).tag === 'ipv4') fail('INVAL')
     if (!await isOwn(this.net, at.address)) fail('ADDRNOTAVAIL')
-    await this.#exclusive(async () => { await this.#openPort(at) })
+    await this.#exclusive(async () => {
+      // Another bind may have finished while the address was looked up.
+      if (this.#state !== 'idle') fail('INVAL')
+      await this.#openPort(at)
+    })
   }
 
   /** Runs `work` as the only bind or listen there is, after any on its way. */
@@ -186,6 +193,7 @@ export class TcpSocket extends Socket {
     const shares = (): boolean => this.options.flag(Option.REUSE_ADDR) && this.#state !== 'listening'
     let release = port === 0 ? undefined : this.net.hold({ protocol: 'tcp', local: at, owner: this, reusePort, shares, onlyV6: this.options.flag(Option.ONLY_V6) })
     this.#ownPort = port === 0 ? undefined : port
+    this.#anyPort = port === 0
     if (port === 0) {
       ({ port, address } = await this.#listenOutside(at))
       if (port === 0) port = this.net.virtualPort('tcp')
@@ -199,14 +207,16 @@ export class TcpSocket extends Socket {
 
   /** The listener others reach, or why there is none; answers where it is, port 0 where there is none. */
   async #listenOutside (at: Endpoint): Promise<Endpoint> {
-    this.#asked = true
     const net = this.net.net
     if (net === undefined) {
+      this.#asked = true
       this.#refused = E.NETUNREACH as number
       return at
     }
-    const scope: BindScope = isLoopback(unmapped(at.address)) ? 'local' : 'network'
+    const scope: BindScope = this.options.onLoopbackDevice || isLoopback(unmapped(at.address)) ? 'local' : 'network'
     const found = await this.net.outside.once(`tcp:${at.port}`, async () => await this.#openOutside(net, at, scope))
+    // Answered: a request that threw is made again by the next listen.
+    this.#asked = true
     if (found === undefined) return at
     if (this.released) {
       found.leave(this)
@@ -214,7 +224,8 @@ export class TcpSocket extends Socket {
     }
     this.#outside = found
     this.net.tellOfWiderReach(at.address, found.server.localPort, found.server.localAddress)
-    return { address: seenBy(this.#ip(), addressGot(unmapped(at.address), found.server.localAddress)), port: found.server.localPort }
+    const address = this.options.onLoopbackDevice ? at.address : seenBy(this.#ip(), addressGot(unmapped(at.address), found.server.localAddress))
+    return { address, port: found.server.localPort }
   }
 
   /** The family's listener on the port, joined, or a new one; undefined where the port may not be listened on outside. */
@@ -223,27 +234,36 @@ export class TcpSocket extends Socket {
     // A browser without IPv6 opens IPv4 under any address, as before.
     if (ip !== 'ipv4' && !await takesFamily(net, 'tcp')) ip = 'ipv4'
     const ports = this.net.outside.tcp
-    const held = at.port === 0 ? undefined : ports.get(at.port, ip)
+    // Kept to the loopback, no address of another interface is opened.
+    const where = isStandIn(at.address) || (unmapped(at.address).tag === 'ipv6' && ip === 'ipv4') || (this.options.onLoopbackDevice && !isLoopback(unmapped(at.address))) ? {} : bindPlace(unmapped(at.address))
+    const place = `${scope} ${where.address ?? ''}`
+    const held = at.port === 0 ? undefined : ports.get(at.port, ip, (each) => each.serves(place))
     // Sharing was settled when the port was bound. One that only waits for its last connections is taken up again.
-    if (held !== undefined && (held.used || held.covers(scope))) {
+    if (held !== undefined) {
       held.join(this)
       return held
     }
     let server: TcpServer
     try {
       await portReleased('tcp', at.port)
-      const place = isStandIn(at.address) || (unmapped(at.address).tag === 'ipv6' && ip === 'ipv4') ? {} : bindPlace(unmapped(at.address))
       // A site with the local grant alone is given the loopback, which names no other address.
-      server = await openAtScope((s) => listenOn(net, at.port, s, ip, s === 'local' && scope === 'network' ? {} : place), scope)
+      server = await openAtScope((s) => listenOn(net, at.port, s, ip, s === 'local' && scope === 'network' ? {} : where), scope)
     } catch (error) {
       const absent = noIPv6(error)
       if (absent !== undefined) fail(absent)
       const errno = socketErrno(error)
-      if (errno !== E.ACCES) failWith(errno)
-      this.#refused = errno
+      // The computer opens one of the two alone: they share it, and each still hears only what its own address is sent.
+      const beside = errno === E.ADDRINUSE ? ports.get(at.port, ip, (each) => each.used) : undefined
+      if (beside !== undefined) {
+        beside.join(this)
+        return beside
+      }
+      // A bind to port 0 never finds its port taken on Linux: here it asks for one of the granted ports, and all are in use.
+      if (errno !== E.ACCES && !(errno === E.ADDRINUSE && at.port === 0)) failWith(errno)
+      this.#refused = E.ACCES as number
       return undefined
     }
-    const found: TcpOutside = new TcpOutside(server, scope, () => { ports.delete(server.localPort, ip, found) })
+    const found: TcpOutside = new TcpOutside(server, place, () => { ports.delete(server.localPort, ip, found) })
     ports.set(server.localPort, ip, found)
     found.join(this)
     return found
@@ -275,7 +295,7 @@ export class TcpSocket extends Socket {
     }
     this.#withdraw = this.net.offer(listener)
     this.#state = 'listening'
-    this.#outside?.listen(queue)
+    this.#outside?.listen({ queue, at: local.address, onLoopbackDevice: () => this.options.onLoopbackDevice })
     this.notify()
   }
 
@@ -325,6 +345,7 @@ export class TcpSocket extends Socket {
     // No stream reaches a broadcast or multicast address, which Linux says at once.
     const first = bytesOfAddress(real)[0] as number
     if (real.tag === 'ipv4' ? first >= 224 : first === 0xff) fail('NETUNREACH')
+    if (this.options.onLoopbackDevice && await isElsewhere(this.net, real)) fail('NETUNREACH')
     if (this.#failed) {
       // As Linux: this call only reports the attempt before and resets the socket, and the next one dials.
       this.#failed = false
@@ -394,11 +415,12 @@ export class TcpSocket extends Socket {
     // Where the browser connects from the port asked for, the peer sees it; one without `localPort` picks its own.
     const port = this.#ownPort
     if (port !== undefined) await portReleased('tcp', port)
-    const host = this.net.names.hostFor(address)
-    const connect = async (from: { readonly localPort?: number }): Promise<NetSocket> => await this.net.need().connect({ host, port: to.port, signal, ...from })
+    const connect = async (from: { readonly localPort?: number }): Promise<NetSocket> => await dialResolvedAddress(this.net.names, address,
+      async (host) => await this.net.need().connect({ host, port: to.port, signal, ...from }))
     // No browser connects from a port it listens on, which Linux does where the two sockets share it.
     const from = port !== undefined && this.net.outside.tcp.has(port) ? undefined : port
-    const handle = await connectFromPort(from, connect).catch((error: unknown) => {
+    const unusable = this.#anyPort ? (error: unknown): boolean => portDenied(error) || portTaken(error) : portDenied
+    const handle = await connectFromPort(from, connect, unusable).catch((error: unknown) => {
       // A computer with no IPv6 outside still has the family's own ::1: nobody listening there refuses, as on Linux.
       if (isHere(to.address) && socketErrno(error) === E.AFNOSUPPORT) fail('CONNREFUSED')
       throw error

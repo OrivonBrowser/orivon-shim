@@ -277,3 +277,53 @@ describe('what a restart keeps', () => {
     expect(names(jar.get({}))).toEqual(['ok'])
   })
 })
+
+describe('the header of a request of a page', () => {
+  const jar = createCookieJar()
+  jar.set({ url: 'https://www.example.com', name: 'host', value: '1' })
+  jar.set({ url: 'https://example.com', domain: 'example.com', name: 'domain', value: '1', sameSite: 'lax' })
+  jar.set({ url: 'https://www.example.com', name: 'none', value: '1', sameSite: 'no_restriction' })
+
+  it('holds every cookie for a page of the same site, and the SameSite=None ones alone for any other', () => {
+    for (const from of ['https://www.example.com', 'https://example.com', 'https://a.www.example.com']) expect(jar.header('https://www.example.com/', { from }), from).toBe('host=1; domain=1; none=1')
+    // A sibling is of the site where a domain cookie covers both.
+    expect(jar.header('https://www.example.com/', { from: 'https://api.example.com' })).toBe('domain=1; none=1')
+    for (const from of ['https://other.test', 'http://www.example.com', 'null']) expect(jar.header('https://www.example.com/', { from }), from).toBe('none=1')
+  })
+})
+
+describe('what an address that is not secure, a shared suffix and the limits may not do', () => {
+  it('an http answer neither replaces nor removes a Secure cookie, and sets its own beside it under another name', () => {
+    const { jar } = jarAt()
+    jar.setFromResponse('https://a.test/', ['sid=one; Secure; Path=/'])
+    jar.setFromResponse('http://a.test/', ['sid=two; Path=/', 'sid=; Max-Age=0; Path=/', 'sid=three; Domain=a.test', 'other=1'])
+    jar.setFromDocument('http://a.test/', 'sid=four')
+    expect(() => jar.set({ url: 'http://a.test/', name: 'sid', value: 'five' })).toThrow('Secure')
+    expect(jar.header('https://a.test/')).toBe('sid=one; other=1')
+    jar.setFromResponse('https://a.test/', ['sid=six; Path=/'])
+    expect(jar.header('https://a.test/')).toBe('sid=six; other=1')
+  })
+
+  it('a Domain that is a public suffix is refused, unless it is the host, which then holds the cookie alone', () => {
+    const { jar } = jarAt()
+    jar.setFromResponse('https://a.co.uk/', ['a=1; Domain=co.uk', 'b=1; Domain=a.co.uk'])
+    jar.setFromResponse('https://me.github.io/', ['c=1; Domain=github.io'])
+    jar.setFromResponse('https://github.io/', ['d=1; Domain=github.io'])
+    expect(jar.get({}).map((cookie) => [cookie.name, cookie.domain])).toEqual([['b', '.a.co.uk'], ['d', 'github.io']])
+  })
+
+  it('a cookie with no name cannot begin as a prefixed one does', () => {
+    const { jar } = jarAt()
+    jar.setFromResponse('https://a.test/', ['=__Host-sid=1; Domain=a.test', '=__secure-x=1', '=plain'])
+    expect(jar.header('https://a.test/')).toBe('plain')
+  })
+
+  it('keeps 180 cookies of a domain, the oldest one that is not Secure going first, and none over 4096 bytes', () => {
+    const { jar } = jarAt()
+    jar.setFromResponse('https://a.test/', ['kept=1; Secure', `long=${'v'.repeat(4096)}`])
+    for (let at = 0; at < 179; at++) jar.setFromResponse('https://a.test/', [`c${at}=1`])
+    const changes = jar.setFromResponse('https://a.test/', ['last=1'])
+    expect(changes.map(({ cookie, cause }) => [cookie.name, cause])).toEqual([['last', 'explicit'], ['c0', 'evicted']])
+    expect(jar.get({})).toHaveLength(180)
+  })
+})

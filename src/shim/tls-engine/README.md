@@ -24,6 +24,10 @@ browser's listener cannot. The engine never checks less than Node: it verifies t
 certificates or the caller's `ca`, the name with `checkServerIdentity`, and `rejectUnauthorized` is true unless the
 caller says otherwise.
 
+**A resumed session authenticates no client.** A server says `authorized` only to a client whose certificate the
+session holds, or one a pre-shared key authenticated, then or in the handshake its session came from. This is stricter than Node, which also takes a TLS 1.3 client
+that showed nothing once its session resumes.
+
 **The engine loads when the first such connection is made**, always asynchronously. The module is carried in the
 bundle of any app that imports `tls` or `https`.
 

@@ -354,7 +354,8 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
     const mapped = listener?.handle.localAddress.includes(':') === true
     const options = { ...this.socketOptions, allowHalfOpen: this.allowHalfOpen, pauseOnCreate: this.pauseOnConnect, [kMapped]: mapped }
     const socket = secure !== undefined ? secure.accept(handle, options) : Socket.fromAccepted(handle, options)
-    if (this.maxConnections !== undefined && this.connections.size >= this.maxConnections) {
+    // `null` is no cap, as in Node.
+    if (this.connections.size >= (this.maxConnections ?? Infinity)) {
       socket.destroy()
       const { localAddress, localPort, localFamily, remoteAddress, remotePort, remoteFamily } = socket
       this.emit('drop', { localAddress, localPort, localFamily, remoteAddress, remotePort, remoteFamily })

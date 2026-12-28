@@ -1,5 +1,5 @@
 // The zstd engine: the reference library compiled to WebAssembly (engine-wasm.generated.ts), one instance for the
-// page, instantiated on first use. The asynchronous load is `loadZstdEngine()`; a synchronous call (`zstdCompressSync`)
+// page until it is full, instantiated on first use. The asynchronous load is `loadZstdEngine()`; a synchronous call (`zstdCompressSync`)
 // instantiates synchronously where the host allows a synchronous compile, and refuses by name where it does not.
 // Every pointer here is an unsigned address into the module's memory, and a view of that memory is taken again after
 // every call into the module, because a call may grow the memory and detach the old buffer.
@@ -111,10 +111,36 @@ function exportsOf (instance: WebAssembly.Instance): ZstdExports {
   return instance.exports as unknown as ZstdExports
 }
 
+/**
+ * Past this much memory an instance takes no new stream: its 4 GiB are one heap, which a few streams that declare a
+ * large window can fill, and it never shrinks.
+ */
+export const FULL_ENGINE_BYTES = 2 ** 30
+
+/** The instance new streams are made in. An earlier one lives as long as the streams made in it. */
 let engine: ZstdEngine | undefined
+let compiled: WebAssembly.Module | undefined
 let loading: Promise<ZstdEngine> | undefined
 /** Why the host refused a synchronous compile, kept so a later synchronous call refuses at once instead of inflating the module again. */
 let syncRefusal: string | undefined
+
+function instanceOf (module: WebAssembly.Module): ZstdEngine {
+  let memory: WebAssembly.Memory | undefined
+  const instance = new WebAssembly.Instance(module, importsFor(() => memory!))
+  memory = exportsOf(instance).memory
+  return new ZstdEngine(exportsOf(instance))
+}
+
+/** `current`, or a new instance where it is full; a host that will not make another at once leaves new streams in it. */
+function withRoom (current: ZstdEngine): ZstdEngine {
+  if (current.exports.memory.buffer.byteLength <= FULL_ENGINE_BYTES) return current
+  try {
+    engine = instanceOf(compiled!)
+    return engine
+  } catch {
+    return current
+  }
+}
 
 export function isZstdEngineLoaded (): boolean {
   return engine !== undefined
@@ -127,13 +153,14 @@ export function loadZstdEngine (): Promise<ZstdEngine> {
     const module = await WebAssembly.compile(engineBytes() as unknown as BufferSource)
     const instance = await WebAssembly.instantiate(module, importsFor(() => memory!))
     memory = exportsOf(instance).memory
+    compiled = module
     engine = new ZstdEngine(exportsOf(instance))
     return engine
   })().catch((error: unknown) => {
     loading = undefined
     throw error
   })
-  return loading
+  return loading.then(() => withRoom(engine!))
 }
 
 /**
@@ -142,14 +169,12 @@ export function loadZstdEngine (): Promise<ZstdEngine> {
  * zstd call, awaited, loads the engine for every synchronous call after it.
  */
 export function zstdEngineSync (api: string): ZstdEngine {
-  if (engine !== undefined) return engine
+  if (engine !== undefined) return withRoom(engine)
   if (syncRefusal === undefined) {
-    let memory: WebAssembly.Memory | undefined
     try {
       const module = new WebAssembly.Module(engineBytes() as unknown as BufferSource)
-      const instance = new WebAssembly.Instance(module, importsFor(() => memory!))
-      memory = exportsOf(instance).memory
-      engine = new ZstdEngine(exportsOf(instance))
+      engine = instanceOf(module)
+      compiled = module
       return engine
     } catch (cause) {
       syncRefusal = cause instanceof Error ? cause.message : String(cause)

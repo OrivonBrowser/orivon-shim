@@ -17,6 +17,7 @@ import { installNumberMethods, named } from './buffer-numbers.js'
 import { mirrorStatics, nodeBufferClass } from './buffer-call.js'
 import { markAsUntransferable } from '../untransferable.js'
 import { codedError } from '../node-errors.js'
+import { listedKeys } from './listed-keys.js'
 
 /** What `buffer.constants.MAX_LENGTH` and `kMaxLength` read: 2^53 - 1, as Node 24's. */
 export const K_MAX_LENGTH = 9007199254740991
@@ -612,7 +613,7 @@ export function installNodeBuffer (PackageClass: BufferClassLike): BufferClassLi
 
   /** The own properties of `buffer` that are not indexes, shown after its bytes, as Node lists them. */
   function extraKeys (buffer: object, showHidden: boolean): Array<string | symbol> {
-    return Reflect.ownKeys(buffer).filter((key) => {
+    return listedKeys(buffer).filter((key) => {
       if (typeof key === 'string' && /^(?:0|[1-9]\d*)$/.test(key) && Number(key) < 2 ** 32 - 1) return false
       return showHidden || Object.prototype.propertyIsEnumerable.call(buffer, key)
     })

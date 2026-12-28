@@ -186,7 +186,12 @@ function dataUrl (url: string): { mime: string, bytes: Uint8Array } {
 
 const DATA_FORMATS: Readonly<Record<string, string>> = { 'text/javascript': 'module', 'application/json': 'json', 'application/wasm': 'wasm' }
 
-/** A file's format by its name and its package's `type`; undefined for a `.js` file that only its text can tell. */
+function isWasm (path: string): boolean {
+  const bytes = readFileSync(path) as unknown as Uint8Array
+  return bytes[0] === 0 && bytes[1] === 0x61 && bytes[2] === 0x73 && bytes[3] === 0x6d
+}
+
+/** A file's format by its name and its package's `type`; undefined for a file that only its text can tell. */
 function formatByName (url: string, path: string): string | undefined {
   const extension = extname(path)
   if (extension === '.mjs') return 'module'
@@ -203,8 +208,8 @@ function formatByName (url: string, path: string): string | undefined {
   }
   if (extension === '.js' || extension === '') {
     const declared = type()
-    if (declared === 'module') return extension === '' ? 'commonjs' : 'module'
-    return declared === 'commonjs' || extension === '' ? 'commonjs' : undefined
+    if (declared === 'module') return extension === '' && isWasm(path) ? 'wasm' : 'module'
+    return declared === 'commonjs' ? 'commonjs' : undefined
   }
   throw codedError(TypeError, 'ERR_UNKNOWN_FILE_EXTENSION', `Unknown file extension "${extension}" for ${path}`)
 }
@@ -360,6 +365,9 @@ async function createRecord (loader: Loader, url: string, hint: string | null | 
   const loaded = await loadSource(loader, url, hint, attributes)
   const made = loaded.format === 'wasm' ? await webAssemblyRecord(url, loaded.source as BufferSource) : makeRecord(loader, url, loaded)
   made.checked = loaded.checked
+  // A require() may have made the module while this one waited for the file: a module has one instance.
+  const required = loader.made.get(url)
+  if (required !== undefined) return required
   loader.made.set(url, made)
   return made
 }
@@ -486,11 +494,15 @@ function requireAsync (url: string): Error {
 /** `require()` of the ES module `content` at `filename`: the module and what it imports, linked and run before this returns. */
 function requireEsm (content: string, filename: string): unknown {
   const url = pathToFileURL(filename).href
-  let root = mainLoader.made.get(url)
+  const known = mainLoader.made.get(url)
+  // A record with no module text is the CommonJS load that is asking: it holds nothing to run.
+  let root = known?.module === undefined && known?.format !== 'wasm' ? undefined : known
   if (root === undefined) {
     root = makeRecord(mainLoader, url, { format: 'module', source: content })
-    mainLoader.made.set(url, root)
-    mainLoader.records.set(url, Promise.resolve(root))
+    if (known === undefined) {
+      mainLoader.made.set(url, root)
+      mainLoader.records.set(url, Promise.resolve(root))
+    }
   }
   const graph = [root]
   const seen = new Set(graph)
@@ -549,6 +561,24 @@ function instantiate (loader: Loader, target: ModuleRecord): void {
   target.generator = generator
 }
 
+/** One getter for each binding: two paths to it give the same one, which is how `export *` tells one export from two. */
+const bindings = new WeakMap<ModuleRecord, Map<string, () => unknown>>()
+const namespaces = new WeakMap<ModuleRecord, () => unknown>()
+
+function binding (target: ModuleRecord, name: string): () => unknown {
+  let named = bindings.get(target)
+  if (named === undefined) bindings.set(target, named = new Map())
+  let getter = named.get(name)
+  if (getter === undefined) named.set(name, getter = () => target.namespace[name])
+  return getter
+}
+
+function wholeNamespace (target: ModuleRecord): () => unknown {
+  let getter = namespaces.get(target)
+  if (getter === undefined) namespaces.set(target, getter = () => target.namespace)
+  return getter
+}
+
 /**
  * The getter of one export of a module: undefined when it has none of that name, `null` when two `export *` give it,
  * `'later'` when only running a CommonJS module can tell.
@@ -556,7 +586,7 @@ function instantiate (loader: Loader, target: ModuleRecord): void {
 function exportOf (target: ModuleRecord, name: string, seen: Set<string>): (() => unknown) | 'later' | null | undefined {
   if (target.module === undefined) {
     if (!target.filled) return 'later'
-    return Object.prototype.hasOwnProperty.call(target.namespace, name) ? () => target.namespace[name] : undefined
+    return Object.prototype.hasOwnProperty.call(target.namespace, name) ? binding(target, name) : undefined
   }
   const key = `${target.url}\0${name}`
   if (seen.has(key)) return undefined
@@ -565,9 +595,9 @@ function exportOf (target: ModuleRecord, name: string, seen: Set<string>): (() =
   const indirect = target.module.indirectExports.find((one) => one.as === name)
   if (indirect !== undefined) {
     const dep = target.deps[indirect.request] as ModuleRecord
-    if (indirect.name === '*') return () => dep.namespace
+    if (indirect.name === '*') return wholeNamespace(dep)
     const found = exportOf(dep, indirect.name, seen)
-    return found === 'later' ? () => dep.namespace[indirect.name] : found
+    return found === 'later' ? binding(dep, indirect.name) : found
   }
   if (name === 'default') return undefined
   let found: (() => unknown) | 'later' | undefined

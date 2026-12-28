@@ -49,11 +49,12 @@ import { createPowerMonitor, type PowerRealm } from './power-monitor.js'
 import { createPowerSaveBlocker } from './power-save-blocker.js'
 import type { Lookup } from './resolve-host.js'
 import { createProtocol, schemeTable, type SchemeTable } from './protocol.js'
-import { createSafeStorage, type SafeStorageNode } from './safe-storage.js'
+import { createSafeStorage, type KeyLocks, type SafeStorageNode } from './safe-storage.js'
 import { createScreen, type ScreenRealm } from './screen.js'
 import type { CreateWindowModel, ModuleFactory, RealmGlobal, RuntimeApi, RuntimeEnv, RuntimeFactories } from './seams.js'
 import { appLogin, proxyLayer } from './proxy-realm.js'
 import { appUserAgent, createSession, sessionConnections, sessionProxy, type ElectronSession } from './session.js'
+import { switchedProxy, type SwitchLine } from './session-proxy.js'
 import { createSessionPages, type SessionPages } from './session-pages.js'
 import { createServiceWorkerWatch, type ServiceWorkerWatch } from './session-service-workers.js'
 import type { DownloadFs } from './download-item.js'
@@ -101,6 +102,7 @@ const dialogModule: ModuleFactory = ({ orivon, global, electron, windows }) => {
 const safeStorageModule: ModuleFactory = ({ orivon, global, electron }) => ({
   safeStorage: createSafeStorage(orivon, {
     node: () => safeStorageNode(global),
+    locks: () => (global.navigator as { locks?: KeyLocks } | undefined)?.locks,
     folder: () => (electron().app as { getPath: (name: string) => string }).getPath('sessionData'),
     warn
   })
@@ -310,6 +312,7 @@ const pageRequests = new WeakMap<object, PageRequests>()
 function sessionNetwork (global: RealmGlobal, electron: RuntimeEnv['electron'], session: () => unknown, contents?: unknown): MainNetwork {
   const of = (): { cookies?: unknown, webRequest?: unknown } | undefined => session() as { cookies?: unknown, webRequest?: unknown } | undefined
   return {
+    session,
     cookies: () => of()?.cookies,
     emulation: () => emulationOf(session()),
     node: () => nodeLayer(global),
@@ -417,6 +420,7 @@ const windowModel: CreateWindowModel = (env) => {
         webContents: contents,
         origin: page?.origin,
         cors: page?.cors,
+        allows: page?.allows,
         warn: sent.warn
       })
     }
@@ -430,7 +434,18 @@ const windowModel: CreateWindowModel = (env) => {
  * the app's own files, a partition's in its folder there.
  */
 const sessionModule: ModuleFactory = ({ global, config, electron, app, windows, task, report }) => {
-  const created = (session: ElectronSession): void => { app.app.emit('session-created', session) }
+  // The command line's proxy, given to each session as the app launches, and at once to one made later.
+  const unlaunched: ElectronSession[] = []
+  let launched = false
+  const switched = (session: ElectronSession): void => {
+    const config = switchedProxy((app.app as { commandLine?: SwitchLine }).commandLine)
+    if (config !== undefined) void session.setProxy(config).catch(report)
+  }
+  const created = (session: ElectronSession): void => {
+    if (launched) switched(session)
+    else unlaunched.push(session)
+    app.app.emit('session-created', session)
+  }
   const sessionData = (): string => (electron().app as { getPath: (name: string) => string }).getPath('sessionData').replace(/\/+$/, '')
   const module = addSessionMembers(createSession({
     created,
@@ -440,10 +455,12 @@ const sessionModule: ModuleFactory = ({ global, config, electron, app, windows, 
     dns: () => runtimeModule<Lookup>(global, 'dns'),
     protocol: () => electron().protocol,
     storage: (folder) => createCookieStorage({
+      locks: () => global.navigator?.locks,
       fs: () => runtimeFs(global),
       folder: () => folder === '' ? sessionData() : folder.startsWith('/') ? folder : `${sessionData()}/${folder}`
     }),
     wordStorage: (folder) => createCookieStorage({
+      locks: () => global.navigator?.locks,
       fs: () => runtimeFs(global),
       folder: () => folder === '' ? sessionData() : folder.startsWith('/') ? folder : `${sessionData()}/${folder}`
     }, 'Custom Dictionary.txt'),
@@ -468,7 +485,11 @@ const sessionModule: ModuleFactory = ({ global, config, electron, app, windows, 
   const shared = Object.getPrototypeOf(module.defaultSession) as object
   Object.defineProperty(shared, 'netLog', { configurable: true, get (this: object) { return sessionLogs.get(global)?.(this) } })
   // The default session is made before the app can listen for it.
-  app.app.once('will-finish-launching', () => { created(module.defaultSession) })
+  app.app.once('will-finish-launching', () => {
+    launched = true
+    for (const session of [module.defaultSession, ...unlaunched.splice(0)]) switched(session)
+    app.app.emit('session-created', module.defaultSession)
+  })
   installExtensions({
     tab: global,
     app: app.app as unknown as { getPath: (name: string) => string },
@@ -491,7 +512,7 @@ const protocolModule: ModuleFactory = ({ global, electron }) => {
   const protocol = createProtocol({
     page: async (input, init) => await own!.call(global, input, init),
     fs: () => runtimeFs(global) as unknown as FileReader | undefined,
-    http: async (url, init) => await (electron().net as { fetch: (input: unknown, init: unknown) => Promise<Response> }).fetch(url, { ...init, bypassCustomProtocolHandlers: true }),
+    http: async (url, init, session) => await ((session ?? electron().net) as { fetch: (input: unknown, init: unknown) => Promise<Response> }).fetch(url, { ...init, bypassCustomProtocolHandlers: true }),
     bytes: (data) => asBuffer(global, data),
     origin: () => global.location?.origin,
     isReady: () => (electron().app as { isReady: () => boolean }).isReady()

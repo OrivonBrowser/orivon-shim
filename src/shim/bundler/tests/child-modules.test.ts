@@ -202,7 +202,7 @@ describe('a transport target written in another readable form', () => {
     const result = await esbuild.build({ entryPoints: ['src/forms-entry.js'], absWorkingDir: root, outdir: 'out', bundle: true, format: 'iife', write: false, logLevel: 'silent', plugins: [orivonShimPlugin()] })
     const text = result.outputFiles.find((output) => output.path.endsWith('forms-entry.js'))?.text ?? ''
     const scope: { out?: Array<{ target: string }> } = {}
-    runInContext(text, createContext(Object.assign(scope, { URL, document: { currentScript: { src: 'https://app.test/forms-entry.js' } } })))
+    runInContext(text, createContext(Object.assign(scope, { URL, document: { currentScript: { tagName: 'SCRIPT', src: 'https://app.test/forms-entry.js' } } })))
     expect(scope.out?.map((one) => one.target)).toEqual(Array(4).fill('/orivon/app/node_modules/pretty/index.js'))
   })
 })
@@ -216,5 +216,88 @@ describe('a served script asked for under the address of its caller', () => {
       expect(require.resolve('/orivon/app/node_modules/threads/dist/https:/app.test/orivon/app/w.js')).toBe('/orivon/app/w.js')
       expect(require.resolve('/orivon/app/w.js')).toBe('/orivon/app/w.js')
     } finally { delete scope[Symbol.for('orivon.shim.served')] }
+  })
+})
+
+describe('a script looked up with require.resolve in a file that speaks of workers', () => {
+  const source = "// no worker is started here\nconst found = require.resolve('./handler')\nglobalThis.out = [found, require(found)]\n"
+
+  beforeAll(() => {
+    file('src/lookup/handler.js', "module.exports = 'handled'\n")
+    file('src/lookup/main.js', source)
+  })
+
+  it('leaves the call of a CommonJS file for the step that bundles the module', async () => {
+    expect(forkTargets(source, join(root, 'src/lookup/main.js'), root).map((one) => one.span)).toEqual([undefined])
+    const result = await esbuild.build({ entryPoints: ['src/lookup/main.js'], absWorkingDir: root, outdir: 'out', bundle: true, format: 'iife', write: false, logLevel: 'silent', plugins: [orivonShimPlugin()] })
+    const text = result.outputFiles.find((output) => output.path.endsWith('main.js'))!.text
+    expect(text).toContain('"handled"')
+    expect(text).toMatch(/set\("\/orivon\/app\/src\/lookup\/handler\.js"/)
+  })
+
+  it('names the file, extension and all, where an ES module is looked up', () => {
+    file('src/lookup/esm.mjs', 'await 1\n')
+    const written = "// worker\nexport const found = require.resolve('./esm')\n"
+    const [target] = forkTargets(written, join(root, 'src/lookup/main.js'), root)
+    expect(target?.span).toBeDefined()
+    expect(target?.path).toBe(join(root, 'src/lookup/esm.mjs'))
+  })
+})
+
+describe('the file a child is written to', () => {
+  beforeAll(() => {
+    file('src/pair/worker.cjs', "process.send('cjs')\n")
+    file('src/pair/worker.mjs', "process.send('mjs')\n")
+    file('src/pair/one.js', "process.send('one')\n")
+    file('src/pair/main.js', "import { fork } from 'node:child_process'\nexport const start = () => [fork('src/pair/worker.cjs'), fork('src/pair/worker.mjs'), fork('src/pair/one'), fork('src/pair/one.js')]\n")
+  })
+
+  async function names (more: esbuild.BuildOptions = {}): Promise<{ names: string[], main: string, written: string[] }> {
+    const children: Array<{ name: string, path: string }> = []
+    const result = await esbuild.build({ entryPoints: ['src/pair/main.js'], absWorkingDir: root, outdir: 'out', bundle: true, format: 'esm', write: false, logLevel: 'silent', plugins: [orivonShimPlugin({ children })], ...more })
+    return { names: children.map((child) => child.name).sort(), main: result.outputFiles!.find((output) => /main[^\\/]*\.js$/.test(output.path))!.text, written: result.outputFiles!.map((output) => output.path.replaceAll('\\', '/')) }
+  }
+
+  it('is its own where two differ only in their extension, and listed once where two paths name one file', async () => {
+    const built = await names()
+    expect(built.names).toEqual(['one.mjs', 'worker.cjs.mjs', 'worker.mjs.mjs'].map((name) => `orivon-child/src/pair/${name}`))
+    for (const name of built.names) expect(built.main).toContain(`./${name}`)
+  })
+
+  it('is the name the page asks for, whatever pattern the build names its own files by', async () => {
+    const built = await names({ entryNames: '[name]-[hash]' })
+    for (const name of built.names) expect(built.written.some((path) => path.endsWith(`/${name}`))).toBe(true)
+  })
+})
+
+describe('a child named by a classic script after it has first run', () => {
+  it('is asked for beside the script, not beside the page', async () => {
+    file('src/later/child.js', "process.send('later')\n")
+    file('src/later/main.js', "const { fork } = require('child_process')\nglobalThis.load = () => require('./names.js')\n")
+    file('src/later/names.js', "const { fork } = require('child_process')\nexports.start = () => fork('src/later/child.js')\n")
+    const result = await esbuild.build({ entryPoints: ['src/later/main.js'], absWorkingDir: root, outfile: 'out/app.js', bundle: true, format: 'iife', write: false, logLevel: 'silent', plugins: [orivonShimPlugin()] })
+    const text = result.outputFiles.find((output) => output.path.endsWith('app.js'))!.text
+    const document: { currentScript: unknown } = { currentScript: { tagName: 'SCRIPT', src: 'https://app.test/assets/app.js' } }
+    const context = createContext({ process, Blob, File, performance, crypto: globalThis.crypto, setInterval, clearInterval, document, location: { href: 'https://app.test/', origin: 'https://app.test' }, URL, TextEncoder, TextDecoder, console, setTimeout, clearTimeout, queueMicrotask, EventTarget, Event, AbortController, AbortSignal, MessageChannel })
+    runInContext('globalThis.window = globalThis; globalThis.self = globalThis; window.addEventListener = () => {}', context)
+    runInContext(text, context)
+    document.currentScript = null
+    runInContext('load()', context)
+    expect(runInContext('[...globalThis[Symbol.for("orivon.shim.served")].entries()].filter(([path]) => path.endsWith("child.js")).map(([, address]) => address)', context)).toEqual(['https://app.test/assets/orivon-child/src/later/child.mjs'])
+  })
+})
+
+describe('the address a file only exports for a thread started elsewhere', () => {
+  beforeAll(() => {
+    file('src/threads/worker.js', "process.stdout.write('ran')\n")
+    file('src/threads/url.js', "export const workerUrl = new URL('./worker.js', import.meta.url)\n")
+    file('src/threads/main.js', "import { Worker } from 'node:worker_threads'\nimport { workerUrl } from './url.js'\nexport const start = () => [workerUrl.href, new Worker(workerUrl)]\n")
+  })
+
+  it('stays the page\'s own address, and is known to stand for the bundled script', async () => {
+    const result = await esbuild.build({ entryPoints: ['src/threads/main.js'], absWorkingDir: root, outdir: 'out', bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent', plugins: [orivonShimPlugin({ children: [] })] })
+    const main = result.outputFiles[0]?.text ?? ''
+    expect(main).toMatch(/new URL\("\.\/worker\.js", import\.meta\.url\)/)
+    expect(main).toMatch(/\)\(new URL\("\.\/worker\.js",[^;]*\)\.href, ?new URL\("\.\/orivon-child\/src\/threads\/worker\.mjs"/)
   })
 })

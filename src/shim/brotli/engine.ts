@@ -38,7 +38,8 @@ export class Scratch {
       if (this.pointer !== 0) this.exports.free(this.pointer)
       this.pointer = 0
       this.capacity = 0
-      const pointer = this.exports.malloc(wanted)
+      // Unsigned: a wasm i32 above 2 GiB reaches JavaScript negative.
+      const pointer = this.exports.malloc(wanted) >>> 0
       if (pointer === 0) throw Object.assign(new RangeError('Array buffer allocation failed'), { code: 'ERR_MEMORY_ALLOCATION_FAILED' })
       this.pointer = pointer
       this.capacity = wanted
@@ -58,7 +59,7 @@ export class BrotliEngine {
   private words: Uint32Array | undefined
 
   constructor (readonly exports: BrotliExports) {
-    this.cells = exports.malloc(16)
+    this.cells = exports.malloc(16) >>> 0
     this.input = new Scratch(exports)
     this.output = new Scratch(exports)
   }

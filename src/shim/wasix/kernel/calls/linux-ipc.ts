@@ -278,7 +278,7 @@ export const linuxIpc: LinuxCalls = {
       else {
         const values = Array.from({ length: set.count }, (_, index) => call.memory.readU16(at + index * 2))
         if (values.some((value) => value > VALUE_MOST)) return -E.RANGE
-        values.forEach((value, index) => { set.set(call.process, index, value) })
+        set.setAll(call.process, values)
       }
       return 0
     }

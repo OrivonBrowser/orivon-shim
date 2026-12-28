@@ -9,6 +9,7 @@ import { getInspectMaxBytes, installNodeBuffer, K_MAX_LENGTH, K_STRING_MAX_LENGT
 import { nodeModule } from './module-proxy.js'
 import { createTranscode } from './buffer-transcode.js'
 import { resolveObjectURL } from './buffer-object-url.js'
+import { unshared } from './buffer-encodings.js'
 import { pinNames } from '../pin-names.js'
 
 /** The package declares only Buffer; its INSPECT_MAX_BYTES is a real export it leaves untyped. */
@@ -67,7 +68,7 @@ const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 export function isUtf8 (input: unknown): boolean {
   const bytes = bytesOf(input, 'buffer.isUtf8')
   try {
-    strictUtf8.decode(bytes)
+    strictUtf8.decode(unshared(bytes))
     return true
   } catch {
     return false

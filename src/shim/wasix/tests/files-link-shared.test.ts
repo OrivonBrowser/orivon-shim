@@ -18,7 +18,7 @@ const read = async (vfs: Vfs, path: string): Promise<string> => {
   const file = await open(vfs, path)
   try { return new TextDecoder().decode(await file.read(noCall, 100)) } finally { await file.release() }
 }
-const link = async (vfs: Vfs, from: string, to: string): Promise<void> => { await here.of(vfs).makeHardLink(vfs, '/', from, false, '/', to) }
+const link = async (vfs: Vfs, from: string, to: string): Promise<void> => { await here.of(vfs).makeHardLink(vfs, undefined, '/', from, false, '/', to) }
 
 /** A site with one hard link, one kernel that has looked at it, and another whose store calls stop at `at`. */
 async function two (at: RegExp, nth = 1): Promise<{ a: Vfs, b: Vfs, stop: ReturnType<typeof gate>, arm: () => void }> {
@@ -36,7 +36,7 @@ async function two (at: RegExp, nth = 1): Promise<{ a: Vfs, b: Vfs, stop: Return
   const a = await here.family()
   const b = await here.family(before)
   // What a knows of the store is now in its memory.
-  await expect(a.stat('/', 'd/nothing', true)).rejects.toThrow()
+  await expect(a.stat('/', 'd/nothing', true, undefined)).rejects.toThrow()
   return { a, b, stop, arm: () => { armed = true } }
 }
 
@@ -83,9 +83,9 @@ describe('a link another kernel is ending', () => {
   it('the name that stays still reads as the whole file', async () => {
     const { a, b, stop, arm } = await two(/^rm \.orivon-shim-links\/[0-9a-f]{16}/, 2)
     expect(await read(a, 'd/other')).toBe('second file')
-    await expect(a.stat('/', 'd/nothing2', true)).rejects.toThrow()
+    await expect(a.stat('/', 'd/nothing2', true, undefined)).rejects.toThrow()
     arm()
-    const unlinking = here.of(b).unlinkFile(b, '/', 'd/t2')
+    const unlinking = here.of(b).unlinkFile(b, undefined, '/', 'd/t2')
     expect(await during(stop, async () => await read(a, 'd/other'))).toBe('second file')
     await unlinking
     expect(await readFile(join(here.disk.root, 'd/other'), 'utf8')).toBe('second file')

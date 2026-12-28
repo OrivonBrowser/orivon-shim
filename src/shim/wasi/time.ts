@@ -11,8 +11,24 @@ export function msToNs (ms: number): bigint {
   return BigInt(whole) * 1_000_000n + BigInt(Math.round((ms - whole) * 1_000_000))
 }
 
+/** What the page's start plus its elapsed time lacks of the computer's clock, as last read. */
+let lead = 0
+
+/**
+ * Milliseconds since the epoch, by the computer's clock. The page's start plus its elapsed time is finer, but takes no
+ * correction of that clock and may stand still while the computer sleeps, so it gives only the place within the
+ * millisecond the clock is at. It goes back only when the clock does, and every realm of a program reads the same one.
+ */
+export function realtimeMs (): number {
+  const wall = Date.now()
+  const fine = performance.timeOrigin + performance.now()
+  const now = Math.min(Math.max(fine + lead, wall), wall + 0.999)
+  lead = now - fine
+  return now
+}
+
 export function realtimeNs (): bigint {
-  return msToNs(performance.timeOrigin + performance.now())
+  return msToNs(realtimeMs())
 }
 
 export function monotonicNs (): bigint {

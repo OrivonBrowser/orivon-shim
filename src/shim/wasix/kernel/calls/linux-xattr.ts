@@ -1,6 +1,7 @@
 // Extended attributes, by Linux's numbers, as ext4 answers an ordinary user. `user.*` is kept with the file (its record,
 // or its node in a memory mount); the namespaces only root or the file system writes answer as they do there.
 
+import { turns } from '../../../fs/rename-over-open.js'
 import { USER } from '../../../user.js'
 import { E, fail } from '../errno.js'
 import { allows, MAY } from '../meta/access.js'
@@ -21,6 +22,9 @@ const ENODATA = 217
 
 const utf8 = new TextEncoder()
 const text = new TextDecoder()
+
+/** A change reads the whole set and writes it back, so one is made at a time: each on what the one before left. */
+const inTurn = turns()
 
 type Holder = 'path' | 'link' | 'fd'
 
@@ -71,15 +75,17 @@ const setxattr = (holder: Holder): LinuxHandler => async (call, target, namePtr,
   if (!permitted(subject, MAY.WRITE)) return -E.ACCES
   const { attributes } = subject
   if (attributes === undefined || (subject.stat.uid ?? USER.uid) !== USER.uid) return -E.PERM
-  const held = new Map(await attributes.read())
-  if (held.has(name) && (int(flags) & XATTR_CREATE) !== 0) return -E.EXIST
-  if (!held.has(name) && (int(flags) & XATTR_REPLACE) !== 0) return -ENODATA
-  held.set(name, data)
-  let used = 0
-  for (const [key, bytes] of held) used += utf8.encode(key).length + bytes.length
-  if (used > ROOM) return -E.NOSPC
-  await attributes.write(held)
-  return 0
+  return await inTurn(async () => {
+    const held = new Map(await attributes.read())
+    if (held.has(name) && (int(flags) & XATTR_CREATE) !== 0) return -E.EXIST
+    if (!held.has(name) && (int(flags) & XATTR_REPLACE) !== 0) return -ENODATA
+    held.set(name, data)
+    let used = 0
+    for (const [key, bytes] of held) used += utf8.encode(key).length + bytes.length
+    if (used > ROOM) return -E.NOSPC
+    await attributes.write(held)
+    return 0
+  })
 }
 
 /** Copies `data` out as `getxattr` and `listxattr` do: a size of 0 only asks how long it is. */
@@ -116,10 +122,12 @@ const removexattr = (holder: Holder): LinuxHandler => async (call, target, nameP
   const refused = refusal(subject, name, true)
   if (refused !== 0) return refused
   if (!permitted(subject, MAY.WRITE)) return -E.ACCES
-  const held = new Map(await subject.attributes?.read() ?? [])
-  if (!held.delete(name)) return -ENODATA
-  await subject.attributes?.write(held)
-  return 0
+  return await inTurn(async () => {
+    const held = new Map(await subject.attributes?.read() ?? [])
+    if (!held.delete(name)) return -ENODATA
+    await subject.attributes?.write(held)
+    return 0
+  })
 }
 
 export const linuxXattr: LinuxCalls = {

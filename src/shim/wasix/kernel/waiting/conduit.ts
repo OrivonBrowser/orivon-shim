@@ -65,7 +65,7 @@ export class Conduit extends Changes {
     this.messages = messages
   }
 
-  get room (): number { return Math.max(0, Math.min(this.capacity - this.#cost, this.budget.room)) }
+  get room (): number { return Math.max(0, Math.min(this.capacity - this.#cost, this.budget.roomFor(this.#cost))) }
   /** Bytes queued, or of the next message. */
   get available (): number { return this.messages ? this.#messages[0]?.data.length ?? 0 : this.#stream.length }
   get #empty (): boolean { return this.messages ? this.#messages.length === 0 : this.#stream.length === 0 }
@@ -100,6 +100,13 @@ export class Conduit extends Changes {
     this.broken = true
     this.ended = true
     this.inputEdge++
+    this.outputEdge++
+    this.changed()
+  }
+
+  /** Nobody reads for now and another may come, as at a named pipe: what is queued is kept for it. */
+  unread (): void {
+    this.broken = true
     this.outputEdge++
     this.changed()
   }
@@ -169,6 +176,12 @@ export class Conduit extends Changes {
     this.budget.take(cost)
     this.inputEdge++
     this.changed()
+  }
+
+  /** Queues all of `data` with what came with it, room or not: for a sender that cannot wait, whose bound is its own. */
+  deliver (data: Uint8Array, attached?: Attached): void {
+    if (this.broken || this.ended) attached?.drop()
+    else this.#push(data, attached)
   }
 
   /** Queues what there is room for and answers how much that was: for a writer that is no thread of the family. */

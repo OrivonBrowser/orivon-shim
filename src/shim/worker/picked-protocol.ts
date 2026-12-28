@@ -5,7 +5,7 @@
 /** What a path of the site's files starts with when it names a pick: the key of `/orivon/picked`. */
 export const PICKED_KEY = 'orivon/picked'
 
-export type PickedOp = 'stat' | 'readdir' | 'mkdir' | 'rm' | 'rename' | 'readFile' | 'writeFile' | 'open'
+export type PickedOp = 'stat' | 'readdir' | 'mkdir' | 'rm' | 'rename' | 'readFile' | 'writeFile' | 'open' | 'link'
 export type PickedHandleOp = 'read' | 'write' | 'stat' | 'truncate' | 'sync' | 'close'
 
 export interface PickedCall {
