@@ -5,8 +5,9 @@
 // arguments and what it answered on stderr; ORIVON_WASIX_COUNT=1 says at the end how many of each there were, as `calls: {..}`.
 // ORIVON_WASIX_STALL=<seconds> writes what every thread waits for there once nothing has moved for that long, and at each
 // SIGUSR2.
-// --fd3 passes this process's own descriptor 3 on, a two-way stream as `spawn` with `stdio[3] = 'pipe'` makes one: the
-// program has a stream there too, as one a site starts that way.
+// --fd3 passes this process's own descriptor 3 on, a two-way stream as `spawn` with `stdio[3] = 'overlapped'` makes one: the
+// program has a stream there too, as one a site starts with 'pipe'. The two are the same but on Windows, where one made with
+// 'pipe' waits for a read before it writes, and where closing one way closes the other.
 // --engine-stack is the engine's stack for the calls of each thread, 8 MiB without it: a program that recurses deeper than that
 // and dies of "call stack" needs more. Windows takes all of it from the computer for each thread.
 // It ends its programs when it is told to end (SIGTERM, SIGINT, SIGHUP) or the process that started it goes, so nothing
@@ -121,7 +122,7 @@ function descriptorThree () {
     // Windows says nothing of a pipe but that it is there.
     if (about.isSocket() || (process.platform === 'win32' && !about.isFile())) return new Socket({ fd: 3, readable: true, writable: true, allowHalfOpen: true })
   } catch {}
-  process.stderr.write('wasix-run: --fd3 needs a two-way stream at descriptor 3 of this process, as spawn(..., { stdio: [0, 1, 2, \'pipe\'] }) gives one\n')
+  process.stderr.write('wasix-run: --fd3 needs a two-way stream at descriptor 3 of this process, as spawn(..., { stdio: [0, 1, 2, \'overlapped\'] }) gives one\n')
   process.exit(64)
 }
 

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Duplex } from 'node:stream'
 import { fileURLToPath } from 'node:url'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { fixture } from '../../src/shim/wasix/tests/support/fixture.js'
 
 const script = fileURLToPath(new URL('../wasix-run.mjs', import.meta.url))
@@ -73,9 +73,14 @@ describe.skipIf(process.platform === 'win32')('wasix-run', () => {
 })
 
 describe('wasix-run --fd3', () => {
-  const fdThree = (what: string, stdio: Array<'pipe' | 'ignore'>, bytes: string = join(folder, 'fd-three.wasm')): ChildProcess => {
+  const children: ChildProcess[] = []
+  // One a failed test leaves would keep the run from ending.
+  afterEach(() => { for (const child of children.splice(0)) child.kill('SIGKILL') })
+  const fdThree = (what: string, stdio: Array<'overlapped' | 'ignore'>, bytes: string = join(folder, 'fd-three.wasm')): ChildProcess => {
     writeFileSync(bytes, fixture('fd-three', 'asyncify'))
-    return spawn(process.execPath, [script, '--fd3', bytes, what], { env: environment(), stdio: ['ignore', 'pipe', 'pipe', ...stdio] })
+    const child = spawn(process.execPath, [script, '--fd3', bytes, what], { env: environment(), stdio: ['ignore', 'pipe', 'pipe', ...stdio] })
+    children.push(child)
+    return child
   }
   const all = async (stream: unknown): Promise<Buffer> => {
     const parts: Buffer[] = []
@@ -85,11 +90,16 @@ describe('wasix-run --fd3', () => {
   const ended = async (child: ChildProcess): Promise<number | null> => await new Promise((resolve) => child.once('close', (code) => { resolve(code) }))
 
   it('gives the program this process\'s stream at descriptor 3, both ways, each end heard', async () => {
-    const child = fdThree('echo', ['pipe'])
+    const child = fdThree('echo', ['overlapped'])
     const status = ended(child)
     const stream = child.stdio[3] as Duplex
     const sent = Buffer.from(Array.from({ length: 3 << 20 }, (_, at) => at * 7))
-    stream.end(sent)
+    if (process.platform === 'win32') {
+      // A pipe of Windows has no half that closes alone: what comes back after the end is lost, so the end is told once all is back.
+      let left = sent.length
+      stream.on('data', (part: Buffer) => { left -= part.length; if (left === 0) stream.end() })
+      stream.write(sent)
+    } else stream.end(sent)
     const [back, out] = await Promise.all([all(stream), all(child.stdout), all(child.stderr)])
     expect(back.equals(sent)).toBe(true)
     expect(out.toString()).toContain('fd 3 O_RDWR, socket 1\n')
@@ -98,7 +108,7 @@ describe('wasix-run --fd3', () => {
   }, 60_000)
 
   it('has given over what the program wrote last when it ends', async () => {
-    const child = fdThree('leave', ['pipe'])
+    const child = fdThree('leave', ['overlapped'])
     const status = ended(child)
     const [back] = await Promise.all([all(child.stdio[3]), all(child.stdout), all(child.stderr)])
     expect(back.toString()).toBe('last words')
