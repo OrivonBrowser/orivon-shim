@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { type ChildProcess, fork, spawn } from '../index.js'
+import { moduleAddress } from '../module-address.js'
 import { Worker } from '../thread.js'
 import { forkModules, threadModules } from './support/in-process-worker.js'
 
@@ -77,5 +78,16 @@ describe('the script a program names', () => {
     const worker = new Worker('/orivon/app/written.js')
     const exit = await new Promise((resolve) => worker.on('error', (error) => resolve(String(error))).on('exit', resolve))
     expect(String(exit)).not.toContain('Failed to fetch')
+  })
+})
+
+describe('a page address the build knows stands for a script', () => {
+  it('is loaded from where the script was bundled, and any other page address from itself', () => {
+    const served = ((globalThis as Record<symbol, unknown>)[Symbol.for('orivon.shim.served')] ??= new Map()) as Map<string, string>
+    served.set('https://app.test/w.js', 'https://app.test/orivon-child/src/w.mjs')
+    const at = (href: string): unknown => { const { url, built } = moduleAddress(new URL(href), undefined, 'https://app.test', 'worker_threads.Worker', 'a thread'); return [url, built] }
+    expect(at('https://app.test/w.js')).toEqual(['https://app.test/orivon-child/src/w.mjs', true])
+    expect(at('https://app.test/other.js')).toEqual(['https://app.test/other.js', false])
+    served.delete('https://app.test/w.js')
   })
 })

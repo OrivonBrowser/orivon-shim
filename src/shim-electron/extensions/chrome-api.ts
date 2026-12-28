@@ -129,7 +129,7 @@ function runtimeOf (env: ExtensionEnv, loaded: Loaded, context: Context): Record
 function storageOf (loaded: Loaded, context: Context): Record<string, unknown> {
   const anywhere = new Set<Function>()
   const local = new Set<Function>()
-  loaded.dispose.push(loaded.store.onChange((changes) => {
+  context.ended.push(loaded.store.onChange((changes) => {
     if (context.dead) return
     context.task(() => {
       fire(context, anywhere, copyFor(context, changes), 'local')

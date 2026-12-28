@@ -26,7 +26,7 @@ import { refuse } from './errors.js'
 import { readInterrupted, type Interrupted, type InterruptedOptions } from './interrupted-download.js'
 import type { PermissionHandlers } from './permission-handlers.js'
 import type { ProxyRoute, RouteEnv } from './proxy-route.js'
-import { sweepShown } from './proxy-shown.js'
+import { hasShown, sweepShown } from './proxy-shown.js'
 import { createSessionProxy, type SessionProxy } from './session-proxy.js'
 import type { SessionContents } from './session-pages.js'
 import { createServiceWorkerWatch, type ServiceWorkerWatch } from './session-service-workers.js'
@@ -257,6 +257,10 @@ const DATA_TYPES: Readonly<Record<string, readonly StorageKind[]>> = {
   localstorage: ['localstorage'], indexeddb: ['indexdb'], serviceworkers: ['serviceworkers', 'cachestorage'], filesystems: ['filesystem']
 }
 
+/** No call of the browser's clears what it keeps for a shown page, so a clearing that covers one says so. */
+const SHOWN_KEPT = 'Security warning: this session has shown pages of other sites. Their cookies and storage are the browser\'s and are NOT cleared: ' +
+  'a person signed in on one of them stays signed in.'
+
 export function createSession (deps: SessionDeps): ElectronSessionModule {
   const report = deps.report ?? ((error: unknown) => { queueMicrotask(() => { throw error }) })
   const warn = deps.warn ?? ((message: string) => { console.warn(message) })
@@ -334,8 +338,9 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
         here = deps.ownOrigin === undefined || new URL(origin).origin === deps.ownOrigin()
       }
       const cookies = !Array.isArray(storages) || storages.some((storage) => String(storage).toLowerCase() === 'cookies')
-      if (cookies) await cookieAccess(this.cookies)?.clear(host)
       const kinds = Array.isArray(storages) ? kindsOf(storages, STORAGES) : STORAGE_KINDS
+      if ((host === undefined || !here) && (cookies || kinds.length > 0) && hasShown(this)) warn(SHOWN_KEPT)
+      if (cookies) await cookieAccess(this.cookies)?.clear(host)
       if (here) await deps.pages?.()?.clear(this, kinds, cookies)
     }
 
@@ -361,6 +366,7 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
       const here = own === undefined || (origins === undefined ? excludeOrigins === undefined || !names(excludeOrigins) : names(origins))
       const cookies = dataTypes === undefined || (Array.isArray(dataTypes) && dataTypes.some((type) => String(type) === 'cookies'))
       const kinds = Array.isArray(dataTypes) ? kindsOf(dataTypes, DATA_TYPES) : STORAGE_KINDS
+      if ((origins === undefined || !(origins as unknown[]).every((entry) => names([entry]))) && (cookies || kinds.length > 0) && hasShown(this)) warn(SHOWN_KEPT)
       const access = cookies ? cookieAccess(this.cookies) : undefined
       const gone = access === undefined
         ? undefined
@@ -392,7 +398,11 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
       await this[PROXY].set(config)
       sweepShown(this)
     }
-    async forceReloadProxyConfig (): Promise<void> { await this[PROXY].reload() }
+    async forceReloadProxyConfig (): Promise<void> {
+      await this[PROXY].reload()
+      // A detection that now finds a proxy covers pages shown while there was none.
+      sweepShown(this)
+    }
     async resolveProxy (url: string): Promise<string> { return await this[PROXY].resolve(url) }
 
     // The arguments are passed on as given: Electron's error for none differs from its error for `undefined`.

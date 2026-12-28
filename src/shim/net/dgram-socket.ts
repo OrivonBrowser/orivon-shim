@@ -17,6 +17,7 @@ import { abortSignalListener } from './dgram-signal.js'
 import { invalidArgType, invalidProperty } from '../arg-errors.js'
 import { codedError, systemError, toNodeError } from '../node-errors.js'
 import { isIP } from './isip.js'
+import { formatAddress, parseIPv6 } from './ip-address.js'
 import { BlockList } from './block-list.js'
 import { peerPort, readSend, validateNumber, validateString, validateUint32, type SendCall } from './dgram-args.js'
 import { lookup } from './dns-lookup.js'
@@ -77,6 +78,14 @@ const DEFAULT_TTL = 64
 
 /** What a buffer size reads before the app sets one: Linux's default. */
 const DEFAULT_BUFFER_SIZE = 212992
+
+/** `address` as the system writes it, a zone kept: a peer is told from others by its address, not by how it was written. */
+function canonical (address: string): string {
+  const parsed = parseIPv6(address)
+  if (parsed === undefined) return address
+  const zone = address.indexOf('%')
+  return formatAddress(parsed) + (zone === -1 ? '' : address.slice(zone))
+}
 
 function familyOf (address: string): 'IPv4' | 'IPv6' {
   return isIP(address) === 6 ? 'IPv6' : 'IPv4'
@@ -367,7 +376,7 @@ export class Socket extends adoptable(EventEmitter) {
         return
       }
       this.connectState = 'connected'
-      this.peer = { address: ip, port, family: familyOf(ip) }
+      this.peer = { address: canonical(ip), port, family: familyOf(ip) }
       queueMicrotask(() => { fromEventLoop(() => { this.emit('connect') }) })
     })
   }
@@ -403,7 +412,7 @@ export class Socket extends adoptable(EventEmitter) {
             ? { ...value, address: mappedIpv4(value.address), family: 'IPv6' }
             : value
           // A connected socket hears its peer only.
-          if (this.peer !== null && (datagram.address !== this.peer.address || datagram.port !== this.peer.port)) continue
+          if (this.peer !== null && (canonical(datagram.address) !== this.peer.address || datagram.port !== this.peer.port)) continue
           if (blocks(this.settings.receiveBlockList, datagram.address)) continue
           if (this[kShare]?.offer(datagram, this) === true) continue
           const rinfo: RemoteInfo = { address: datagram.address, family: datagram.family, port: datagram.port, size: datagram.data.length }

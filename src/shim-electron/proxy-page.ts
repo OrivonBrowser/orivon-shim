@@ -1,11 +1,13 @@
 // What a page of a session with a proxy gets beside its `fetch`, `XMLHttpRequest`, elements (`page-requests.ts`) and
 // `WebSocket` (`socket-hooks.ts`).
 //
-// `navigator.sendBeacon` is sent by the shim's client. An `EventSource` cannot be carried, so it fails. A page of
+// `navigator.sendBeacon` is sent by the shim's client. An `EventSource` cannot be carried, so it fails, and so does a
+// `WebTransport`, which Chromium too refuses where a proxy applies. WebRTC is the browser's and is not held. A page of
 // another site in a frame or a `<webview>` is the browser's to load and would not take the proxy, so it is refused.
 // Nothing here is sent around a proxy that fails.
 
 import type { ProxyRoute } from './proxy-route.js'
+import { markOf, setMark } from './realm-mark.js'
 import { sessionProxy } from './session.js'
 
 export interface ProxyPageDeps {
@@ -19,12 +21,13 @@ export interface ProxyPageDeps {
 export interface ProxyPageRealm {
   readonly DOMException?: typeof DOMException
   EventSource?: any
+  WebTransport?: any
   readonly navigator?: any
   readonly location?: { readonly href: string, readonly origin?: string } | undefined
   readonly document?: { readonly baseURI?: string } | undefined
 }
 
-const installed = new WeakSet<object>()
+const INSTALLED = Symbol('orivon.electron.proxyPage')
 const warned = new WeakMap<object, Set<string>>()
 
 /** Says `message` once for `key`. */
@@ -49,9 +52,39 @@ export function proxyRefusal (session: unknown, address: string, warn: (message:
   return new Error(`ERR_PROXY_CONNECTION_FAILED (-130) loading '${url.href}'`)
 }
 
+/**
+ * A `WebSocket` of a realm that has no way through the proxy of its session: to an address `proxied` takes, it fails as
+ * one that cannot connect does.
+ */
+export function refuseProxiedSockets (realm: { WebSocket?: any, readonly document?: { readonly baseURI?: string } | undefined }, proxied: (url: URL) => boolean, warn: (message: string) => void): void {
+  const Socket = realm.WebSocket
+  if (typeof Socket !== 'function') return
+  realm.WebSocket = new Proxy(Socket, {
+    construct (target, args: unknown[], newTarget) {
+      let url: URL | undefined
+      try { url = new URL(String(args[0]), realm.document?.baseURI) } catch {}
+      if (url === undefined || !proxied(url)) return Reflect.construct(target, args, newTarget)
+      warnOnce(realm, 'A WebSocket of this page cannot go through the session\'s proxy, so it is not opened (net::ERR_PROXY_CONNECTION_FAILED).', warn)
+      const socket = Object.assign(new EventTarget(), {
+        url: url.href, readyState: 3, bufferedAmount: 0, protocol: '', extensions: '', binaryType: 'blob',
+        onopen: null, onmessage: null, onerror: null as ((event: Event) => void) | null, onclose: null as ((event: Event) => void) | null,
+        send () {}, close () {}
+      })
+      setTimeout(() => {
+        for (const type of ['error', 'close'] as const) {
+          const event = Object.assign(new Event(type), type === 'close' ? { code: 1006, reason: '', wasClean: false } : {})
+          socket[`on${type}`]?.(event)
+          socket.dispatchEvent(event)
+        }
+      }, 0)
+      return socket
+    }
+  })
+}
+
 export function installProxyPage (realm: ProxyPageRealm, deps: ProxyPageDeps): void {
-  if (installed.has(realm)) return
-  installed.add(realm)
+  if (markOf(realm, INSTALLED) !== undefined) return
+  setMark(realm, INSTALLED)
   const addressOf = (given: unknown): URL | undefined => {
     try { return new URL(String(given), realm.document?.baseURI ?? realm.location?.href) } catch { return undefined }
   }
@@ -71,6 +104,21 @@ export function installProxyPage (realm: ProxyPageRealm, deps: ProxyPageDeps): v
           source.dispatchEvent(failed)
         }, 0)
         return source
+      }
+    })
+  }
+
+  const Transport = realm.WebTransport
+  if (typeof Transport === 'function') {
+    realm.WebTransport = new Proxy(Transport, {
+      construct (target, args: unknown[], newTarget) {
+        if (!proxied(addressOf(args[0]))) return Reflect.construct(target, args, newTarget)
+        warnOnce(realm, 'A WebTransport cannot go through the session\'s proxy, so it is not opened (net::ERR_PROXY_CONNECTION_FAILED).', deps.warn)
+        const failed = new Error('net::ERR_PROXY_CONNECTION_FAILED')
+        const [ready, closed] = [Promise.reject(failed), Promise.reject(failed)]
+        // Heard here too, so one the page does not listen to is not reported as uncaught.
+        for (const each of [ready, closed]) each.catch(() => {})
+        return { ready, closed, close () {} }
       }
     })
   }

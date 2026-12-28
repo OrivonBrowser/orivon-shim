@@ -111,4 +111,24 @@ describe('dgram connect', () => {
     })
     expect(shim).toEqual(node)
   })
+
+  it.each([
+    ['2001:DB8::1', '2001:db8::1'],
+    ['2001:db8:0:0:0:0:0:1', '2001:db8::1'],
+    ['::FFFF:192.0.2.1', '::ffff:192.0.2.1']
+  ])('hears a peer written as %s, and reports it in the short form', async (written, canonical) => {
+    let deliver!: (datagram: Datagram) => void
+    const bind: UdpBindFn = async () => ({
+      localAddress: '::', localPort: 50000,
+      readable: new ReadableStream<Datagram>({ start: (controller) => { deliver = (datagram) => { controller.enqueue(datagram) } } }),
+      writable: new WritableStream<Datagram>(), refusals: new ReadableStream(), close: async () => {}
+    }) as never
+    const client = new Socket(bind) as unknown as nodeDgram.Socket
+    await new Promise<void>((resolve) => { client.connect(5000, written, () => { resolve() }) })
+    expect(client.remoteAddress().address).toBe(canonical)
+    const heard = once<Buffer>(client, 'message')
+    deliver({ data: new TextEncoder().encode('pong'), address: canonical, port: 5000, family: 'IPv6' })
+    expect(String(await heard)).toBe('pong')
+    client.close()
+  })
 })

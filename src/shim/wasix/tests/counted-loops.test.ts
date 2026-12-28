@@ -26,6 +26,12 @@ describe('which loops only count', () => {
     expect(asking([[OP.BLOCK], [OP.BR_IF, 0], ...step, [OP.END], ...round])).toBe(1)
   })
 
+  it('asks a loop that sets a local from another one, read anew each round, plus a constant', () => {
+    const value = 1
+    const next = 2
+    expect(asking([[OP.GET, value], [OP.CONST, 8], [OP.ADD], [OP.SET, next], [OP.GET, next], [OP.CONST, TARGET], [OP.NE], [OP.BR_IF, 0]])).toBe(1)
+  })
+
   it('asks a loop that also sets its counter elsewhere', () => {
     expect(asking([[OP.BLOCK], [OP.CONST, 0], [OP.SET, COUNTER], [OP.END], ...step, ...round])).toBe(1)
   })

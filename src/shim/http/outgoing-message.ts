@@ -14,7 +14,7 @@ import { Stream, type Duplex } from 'stream'
 import { Buffer } from 'buffer'
 import { HeaderBag, type HeaderValue } from './headers.js'
 import { validateHeaderName, validateHeaderValue } from './header-validation.js'
-import { CODING_CHUNKED, CONNECTION_CLOSE } from './header-tokens.js'
+import { CODING_CHUNKED, CONNECTION_CLOSE, INVALID_LINE_CONTENT } from './header-tokens.js'
 import { codedError } from '../node-errors.js'
 import { invalidArgType } from '../arg-errors.js'
 import { invalidArgValue } from '../net/validators.js'
@@ -158,7 +158,8 @@ class HttpOutgoingMessage extends adoptable(Stream) {
   get writableLength (): number { return this.outputSize + (this.socket?.writableLength ?? 0) }
   get writableHighWaterMark (): number { return this.socket === null ? this[kHighWaterMark] : this.socket.writableHighWaterMark }
   get writableNeedDrain (): boolean { return !this.destroyed && !this.finished && this.needDrain }
-  get writableFinished (): boolean { return this.finished && this.pendingWrites === 0 && !this.destroyed }
+  // It stays true through 'close': what went out whole is not undone by the message closing.
+  get writableFinished (): boolean { return this.finishEmitted || (this.finished && this.pendingWrites === 0 && !this.destroyed) }
 
   /** The socket this message goes out on, and what was held for it. */
   assignSocket (socket: OutgoingSocket): void {
@@ -261,7 +262,7 @@ class HttpOutgoingMessage extends adoptable(Stream) {
 
   /** Builds and stores the head: the header bag, then Date, Connection and the body framing Node adds when the app did not. */
   _storeHeader (firstLine: string, headers?: ReadonlyArray<string | readonly [string, HeaderValue]>): void {
-    if (/[\r\n]/.test(firstLine.slice(0, -2))) throw codedError(TypeError, 'ERR_INVALID_CHAR', 'Invalid character in the message line')
+    if (INVALID_LINE_CONTENT.test(firstLine.slice(0, -2))) throw codedError(TypeError, 'ERR_INVALID_CHAR', 'Invalid character in the message line')
     const state: HeaderState = { connection: false, contentLength: false, transferEncoding: false, date: false, trailer: false }
     let head = firstLine
     for (const { name, value } of headers === undefined ? this.headerBag.entries() : headerPairs(headers)) {
@@ -342,11 +343,12 @@ class HttpOutgoingMessage extends adoptable(Stream) {
   }
 
   end (chunk?: string | Uint8Array | WriteCallback | null, encodingOrCallback?: BufferEncoding | WriteCallback, callback?: WriteCallback): this {
-    const data = typeof chunk === 'function' ? null : chunk ?? null
+    // As Node: any falsy chunk, `false` and `0` among them, is no body.
+    const data = typeof chunk === 'function' ? null : chunk || null
     const done = [chunk, encodingOrCallback, callback].find((argument): argument is WriteCallback => typeof argument === 'function')
     const encoding = typeof encodingOrCallback === 'string' ? encodingOrCallback : undefined
     if (this.finished) {
-      if (data !== null && data !== '') this.writeBody(data, encoding, done ?? NOOP, true)
+      if (data !== null) this.writeBody(data, encoding, done ?? NOOP, true)
       else if (done !== undefined) {
         if (this.outputSize === 0) done(codedError(Error, 'ERR_STREAM_ALREADY_FINISHED', 'Cannot call end after a stream was finished'))
         else this.on('finish', done)
@@ -385,12 +387,21 @@ class HttpOutgoingMessage extends adoptable(Stream) {
       this._implicitHeader()
     }
     if (!this._hasBody && this.rejectsBody) throw codedError(Error, 'ERR_HTTP_BODY_NOT_ALLOWED', 'Adding content for this request method or response status is not allowed.')
-    if (!this._hasBody || bytes.length === 0) { queueFromEventLoop(() => { callback() }); return true }
+    if (!this._hasBody) { queueFromEventLoop(() => { callback() }); return true }
+    // An empty chunk sends the head, as Node's does.
+    if (bytes.length === 0) return this.emptyWriteSendsHead() ? this.sendHead(null, callback) : (queueFromEventLoop(() => { callback() }), true)
+    this.frameBody(fromEnd ? bytes.length : null)
     if (!this.chunkedEncoding) return this.sendHead(bytes, callback)
     // The last chunk rides with the body of an end(): one socket write for a whole small response.
     if (fromEnd) { this.lastChunkQueued = true; return this.sendHead(toBytesJoined([this.frameChunk(bytes), this.lastChunk()]), callback) }
     return this.sendHead(this.frameChunk(bytes), callback)
   }
+
+  /** A request's chance to say where a body ends when its head does not; `length` is null while it is not known. */
+  protected frameBody (_length: number | null): void {}
+
+  /** False while the head on the wire could no longer frame the body that may follow. */
+  protected emptyWriteSendsHead (): boolean { return true }
 
   /** Node's `strictContentLength`: the body is held to the length the head declares. */
   private countsBody (): boolean {
@@ -398,7 +409,8 @@ class HttpOutgoingMessage extends adoptable(Stream) {
   }
 
   private lastChunk (): Uint8Array {
-    return new TextEncoder().encode(`${LAST_CHUNK}${this.trailer}\r\n`)
+    // latin1, as the head is.
+    return Buffer.from(`${LAST_CHUNK}${this.trailer}\r\n`, 'latin1')
   }
 
   private frameChunk (bytes: Uint8Array): Uint8Array {

@@ -18,14 +18,33 @@ export declare const shimTsconfigRaw: {
         readonly verbatimModuleSyntax: true;
     };
 };
+/** The declaration a port's manifest carries so Orivon serves `sqlite3.wasm` from the one copy it keeps (a `library` of the manifest's `integrations`). */
+export interface SqliteLibraryDeclaration {
+    readonly type: 'library';
+    readonly id: string;
+    readonly name: string;
+    /** `lib.sqlite3@<version of the engine package>`. */
+    readonly library: string;
+    /** The path of the file in the port's bundle. */
+    readonly module: string;
+    /** SHA-256 of the engine's `sqlite3.wasm`, lower-case hexadecimal. */
+    readonly hash: string;
+}
+/**
+ * The `library` declaration for the engine's `sqlite3.wasm`, as the port's manifest states it. `module` is where the port
+ * serves the file in its bundle: beside the bundle, as `shimAssets()` places it, unless the port says otherwise.
+ */
+export declare function sqliteLibraryDeclaration(module?: string): SqliteLibraryDeclaration;
 /**
  * Files a port copies next to its bundle and lists in its manifest's `assets`: the SQLite engine fetches `sqlite3.wasm`
  * relative to the module that holds its code, and `orivon-shim-sync-agent.js` is the page's helper for synchronous calls
- * past its cap (fs/sync-agent.ts).
+ * past its cap (fs/sync-agent.ts). A file that Orivon keeps once for every site that carries it also names the `library`
+ * declaration the port's manifest adds for it.
  */
 export declare function shimAssets(): readonly {
     readonly name: string;
     readonly path: string;
+    readonly library?: SqliteLibraryDeclaration;
 }[];
 type BrowserEntries = readonly (readonly [string, string | false])[];
 export interface PackageInfo {
@@ -126,7 +145,7 @@ export interface ShimPluginOptions {
     /**
      * Where the Worker runtime a child, a fork or a thread starts from is. `'bundle'`, the default: packed in the bundle,
      * unpacked at the first start. `'file'`: written beside the bundle as `orivon-shim-worker.js` (and
-     * `orivon-shim-worker-wasix.js`, a WASIX program's), for the site to serve and list in its manifest's `assets`; a page
+     * `orivon-shim-worker-wasix.js` and `-wasix-window.js`, a WASIX program's), for the site to serve and list in its manifest's `assets`; a page
      * that starts no child never loads it (worker-runtime-file.ts). Not read under `modules: 'shared'`.
      */
     readonly workerRuntime?: 'bundle' | 'file';

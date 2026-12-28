@@ -85,12 +85,12 @@ describe('an IPv4 address on an IPv6 socket', () => {
     expect(asked).toEqual([`tcp ${text} 80`])
   })
 
-  it('is asked of the browser by the name it was resolved from', async () => {
+  it('is asked of the browser by the name it was resolved from, once the address itself is refused', async () => {
     const { net, asked } = browser()
     const family = new FamilyNet(net)
-    family.names.remember('example.com', { tag: 'ipv4', val: [192, 0, 2, 7] })
-    const to = { address: { tag: 'ipv6' as const, val: [0, 0, 0, 0, 0, 0xffff, 0xc000, 0x0207] }, port: 80 }
+    family.names.remember('example.com', { tag: 'ipv4', val: [10, 0, 0, 7] })
+    const to = { address: { tag: 'ipv6' as const, val: [0, 0, 0, 0, 0, 0xffff, 0x0a00, 0x0007] }, port: 80 }
     await errnoOf(async () => { await new TcpSocket(family, 6).connect(testCall(), to) })
-    expect(asked).toEqual(['tcp example.com 80'])
+    expect(asked).toEqual(['tcp 10.0.0.7 80', 'tcp example.com 80'])
   })
 })

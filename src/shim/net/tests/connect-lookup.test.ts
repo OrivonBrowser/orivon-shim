@@ -592,7 +592,8 @@ describe('a family with no lookup of the app\'s', () => {
     first.connect({ host: 'dual.test', port: 80, lookup: shimDnsLookup })
     await firstLog
     expect(byName.dials.map(({ host }) => host)).toEqual(['dual.test'])
-    expect(asked).toEqual([])
+    // Asked for the 'lookup' listener `record` adds; the dial is still by name.
+    expect(asked).toEqual(['dual.test'])
     const pinned = broker()
     const second = shimSocket(pinned.dial)
     const secondLog = record(second)
@@ -615,7 +616,8 @@ describe('a family with no lookup of the app\'s', () => {
     await secondLog
     expect(literal.dials.map(({ host }) => host)).toEqual(['127.0.0.1'])
     expect(byName.dials.map(({ host }) => host)).toEqual(['dual.test'])
-    expect(asked).toEqual([])
+    // The name alone is looked up, for the 'lookup' listener `record` adds; the literal asks nothing.
+    expect(asked).toEqual(['dual.test'])
   })
 })
 
@@ -713,14 +715,40 @@ describe('the app\'s own lookup, under a grant of the host name', () => {
 })
 
 describe('a TLS connect', () => {
-  it('is dialled by the name it was given, whatever lookup and family say: the browser verifies the certificate for that name', async () => {
-    const { lookup, calls } = lookupAnswering(() => [null, '93.184.216.34', 4])
+  /** A TLS connect to `example.com` whose browser reaches `reached`, and how it went. */
+  async function tlsConnect (lookup: (...args: any[]) => void, reached: string): Promise<{ dials: string[], outcome: string, closed: number }> {
     const dials: string[] = []
-    const dial = (async (options: { host: string }) => { dials.push(options.host); throw new Error('stop') }) as unknown as NetDialFn
-    const socket = connectTls({ host: 'example.com', port: 443, family: 4, lookup, [kDial]: dial })
-    socket.on('error', () => {})
-    await new Promise<void>((resolve) => socket.once('close', () => resolve()))
-    expect(dials).toEqual(['example.com'])
-    expect(calls).toEqual([])
+    let closed = 0
+    const dial = (async (options: { host: string }) => {
+      dials.push(options.host)
+      return { id: 'tls', remoteAddress: reached, remotePort: 443, localAddress: '10.0.0.2', localPort: 1, closed: new Promise<void>(() => {}), close: async () => { closed++ }, readable: new ReadableStream(), writable: new WritableStream(), setNoDelay: async () => {}, setKeepAlive: async () => {} }
+    }) as unknown as NetDialFn
+    const socket = connectTls({ host: 'example.com', port: 443, lookup, [kDial]: dial })
+    const outcome = await new Promise<string>((resolve) => {
+      socket.once('secureConnect', () => { resolve('connected') })
+      socket.once('error', (error: Error & { code?: string }) => { resolve(error.code ?? error.message) })
+    })
+    socket.destroy()
+    return { dials, outcome, closed }
+  }
+
+  it('asks the app\'s lookup, and dials the name the certificate is verified for', async () => {
+    const { lookup, calls } = lookupAnswering(() => [null, [{ address: '93.184.216.34', family: 4 }]])
+    await expect(tlsConnect(lookup as never, '93.184.216.99')).resolves.toMatchObject({ dials: ['example.com'], outcome: 'connected' })
+    expect(calls).toHaveLength(1)
+  })
+
+  it('ends with the lookup\'s error, with nothing dialled', async () => {
+    const { lookup } = lookupAnswering(() => [Object.assign(new Error('not that one'), { code: 'REFUSED' })])
+    await expect(tlsConnect(lookup as never, '93.184.216.34')).resolves.toMatchObject({ dials: [], outcome: 'REFUSED' })
+  })
+
+  it('is closed where the browser reached an inward address the lookup did not answer, and kept where it did', async () => {
+    const outward = lookupAnswering(() => [null, [{ address: '93.184.216.34', family: 4 }]])
+    for (const inward of ['127.0.0.1', '10.1.2.3', '192.168.1.1', '::1', 'fd00::1', '::ffff:127.0.0.1']) {
+      await expect(tlsConnect(outward.lookup as never, inward), inward).resolves.toMatchObject({ outcome: 'EACCES', closed: 1 })
+    }
+    const own = lookupAnswering(() => [null, [{ address: '192.168.1.1', family: 4 }]])
+    await expect(tlsConnect(own.lookup as never, '192.168.1.1')).resolves.toMatchObject({ outcome: 'connected' })
   })
 })

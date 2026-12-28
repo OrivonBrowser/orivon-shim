@@ -68,13 +68,24 @@ export class SemaphoreSet extends IpcObject {
     return undefined
   }
 
-  /** `SETVAL` and `SETALL`: what was owed for a value that is set is forgotten. */
+  /** `SETVAL`: what was owed for a value that is set is forgotten. */
   set (process: Process, num: number, value: number): void {
+    this.#store(process, num, value)
+    this.ctime = now()
+    this.changed()
+  }
+
+  /** `SETALL`: every value is in before anyone who waits looks. */
+  setAll (process: Process, values: readonly number[]): void {
+    values.forEach((value, num) => { this.#store(process, num, value) })
+    this.ctime = now()
+    this.changed()
+  }
+
+  #store (process: Process, num: number, value: number): void {
     this.values[num] = value
     this.pids[num] = process.pid
     for (const own of this.undo.values()) own[num] = 0
-    this.ctime = now()
-    this.changed()
   }
 
   /** A process has ended: what it took with `SEM_UNDO` goes back, a value never leaving its range. */

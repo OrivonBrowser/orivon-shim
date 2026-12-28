@@ -4,7 +4,11 @@
 ([`../child-process/`](../child-process/)): `wasi:io`, `wasi:cli`, `wasi:clocks`, `wasi:random`,
 `wasi:filesystem` over `orivon.fs`, and `wasi:sockets` over `orivon.net`, in the shape jco's
 transpiled output takes (`imports.ts`), and the runner that enters it through `wasi:cli/run`
-(`run.ts`). Every call is an `orivon.*` call the app could already make: the host translates, and
+(`run.ts`). The same host runs a logic component, a reactor with no `wasi:cli/run`: `run.ts`'s
+`instantiateReactor` and `callExport` enter its exports, and `glue-check.ts` refuses output that
+names a socket. What the text of jco's output says about itself (is it jco's, which imports it left
+synchronous, the command that makes it) is read through `jco-output.ts`, which imports nothing of the
+host, so the main process can read a component's glue without reaching the host that runs it. Every call is an `orivon.*` call the app could already make: the host translates, and
 holds no authority of its own
 ([`ADR-0040`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0040-native-shaped-node-features-run-as-webassembly.md)).
 Durable: no Electron API, only JSPI.
@@ -21,10 +25,37 @@ README.
 **How a port ships a component.** A `wasm32-wasip2` binary is a component, which a browser cannot
 instantiate directly: jco transpiles it once, at the port's build, into JavaScript and core
 modules, and the port ships that output under `<program>.p2/` beside the program's path. The exact
-command is `run.ts`'s `transpileCommand`, which `spawn`'s refusal of a raw component prints. Its
-`--async-imports` are `imports.ts`'s `ASYNC_IMPORTS`: the imports this host answers with a
+command is `jco-output.ts`'s `transpileCommand`, which `spawn`'s refusal of a raw component prints. Its
+`--async-imports` are `jco-output.ts`'s `ASYNC_IMPORTS`: the imports this host answers with a
 promise, which the output must let suspend through JSPI. `spawn` refuses output that lowers any of
-them synchronously, naming each.
+them synchronously, naming each. A local node's component has one import beyond WASI,
+`orivon:node/chain#request` (`../../../resources/wit/orivon-node.wit`), answered by the local-node host
+and never by this one: `nodeTranspileCommand` and `unmarkedNodeAsyncImports` add it to those lists for the
+node's start, and `componentImports` serves no `orivon:node` member, so `spawn` of a program that imports it
+finds nothing to call.
+
+**A logic component is socketless.** An integration that computes
+(Orivon's `docs/decisions/ADR-0159-integration-hosting-and-reach-classes.md`) runs a
+component whose world is `orivon:integration`, which names no `wasi:sockets` and no `wasi:http`. Its
+host is `componentImports` with `sockets: false`, which has no `wasi:sockets/*` member at all and
+never serves `wasi:http`; a component of a type that holds its egress grant is given a
+`SocketBinding` instead (`../worker/socket-binding.ts`, which carries each call to the host document). `glue-check.ts` reads the glue's text and refuses one that names either
+interface (a socket only for such a type), at install and again at each start. It reads the text
+rather than trusting jco's trampoline lines alone, because a hand-edited glue can name an interface
+without one; the host's imports are the belt behind it, since glue that evades the text check still
+finds nothing to call. Where the jco output sits, and how the browser calls the component, is in
+Orivon's `docs/architecture/integration-hosting.md` section The component.
+
+**A component links a library, which is given only what its caller holds of the harmless part.** A component whose world imports
+`orivon:lib/<name>@<version>` (a WIT interface a library exports) is linked to the library its site declares as
+`lib.<name>@<version>` (`../worker/integration-libraries.ts`): the library's jco output is instantiated as a reactor of its own, with its
+own memory, and what it exports is handed to the component as that import, so a call crosses by copy and the library runs where it is
+called. A library is given `libraryImports` of the caller's imports: the interfaces of `wasi:io`, `wasi:clocks` and `wasi:random`
+(`LIBRARY_WASI_PACKAGES` in `glue-check.ts`), the very objects the caller holds, and nothing else. Its glue is read by
+`libraryGlueRefusal`, which refuses a name from any other package (`wasi:sockets`, `wasi:filesystem`, `wasi:cli`, `wasi:http`) and the
+codes of the browser (`orivon:integration/*`), at install and again at each start, and a function it exports that answers later is
+refused (`libraryMembers`): a library holds no grant and waits on nothing. Which libraries a glue links is read from its text
+(`libraryImportsOf`), so the host holds and serves the output of those and no other library of the site.
 
 **Not served:** links and file times (`orivon.fs` has neither), terminals (a program here has
 none), a second `stream()` of one UDP socket, and threads, so a Rust program runs tokio on its
@@ -61,11 +92,24 @@ a throw from an asynchronous import into a trap it never reports, and the compon
 function with a result may throw its error value either way; the glue lowers a thrown non-`Error`
 as the result's error and rethrows an `Error` as a trap, which is how exit unwinds (`basics.ts`).
 
-**A socket connects by the name the program resolved** (`addresses.ts`): a program resolves a name
-and then connects to an address, while an app's grants usually name hosts. The broker is asked for
-the name, checks the grant it would check for `net.connect(name)`, and resolves it itself. Where
-several resolved names share an address, the one resolved last is asked for; an address the program
-did not resolve goes to the broker as it is.
+**A socket connects to the address the program chose** (`by-name.ts`, which the WASIX host uses too). A program resolves a
+name and then connects to an address, while an app's grants usually name hosts: only where the broker refuses the
+address for lack of a grant is the name it came from asked for, so the grant `net.connect(name)` meets is met. The
+broker resolves that name again, so a connection that reached another address is closed and refused, unless the name is
+the only one that gave the address and also answered the one reached. A datagram learns of the refusal after it is sent:
+what went is sent again by the name, and a reply from any address of that name is reported as the address it was sent to.
+Loopback, unspecified, multicast and broadcast addresses are never reached by a name.
+
+**A bind to one address asks for that address** (`bind-target.ts`). A browser that opens no chosen address refuses it
+(`address-not-bindable`), except a loopback address, which loopback serves.
+
+**A net may have its own rule for the port a connect comes from** (`tcp.ts`), `SocketNet.bindSource` (`addresses.ts`): `start-bind` of a
+TCP socket to a port asks it with the port, the family and whether the address is the wildcard. Only the boolean `true` is a yes, and `start-connect` then passes the port as
+`localPort`; anything else (a Promise, nothing) is a no, and the connect leaves from a port the system picks. A throw refuses the bind: `access-denied` from
+`start-bind`, the socket stays unbound, and a program that goes on connects from a port the system picks. A connect the system fails on the port in use is `address-in-use`, on the
+address `address-not-bindable`. `orivon.net` has no such rule, so an app's program connects from the port it bound, as below, and a child's net is `socketNetOf(orivon.net)`, not
+`orivon.net`, which in a Worker answers every member name with a call to the page and would seem to hold the rule. Only the local node's net has one, for a single
+port (Orivon's `src/protocols/local-node/README.md`).
 
 **A revoked grant stops the component**, file or socket alike, as it stops a preview1 program: a
 program retrying against a grant that is gone would spin. The host throws the preview1 host's
@@ -85,7 +129,8 @@ always succeeds, and an address in use is reported by `finish-listen` (`tcp.ts`)
 (port 0) listen is confined to the app's granted range exactly like an explicit one (ADR-0034),
 so a program that listens twice on a single-port grant collides with its own ephemeral listen and
 sees `address-in-use` -- correct, not a bug. Listening is IPv4 in this build whatever family the
-program's socket has, and a listener reports the address it bound with the port the server holds.
+program's socket has, and a listener reports the address it bound with the port the server holds. An IPv6
+socket reports each IPv4 peer as its `::ffff:` mapped address.
 A UDP socket is IPv4 only: `create-udp-socket` answers `not-supported` for IPv6, as a host without
 IPv6 does, so a resolver given IPv6 servers fails over to its IPv4 ones at once.
 

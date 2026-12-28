@@ -2,6 +2,7 @@
 // always reads integers as bigints, in arrays: this class shapes every row
 // itself, so `safeIntegers`, `pluck`, `raw` and `expand` are one code path.
 
+import { Buffer } from 'buffer'
 import type { StatementSync } from './statement.js'
 import { statementTraits } from './statement.js'
 import { bindingArguments } from './better-sqlite3-binding.js'
@@ -25,6 +26,38 @@ function toggleOf (toggle: unknown): boolean {
   return toggle
 }
 
+/** A BLOB as the package hands it over: a `Buffer`, on the bytes SQLite's copy already holds. */
+export const asBuffer = <T>(value: T): T | Buffer => value instanceof Uint8Array ? Buffer.from(value.buffer, value.byteOffset, value.byteLength) : value
+
+const iteratorPrototype = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())) as object
+
+/** An iterator over `rows` that calls `closed` once, when it runs out, fails or is returned, started or not. */
+function rowIterator (rows: IterableIterator<InnerRow>, shape: (row: InnerRow) => unknown, closed: () => void): IterableIterator<unknown> {
+  let open = true
+  const close = (): IteratorReturnResult<undefined> => {
+    if (open) { open = false; closed() }
+    return { done: true, value: undefined }
+  }
+  return Object.assign(Object.create(iteratorPrototype) as IterableIterator<unknown>, {
+    next (): IteratorResult<unknown> {
+      // A statement that ran out of rows starts again at the next step, which an iterator that is over never takes.
+      if (!open) return close()
+      try {
+        const step = rows.next()
+        return step.done === true ? close() : { done: false, value: shape(step.value) }
+      } catch (error) {
+        rows.return?.()
+        close()
+        throw translate(error)
+      }
+    },
+    return (): IteratorResult<unknown> {
+      if (open) rows.return?.()
+      return close()
+    }
+  })
+}
+
 /** A property that is always the row's own, even for a column named `__proto__`. */
 function setOwn (row: object, key: string, value: unknown): void {
   // orivon:locked-global -- `row` is a result row an app is handed, never a page global; the column's name is the key, so it cannot be spelled as a literal, and the property is writable and configurable
@@ -43,6 +76,8 @@ export class Statement {
   #mode: Mode | undefined
   #safeIntegers: boolean
   #bound: unknown[] | undefined
+  /** An iterator of this statement is open: using it again would hand that iterator the rows of other values. */
+  #iterating = false
 
   /** `pragma` marks a `PRAGMA` statement: one that sets a value has no columns and still counts as returning data. */
   constructor (host: StatementHost, inner: StatementSync, source: string, safeIntegers: boolean, pragma: boolean) {
@@ -76,6 +111,10 @@ export class Statement {
     if (!this.#host.isOpen()) throw notOpen()
   }
 
+  #free (): void {
+    if (this.#iterating) throw new TypeError('This statement is busy executing a query')
+  }
+
   #arguments (args: readonly unknown[]): unknown[] {
     if (this.#bound !== undefined) {
       if (args.length > 0) throw new TypeError('This statement already has bound parameters')
@@ -89,7 +128,7 @@ export class Statement {
   }
 
   #cell (cell: Cell): Cell {
-    return typeof cell === 'bigint' && !this.#safeIntegers ? Number(cell) : cell
+    return typeof cell === 'bigint' && !this.#safeIntegers ? Number(cell) : asBuffer(cell)
   }
 
   #shape (row: InnerRow): unknown {
@@ -122,6 +161,7 @@ export class Statement {
 
   run (...args: unknown[]): { changes: number, lastInsertRowid: number | bigint } {
     this.#open()
+    this.#free()
     const bound = this.#arguments(args)
     const info = this.#traced(() => this.#inner.run(...(bound as never[]))) as { changes: bigint, lastInsertRowid: bigint }
     return { changes: Number(info.changes), lastInsertRowid: this.#safeIntegers ? info.lastInsertRowid : Number(info.lastInsertRowid) }
@@ -130,6 +170,7 @@ export class Statement {
   get (...args: unknown[]): unknown {
     this.#open()
     this.#returnsData()
+    this.#free()
     const bound = this.#arguments(args)
     const row = this.#traced(() => this.#inner.get(...(bound as never[]))) as InnerRow | undefined
     return row === undefined ? undefined : this.#shape(row)
@@ -138,6 +179,7 @@ export class Statement {
   all (...args: unknown[]): unknown[] {
     this.#open()
     this.#returnsData()
+    this.#free()
     const bound = this.#arguments(args)
     const rows = this.#traced(() => this.#inner.all(...(bound as never[]))) as InnerRow[]
     return rows.map((row) => this.#shape(row))
@@ -146,16 +188,11 @@ export class Statement {
   iterate (...args: unknown[]): IterableIterator<unknown> {
     this.#open()
     this.#returnsData()
+    this.#free()
     const bound = this.#arguments(args)
     const rows = this.#traced(() => this.#inner.iterate(...(bound as never[]))) as IterableIterator<InnerRow>
-    const shape = (row: InnerRow): unknown => this.#shape(row)
-    return (function * () {
-      try {
-        for (const row of rows) yield shape(row)
-      } catch (error) {
-        throw translate(error)
-      }
-    })()
+    this.#iterating = true
+    return rowIterator(rows, (row) => this.#shape(row), () => { this.#iterating = false })
   }
 
   #setMode (mode: Mode, toggle: unknown): this {
@@ -178,6 +215,7 @@ export class Statement {
   bind (...args: unknown[]): this {
     if (this.#bound !== undefined) throw new TypeError('The bind() method can only be invoked once per statement object')
     this.#open()
+    this.#free()
     this.#bound = bindingArguments(this.#parameterNames, args)
     return this
   }

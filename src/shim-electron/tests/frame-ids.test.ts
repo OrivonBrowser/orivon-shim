@@ -9,7 +9,7 @@ import { createMainFrame, createWebFrameMain, type FrameOwner } from '../web-fra
 let next = 40
 
 async function make () {
-  const view = new DomWindow({ url: 'https://app.example/index.html' }) as unknown as RealmGlobal
+  const view = new DomWindow({ url: 'https://app.example/index.html', settings: { enableIframePageLoading: true } }) as unknown as RealmGlobal
   const document = view.document as unknown as Document
   document.body.innerHTML = '<iframe></iframe>'
   const id = ++next
@@ -44,7 +44,7 @@ describe('frame ids', () => {
 describe('a child frame', () => {
   it('takes the video frame at a point of its own document', async () => {
     const taken: unknown[] = []
-    const view = new DomWindow({ url: 'https://app.example/index.html' }) as unknown as RealmGlobal
+    const view = new DomWindow({ url: 'https://app.example/index.html', settings: { enableIframePageLoading: true } }) as unknown as RealmGlobal
     ;(view.document as unknown as Document).body.innerHTML = '<iframe></iframe>'
     const main = createMainFrame({
       id: 90, page: () => view, url: () => '', destroyed: () => false, send: () => {}, postMessage: () => {},

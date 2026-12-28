@@ -11,7 +11,7 @@
 // Requests to an http or https address or a scheme of the app's go to the tab, which sends them as a page of the
 // frame's origin; `data:` and `blob:` are the frame's own.
 
-import { ISOLATED_ATTRIBUTE, HELLO, type AgentOptions, type AskedAnswer, type AskedForm, type FromFrame, type FromTab } from './isolated-channel.js'
+import { ISOLATED_ATTRIBUTE, HELLO, type AgentOptions, type AskedAnswer, type AskedForm, type AskedScript, type FromFrame, type FromTab } from './isolated-channel.js'
 import { evaluateHeld } from './held-script.js'
 import { addStyle } from './insert-css.js'
 import { runAttributes } from './isolated-handlers.js'
@@ -23,8 +23,12 @@ import { otherOriginXhr } from './other-origins-xhr.js'
 import { createMirror } from './clipboard-mirror.js'
 import { copyOfPage, type CopyDeps } from './page-copy.js'
 import { createPageHost, freshScript } from './page-hold.js'
+import { pagePolicy } from './page-policy.js'
 import { createReader } from './page-read.js'
 import { pageRule, paperCopy } from './print-paper.js'
+import { installProxyPage, refuseProxiedSockets } from './proxy-page.js'
+import type { ProxyRoute } from './proxy-route.js'
+import { isImplicitlyBypassed } from './proxy-rules.js'
 import type { BootConfig } from './boot-contract.js'
 import type { RealmGlobal, RuntimeSeed } from './seams.js'
 import { OWN_TARGETS } from './window-open.js'
@@ -37,10 +41,25 @@ export function isolatedTag (view: View): HTMLScriptElement | undefined {
   return tag?.hasAttribute(ISOLATED_ATTRIBUTE) === true ? tag as HTMLScriptElement : undefined
 }
 
+/**
+ * Whether the runtime script stops here, its tag having asked for the agent. The agent evaluates the page's inline scripts,
+ * which the site's policy refuses, so it starts only in a document with an origin of its own: any document of the site's
+ * can write the tag.
+ */
+export function agentOnly (view: View, start: (view: View, tag: HTMLScriptElement) => void = startIsolatedAgent): boolean {
+  const tag = isolatedTag(view)
+  if (tag === undefined) return false
+  if (view.origin === 'null') start(view, tag)
+  return true
+}
+
 export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
   const { document } = view
-  const { key, node: seed, address: known, inline } = JSON.parse(tag.getAttribute(ISOLATED_ATTRIBUTE) ?? '{}') as AgentOptions
+  const { key, node: seed, address: known, policies, scripts, proxied } = JSON.parse(tag.getAttribute(ISOLATED_ATTRIBUTE) ?? '{}') as AgentOptions
   tag.remove()
+  const policy = pagePolicy(policies ?? [], known)
+  const handlers = scripts !== false && policy.attributes()
+  const javascript = scripts !== false && policy.javascriptAddress()
   const { port1: port, port2 } = new view.MessageChannel()
   view.parent.postMessage({ [HELLO]: key }, '*', [port2])
   const tell = (message: FromFrame, transfer: Transferable[] = []): void => { port.postMessage(message, transfer) }
@@ -133,7 +152,7 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
   const follow = (event: Event, address: string, target: string): void => {
     let url: URL
     try { url = new view.URL(address, document.baseURI) } catch { return }
-    if (url.protocol === 'javascript:' && inline) {
+    if (url.protocol === 'javascript:' && javascript) {
       event.preventDefault()
       try { (view.eval as (code: string) => unknown)(renameLocation(decodeURIComponent(url.href.slice('javascript:'.length)))) } catch (error) { view.reportError(error) }
       return
@@ -162,6 +181,11 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
     const action = said('action').trim()
     let url: URL
     try { url = new view.URL(action === '' ? known : action, document.baseURI) } catch { return }
+    // Asked here: the browser asks it as it navigates, which a form sent for the page never does.
+    if (!policy.submits(url)) {
+      view.console.warn(`Refused to send a form to '${url.href}': it violates the Content Security Policy of the page.`)
+      return
+    }
     const fields = [...new view.FormData(form, button).entries()]
     if (said('method').toLowerCase() === 'post') {
       lead(url.href, said('target'), { fields, kind: said('enctype').toLowerCase() })
@@ -222,21 +246,37 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
   const { fetch } = view
   /** The page as a copy of it is made: of what an address holds, what the page may read. */
   const readable = (): CopyDeps => ({ view, read: createReader({ page: async (url, init) => await fetch.call(view, url, init) }) })
-  view.XMLHttpRequest = otherOriginXhr(view.XMLHttpRequest, { resolve, takes, send, realm: view })
+  // What the frame sends itself goes around the session's proxy, so under one it is carried to the tab or refused.
+  const around = (url: URL): boolean => proxied === true && /^(https?|wss?):$/.test(url.protocol) && !isImplicitlyBypassed(url)
+  const warn = (message: string): void => { view.console.warn(message) }
+  view.XMLHttpRequest = otherOriginXhr(view.XMLHttpRequest, { resolve, takes, send, refuses: around, warn, realm: view })
+  if (proxied === true) {
+    installProxyPage(view, { route: () => ({ applies: around }) as ProxyRoute, send: async (_url, request) => await view.fetch(request), warn })
+    refuseProxiedSockets(view, around, warn)
+  }
 
   // ---- the page's scripts, and how far it has loaded
 
   const runScript = async (held: HTMLScriptElement): Promise<void> => {
     const fire = (type: 'load' | 'error'): void => { held.dispatchEvent(new view.Event(type)) }
     const src = held.getAttribute('src')
+    if (scripts === false) return
+    const nonce = held.nonce || held.getAttribute('nonce') || ''
     try {
-      if (src === null) { evaluateHeld(view, held, renameLocation(held.textContent ?? ''), 'inline'); return }
+      if (src === null) {
+        if (await policy.inline(nonce, held.textContent ?? '')) evaluateHeld(view, held, renameLocation(held.textContent ?? ''), 'inline')
+        else view.console.warn('Refused to run an inline script: it violates the Content Security Policy of the page.')
+        return
+      }
       const url = resolve(src)
-      if (url === undefined) { fire('error'); return }
+      if (url === undefined || !policy.external(url, nonce, held.getAttribute('integrity'))) { fire('error'); return }
       const id = ++asked
-      const code = takes(url) ? await (tell({ say: 'ask', id, script: url.href }), answerTo(id)) : undefined
-      if (typeof code === 'string') {
-        evaluateHeld(view, held, renameLocation(code), url.href)
+      const integrity = held.getAttribute('integrity') ?? undefined
+      const got = (takes(url) ? await (tell({ say: 'ask', id, script: url.href, integrity }), answerTo(id)) : undefined) as AskedScript
+      // `false`: what the address answered is not what the page pinned. A redirect may lead only where the policy takes.
+      if (got === false || (got !== undefined && got.url !== url.href && !policy.external(new URL(got.url), nonce, held.getAttribute('integrity'), true))) { fire('error'); return }
+      if (got !== undefined) {
+        evaluateHeld(view, held, renameLocation(got.code), url.href)
         fire('load')
         return
       }
@@ -268,7 +308,7 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
     new view.MutationObserver(title).observe(document.head ?? document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['href', 'rel', 'content', 'name'] })
     tell({ say: 'dom' })
   })
-  if (inline) runAttributes(view, host.whenDomReady())
+  if (handlers) runAttributes(view, host.whenDomReady())
   void host.whenPainted().then(() => { tell({ say: 'painted' }) })
   void host.whenLoaded().then(() => { title(); tell({ say: 'loaded' }) })
   host.release()

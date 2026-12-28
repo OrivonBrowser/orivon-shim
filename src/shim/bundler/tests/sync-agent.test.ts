@@ -159,3 +159,10 @@ describe('a program that waits and starts threads', () => {
     expect((await build({ 'app.js': source }, 'iife')).text).not.toContain('orivon.shim.spare-ready')
   }, 60_000)
 })
+
+describe('an ES module entry whose text says `as default`', () => {
+  it('builds, with no default export asked of it', async () => {
+    const { text } = await build({ 'app.js': "import { readFileSync } from 'fs'\nexport const label = 'Set as default'\nexport const read = () => readFileSync('/x')\n" }, 'esm')
+    expect(text).toContain('Set as default')
+  }, 60_000)
+})

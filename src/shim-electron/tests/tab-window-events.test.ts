@@ -142,4 +142,30 @@ describe('the tab\'s window events', () => {
     win.removeAllListeners('moved')
     await wait(300)
   })
+
+  it('removeAllListeners leaves the window and app able to tell the listeners added later', async () => {
+    const { made, win, app, seen } = watched()
+    win.removeAllListeners()
+    app.removeAllListeners()
+    win.on('resize', () => seen.push('resize'))
+    app.on('browser-window-blur', () => seen.push('app blur'))
+    made.view.dispatchEvent(new Event('resize'))
+    made.state.focused = false
+    made.view.dispatchEvent(new Event('blur'))
+    await wait(5)
+    expect(seen).toEqual(['resize', 'app blur'])
+  })
+
+  it('move is read again for a listener added after removeAllListeners', async () => {
+    const { made, win, seen } = watched()
+    win.on('move', () => {})
+    win.removeAllListeners()
+    await wait(300)
+    win.on('move', () => seen.push('move'))
+    made.state.position = [10, 20]
+    await wait(300)
+    expect(seen).toEqual(['move'])
+    win.removeAllListeners()
+    await wait(300)
+  })
 })

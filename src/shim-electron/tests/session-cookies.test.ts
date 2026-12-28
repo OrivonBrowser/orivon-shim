@@ -198,3 +198,101 @@ describe('the cookies an earlier run kept', () => {
     expect([access.read('https://app.example/'), access.loading()]).toEqual(['login=yes', undefined])
   })
 })
+
+describe('two tabs of one app over one store', () => {
+  const lasting = (name: string, value = '1') => ({ url: 'https://a.test/', name, value, expirationDate: seconds(NOW) + 3600 })
+  const namesKept = async (storage: CookieStorage): Promise<string[]> => (await cookiesAt(storage).cookies.get()).map((cookie) => `${cookie.name}=${cookie.value}`).sort()
+
+  async function tabs (): Promise<{ storage: ReturnType<typeof memoryStorage>, one: ReturnType<typeof createSessionCookies>, two: ReturnType<typeof createSessionCookies> }> {
+    const storage = memoryStorage()
+    const first = cookiesAt(storage).cookies
+    await first.set(lasting('old'))
+    await first.flushStore()
+    const one = cookiesAt(storage).cookies
+    const two = cookiesAt(storage).cookies
+    await Promise.all([one.get(), two.get()])
+    return { storage, one, two }
+  }
+
+  it('each keeps what the other saved', async () => {
+    const { storage, one, two } = await tabs()
+    await one.set(lasting('login'))
+    await one.flushStore()
+    await two.set(lasting('theme'))
+    await two.flushStore()
+    expect(await namesKept(storage)).toEqual(['login=1', 'old=1', 'theme=1'])
+  })
+
+  it('what one took out or replaced is not put back by the other', async () => {
+    const { storage, one, two } = await tabs()
+    await one.remove('https://a.test/', 'old')
+    await one.flushStore()
+    await two.set(lasting('theme'))
+    await two.flushStore()
+    expect(await namesKept(storage)).toEqual(['theme=1'])
+    await one.set(lasting('theme', 'dark'))
+    await one.flushStore()
+    await two.set(lasting('other'))
+    await two.flushStore()
+    expect(await namesKept(storage)).toEqual(['other=1', 'theme=dark'])
+  })
+
+  it('clearing every cookie takes those the other tab saved too', async () => {
+    const { storage, one, two } = await tabs()
+    await two.set(lasting('login'))
+    await two.flushStore()
+    await cookieAccess(one)?.clear()
+    await one.flushStore()
+    expect(await namesKept(storage)).toEqual([])
+  })
+
+  it('a removal made before the store was read is kept', async () => {
+    const { storage } = await tabs()
+    const late = cookiesAt(storage).cookies
+    cookieAccess(late)?.write('https://a.test/', 'old=; Max-Age=0', true)
+    await cookieAccess(late)?.loading()
+    await late.flushStore()
+    expect(await namesKept(storage)).toEqual([])
+  })
+})
+
+describe('a store that could not be read', () => {
+  const failing = (code: string, storage: ReturnType<typeof memoryStorage>): CookieStorage & { open: () => void } => {
+    let refused = true
+    return {
+      load: async () => { if (refused) throw Object.assign(new Error(code), { code }); return storage.text },
+      save: storage.save,
+      open: () => { refused = false }
+    }
+  }
+  const lasting = (name: string): { url: string, name: string, value: string, expirationDate: number } => ({ url: 'https://a.test/', name, value: '1', expirationDate: seconds(NOW + 60_000) })
+  const names = (text: string | undefined): string[] => (JSON.parse(text ?? '{}') as { cookies: Array<{ name: string }> }).cookies.map((cookie) => cookie.name).sort()
+
+  it('is left as it is while it cannot be read, and keeps what it held once it can', async () => {
+    const file = memoryStorage()
+    const first = cookiesAt(file).cookies
+    await first.set(lasting('old'))
+    await first.flushStore()
+    const held = file.text
+    const store = failing('EACCES', file)
+    const { cookies, warned } = cookiesAt(store)
+    await cookies.set(lasting('new'))
+    await cookies.flushStore()
+    expect([file.text, warned.length]).toEqual([held, 1])
+    await expect(cookies.get()).resolves.toMatchObject([{ name: 'new' }])
+    store.open()
+    await cookies.set(lasting('next'))
+    await cookies.flushStore()
+    expect(names(file.text)).toEqual(['new', 'next', 'old'])
+    await expect(cookies.get()).resolves.toHaveLength(3)
+  })
+
+  it('is written where the file is not there, or holds a text that is not ours', async () => {
+    for (const store of [memoryStorage('not json'), Object.assign(memoryStorage(), { load: async () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }) } })]) {
+      const { cookies, warned } = cookiesAt(store)
+      await cookies.set(lasting('new'))
+      await cookies.flushStore()
+      expect([names(store.text), warned]).toEqual([['new'], []])
+    }
+  })
+})

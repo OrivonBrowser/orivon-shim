@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -9,7 +10,7 @@ import { buildAliasEntries } from '../../module-map.js'
 import { ROOT_CERTIFICATE_BODIES } from '../../net/root-certificates.generated.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
 import type { ShimPluginOptions } from '../esbuild-plugin.js'
-import { browserRule, orivonShimPlugin, packageOf, shimAssets, virtualRoot } from '../esbuild-plugin.js'
+import { browserRule, orivonShimPlugin, packageOf, shimAssets, sqliteLibraryDeclaration, virtualRoot } from '../esbuild-plugin.js'
 import { installShim } from './installed-layout.js'
 
 const PLUGIN_PATH = fileURLToPath(new URL('../esbuild-plugin.ts', import.meta.url))
@@ -179,6 +180,14 @@ describe('orivonShimPlugin', () => {
     expect(assets.every((asset) => existsSync(asset.path))).toBe(true)
   })
 
+  it('states the library declaration of sqlite3.wasm for the port\'s manifest: the file\'s own hash, the engine\'s version, the path given', () => {
+    const [asset] = shimAssets()
+    const hash = createHash('sha256').update(readFileSync(asset?.path ?? '')).digest('hex')
+    const version = (JSON.parse(readFileSync(join(fileURLToPath(new URL('../../../../node_modules/@sqlite.org/sqlite-wasm/package.json', import.meta.url))), 'utf8')) as { version: string }).version
+    expect(asset?.library).toEqual({ type: 'library', id: 'sqlite3', name: 'SQLite (sqlite3.wasm)', library: `lib.sqlite3@${version}`, module: 'sqlite3.wasm', hash })
+    expect(sqliteLibraryDeclaration('dist/sqlite3.wasm')).toEqual({ ...asset?.library, module: 'dist/sqlite3.wasm' })
+  })
+
   it('loads under plain node from another directory', () => {
     mkdirSync(join(dir, 'outside'), { recursive: true })
     const entry = join(dir, 'outside', 'app.js')
@@ -186,14 +195,15 @@ describe('orivonShimPlugin', () => {
     writeFileSync(entry, "import fs from 'node:fs'\nimport net from 'net'\nglobalThis.probe = [fs, net]\n")
     writeFileSync(runner, `
       import { build } from ${JSON.stringify(pathToFileURL(esbuildMain()).href)}
-      import { orivonShimPlugin, virtualRoot } from ${JSON.stringify(pathToFileURL(PLUGIN_PATH).href)}
+      import { orivonShimPlugin, shimAssets, virtualRoot } from ${JSON.stringify(pathToFileURL(PLUGIN_PATH).href)}
       const built = await build({ entryPoints: [${JSON.stringify(entry)}], bundle: true, platform: 'node', format: 'esm', write: false, metafile: true, logLevel: 'silent', plugins: [orivonShimPlugin()] })
-      console.log(JSON.stringify({ virtualRoot, inputs: Object.keys(built.metafile.inputs).filter((i) => i.includes('src/shim/')) }))
+      console.log(JSON.stringify({ virtualRoot, library: shimAssets()[0].library, inputs: Object.keys(built.metafile.inputs).filter((i) => i.includes('src/shim/')) }))
     `)
     const child = spawnNode(runner)
     expect(child.status, child.stderr).toBe(0)
-    const out = JSON.parse(child.stdout) as { virtualRoot: string, inputs: string[] }
+    const out = JSON.parse(child.stdout) as { virtualRoot: string, library: unknown, inputs: string[] }
     expect(out.virtualRoot).toBe(VIRTUAL_ROOT)
+    expect(out.library).toEqual(sqliteLibraryDeclaration())
     expect(out.inputs.some((i) => i.endsWith('fs/fs.ts'))).toBe(true)
     expect(out.inputs.some((i) => i.endsWith('net/net.ts'))).toBe(true)
   }, 60_000)

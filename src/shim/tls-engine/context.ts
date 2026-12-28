@@ -92,7 +92,8 @@ function configure (engine: TlsEngine, handle: number, state: ContextState): voi
       throw new Error(reason || 'unable to load PFX certificate')
     }
   }
-  if (tuning.options !== undefined) engine.call('ctx_options', handle, tuning.options)
+  // A mask holding bit 31 (SSL_OP_ALL) is negative as `|` makes it, and the engine reads a negative number as none.
+  if (tuning.options !== undefined) engine.call('ctx_options', handle, tuning.options < 0 ? tuning.options >>> 0 : tuning.options)
   if (tuning.ticketKeys !== undefined) engine.withBytes(tuning.ticketKeys, (pointer) => engine.call('ctx_ticket_keys', handle, pointer))
   if (tuning.sessionTimeout !== undefined) engine.call('ctx_session_timeout', handle, tuning.sessionTimeout)
   engine.clearErrors()

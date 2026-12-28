@@ -371,3 +371,23 @@ describe('web streams through the rest of stream', () => {
     }
   })
 })
+
+describe('Writable.toWeb over a stream that is full', () => {
+  // A wanted difference from Node 24.11.1, which reports the write as done and drops the chunk.
+  it('writes each chunk after the drain, and rejects the write when the stream fails first', async () => {
+    const log: unknown[] = []
+    const target = new pageStream.Writable({
+      highWaterMark: 4,
+      write (chunk, _encoding, callback) { log.push(text(chunk)); setTimeout(callback, 5) }
+    })
+    target.write('first-chunk')
+    const writer = pageStream.Writable.toWeb(target).getWriter()
+    await writer.write(bytes('second'))
+    await writer.write(bytes('third'))
+    expect(log).toEqual(['first-chunk', 'second', 'third'])
+
+    const failing = new pageStream.Writable({ highWaterMark: 4, write (_chunk, _encoding, callback) { setTimeout(() => { callback(new Error('gone')) }, 5) } })
+    failing.write('first-chunk')
+    await expect(pageStream.Writable.toWeb(failing).getWriter().write(bytes('second'))).rejects.toThrow('gone')
+  })
+})

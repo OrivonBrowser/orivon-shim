@@ -106,6 +106,19 @@ describe('multicast', () => {
     ])
   })
 
+  it('keeps the membership on a named interface when the one that named none is dropped', async () => {
+    install()
+    const socket = await bound()
+    socket.addMembership(GROUP)
+    socket.addMembership(GROUP, '192.168.1.5')
+    socket.dropMembership(GROUP)
+    await settled()
+    expect(made().slice(2)).toEqual([['leave', GROUP, {}], ['join', GROUP, { address: '192.168.1.5' }]])
+    socket.dropMembership(GROUP, '192.168.1.5')
+    await settled()
+    expect(made().slice(4)).toEqual([['leave', GROUP, {}]])
+  })
+
   it('answers what Node answers for a call it would refuse', async () => {
     install()
     const socket = await bound()

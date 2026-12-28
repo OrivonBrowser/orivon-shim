@@ -218,9 +218,16 @@ describe('the program identity step', () => {
     expect(built.warnings).toEqual([])
     const after = (boot: string): unknown => runBundles(dir, [{ text: boot, format: 'iife' }, { text: built.outputFiles[0]!.text, format: 'iife' }], 'none').out
     const said = (script: string, beside: string): unknown[] => [script, script, script, `${beside}a.wasm`, `${beside}b`, 'node:fs', '/orivon/app/main.mjs', '/orivon/app', true, null]
-    expect(after("globalThis.document = { currentScript: { src: 'https://app.test/js/main.js' } }")).toEqual(said('https://app.test/js/main.js', 'https://app.test/js/'))
+    expect(after("globalThis.document = { currentScript: { tagName: 'SCRIPT', src: 'https://app.test/js/main.js' } }")).toEqual(said('https://app.test/js/main.js', 'https://app.test/js/'))
     expect(after("globalThis.location = { href: 'https://app.test/w/main.js', origin: 'https://app.test' }; process.argv = ['node']")).toEqual(said('https://app.test/w/main.js', 'https://app.test/w/'))
     expect(after("globalThis.location = { href: 'https://app.test/runtime.js', origin: 'https://app.test' }; process.argv = ['node', '/dist/child.js']")).toEqual(said('https://app.test/dist/child.js', 'https://app.test/dist/'))
+  })
+
+  it('takes the script address from a script element only, not from another element the page calls currentScript', async () => {
+    const root = write('current script', { 'main.mjs': 'globalThis.out = import.meta.url\n' })
+    const built = await esbuild.build({ entryPoints: ['main.mjs'], absWorkingDir: root, bundle: true, format: 'iife', platform: 'browser', write: false, logLevel: 'silent', plugins: [orivonShimPlugin()] })
+    const boot = "globalThis.document = { currentScript: { tagName: 'IMG', src: 'https://elsewhere.test/a.png' } }; globalThis.location = { href: 'https://app.test/page', origin: 'https://app.test' }; process.argv = ['node']"
+    expect(runBundles(dir, [{ text: boot, format: 'iife' }, { text: built.outputFiles[0]!.text, format: 'iife' }], 'none').out).toBe('https://app.test/page')
   })
 
   it('leaves an import.meta member the build defines to the build', async () => {
@@ -276,5 +283,49 @@ describe('maskSource', () => {
     const mask = maskSource(source)
     expect(mask).toHaveLength(source.length)
     expect(mask.trimEnd()).toBe(expected.trimEnd())
+  })
+})
+
+describe('a `require` of the program\'s own', () => {
+  const FILES = {
+    'main.mjs': `
+import { createRequire } from 'node:module'
+import { require as helper } from './helper.mjs'
+const require = createRequire(import.meta.url)
+class Loader {
+  require (name) { return 'loaded ' + name }
+  static async require (name: unknown) { return name }
+}
+const object = { require (name) { return 'object ' + name } }
+const choose = (fast) => fast ? require : String
+globalThis.out = {
+  helper: helper('./data.json'),
+  method: new Loader().require('x'),
+  member: object.require('y'),
+  ternary: typeof choose(true),
+  literal: require('./data.json')
+}
+`.replace('name: unknown', 'name'),
+    'helper.mjs': "import { createRequire } from 'node:module'\nexport const require = createRequire(import.meta.url)\nexport const own = require('./data.json')\n",
+    'data.json': '{ "name": "app" }\n'
+  }
+
+  it.each(BUILDS)('keeps the names others use (%s)', async (name, options) => {
+    const root = write(`own require ${name}`, FILES)
+    const computed = { ...FILES, 'main.mjs': FILES['main.mjs'].replace("helper('./data.json')", "typeof helper") }
+    write(`own require ${name}`, computed)
+    expect(await bundled(root, 'main.mjs', options)).toEqual(inNode(root, 'main.mjs'))
+  })
+})
+
+describe('a build with two entry points', () => {
+  it('names no folder of the computer that built it', async () => {
+    const root = write('two entries', {
+      'a.js': "globalThis.a = [import.meta.url, require('./esm.mjs')]\n",
+      'b.js': "globalThis.b = require.main\n",
+      'esm.mjs': "const value = 1\nexport { value as 'module.exports' }\n"
+    })
+    const built = await esbuild.build({ entryPoints: ['a.js', 'b.js'], absWorkingDir: root, outdir: 'out', bundle: true, format: 'iife', write: false, logLevel: 'silent', plugins: [orivonShimPlugin()] })
+    for (const output of built.outputFiles) expect(output.text).not.toContain(root)
   })
 })

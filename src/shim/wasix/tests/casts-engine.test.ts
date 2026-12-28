@@ -25,6 +25,7 @@ function one (has: number, wants: number[], result: number): Uint8Array<ArrayBuf
 }
 
 const I32 = 0x7f
+const F64 = 0x7c
 const I64 = 0x7e
 
 const linesOf = async (bytes: Uint8Array): Promise<number> => {
@@ -39,8 +40,14 @@ describe('casts', () => {
     expect((instance.exports['run'] as (a: number) => bigint)(0)).toBe(0xffffffffn)
   })
 
-  it('says a call whose number of arguments differs', async () => {
-    expect(await linesOf(one(I32, [I32, I32], I32))).toBe(1)
+  it('says a call whose numbers are converted', async () => {
+    expect(await linesOf(one(F64, [I32], F64))).toBe(1)
+  })
+
+  it('says nothing of a call whose number of arguments alone differs: Linux leaves them where they are not read', async () => {
+    const bytes = one(I32, [I32, I32], I32)
+    expect(allowCallCasts(bytes)).not.toBe(bytes)
+    expect(await linesOf(bytes)).toBe(0)
   })
 
   it('adds nothing to a module without a call that needs it', () => {

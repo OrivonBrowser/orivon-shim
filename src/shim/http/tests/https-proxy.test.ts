@@ -9,6 +9,7 @@ import { connectViaRealSocket } from '../../tests/support/real-tcp-connect.js'
 import * as certs from '../../tls-engine/tests/fixtures/certs.js'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import type { IncomingMessage } from '../message.js'
+import { checkShouldUseProxy, parseProxyConfigFromEnv } from '../proxy.js'
 
 const servers: Server[] = []
 
@@ -87,9 +88,32 @@ describe('https.Agent proxyEnv', () => {
   it('fails as Node does when the proxy refuses or hangs up, and sends nothing straight out', async () => {
     const refused = await get(await proxied(await proxy([], 'HTTP/1.1 403 Forbidden\r\n\r\n'), { host: 'example.test' }))
     expect([refused.error?.code, refused.error?.statusCode]).toEqual(['ERR_PROXY_TUNNEL', 403])
-    expect(refused.error?.message).toMatch(/^Failed to establish tunnel to example\.test:443 via http:\/\/u:p@127\.0\.0\.1:\d+: HTTP\/1\.1 403 Forbidden$/)
+    expect(refused.error?.message).toMatch(/^Failed to establish tunnel to example\.test:443 via http:\/\/127\.0\.0\.1:\d+: HTTP\/1\.1 403 Forbidden$/)
     const ended = await get(await proxied(await proxy([], ''), { host: 'example.test' }))
     expect([ended.error?.code, ended.error?.message]).toEqual(['ERR_PROXY_TUNNEL', 'Connection to establish proxy tunnel ended unexpectedly'])
+  })
+})
+
+describe('the text of a proxy error', () => {
+  it('never carries the proxy\'s password', () => {
+    expect(parseProxyConfigFromEnv({ https_proxy: 'http://user:secret@proxy.test:3128' }, 'https:')?.href).toBe('http://proxy.test:3128')
+    expect(() => parseProxyConfigFromEnv({ https_proxy: 'http://user:secret@[' }, 'https:')).toThrow(expect.objectContaining({ message: 'Invalid proxy URL: http://[' }))
+  })
+})
+
+describe('a NO_PROXY entry with a leading dot', () => {
+  const config = parseProxyConfigFromEnv({ https_proxy: 'http://proxy.test', no_proxy: '.example.com' }, 'https:')
+  it.each([['example.com', false], ['api.example.com', false], ['evilexample.com', true]])('sends %s through the proxy: %s', (host, proxied) => {
+    expect(checkShouldUseProxy(config, { host })).toBe(proxied)
+  })
+})
+
+describe('the host of a CONNECT request', () => {
+  it.each(['two words.test', 'line\r\nbreak.test'])('is refused when it cannot stand on the request line: %j', async (host) => {
+    const heads: string[] = []
+    const answer = await get(await proxied(await proxy(heads), { host, setHost: false }))
+    expect(answer.error?.code).toBe('ERR_INVALID_CHAR')
+    expect(heads).toEqual([])
   })
 })
 

@@ -23,7 +23,7 @@ function navigationFake () {
 }
 
 function make () {
-  const view = new DomWindow({ url: 'https://app.example/index.html' }) as unknown as RealmGlobal & Record<string, any>
+  const view = new DomWindow({ url: 'https://app.example/index.html', settings: { enableIframePageLoading: true } }) as unknown as RealmGlobal & Record<string, any>
   const navigation = navigationFake()
   Object.defineProperty(view, 'navigation', { configurable: true, value: navigation })
   view.console = { log: () => {}, info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }

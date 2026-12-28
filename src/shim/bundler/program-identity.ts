@@ -56,12 +56,31 @@ export function entryFiles (build: PluginBuild, packageSources: string): Set<str
 }
 
 /**
+ * The address of the running classic script, as an expression of the bundle. Only a script element is believed: any
+ * element with `name="currentScript"` answers `document.currentScript` in its place, and names an address of its own.
+ */
+export const CURRENT_SCRIPT = "(s => s?.tagName?.toUpperCase?.() === 'SCRIPT' ? s.src : undefined)(globalThis.document?.currentScript)"
+
+/** Where each classic bundle's script was loaded from, by its entry's name, recorded while the script still says. */
+export const SCRIPTS = 'orivon.shim.scripts'
+
+/** The name the one entry of a build is recorded under; none where the build has more. */
+export function scriptKey (build: PluginBuild, entries: ReadonlySet<string>): string | undefined {
+  return entries.size === 1 ? placeName(rootOf(build, undefined), [...entries][0]!) : undefined
+}
+
+/**
  * The module an entry point runs first. It names the program (`require.main`, `process.argv[1]`) and remembers where the
  * script is served: the address a fork was asked for, else the script's own. The first bundle of a realm names it.
  */
-function preludeSource (place: Place, format: string | undefined): string {
-  const own = format === 'esm' ? 'import.meta.url' : '(globalThis.document?.currentScript?.src || globalThis.location?.href)'
-  return `const path = ${place.filename}
+function preludeSource (place: Place, format: string | undefined, key: string | undefined): string {
+  const own = format === 'esm' ? 'import.meta.url' : `(${CURRENT_SCRIPT} || globalThis.location?.href)`
+  const record = format === 'esm' || key === undefined
+    ? ''
+    : `const running = ${CURRENT_SCRIPT}
+if (running) (globalThis[Symbol.for('${SCRIPTS}')] ||= new Map()).set(${JSON.stringify(key)}, running)
+`
+  return `${record}const path = ${place.filename}
 if (!${MAIN}) {
   ${MAIN} = { id: '.', filename: path, path: ${place.dirname}, exports: {}, loaded: false, children: [], paths: [] }
   const argv = typeof process === 'object' ? process.argv : undefined
@@ -85,7 +104,7 @@ const META = '__orivonImportMeta'
 
 /** What answers a module's `import.meta` in a classic script. The script's address is read as the script first runs. */
 function scriptSource (): string {
-  return `const url = globalThis.document?.currentScript?.src || globalThis[Symbol.for('orivon.shim.served')]?.get(typeof process === 'object' ? process.argv?.[1] : undefined) || globalThis.location?.href
+  return `const url = ${CURRENT_SCRIPT} || globalThis[Symbol.for('orivon.shim.served')]?.get(typeof process === 'object' ? process.argv?.[1] : undefined) || globalThis.location?.href
 const builtins = ${JSON.stringify(builtinModules)}
 export default (filename, dirname, main) => ({
   url, filename, dirname, main,
@@ -168,7 +187,7 @@ function blockEnd (mask: string, open: number): number {
  * Where a parameter of a method or of a parenthesised arrow takes over `name`: the bodies, as ranges, or `undefined`
  * for an arrow whose body is an expression, whose end this cannot tell.
  */
-function parameterBodies (mask: string, name: string): Array<readonly [number, number]> | undefined {
+export function parameterBodies (mask: string, name: string): Array<readonly [number, number]> | undefined {
   const bound = new RegExp(`(?:^|[,{\\[]|\\.\\.\\.)\\s*${escapeName(name)}\\s*(?=$|[,=:?}\\]])`)
   const bodies: Array<readonly [number, number]> = []
   for (const list of matches(mask, /\(([^()]*)\)\s*(?::\s*[\w$<>[\]|&. ]+?)?\s*(=>\s*\{?|\{)/g)) {
@@ -178,6 +197,21 @@ function parameterBodies (mask: string, name: string): Array<readonly [number, n
     bodies.push([open, blockEnd(mask, open)])
   }
   return bodies
+}
+
+/** True where `require` at `start`..`end` is the name of a method, which its callers write as it is. */
+function namesMethod (mask: string, start: number, end: number): boolean {
+  const open = /^\s*\(/.exec(mask.slice(end))
+  if (open === null || /\bfunction\s*\*?\s*$/.test(mask.slice(0, start))) return false
+  let depth = 0
+  let at = end + open[0].length - 1
+  for (; at < mask.length; at++) {
+    if (mask[at] === '(') depth++
+    else if (mask[at] === ')' && --depth === 0) break
+  }
+  const after = mask.slice(at + 1)
+  // A call is never followed by a brace on its line. With a return type, only where a member can start.
+  return /^[ \t]*\{/.test(after) || (/^[ \t]*:[^{};=\n]*\{/.test(after) && /(?:[{};,]|\b(?:static|async|public|private|protected))\s*$/.test(mask.slice(0, start)))
 }
 
 function createdRequires (source: string, mask: string): Requires {
@@ -210,11 +244,22 @@ function createdRequires (source: string, mask: string): Requires {
   const renames = (bundled: ReadonlySet<number>): Edit[] => {
     if (!ownRequire) return []
     const out: Edit[] = []
+    // In `import { require as r }`, or an `export { require } from`, the word is another module's export.
+    const theirs = matches(mask, /(?<![\w$.])(?:import\s*(?:[A-Za-z_$][\w$]*\s*,\s*)?\{[^}]*\}|export\s*\{[^}]*\}\s*from)(?![\w$])/g)
+      .map((clause) => [clause.index, clause.index + clause[0].length] as const)
     for (const use of matches(mask, /(?<![\w$.])require(?![\w$])/g)) {
-      const rest = mask.slice(use.index + use[0].length)
-      if (bundled.has(use.index) || /^\s*:/.test(rest)) continue
+      const end = use.index + use[0].length
+      const rest = mask.slice(end)
+      // Before a `:` it is a key only where a key can stand: in `a ? require : b` it is the file's function.
+      if (bundled.has(use.index) || (/^\s*:/.test(rest) && /[{,;]\s*$/.test(mask.slice(0, use.index))) || namesMethod(mask, use.index, end) || theirs.some(([from, to]) => use.index > from && use.index < to)) continue
       const shorthand = /[{,]\s*$/.test(mask.slice(0, use.index)) && /^\s*[,}]/.test(rest)
       out.push({ start: use.index, end: use.index + use[0].length, text: shorthand ? 'require: __orivonRequire' : '__orivonRequire' })
+    }
+    // `export const require` goes on exporting that name.
+    const exported = /(?<![\w$.])export\s+(?=(?:const|let|var)\s+require(?![\w$]))/.exec(mask)
+    if (exported !== null) {
+      out.push({ start: exported.index, end: exported.index + exported[0].length, text: '' })
+      out.push({ start: source.length, end: source.length, text: '\n;export { __orivonRequire as require }\n' })
     }
     return out
   }
@@ -264,7 +309,7 @@ export function identityStep (build: PluginBuild, placeOf: PlaceOf, packageSourc
     if (named === 'script') return { contents: scriptSource(), loader: 'js' }
     // The options are the caller's own object, which may carry the injected name into a build of other entry points.
     const file = named === 'only' ? (entries.size === 1 ? [...entries][0] : undefined) : named
-    return { contents: file === undefined ? '' : preludeSource(placeOf(file), build.initialOptions.format), loader: 'js' }
+    return { contents: file === undefined ? '' : preludeSource(placeOf(file), build.initialOptions.format, scriptKey(build, entries)), loader: 'js' }
   })
   const isEntry = (file: string): boolean => entries.size > 0 && (entries.has(file) || entries.has(realpathSync(file)))
 

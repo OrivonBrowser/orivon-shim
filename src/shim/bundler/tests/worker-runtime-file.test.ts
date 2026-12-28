@@ -1,4 +1,4 @@
-// `workerRuntime: 'file'`: the two Worker runtimes are files beside the bundle and the bundle holds their address alone.
+// `workerRuntime: 'file'`: the Worker runtimes are files beside the bundle and the bundle holds their address alone.
 // The page's build is run in a context with what a page has and a Worker that records what it is given.
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -10,6 +10,7 @@ import esbuild from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { orivonShimPlugin, type ShimPluginOptions } from '../esbuild-plugin.js'
 import wasixRuntime from '../../worker/runtime-wasix.generated.json'
+import windowPart from '../../worker/runtime-wasix-window.generated.json'
 import { runtimeSource, unpack } from '../../worker/tests/support/runtime-source.js'
 
 const PROGRAM = `
@@ -37,10 +38,12 @@ async function build (out: string, options: ShimPluginOptions, more: esbuild.Bui
 const read = (path: string): string => readFileSync(join(dir, path), 'utf8')
 
 describe('the Worker runtime as a file beside the bundle', () => {
-  it('writes both scripts, keeps them out of the bundle and says to list them', async () => {
+  it('writes the scripts, keeps them out of the bundle and says to list them', async () => {
     const result = await build('out-file', { workerRuntime: 'file' })
     expect(read('out-file/orivon-shim-worker.js') === runtimeSource).toBe(true)
     expect(read('out-file/orivon-shim-worker-wasix.js') === unpack(wasixRuntime.packed)).toBe(true)
+    // The window part comes before the kernel's script, in one file.
+    expect(read('out-file/orivon-shim-worker-wasix-window.js') === unpack(windowPart.packed) + unpack(wasixRuntime.packed)).toBe(true)
     const said = result.warnings.map((warning) => warning.text).join('\n')
     expect(said).toContain('orivon-shim-worker.js')
     expect(said).toContain('"assets"')
@@ -63,11 +66,11 @@ describe('the Worker runtime as a file beside the bundle', () => {
 
   it('says nothing of the files that the manifest lists, and writes none with write: false', async () => {
     mkdirSync(join(dir, 'out-listed/.well-known'), { recursive: true })
-    writeFileSync(join(dir, 'out-listed/.well-known/orivon.json'), JSON.stringify({ assets: ['orivon-shim-worker.js', 'orivon-shim-worker-wasix.js'] }))
+    writeFileSync(join(dir, 'out-listed/.well-known/orivon.json'), JSON.stringify({ assets: ['orivon-shim-worker.js', 'orivon-shim-worker-wasix.js', 'orivon-shim-worker-wasix-window.js'] }))
     const listed = await build('out-listed', { workerRuntime: 'file' })
     expect(listed.warnings.filter((warning) => warning.id === 'orivon-shim-worker-runtime')).toEqual([])
     const unwritten = await build('out-unwritten', { workerRuntime: 'file' }, { write: false })
-    expect(unwritten.warnings.filter((warning) => warning.id === 'orivon-shim-worker-runtime')).toHaveLength(2)
+    expect(unwritten.warnings.filter((warning) => warning.id === 'orivon-shim-worker-runtime')).toHaveLength(3)
     expect(existsSync(join(dir, 'out-unwritten/orivon-shim-worker.js'))).toBe(false)
   }, 180_000)
 
@@ -85,7 +88,7 @@ describe('the Worker runtime as a file beside the bundle', () => {
     const scope: Record<string, unknown> = {
       Worker: FakeWorker, URL, Blob, TextEncoder, TextDecoder, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, performance, console, crypto: globalThis.crypto,
       Event, EventTarget, MessageChannel, MessagePort, BroadcastChannel, AbortController, AbortSignal, DOMException, structuredClone, atob, btoa, Response, DecompressionStream,
-      process, orivon: {}, document: Object.assign(new EventTarget(), { currentScript: { src: 'https://app.test/js/app.js' } }), location: new URL('https://app.test/page')
+      process, orivon: {}, document: Object.assign(new EventTarget(), { currentScript: { tagName: 'SCRIPT', src: 'https://app.test/js/app.js' } }), location: new URL('https://app.test/page')
     }
     scope.self = scope.window = createContext(scope)
     runInContext(read(`${out}/app.js`), scope)

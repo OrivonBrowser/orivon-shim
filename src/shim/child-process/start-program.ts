@@ -43,7 +43,8 @@ async function lacksProgram (command: string, args: readonly string[]): Promise<
     return false
   } catch (error) {
     if ((error as { code?: string }).code !== 'ENOENT') return false
-    notPrograms.add(command)
+    // Only a server that said there is nothing there is believed for good.
+    if ((error as { unanswered?: true }).unanswered !== true) notPrograms.add(command)
     return true
   }
 }
@@ -73,7 +74,7 @@ export async function startShellCommand (child: ChildProcess, shell: ShellStart,
   const path = shell.spelled.includes('/') ? shell.spelled : `/bin/${shell.spelled}`
   if (await lacksProgram(path, request.args)) { startBuiltInShell(child, shell, request); return }
   const asked = request.options.shell
-  const args = asked === undefined || asked === false || asked === '' ? request.args : ['-c', shell.script]
+  const args = !asked ? request.args : ['-c', shell.script]
   await startSiteProgram(child, { ...request, command: path, args })
 }
 

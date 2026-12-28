@@ -4,7 +4,9 @@
 import * as dns from 'node:dns'
 import * as stream from 'node:stream'
 import { afterEach, describe, expect, it } from 'vitest'
+import { joinedHeaders } from '../net-request.js'
 import FACTS from '../../../scripts/data/electron-facts.json'
+import { urlOf } from '../net-request.js'
 import type { ElectronModule } from '../runtime.js'
 import { resolveHost, type Lookup } from '../resolve-host.js'
 import { grantedHttp, serve, type Served } from './support/granted-http.js'
@@ -26,8 +28,8 @@ async function server (): Promise<Served> {
   return made
 }
 
-function page (granted: readonly Served[]): ElectronModule {
-  const { electron, global } = realPage({ location: new URL('http://site.test/') as unknown as Location })
+function page (granted: readonly Served[], fetch?: () => Promise<Response>): ElectronModule {
+  const { electron, global } = realPage({ ...(fetch === undefined ? {} : { fetch }), location: new URL('http://site.test/') as unknown as Location })
   const { layer } = grantedHttp(granted.map((each) => `127.0.0.1:${String(each.port)}`))
   const modules: Record<string, unknown> = { http: layer.http, https: layer.https, buffer: { Buffer }, stream, dns }
   Object.assign(global, { __orivonElectron: { runtime: { require: (specifier: string) => modules[specifier] } } })
@@ -124,7 +126,7 @@ describe('net.request, as Electron answers', () => {
   })
 
   it('a host the site was not granted fails with Chromium\'s name for it', async () => {
-    const ran = await run(page([]), 'http://127.0.0.1:1/', (sent) => sent.end())
+    const ran = await run(page([]), 'http://127.0.0.1:3/', (sent) => sent.end())
     expect(ran.events.at(-1)).toBe('error net::ERR_ACCESS_DENIED')
   })
 
@@ -141,5 +143,69 @@ describe('net.resolveHost', () => {
     // Which names do not resolve is the computer's resolver to say, so the failure comes from a `dns` that has none.
     const none = { lookup: (_host: string, _options: unknown, done: (error: Error) => void) => { done(new Error('ENOTFOUND')) } }
     await expect(resolveHost(none as unknown as Lookup, 'no.such.host.invalid')).rejects.toThrow(recorded.resolveHost.missing.rejected)
+  })
+})
+
+describe('net.request, asked for a password after a redirect', () => {
+  it('names the server that asked, and sends it the password, which the address it began at never gets', async () => {
+    const asking = await server()
+    const first = await serve((_request, response) => { response.writeHead(302, { location: `${asking.origin}/auth` }); response.end() })
+    servers.push(first)
+    const electron = page([first, asking])
+    const asked: unknown[] = []
+    const given = await run(electron, `${first.origin}/start`, (sent) => {
+      sent.on('login', (info: { host: string, port: number }, callback: (user: string, password: string) => void) => { asked.push([info.host, info.port]); callback('u', 'p') })
+      sent.end()
+    })
+    expect(given.status).toBe(200)
+    expect(asked).toEqual([['127.0.0.1', asking.port]])
+    expect(first.seen.map((entry) => entry.headers.authorization)).toEqual([undefined, undefined])
+    expect(given.data.headers.authorization).toBe(`Basic ${btoa('u:p')}`)
+  })
+
+  it('a 407 where no proxy carried the request is no proxy\'s question: the request fails, and nothing is asked', async () => {
+    const other = await serve((_request, response) => { response.writeHead(407, { 'proxy-authenticate': 'Basic realm="r"' }); response.end() })
+    servers.push(other)
+    const electron = page([other])
+    const asked: unknown[] = []
+    const given = await run(electron, `${other.origin}/`, (sent) => { sent.on('login', () => { asked.push(1) }); sent.end() })
+    expect(given.events).toContain('error net::ERR_UNEXPECTED_PROXY_AUTH')
+    expect([asked, other.seen.length, given.status]).toEqual([[], 1, undefined])
+  })
+
+  it('a 407 a handler of the app answers is its answer', async () => {
+    const electron = page([])
+    electron.protocol.handle('http', () => new Response('no', { status: 407 }))
+    const given = await run(electron, 'http://made.test/', (sent) => { sent.end() })
+    expect(given.status).toBe(407)
+  })
+
+  it('a password for the server a handler\'s redirect led to is not given to the handler', async () => {
+    const asking = await server()
+    const electron = page([asking], async () => { throw new TypeError('Failed to fetch') })
+    const seen: unknown[] = []
+    electron.protocol.handle('https', (request: Request) => { seen.push(request.headers.get('authorization')); return new Response(null, { status: 302, headers: { location: `${asking.origin}/auth` } }) })
+    const asked: unknown[] = []
+    const given = await run(electron, 'https://made.test/', (sent) => {
+      sent.on('login', (info: { port: number }, callback: (user: string, password: string) => void) => { asked.push(info.port); callback('u', 'p') })
+      sent.end()
+    })
+    expect([given.status, asked]).toEqual([401, [asking.port]])
+    expect(seen).toEqual([null, null])
+  })
+})
+
+describe('the address of net.request options', () => {
+  it('keeps the host and port given, whatever the path begins with', () => {
+    for (const [path, pathname] of [['/a', '/a'], ['a', '/a'], ['.other.test/x', '/.other.test/x'], [':8080/x', '/:8080/x'], ['@other.test/x', '/@other.test/x'], ['', '/']] as [string, string][]) {
+      const url = urlOf({ host: 'api.test', path })
+      expect([url.host, url.username, url.pathname], path).toEqual(['api.test', '', pathname])
+    }
+  })
+})
+
+describe('response.headers', () => {
+  it('holds a header whose name every object also has as an ordinary one', () => {
+    expect(Object.entries(joinedHeaders(['Constructor', 'a', '__proto__', 'b', 'set-cookie', 'c=1']))).toEqual([['constructor', 'a'], ['__proto__', 'b'], ['set-cookie', ['c=1']]])
   })
 })

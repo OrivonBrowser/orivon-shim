@@ -1,10 +1,12 @@
 // A PAC script, and the automatic detection of one. The script comes from an `http`, `https` or `data:` address,
-// fetched straight, and is evaluated in the page, which the site's Content-Security-Policy has to allow
-// (`'unsafe-eval'`). It has the standard functions. `dnsResolve` cannot wait, so, as Chromium's tracing resolver
-// does, a run is stopped at a name not yet looked up, the name is looked up and the script runs again.
+// fetched straight, and is run where it reaches nothing of the page (pac-run.ts): as in Chromium, whoever answers for
+// the script chooses a proxy and no more. It has the standard functions. `dnsResolve` cannot wait, so, as Chromium's
+// tracing resolver does, a run is stopped at a name not yet looked up, the name is looked up and the script runs again.
 // `auto_detect` asks `http://wpad/wpad.dat`; where nothing answers, the route is the ordinary one.
 
+import { parsePac, runPac, type PacTree } from './pac-run.js'
 import { addressBytes, inNetwork, parsePacResult, type ProxyServer } from './proxy-rules.js'
+import { percentText } from './data-url.js'
 
 export interface PacDeps {
   /** The first IPv4 address of `host`, or `null`. */
@@ -20,21 +22,11 @@ const STOPPED = Symbol('a name to look up')
 const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
 
-/** Whether the page may evaluate text, which a PAC script is. */
-export function canEvaluate (): boolean {
-  try {
-    new Function('return 1') // eslint-disable-line no-new-func
-    return true
-  } catch {
-    return false
-  }
-}
-
 /** The text of a `data:` address. */
 export function dataText (address: string): string {
   const match = /^data:([^,]*),(.*)$/s.exec(address)
   if (match === null) throw new TypeError('not a data address')
-  return /;base64\s*$/i.test(match[1]!) ? atob(match[2]!) : decodeURIComponent(match[2]!)
+  return /;base64\s*$/i.test(match[1]!) ? atob(match[2]!) : percentText(match[2]!)
 }
 
 const within = (now: number, from: number, to: number): boolean => from <= to ? now >= from && now <= to : now >= from || now <= to
@@ -86,6 +78,29 @@ function clocks (now: () => Date): Record<string, (...args: unknown[]) => boolea
   }
 }
 
+/** Whether `text` is what `pattern` says, `*` standing for any run of characters and `?` for one. Only the last `*` is ever tried again. */
+function globMatches (text: string, pattern: string): boolean {
+  let at = 0
+  let next = 0
+  /** The last `*`, and where in the text it is being tried. */
+  let star = -1
+  let from = 0
+  while (at < text.length) {
+    if (pattern[next] === '*') {
+      star = next++
+      from = at
+    } else if (next < pattern.length && (pattern[next] === '?' || pattern[next] === text[at])) {
+      at++
+      next++
+    } else if (star !== -1) {
+      next = star + 1
+      at = ++from
+    } else return false
+  }
+  while (pattern[next] === '*') next++
+  return next === pattern.length
+}
+
 /** The functions a PAC script finds, `resolve` answering `dnsResolve`. */
 function functions (resolve: (host: string) => string | null, now: () => Date): Record<string, unknown> {
   const isInNet = (host: string, network: string, mask: string): boolean => {
@@ -105,15 +120,16 @@ function functions (resolve: (host: string) => string | null, now: () => Date): 
     // A page cannot ask which address the computer has.
     myIpAddress: () => '127.0.0.1',
     dnsDomainLevels: (host: string) => String(host).split('.').length - 1,
-    shExpMatch: (text: string, pattern: string) => new RegExp(`^${String(pattern).replace(/[.+^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*').replaceAll('?', '.')}$`).test(String(text)),
+    shExpMatch: (text: string, pattern: string) => globMatches(String(text), String(pattern)),
     alert: () => {},
     ...clocks(now)
   }
 }
 
-/** The `FindProxyForURL` of `script`, run as `new Function` runs it. */
+/** The `FindProxyForURL` of `script`. */
 export function pacFinder (script: string, deps: PacDeps, now: () => Date = () => new Date()): FindProxy {
   const looked = new Map<string, string | null>()
+  let tree: PacTree | undefined
   return async (url) => {
     const host = url.hostname.replace(/^\[|\]$/g, '')
     // Chromium gives a script no path of a secure address.
@@ -130,8 +146,7 @@ export function pacFinder (script: string, deps: PacDeps, now: () => Date = () =
       const names = functions(resolve, now)
       let answer: unknown
       try {
-        const find = new Function(...Object.keys(names), `${script}\n;return FindProxyForURL`) as (...given: unknown[]) => (url: string, host: string) => unknown // eslint-disable-line no-new-func
-        answer = find(...Object.values(names))(address, host)
+        answer = runPac(tree ??= parsePac(script), names, address, host)
       } catch (error) {
         if (missing === undefined) throw error
       }

@@ -3,7 +3,7 @@
 // and writes them onto the file at `path`. An answer of 200, a file shorter than `offset`, or no `ETag` or
 // `Last-Modified` to make sure the file is the same one, starts it again from the first byte, as Chromium does.
 
-import { DownloadItem, downloadName, event, partsOf, STATE, type DownloadDeps, type State } from './download-item.js'
+import { DownloadItem, downloadName, event, partsOf, STATE, type DownloadDeps, type State, writeWhole } from './download-item.js'
 import type { EventEmitter } from './emitter.js'
 
 export interface InterruptedOptions {
@@ -132,7 +132,7 @@ export async function interruptedDownload (deps: DownloadDeps, session: EventEmi
       for await (const part of partsOf(response, state.stop.signal)) {
         while (state.paused) await new Promise<void>((resolve) => { state.wake = resolve })
         if (state.state !== 'progressing') break
-        await file.write(part)
+        await writeWhole(file, part)
         state.received += part.length
         state.rate = Math.round((state.received - from) * 1000 / Math.max(1, clock() - began))
         item.emit('updated', event(), 'progressing')

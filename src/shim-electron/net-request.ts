@@ -6,6 +6,8 @@
 // The body is read whole before the request leaves, `chunkedEncoding` among it. Session cookies go only with
 // `useSessionCookies` or `credentials: 'include'`, as in Electron. A `login` answer is basic authentication.
 
+import { markStreamSite } from '../shim/other-site.js'
+import { otherSiteOf } from './answer-source.js'
 import { clientFetch, type NodeLayer } from './client-fetch.js'
 import type { MainNetwork } from './net.js'
 import { DISCONNECTED, emulated } from './net-emulation.js'
@@ -50,17 +52,16 @@ const FIRST_ONLY = new Set(['age', 'authorization', 'content-length', 'content-t
 
 /** `rawHeaders` as `response.headers`: lower-case names, `set-cookie` a list, repeats joined or dropped. */
 export function joinedHeaders (raw: readonly string[]): Record<string, string | string[]> {
-  const headers: Record<string, string | string[]> = {}
+  const headers = new Map<string, string | string[]>()
   for (let at = 0; at + 1 < raw.length; at += 2) {
     const name = (raw[at] ?? '').toLowerCase()
     const value = raw[at + 1] ?? ''
-    if (name === 'set-cookie') {
-      const list = (headers[name] ??= []) as string[]
-      list.push(value)
-    } else if (headers[name] === undefined) headers[name] = value
-    else if (!FIRST_ONLY.has(name)) headers[name] = `${headers[name] as string}, ${value}`
+    const held = headers.get(name)
+    if (name === 'set-cookie') headers.set(name, [...held ?? [], value])
+    else if (held === undefined) headers.set(name, value)
+    else if (!FIRST_ONLY.has(name)) headers.set(name, `${held as string}, ${value}`)
   }
-  return headers
+  return Object.fromEntries(headers)
 }
 
 /** The address `options` name, as Electron reads them. */
@@ -70,7 +71,9 @@ export function urlOf (options: RequestOptions): URL {
   else {
     const protocol = options.protocol ?? 'http:'
     const host = options.host ?? `${options.hostname ?? 'localhost'}${options.port === undefined ? '' : `:${String(options.port)}`}`
-    url = new URL(`${protocol}//${host}${options.path ?? '/'}`)
+    // With its slash first, a path cannot be read as more of the host or as a port.
+    const path = options.path ?? '/'
+    url = new URL(`${protocol}//${host}${path.startsWith('/') ? '' : '/'}${path}`)
   }
   return url
 }
@@ -206,7 +209,8 @@ export function classesOf (streams: Streams): { Request: any, Message: any } {
       this.emit('error', error)
     }
 
-    async #send (credentials?: string): Promise<void> {
+    /** `login`: the answer to a challenge, for the origin that asked, to which alone it goes. */
+    async #send (login?: { origin: string, value: string }): Promise<void> {
       if (this.#aborted) return
       this.#started = true
       const options = this.#options
@@ -217,12 +221,15 @@ export function classesOf (streams: Streams): { Request: any, Message: any } {
       try {
         const headers = new Headers()
         for (const { name, value } of this.#headers.values()) for (const each of Array.isArray(value) ? value : [value]) headers.append(name, each)
-        if (credentials !== undefined) headers.set('authorization', credentials)
         let head: AnswerHead | undefined
         const request = new Request(this.#url.href, { method: this.#method, headers, signal: this.#stop.signal, ...(body === undefined ? {} : { body: new Uint8Array(body) }) })
         await emulated(network.emulation?.(), body, async () => undefined, () => new Error(DISCONNECTED))
         let answer: Response
-        if (options.bypassCustomProtocolHandlers !== true && table?.handles(this.#url) === true) answer = await table.serve(request)
+        const handled = options.bypassCustomProtocolHandlers !== true && table?.handles(this.#url) === true
+        if (handled) {
+          if (login?.origin === hostOf(this.#url)) request.headers.set('authorization', login.value)
+          answer = await table.serve(request, undefined, undefined, { session: network.session?.() })
+        }
         else {
           const node: NodeLayer | undefined = network.node()
           if (node === undefined) throw new Error('net::ERR_FAILED')
@@ -234,6 +241,7 @@ export function classesOf (streams: Streams): { Request: any, Message: any } {
             userAgent: network.userAgent(),
             classes: globalThis,
             own: headers,
+            authorize: login,
             page: false,
             schemes: table,
             redirected: (status, method, url, raw) => this.#redirected(status, method, url, raw),
@@ -247,19 +255,26 @@ export function classesOf (streams: Streams): { Request: any, Message: any } {
         }
         this.#uploaded = this.#total
         head ??= { status: answer.status, statusText: answer.statusText, httpVersion: '1.1', raw: [...answer.headers].flat() }
-        const challenge = answer.headers.get(answer.status === 407 ? 'proxy-authenticate' : 'www-authenticate')
-        // A `407` from the session's proxy was asked about as the request was sent.
-        const asked = answer.status === 407 && network.proxy?.()?.applies(this.#url) === true
-        if (!asked && credentials === undefined && (answer.status === 401 || answer.status === 407) && /^\s*basic\b/i.test(challenge ?? '') && this.listenerCount('login') > 0) {
-          const given = await this.#login(answer.status === 407, challenge!)
+        const challenge = answer.headers.get('www-authenticate')
+        // The address that answered, which after a redirect is not the one the request began with.
+        const at = new URL(answer.url === '' ? this.#url.href : answer.url)
+        // A `407` from the session's proxy was asked about as the request was sent; one from anywhere else is no proxy's. A handler's is its answer.
+        if (!handled && answer.status === 407 && network.proxy?.()?.applies(at) !== true) {
+          await answer.body?.cancel().catch(() => {})
+          throw new Error('net::ERR_UNEXPECTED_PROXY_AUTH')
+        }
+        if (login === undefined && answer.status === 401 && /^\s*basic\b/i.test(challenge ?? '') && this.listenerCount('login') > 0) {
+          const given = await this.#login(at, challenge!)
           if (given !== undefined) {
             await answer.body?.cancel().catch(() => {})
-            await this.#send(given)
+            await this.#send({ origin: hostOf(at), value: given })
             return
           }
         }
         if (this.#aborted || this.#failed) { await answer.body?.cancel().catch(() => {}); return }
         const message = new IncomingMessage(head, answer.body)
+        const site = otherSiteOf(answer)
+        if (site !== undefined) markStreamSite(message, site)
         this.emit('response', message)
       } catch (error) {
         const cause = (error as { cause?: { message?: string } }).cause
@@ -275,9 +290,9 @@ export function classesOf (streams: Streams): { Request: any, Message: any } {
       })
     }
 
-    async #login (isProxy: boolean, challenge: string): Promise<string | undefined> {
+    async #login (at: URL, challenge: string): Promise<string | undefined> {
       const realm = /realm="([^"]*)"/i.exec(challenge)?.[1] ?? ''
-      const info = { isProxy, scheme: 'basic', host: this.#url.hostname, port: Number(this.#url.port) || (this.#url.protocol === 'https:' ? 443 : 80), realm }
+      const info = { isProxy: false, scheme: 'basic', host: at.hostname, port: Number(at.port) || (at.protocol === 'https:' ? 443 : 80), realm }
       return await new Promise((resolve) => {
         this.emit('login', info, (user?: string, password?: string) => {
           resolve(user === undefined ? undefined : `Basic ${btoa(`${user}:${password ?? ''}`)}`)
@@ -290,6 +305,9 @@ export function classesOf (streams: Streams): { Request: any, Message: any } {
   classes.set(streams.Writable, made)
   return made
 }
+
+/** The scheme and host a password is for: the origin, and for a scheme of the app's, which has none, what stands for it. */
+const hostOf = (url: URL): string => `${url.protocol}//${url.host}`
 
 /** `net.request(options | url, callback?)`. */
 export function createRequest (deps: RequestDeps, given: RequestOptions | string, callback?: (response: unknown) => void): any {

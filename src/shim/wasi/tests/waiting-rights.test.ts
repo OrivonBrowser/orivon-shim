@@ -125,6 +125,35 @@ describe('rights a program gives up', () => {
     expect(await h.call('path_unlink_file', ROOT_FD, PATH, length)).toBe(Errno.NOTCAPABLE)
   })
 
+  it('a directory that gave up the right to resize what is under it empties nothing by O_TRUNC', async () => {
+    h = await createHostHarness()
+    const fd = await open()
+    h.iovec(IOV, BUF, h.put(BUF, 'kept'))
+    expect(await h.call('fd_write', fd, IOV, 1, OUT)).toBe(Errno.SUCCESS)
+    await h.call('fd_fdstat_get', ROOT_FD, OUT)
+    const [base, inheriting] = [h.u64(OUT + 8), h.u64(OUT + 16)]
+    const RESIZE = 1n << 19n
+    expect(base & RESIZE).toBe(RESIZE)
+    const truncate = async (): Promise<number> => await h.call('path_open', ROOT_FD, 0, PATH, h.put(PATH, 'f'), 8, READ, 0n, 0, OUT)
+    const size = async (): Promise<bigint> => {
+      await h.call('path_filestat_get', ROOT_FD, 0, PATH, h.put(PATH, 'f'), OUT)
+      return h.u64(OUT + 32)
+    }
+    expect(await h.call('fd_fdstat_set_rights', ROOT_FD, base & ~RESIZE, inheriting)).toBe(Errno.SUCCESS)
+    expect(await truncate()).toBe(Errno.NOTCAPABLE)
+    expect(await size()).toBe(4n)
+    expect(await h.call('path_open', ROOT_FD, 0, PATH, h.put(PATH, 'f'), 0, READ, 0n, 0, OUT)).toBe(Errno.SUCCESS)
+  })
+
+  it('a directory that still holds that right empties a file by O_TRUNC after other rights are given up', async () => {
+    h = await createHostHarness()
+    await h.call('fd_fdstat_get', await open(), OUT)
+    await h.call('fd_fdstat_get', ROOT_FD, OUT)
+    const [base, inheriting] = [h.u64(OUT + 8), h.u64(OUT + 16)]
+    expect(await h.call('fd_fdstat_set_rights', ROOT_FD, base & ~(1n << 26n), inheriting)).toBe(Errno.SUCCESS)
+    expect(await h.call('path_open', ROOT_FD, 0, PATH, h.put(PATH, 'f'), 8, READ | WRITE, 0n, 0, OUT)).toBe(Errno.SUCCESS)
+  })
+
   it('a flag set on standard input or output, or on a directory, is taken and changes nothing', async () => {
     h = await createHostHarness()
     for (const fd of [0, 1, ROOT_FD]) {

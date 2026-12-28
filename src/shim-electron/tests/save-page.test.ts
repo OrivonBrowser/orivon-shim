@@ -23,11 +23,11 @@ const read = async (url: string) => {
   return found === undefined ? null : { type: found[0], bytes: new TextEncoder().encode(found[1]) }
 }
 
-function page (): Document {
+function page (url = BASE): Document {
   const document = window.document.implementation.createHTMLDocument('Save me')
   document.head.innerHTML = '<title>Save me</title><meta charset="utf-8"><base href="/"><link rel="stylesheet" href="css/a.css">'
   document.body.innerHTML = '<img src="img/p.png"><img src="gone.png"><a href="other.html">o</a><a href="#in">i</a><script src="js/s.js"></script><p onclick="x()">t</p>'
-  Object.defineProperty(document, 'URL', { value: BASE })
+  Object.defineProperty(document, 'URL', { value: url })
   Object.defineProperty(document, 'baseURI', { value: BASE })
   return document
 }
@@ -123,5 +123,24 @@ describe('savePage addresses that hold their own content', () => {
     for (const address of ['data:,', 'vbscript:']) {
       expect(out).toContain(type === 'MHTML' ? `href=3D"${address}=C3=A9"` : `href="${address}\u00e9"`)
     }
+  })
+})
+
+describe('savePage and file: addresses in markup', () => {
+  async function asked (url: string, type: 'HTMLComplete' | 'MHTML'): Promise<string[]> {
+    const document = page(url)
+    document.body.innerHTML = '<img src="file:///orivon/app/private.json"><p style="background:url(file:///orivon/app/private.json)">t</p><img src="img/p.png">'
+    const seen: string[] = []
+    const noting = async (address: string) => { seen.push(address); return await read(address) }
+    await savePage({ document, read: noting, fs: { writeFile: async () => {} } }, '/out/page.html', type)
+    return seen.filter((address) => address.startsWith('file:'))
+  }
+
+  it.each(['HTMLComplete', 'MHTML'] as const)('%s reads none for a page the site serves', async (type) => {
+    expect(await asked(BASE, type)).toEqual([])
+  })
+
+  it.each(['HTMLComplete', 'MHTML'] as const)('%s reads them for a page that is itself a file', async (type) => {
+    expect(await asked('file:///orivon/app/index.html', type)).toContain('file:///orivon/app/private.json')
   })
 })

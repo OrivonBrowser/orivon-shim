@@ -5,7 +5,7 @@
 import { normalize } from 'path/posix'
 import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import {
-  mkdirPickedSync, openPickedSync, readdirPickedSync, readPickedSync, renamePickedSync, rmPickedSync, statPickedSync, writePickedSync
+  mkdirPickedSync, openPickedSync, readdirPickedSync, readPickedSync, renamePickedSync, rmdirPickedSync, rmPickedSync, statPickedSync, writePickedSync
 } from '../../shim-electron/picked-sync.js'
 import { confineSync, pathText, type PathLike } from './paths.js'
 import { syncFs, syncFsWithOpen, type SyncOrivonFs } from './sync-orivon.js'
@@ -43,6 +43,7 @@ function pickedFs (syscall: string): SyncOrivonFs & { open: NonNullable<SyncOriv
     writeFile: (path, data) => { named(syscall, () => writePickedSync(path, data)) },
     mkdir: (path, opts) => { named(syscall, () => mkdirPickedSync(path, opts?.recursive === true)) },
     rm: (path, opts) => { named(syscall, () => rmPickedSync(path, opts?.recursive === true)) },
+    rmdir: (path) => { named(syscall, () => rmdirPickedSync(path)) },
     rename: (from, to) => { named(syscall, () => renamePickedSync(from, to)) },
     open: (path, flags) => named(syscall, () => openPickedSync(path, flags)!)
   }

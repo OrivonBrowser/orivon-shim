@@ -59,10 +59,10 @@ export class Connection {
   get writeShut (): boolean { return this.#writeShut || this.#broken }
   /** The peer reset it or it failed: no connection any more, whether or not the program has read of it. */
   get broken (): boolean { return this.#broken }
-  get room (): number { return Math.max(0, Math.min(this.limits.send() - this.#inFlight, this.limits.budget.room)) }
+  get room (): number { return Math.max(0, Math.min(this.limits.send() - this.#inFlight, this.limits.budget.roomFor(this.#inFlight))) }
 
   get #full (): boolean {
-    return this.#input.length >= this.limits.receive() || (this.#input.length > 0 && this.limits.budget.room === 0)
+    return this.#input.length >= this.limits.receive() || this.limits.budget.roomFor(this.#input.length) <= 0
   }
 
   async #pump (): Promise<void> {
@@ -209,6 +209,7 @@ export class Connection {
       writer: this.#writer,
       peerEnded: this.#peerEnded,
       release: () => { this.#release() },
+      reset: (this.handle as { reset?: () => Promise<void> }).reset?.bind(this.handle),
       graceMs: STALL_MS,
       // Nothing relays the bytes of a loopback pair, so there is nothing to wait for once its writer has closed.
       ...(this.handle.id === 'loopback' ? { fenceMs: 0 } : {}),

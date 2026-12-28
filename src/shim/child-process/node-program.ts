@@ -85,6 +85,12 @@ export function servedPath (path: string): string {
   return path === VIRTUAL_ROOT || path.startsWith(`${VIRTUAL_ROOT}/`) ? path.slice(VIRTUAL_ROOT.length) || '/' : path
 }
 
+/** The address of the site's `path`, or `undefined` for one that names another origin. A backslash, a tab, a line break, `?` and `#` are part of a file's name, not of an address. */
+function siteAddress (path: string): string | undefined {
+  const url = new URL(path.replace(/[\\\t\n\r?#]/g, encodeURIComponent), origin())
+  return url.origin === new URL(origin()).origin ? url.href : undefined
+}
+
 function origin (): string {
   return (globalThis as { location?: { origin?: string } }).location?.origin ?? ''
 }
@@ -184,7 +190,8 @@ export async function nodeForkStart (given: NodeInvocation, start: NodeStart): P
     if (!await inFolder(script)) {
       const path = servedPath(script)
       for (const candidate of [path, `${path}.js`]) {
-        const url = await servedScript(new URL(candidate, origin()).href)
+        const address = siteAddress(candidate)
+        const url = address === undefined ? undefined : await servedScript(address)
         if (url !== undefined) return fork(url, [execPath, new URL(url).pathname, ...invocation.args])
       }
     }

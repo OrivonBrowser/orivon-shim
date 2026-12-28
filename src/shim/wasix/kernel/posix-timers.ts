@@ -13,7 +13,7 @@ export const TIMERS_MOST = 1024
 
 export const Notify = { SIGNAL: 0, NONE: 1, THREAD: 2, THREAD_ID: 4 } as const
 
-/** Milliseconds, on the one clock realtime and monotonic are read from in a program. */
+/** Milliseconds, on the steady clock a program's monotonic one is read from: what a delay is counted on. */
 export const nowMs = (): number => performance.timeOrigin + performance.now()
 
 /** One delay that may repeat: armed while `due` is set. */

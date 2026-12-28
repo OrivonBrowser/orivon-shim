@@ -3,13 +3,13 @@
 // socket calls going to the page's orivon and its stdio to the page's
 // ChildProcess streams.
 
-import type { Orivon } from '../../contracts/capability-api.js'
+import type { Orivon, OrivonNet } from '../../contracts/capability-api.js'
 import { setOrivon } from '../orivon-global.js'
 import { createWasiHost, type WasiFs } from '../wasi/host.js'
 import { runCommand, suspendingImports } from '../wasi/instantiate.js'
 import type { StdinSource } from '../wasi/stdio.js'
 import { WasiTerminated } from '../wasi/termination.js'
-import type { SocketNet } from '../wasi-p2/addresses.js'
+import { socketNetOf } from '../wasi-p2/addresses.js'
 import { componentImports } from '../wasi-p2/imports.js'
 import { InputStream, OutputStream } from '../wasi-p2/io.js'
 import { type Instantiate, instantiateComponent } from '../wasi-p2/run.js'
@@ -24,6 +24,9 @@ class StdinQueue implements StdinSource {
   readonly #chunks: Uint8Array[] = []
   #ended = false
   #wake: (() => void) | undefined
+  readonly #taken: (bytes: number) => void
+
+  constructor (taken: (bytes: number) => void) { this.#taken = taken }
 
   push (data: Uint8Array): void { this.#chunks.push(data); this.#wake?.() }
   end (): void { this.#ended = true; this.#wake?.() }
@@ -33,9 +36,11 @@ class StdinQueue implements StdinSource {
     this.#wake = undefined
     const head = this.#chunks[0]
     if (head === undefined) return new Uint8Array(0)
-    if (head.length <= max) { this.#chunks.shift(); return head }
-    this.#chunks[0] = head.subarray(max)
-    return head.subarray(0, max)
+    const part = head.subarray(0, max)
+    if (part.length === head.length) this.#chunks.shift()
+    else this.#chunks[0] = head.subarray(part.length)
+    this.#taken(part.length)
+    return part
   }
 }
 
@@ -50,12 +55,17 @@ export type LoadComponent = (glue: string) => Promise<Instantiate>
 const importComponent: LoadComponent = async (glue) => ((await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ glue)) as { instantiate: Instantiate }).instantiate
 
 export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: typeof WebAssembly = WebAssembly, loadComponent: LoadComponent = importComponent): Promise<void> {
-  if (start.program.kind === 'threaded') return await runThreaded(start, start.program, parent, wasm)
+  // Said before the program runs, so the parent waits for what it has not read (../child-process/child-input.ts).
+  const paces = (): void => { if (start.stdinPipe === undefined) parent.post({ type: 'stdin-ack', bytes: 0 }) }
+  if (start.program.kind === 'threaded') {
+    paces()
+    return await runThreaded(start, start.program, parent, wasm)
+  }
   if ((start.pipes?.length ?? 0) > 0 || start.ipc !== undefined) {
     parent.post({ type: 'failed', error: { name: 'Error', message: 'a WASI preview1 or 0.2 program has stdin, stdout and stderr only; build it with WASIX for more descriptors or an IPC channel', code: 'ENOSYS' } })
     return
   }
-  const queued = new StdinQueue()
+  const queued = new StdinQueue((bytes) => { parent.post({ type: 'stdin-ack', bytes }) })
   const stdin: StdinSource = start.stdinPipe === undefined ? queued : new PipeReader(start.stdinPipe)
   const acks = new OutputAcks()
   parent.onMessage((message) => {
@@ -83,6 +93,7 @@ export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: 
     parent.post({ type: 'failed', error: { name: 'Error', message: String((error as Error)?.message ?? error), code: 'ENOEXEC' } })
     return
   }
+  paces()
   parent.post({ type: 'started' })
   try {
     parent.post({ type: 'exit', code: await run(), signal: null })
@@ -115,7 +126,7 @@ async function prepareComponent (start: SpawnStart, program: Extract<SpawnProgra
   const imports = componentImports({
     onDrain: (run) => { drain = run },
     fs: orivon.fs as WasiFs,
-    net: orivon.net as SocketNet,
+    sockets: socketNetOf(orivon.net as OrivonNet),
     preopens: start.preopens,
     args: start.args,
     env: start.env,

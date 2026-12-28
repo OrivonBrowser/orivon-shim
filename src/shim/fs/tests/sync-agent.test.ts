@@ -145,11 +145,12 @@ describe('a helper that fails', () => {
 
   it('lets the wait go on where its first file call is refused', async () => {
     node.writeFileSync(join(root, '.orivon-shim-sync'), 'a file where its folder goes')
+    node.writeFileSync(join(root, 'there'), '')
     page = openPage(root)
     const agent = await import('../sync-agent.js')
     agent.startSyncAgent(page.create)
     await agent.syncAgentReady()
-    expect((await import('../fs.js')).existsSync('.orivon-shim-sync')).toBe(true)
+    expect((await import('../fs.js')).existsSync('there')).toBe(true)
   }, 8_000)
 
   it('lets the wait go on where it says nothing, and is not forked again', async () => {

@@ -31,21 +31,21 @@ describe('a change of the site\'s files whose records cannot all be read', () =>
   it('unlink answers that it removed the file', { timeout: 30_000 }, async () => {
     const { before } = await refused()
     const vfs = await here.family(before)
-    await here.of(vfs).unlinkFile(vfs, '/', 'd/t1')
+    await here.of(vfs).unlinkFile(vfs, undefined, '/', 'd/t1')
     expect(await names()).toEqual(['t2'])
   })
 
   it('rename answers that it moved the file', { timeout: 30_000 }, async () => {
     const { before } = await refused()
     const vfs = await here.family(before)
-    await here.of(vfs).renamePath(vfs, '/', 'd/t1', '/', 'd/moved')
+    await here.of(vfs).renamePath(vfs, undefined, '/', 'd/t1', '/', 'd/moved')
     expect(await names()).toEqual(['moved', 't2'])
   })
 
   it('link answers that it made the name', { timeout: 30_000 }, async () => {
     const { before } = await refused()
     const vfs = await here.family(before)
-    await here.of(vfs).makeHardLink(vfs, '/', 'd/t1', false, '/', 'd/second')
+    await here.of(vfs).makeHardLink(vfs, undefined, '/', 'd/t1', false, '/', 'd/second')
     expect(await names()).toEqual(['second', 't1', 't2'])
   })
 })

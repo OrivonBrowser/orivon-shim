@@ -17,7 +17,17 @@
 
 /** What `throwUncaught` reads of a realm: its `process`, as Node's and the page's both have it. */
 export interface UncaughtRealm {
-  readonly process?: { readonly nextTick?: (callback: () => void) => void } | undefined
+  readonly process?: {
+    readonly nextTick?: (callback: () => void) => void
+    readonly listenerCount?: (event: string) => number
+    readonly hasUncaughtExceptionCaptureCallback?: () => boolean
+  } | undefined
+}
+
+/** Whether the app takes its uncaught exceptions itself. With nothing to, Node's process ends at the throw, where a page goes on. */
+export function uncaughtIsTaken (realm: UncaughtRealm = globalThis as UncaughtRealm): boolean {
+  const process = realm.process
+  return (process?.listenerCount?.('uncaughtException') ?? 0) > 0 || process?.hasUncaughtExceptionCaptureCallback?.() === true
 }
 
 /** Throws `error` where nothing can catch it: the process's uncaught exception, in a later tick. */

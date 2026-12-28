@@ -157,6 +157,68 @@ export { threw }`
     })
   })
 
+  it('runs a file with no extension as what its package or its text says, and refuses ES syntax in a CommonJS package', async () => {
+    await compare({
+      files: {
+        'typed/package.json': '{"type":"module"}',
+        'typed/cli': "globalThis.ran = [...(globalThis.ran ?? []), 'typed']; export const value = 42",
+        'typed/uses.mjs': "import './cli'; import { value } from './cli'; export default value",
+        'typed/wait': "await null; export default 'waited'",
+        'bare/package.json': '{}',
+        'bare/cli': "globalThis.ran = [...(globalThis.ran ?? []), 'bare']; export const value = 7",
+        'bare/plain': 'module.exports = 3',
+        'old/package.json': '{"type":"commonjs"}',
+        'old/esm.js': 'export const value = 1'
+      },
+      body: `${SHOW}
+        globalThis.ran = []
+        const out = []
+        for (const name of ['typed/cli', 'typed/uses.mjs', 'typed/wait', 'bare/cli', 'bare/plain']) out.push(await show(at(name)))
+        out.push((await show(at('old/esm.js'))).name, globalThis.ran)
+        return out`
+    })
+  })
+
+  it('gives one export for a binding that two `export *` paths reach', async () => {
+    await compare({
+      files: {
+        'one.mjs': "export * from 'node:path'", 'two.mjs': "export * from 'node:path'",
+        'both.mjs': "export * from './one.mjs'; export * from './two.mjs'",
+        'c.cjs': 'exports.x = 1',
+        'shared.mjs': "export { join } from 'node:path'; export { default as given } from './c.cjs'; export * as all from './c.cjs'; import { x } from './c.cjs'; export { x }",
+        'a.mjs': "export * from './shared.mjs'", 'b.mjs': "export * from './shared.mjs'",
+        'index.mjs': "export * from './a.mjs'; export * from './b.mjs'",
+        'use.mjs': "import { join, x } from './index.mjs'; import { dirname } from './both.mjs'; export default [typeof join, typeof dirname, x]",
+        'req.cjs': "module.exports = () => Object.keys(require('./index.mjs'))"
+      },
+      body: "return [Object.keys(await imp(at('both.mjs'))), Object.keys(await imp(at('index.mjs'))), (await imp(at('use.mjs'))).default, (await imp(at('req.cjs'))).default()]"
+    })
+  })
+
+  it('has one instance of a module that require() asks for while import() is still loading it', async () => {
+    const steps = 60
+    await compare({
+      files: {
+        'req.cjs': 'module.exports = (name) => require(name)',
+        ...Object.fromEntries(Array.from({ length: steps }, (_, step) => [`s${step}.mjs`, `globalThis.runs[${step}] = (globalThis.runs[${step}] ?? 0) + 1; export const made = {}`]))
+      },
+      body: `const load = (await imp(at('req.cjs'))).default
+        globalThis.runs = []
+        const same = []
+        for (let step = 0; step < ${steps}; step += 1) {
+          const pending = imp(at('s' + step + '.mjs'))
+          // Microtasks first, then whole turns, so the read ends somewhere among the steps.
+          for (let i = 0; i < Math.min(step, 40); i += 1) await null
+          for (let i = 40; i < step; i += 1) await new Promise((resolve) => setImmediate(resolve))
+          let given
+          try { given = load('./s' + step + '.mjs') } catch {}
+          const imported = await pending
+          same.push(given === undefined || given.made === imported.made)
+        }
+        return [globalThis.runs, same]`
+    })
+  })
+
   it('links a WebAssembly module', async () => {
     // (module (import "./given.mjs" "n" (func (result i32))) (func (export "twice") (result i32) call 0 call 0 i32.add))
     const wasm = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 2, 17, 1, 11, 46, 47, 103, 105, 118, 101, 110, 46, 109, 106, 115, 1, 110, 0, 0, 3, 2, 1, 0, 7, 9, 1, 5, 116, 119, 105, 99, 101, 0, 1, 10, 9, 1, 7, 0, 16, 0, 16, 0, 106, 11])

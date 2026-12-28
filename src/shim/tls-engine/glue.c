@@ -112,6 +112,7 @@ static int new_session_cb(SSL *ssl, SSL_SESSION *session);
 static int client_hello_cb(SSL *ssl, int *alert, void *arg);
 static void keylog_cb(const SSL *ssl, const char *line);
 static int alpn_cb(SSL *ssl, const unsigned char **selected, unsigned char *selected_len, const unsigned char *offered, unsigned int offered_len, void *arg);
+static int mark_ticket(SSL *ssl, void *arg);
 static SSL_SESSION *get_session_cb(SSL *ssl, const unsigned char *id, int id_len, int *copy);
 static int status_cb(SSL *ssl, void *arg);
 
@@ -134,6 +135,7 @@ EXPORT(orv_ctx_new) orv_ctx *orv_ctx_new(int min_version, int max_version) {
   SSL_CTX_set_tlsext_status_cb(ctx, status_cb);
   if (RAND_bytes(holder->ticket_keys, 48) <= 0) return NULL;
   SSL_CTX_set_tlsext_ticket_key_evp_cb(ctx, ticket_cb);
+  SSL_CTX_set_session_ticket_cb(ctx, mark_ticket, NULL, NULL);
   return holder;
 }
 EXPORT(orv_ctx_free) void orv_ctx_free(orv_ctx *h) { if (h) { SSL_CTX_free(h->ctx); free(h); } }
@@ -295,6 +297,8 @@ typedef struct {
   int hello_state;
   unsigned char *alpn; int alpn_len; int alpn_callback;
   int psk;
+  /* The server's pre-shared key callback knew an identity the client named, which proves nothing of the client yet. */
+  int psk_used;
   SSL_SESSION *resume;
   unsigned char *ocsp; int ocsp_len;
   unsigned char *hello_session_id; int hello_session_id_len;
@@ -414,7 +418,11 @@ static int alpn_cb(SSL *ssl, const unsigned char **selected, unsigned char *sele
   if (!c) return SSL_TLSEXT_ERR_NOACK;
   if (c->alpn_callback) {
     int at = js_alpn_select((int)(intptr_t)c, offered, (int)offered_len);
-    if (at < 0 || at >= (int)offered_len) return SSL_TLSEXT_ERR_ALERT_FATAL;
+    /* The answer is the offset of a length byte of the client's list, and its name ends inside the list: OpenSSL
+       copies what it is pointed at into the handshake without looking. */
+    unsigned int entry = 0;
+    while (entry < offered_len && entry != (unsigned int)at) entry += 1 + offered[entry];
+    if (at < 0 || entry >= offered_len || entry + 1 + offered[entry] > offered_len) return SSL_TLSEXT_ERR_ALERT_FATAL;
     *selected_len = offered[at];
     *selected = offered + at + 1;
     return SSL_TLSEXT_ERR_OK;
@@ -439,12 +447,34 @@ static int status_cb(SSL *ssl, void *arg) {
   return 1;
 }
 
+/* Whether the handshake ran on the key the server's callback gave. In TLS 1.3 OpenSSL takes such a key for SHA-256 and,
+   where the suite has another digest, goes on without it: to a ticket, or to a handshake that proves no key. The tickets
+   of a connection that ran on such a key say so, and one resumed by them counts as it did. */
+#define PSK_MARK "psk"
+static int psk_authenticated(orv_conn *c, const SSL_CIPHER *cipher) {
+  if (!cipher) return 0;
+  if (SSL_CIPHER_get_auth_nid(cipher) == NID_auth_psk) return 1;
+  if (!c->server || SSL_version(c->ssl) != TLS1_3_VERSION || !SSL_session_reused(c->ssl)) return 0;
+  if (c->psk_used && EVP_MD_is_a(SSL_CIPHER_get_handshake_digest(cipher), "SHA256")) return 1;
+  void *mark = NULL;
+  size_t length = 0;
+  return SSL_SESSION_get0_ticket_appdata(SSL_get_session(c->ssl), &mark, &length) && length == strlen(PSK_MARK) &&
+         memcmp(mark, PSK_MARK, length) == 0;
+}
+static int mark_ticket(SSL *ssl, void *arg) {
+  (void)arg;
+  orv_conn *c = conn_of(ssl);
+  if (!c || !psk_authenticated(c, SSL_get_current_cipher(ssl))) return 1;
+  return SSL_SESSION_set1_ticket_appdata(SSL_get_session(ssl), PSK_MARK, strlen(PSK_MARK));
+}
+
 static unsigned int psk_client(SSL *ssl, const char *hint, char *identity, unsigned int identity_max, unsigned char *psk, unsigned int psk_max) {
   int length = js_psk_client((int)(intptr_t)conn_of(ssl), hint, identity, (int)identity_max, psk, (int)psk_max);
   return length < 0 ? 0 : (unsigned int)length;
 }
 static unsigned int psk_server(SSL *ssl, const char *identity, unsigned char *psk, unsigned int psk_max) {
   int length = js_psk_server((int)(intptr_t)conn_of(ssl), identity, psk, (int)psk_max);
+  if (length > 0) conn_of(ssl)->psk_used = 1;
   return length < 0 ? 0 : (unsigned int)length;
 }
 
@@ -511,6 +541,16 @@ EXPORT(orv_conn_set_context) int orv_conn_set_context(orv_conn *c, orv_ctx *h) {
   SSL_set_client_CA_list(c->ssl, names);
   SSL_set_options(c->ssl, SSL_CTX_get_options(h->ctx));
   return 1;
+}
+EXPORT(orv_conn_set_key_cert) int orv_conn_set_key_cert(orv_conn *c, orv_ctx *h) {
+  /* Node's setKeyCert: the certificate, key and chain, written into the connection's own table. ALPNCallback runs after
+     OpenSSL may have picked an entry of that table, which swapping the whole SSL_CTX would free under it. */
+  X509 *cert = SSL_CTX_get0_certificate(h->ctx);
+  EVP_PKEY *key = SSL_CTX_get0_privatekey(h->ctx);
+  STACK_OF(X509) *chain = NULL;
+  if (!cert) return 1;
+  SSL_CTX_get0_chain_certs(h->ctx, &chain);
+  return SSL_use_certificate(c->ssl, cert) && (!key || SSL_use_PrivateKey(c->ssl, key)) && SSL_set1_chain(c->ssl, chain);
 }
 EXPORT(orv_conn_set_verify) void orv_conn_set_verify(orv_conn *c, int verify) {
   SSL_set_verify(c->ssl, verify_mode(verify), verify_cb);
@@ -605,11 +645,11 @@ EXPORT(orv_is_init_finished) int orv_is_init_finished(orv_conn *c) { return SSL_
 
 /* ---- what the handshake established ---- */
 EXPORT(orv_verify_result) int orv_verify_result(orv_conn *c) {
-  /* Node's VerifyPeerCertificate: a peer that presented none is UNABLE_TO_GET_ISSUER_CERT unless a PSK authenticated it. */
+  /* A peer that presented no certificate is UNABLE_TO_GET_ISSUER_CERT unless a pre-shared key authenticated it. A
+     resumed session alone says so only to a client, whose session came from a handshake it verified: a server's
+     ticket goes to anonymous clients too. */
   if (SSL_get0_peer_certificate(c->ssl) == NULL) {
-    const SSL_CIPHER *cipher = SSL_get_current_cipher(c->ssl);
-    SSL_SESSION *session = SSL_get_session(c->ssl);
-    if ((cipher && SSL_CIPHER_get_auth_nid(cipher) == NID_auth_psk) || (session && SSL_session_reused(c->ssl))) return X509_V_OK;
+    if (psk_authenticated(c, SSL_get_current_cipher(c->ssl)) || (!c->server && SSL_session_reused(c->ssl))) return X509_V_OK;
     return X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT;
   }
   return (int)SSL_get_verify_result(c->ssl);
@@ -775,11 +815,13 @@ static void json_name(const char *key, X509_NAME *name) {
   }
   out_str("]");
 }
-static void json_extension(const char *key, X509 *cert, int nid, BIO *bio) {
+/* The extension's value as it is: ./certificate.ts prints the names in it, quoted as Node quotes them, which
+   OpenSSL's own printer does not. */
+static void json_extension(const char *key, X509 *cert, int nid) {
   int at = X509_get_ext_by_NID(cert, nid, -1);
   if (at < 0) return;
-  if (!X509V3_EXT_print(bio, X509_get_ext(cert, at), 0, 0)) { (void)BIO_reset(bio); ERR_clear_error(); return; }
-  json_bio(key, bio);
+  ASN1_OCTET_STRING *value = X509_EXTENSION_get_data(X509_get_ext(cert, at));
+  json_hex(key, ASN1_STRING_get0_data(value), ASN1_STRING_length(value), 0);
 }
 static void json_bytes_hex(const char *key, int (*encode)(const void *, unsigned char **), const void *object) {
   unsigned char *der = NULL;
@@ -796,8 +838,8 @@ static void json_certificate(X509 *cert) {
   out_str(X509_check_ca(cert) == 1 ? "true" : "false");
   json_name("subject", X509_get_subject_name(cert));
   json_name("issuer", X509_get_issuer_name(cert));
-  json_extension("subjectaltname", cert, NID_subject_alt_name, bio);
-  json_extension("infoAccess", cert, NID_info_access, bio);
+  json_extension("altNames", cert, NID_subject_alt_name);
+  json_extension("accessDescriptions", cert, NID_info_access);
   ASN1_TIME_print(bio, X509_get0_notBefore(cert)); json_bio("valid_from", bio);
   ASN1_TIME_print(bio, X509_get0_notAfter(cert)); json_bio("valid_to", bio);
   unsigned char digest[EVP_MAX_MD_SIZE];

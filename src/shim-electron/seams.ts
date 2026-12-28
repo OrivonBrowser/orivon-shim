@@ -175,6 +175,8 @@ export interface PageHost {
   nodeModules?: boolean | undefined
   /** `true`: the page's scripts have none of Node's globals and no `orivon`, which its preloads had. Set before `release`. */
   bare?: boolean | undefined
+  /** `true`: the page's own scripts stay held and never run; its preloads do. Set before `release`. */
+  noScripts?: boolean | undefined
   /** Ends the hold with nothing run: the first window's page is a frame over this document, which stays as it is. */
   discard?: (() => void) | undefined
   /** Resolves once the replayed `DOMContentLoaded` has been dispatched (step 4). The same promise on every call. */
@@ -228,6 +230,8 @@ export interface AppCore {
    * ready all the same. A second call does nothing.
    */
   ready (): void
+  /** `true` once `app.enableSandbox` was called: every page is then sandboxed, whatever its `webPreferences` say. */
+  sandboxed (): boolean
   /** Called by the window model at the end of every window's constructor: emits `browser-window-created` with an event and the window, so the listeners run before `new BrowserWindow()` returns. */
   windowCreated (window: BrowserWindowLike): void
   /**

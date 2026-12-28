@@ -50,6 +50,23 @@ const asked = (address: string, init = '{}'): string =>
   `fetch(${JSON.stringify(address)}, ${init}).then((answer) => answer.text(), (error) => 'failed: ' + error.message)`
 
 describe('the page of a view loaded from a data: address with baseURLForDataURL', () => {
+  it('puts its requests for a scheme the app serves to the hooks of the view\'s session', async () => {
+    const own = await server('own')
+    const electron = await tab([own])
+    const worker = electron.session.fromPartition('served', { cache: false })
+    worker.protocol.handle('app', () => new Response('from app', { headers: { 'Access-Control-Allow-Origin': '*' } }))
+    const heard: string[] = []
+    worker.webRequest.onBeforeRequest((details: { url: string }, callback: (answer: unknown) => void) => {
+      heard.push(details.url)
+      callback({ cancel: details.url.endsWith('/blocked') })
+    })
+    const view = new electron.WebContentsView({ webPreferences: { session: worker } })
+    await view.webContents.loadURL(PAGE, { baseURLForDataURL: `${own.origin}/` })
+    await expect(view.webContents.executeJavaScript(asked('app://bundle/open'))).resolves.toBe('from app')
+    await expect(view.webContents.executeJavaScript(asked('app://bundle/blocked'))).resolves.toContain('failed: ')
+    expect(heard).toEqual(['app://bundle/open', 'app://bundle/blocked'])
+  })
+
   it('asks the origin of baseURLForDataURL as its own, in the view\'s session, with its cookies and through its hooks', async () => {
     const own = await server('own')
     const other = await server('other')

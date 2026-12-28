@@ -32,10 +32,10 @@ describe('a record left at a name', () => {
     await mkdir(join(here.disk.root, LINK_DIR))
     await writeFile(join(here.disk.root, LINK_DIR, recordNameFor('d/new')), encodeRecord('d/new', { mode: 0o400 }))
     const vfs = await here.family()
-    if (oflags === undefined) await here.of(vfs).makeDirectory(vfs, '/', 'd/new')
+    if (oflags === undefined) await here.of(vfs).makeDirectory(vfs, undefined, '/', 'd/new')
     else await (await here.of(vfs).openPath(vfs, noCall, { base: '/', path: 'd/new', follow: true, oflags, rights: 64n, fdflags: 0 })).release()
     const later = await here.family()
-    expect((await later.stat('/', 'd/new', true)).mode).not.toBe(0o400)
+    expect((await later.stat('/', 'd/new', true, undefined)).mode).not.toBe(0o400)
   })
 
   it('stays with the file it is of, which `w` does not make anew', async () => {
@@ -44,7 +44,7 @@ describe('a record left at a name', () => {
     await writeFile(join(here.disk.root, LINK_DIR, recordNameFor('d/t1')), encodeRecord('d/t1', { mode: 0o700 }))
     const vfs = await here.family()
     await (await here.of(vfs).openPath(vfs, noCall, { base: '/', path: 'd/t1', follow: true, oflags: Oflags.CREAT | Oflags.TRUNC, rights: 64n, fdflags: 0 })).release()
-    expect((await (await here.family()).stat('/', 'd/t1', true)).mode).toBe(0o700)
+    expect((await (await here.family()).stat('/', 'd/t1', true, undefined)).mode).toBe(0o700)
   })
 })
 

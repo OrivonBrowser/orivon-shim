@@ -49,6 +49,19 @@ function install (realm: ProxyPageRealm, proxy: ProxyRoute | undefined, more: Pa
 }
 
 describe('a page of a session with a proxy', () => {
+  it('fails a WebTransport to an address the proxy takes, and leaves every other to the browser', async () => {
+    const made: string[] = []
+    const realm = { ...pageRealm(), WebTransport: class { constructor (url: unknown) { made.push(String(url)) } } as never }
+    const { warnings } = install(realm, route())
+    const Transport = realm.WebTransport as unknown as new (url: string) => { ready: Promise<unknown>, closed: Promise<unknown>, close: () => void }
+    const kept = new Transport('https://localhost:1/')
+    const refused = new Transport('https://far.invalid/session')
+    await expect(refused.ready).rejects.toThrow('ERR_PROXY_CONNECTION_FAILED')
+    await expect(refused.closed).rejects.toThrow('ERR_PROXY_CONNECTION_FAILED')
+    refused.close()
+    expect([made, kept !== undefined, warnings.length]).toEqual([['https://localhost:1/'], true, 1])
+  })
+
   it('leaves every address the proxy does not take to the browser', () => {
     const realm = pageRealm()
     const { sent } = install(realm, route())

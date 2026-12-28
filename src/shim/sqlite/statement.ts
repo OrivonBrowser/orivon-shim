@@ -65,7 +65,8 @@ const INT64_MIN = -(2n ** 63n)
 const SQLITE_ROW = 100
 const SQLITE_DONE = 101
 const encoder = new TextEncoder()
-const decoder = new TextDecoder()
+// A byte order mark that begins a text is part of it, as in Node.
+const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
 
 /** Finalizes a statement whose `StatementSync` was collected, or that its database closed. */
 export function finalizeStatement (state: StatementState): void {
@@ -358,7 +359,12 @@ export function runStatement (statement: StatementSync, args: readonly unknown[]
   bindAll(state, args, named)
   step(state)
   const { capi, wasm } = state.database.sqlite3
-  wasm.exports.sqlite3_reset(state.pointer)
+  // After a row, as of RETURNING, the reset commits, and its code alone says that the commit failed.
+  if (wasm.exports.sqlite3_reset(state.pointer) !== 0) {
+    const error = failureOf(state.database)
+    tidyLogs(state.database)
+    throw error
+  }
   const changes = capi.sqlite3_changes64(state.database.pointer)
   const lastInsertRowid = capi.sqlite3_last_insert_rowid(state.database.pointer)
   tidyLogs(state.database)

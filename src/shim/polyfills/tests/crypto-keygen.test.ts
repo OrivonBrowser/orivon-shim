@@ -122,6 +122,13 @@ const secretCases: ReadonlyArray<readonly [string, unknown, unknown]> = [
 ]
 
 describe('generateKeySync', () => {
+  it('encrypts with the bytes of a passphrase held in shared memory', () => {
+    const passphrase = new SharedArrayBuffer(6)
+    new Uint8Array(passphrase).set(Buffer.from('secret'))
+    const { privateKey } = (page as unknown as typeof nodeCrypto).generateKeyPairSync('ed25519', { privateKeyEncoding: { type: 'pkcs8', format: 'pem', cipher: 'aes-256-cbc', passphrase: passphrase as never }, publicKeyEncoding: { type: 'spki', format: 'pem' } })
+    expect(nodeCrypto.createPrivateKey({ key: privateKey, passphrase: 'secret' }).asymmetricKeyType).toBe('ed25519')
+  })
+
   it.each(secretCases)('%s', (_label, type, options) => {
     expect(outcome(() => shim.generateKeySync(type, options))).toBe(outcome(() => real.generateKeySync(type, options)))
   })

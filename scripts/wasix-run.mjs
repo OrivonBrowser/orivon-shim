@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Runs a WASIX program on this host in plain Node:
 //   node scripts/wasix-run.mjs [--dir <folder>] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] [--fd3] [--host-process] [--argv0 <name>] [--path <p>] [--engine-stack <MiB>] <program.wasm> [args]
-// The folder is the program's `/` (a new empty one without --dir). ORIVON_WASIX_TRACE=1 prints each call with its
+// The folder is the program's `/` (a new empty one without --dir); a symbolic link in it that leads out of it is refused. ORIVON_WASIX_TRACE=1 prints each call with its
 // arguments and what it answered on stderr; ORIVON_WASIX_COUNT=1 says at the end how many of each there were, as `calls: {..}`.
 // ORIVON_WASIX_STALL=<seconds> writes what every thread waits for there once nothing has moved for that long, and at each
 // SIGUSR2.
@@ -13,7 +13,7 @@
 // It ends its programs when it is told to end (SIGTERM, SIGINT, SIGHUP) or the process that started it goes, so nothing
 // is left behind holding a port. Windows tells neither.
 
-import { chmodSync, existsSync, fstatSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, fstatSync, lstatSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -81,21 +81,29 @@ async function bundledHarness () {
   const { default: esbuild } = await import('esbuild')
   const { buildGuest } = await import('../src/shim/wasix/tests/support/guest-bundle.mjs')
   const key = createHash('sha256').update([root, ...sources(join(root, 'src'))].join('\n')).digest('hex').slice(0, 16)
-  const folder = join(tmpdir(), `orivon-wasix-run-${key}`)
-  if (!existsSync(folder)) {
-    const building = mkdtempSync(`${folder}-`)
-    // Another user of this computer may run the same checkout, and a temporary folder is its maker's alone.
-    chmodSync(building, 0o755)
+  // One for each user of this computer: what is loaded from it runs as whoever loads it.
+  const folder = join(tmpdir(), `orivon-wasix-run-${process.getuid?.() ?? 'own'}-${key}`)
+  let building
+  if (!isMine(folder)) {
+    building = mkdtempSync(`${folder}-`)
     await esbuild.build({ entryPoints: [harness], bundle: true, platform: 'node', format: 'esm', target: 'es2022', outfile: join(building, 'harness.mjs'), logLevel: 'error', absWorkingDir: root })
     writeFileSync(join(building, 'guest.js'), await buildGuest(esbuild))
     try {
       renameSync(building, folder)
     } catch {
-      // Another run renamed its own, built from the same sources, first.
+      // Another run of this user's renamed its own, built from the same sources, first. A folder that is not theirs stays unread.
+      if (!isMine(folder)) return load(building)
       rmSync(building, { recursive: true, force: true })
     }
   }
   return load(folder)
+}
+
+/** A folder, not a link to one, that this user made and no other may write in. */
+function isMine (folder) {
+  const found = lstatSync(folder, { throwIfNoEntry: false })
+  if (found?.isDirectory() !== true) return false
+  return process.getuid === undefined || (found.uid === process.getuid() && (found.mode & 0o022) === 0)
 }
 
 async function load (folder) {

@@ -2,8 +2,10 @@
 
 import * as nodeHttp from 'node:http'
 import * as nodeNet from 'node:net'
+import { Duplex } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import shimNet from '../net.js'
+import { JSStreamSocket } from '../js-stream-socket.js'
 import shimHttp from '../../http/http.js'
 import { listenViaRealSocket } from '../../tests/support/real-tcp-listen.js'
 import { connectViaRealSocket } from '../../tests/support/real-tcp-connect.js'
@@ -155,8 +157,52 @@ async function closesOnAbort (net: Net): Promise<unknown[]> {
   return log
 }
 
+/** An `onread` callback that destroys its socket is given nothing more. */
+async function destroysInItsCallback (net: Net): Promise<unknown[]> {
+  const server = net.createServer((socket) => { socket.on('error', () => {}); socket.end('abcdefghij') })
+  const port = await bound(server)
+  const given: string[] = []
+  const socket: nodeNet.Socket = net.connect({
+    port,
+    host: '127.0.0.1',
+    onread: { buffer: Buffer.alloc(4), callback: (length: number, into: Uint8Array) => { given.push(Buffer.from(into.subarray(0, length)).toString()); socket.destroy(); return true } }
+  })
+  await closed(socket)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  server.close()
+  return given
+}
+
+/** `maxConnections` set to `null` is no cap. */
+async function nullCap (net: Net): Promise<unknown[]> {
+  const log: unknown[] = []
+  const server = net.createServer((socket) => { socket.end('in') })
+  server.maxConnections = null as never
+  server.on('drop', () => { log.push('drop') })
+  const socket = net.connect(await bound(server), '127.0.0.1')
+  socket.on('data', (data) => { log.push(String(data)) })
+  await closed(socket)
+  server.close()
+  return log
+}
+
+/** The name a socket dialled, which TLS over it checks the certificate for: none where an address was dialled. */
+async function dialledName (net: Net): Promise<unknown[]> {
+  const server = net.createServer((socket) => { socket.end() })
+  const port = await bound(server)
+  const names: unknown[] = []
+  for (const host of ['localhost', undefined, '127.0.0.1']) {
+    const socket = net.connect({ port, host })
+    socket.on('error', () => {})
+    names.push((socket as unknown as { _host?: unknown })._host ?? null)
+    socket.destroy()
+  }
+  server.close()
+  return names
+}
+
 describe('net, beside Node', () => {
-  for (const [name, run] of Object.entries({ calledWithoutNew, reconnects, writesAfterTheEnd, writesBeforeARefusal, readsIntoABuffer, refusedArguments, closesOnAbort })) {
+  for (const [name, run] of Object.entries({ calledWithoutNew, reconnects, writesAfterTheEnd, writesBeforeARefusal, readsIntoABuffer, destroysInItsCallback, nullCap, dialledName, refusedArguments, closesOnAbort })) {
     it(name, async () => {
       const node = await run(sides.node)
       expect(await run(sides.shim)).toEqual(node)
@@ -172,5 +218,17 @@ describe('http.Server, beside Node', () => {
       return [server instanceof module.Server, server.constructor === module.Server, server.listenerCount('request')]
     }
     expect(await served(shimHttp as unknown as typeof nodeHttp)).toEqual(await served(nodeHttp))
+  })
+})
+
+describe('a socket made over a stream of the program\'s own', () => {
+  it('closes when the stream is destroyed with no end', async () => {
+    const stream = new Duplex({ read () {}, write (_chunk, _encoding, done) { done() } })
+    const socket = new JSStreamSocket(stream as never)
+    socket.resume()
+    const over = new Promise<void>((resolve) => { socket.once('close', () => { resolve() }) })
+    stream.destroy()
+    await over
+    expect(socket.destroyed).toBe(true)
   })
 })

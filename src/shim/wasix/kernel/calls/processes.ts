@@ -5,11 +5,12 @@ import { unsigned } from '../../../wasi/memory.js'
 import { Budget, environment, execLines, listLines, merged, pathText, stringArray, text, withinArgumentLimit } from '../programs/arguments.js'
 import { Gone, live } from '../call.js'
 import { inheritSignals } from './fork.js'
+import { giveBack } from '../lend.js'
 import { ignoredNow, spawnedSignals } from '../jobs/stop.js'
-import { callerSignals } from '../signal-state.js'
 import { createMemory } from '../process.js'
 import { E } from '../errno.js'
 import { parentPidOf } from '../jobs/groups.js'
+import type { SpawnAttributes } from '../process.js'
 import { applySpawn, takeSpawnAttributes } from '../jobs/spawn.js'
 import { applyActions, type FileAction, fileActions, ignoredSignals } from '../programs/spawn.js'
 import { DEFAULT_PATH } from '../programs/index.js'
@@ -42,16 +43,13 @@ async function replace (call: Call, start: Start): Promise<number | typeof NEVER
     const loaded = await kernel.loadProgram(name, { cwd: process.cwd, searchPath, args, call })
     // Of two threads that exec, the one whose program is ready first stops the other here.
     live(call)
-    // The thread is named only where it has signals of its own to hand on.
-    const signals = callerSignals(thread)
-    const keeps = signals.blocked !== 0n || signals.queue.length > 0
-    await kernel.replaceProgram(process, loaded.program, loaded.args, env, ...(keeps ? [thread] : []))
+    await kernel.replaceProgram(process, loaded.program, loaded.args, env, thread)
   } catch (error) {
     // A signal ended the vfork child meanwhile: there is nothing left to replace, and its parent goes on.
     if (!(error instanceof Gone) || thread.ended || child?.status === undefined) throw error
   }
   if (thread.borrowed === undefined) return NEVER
-  thread.borrowed = undefined
+  giveBack(kernel, thread)
   return 0
 }
 
@@ -64,7 +62,7 @@ async function replaceOrEnd (call: Call, start: () => Start): Promise<number | t
     live(call)
     call.kernel.endProcess(call.process, { code: error.errno })
     if (call.thread.borrowed === undefined) return NEVER
-    call.thread.borrowed = undefined
+    giveBack(call.kernel, call.thread)
     return 0
   }
 }
@@ -93,7 +91,7 @@ interface Spawn extends Start {
 }
 
 /** `posix_spawn`: a child of the caller running the program, its number written to `resultPtr`. */
-async function spawn (call: Call, start: Spawn, resultPtr: number): Promise<number> {
+async function spawn (call: Call, start: Spawn, resultPtr: number, attributes: SpawnAttributes | undefined): Promise<number> {
   const { kernel, process } = call
   const fds = call.fds.copy()
   try {
@@ -101,7 +99,6 @@ async function spawn (call: Call, start: Spawn, resultPtr: number): Promise<numb
     const args = start.args
     const env = start.env ?? process.env
     withinArgumentLimit(args, env)
-    const attributes = takeSpawnAttributes(call)
     const loaded = await kernel.loadProgram(start.name, { cwd, searchPath: start.searchPath, args, call: scratch(call, fds, cwd).call })
     await fds.closeForExec()
     const fresh = await kernel.withMemory(() => createMemory(loaded.program, kernel.options.wasm))
@@ -135,6 +132,8 @@ async function spawnFrom (
   actions: number, signalsPtr: number, signals: number, searchPath: number, pathPtr: number, pathLength: number, resultPtr: number
 ): Promise<number> {
   const { memory, process } = call
+  // Said for this spawn alone: taken first, so that a spawn that fails leaves none behind.
+  const attributes = takeSpawnAttributes(call)
   memory.bytes(resultPtr, 4)
   const { args, env } = read()
   return await spawn(call, {
@@ -144,7 +143,7 @@ async function spawnFrom (
     searchPath: searchFrom(call, searchPath, pathPtr, pathLength),
     actions: fileActions(memory, actionsPtr, actions),
     ignored: ignoredSignals(memory, signalsPtr, signals, ignoredNow(process))
-  }, resultPtr)
+  }, resultPtr, attributes)
 }
 
 // ---- Waiting ------------------------------------------------------------------------------------------------------

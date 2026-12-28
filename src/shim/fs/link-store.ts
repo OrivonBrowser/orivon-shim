@@ -14,7 +14,7 @@ import type { FileHandle } from '../../contracts/handles.js'
 import { hasOrivon } from '../orivon-global.js'
 import { retryLimited, storeQueue } from '../limit-retry.js'
 import { entryNameFor } from './link-entry-name.js'
-import { LINK_DIR } from './store-keys.js'
+import { LINK_DIR, TRASH_NAME } from './store-keys.js'
 import { toFsError } from './errors.js'
 import { retriedSync, type SyncFileHandleWire, type SyncOrivonFs } from './sync-orivon.js'
 import { appFs } from './disk-names.js'
@@ -187,12 +187,31 @@ const asked = async <T>(run: () => Promise<T>): Promise<T> => await storeQueue(a
 
 // ---- Asynchronous ---------------------------------------------------------------------------------------------------
 
+/** No folder there: none yet, or a file has its name, which holds no links either. */
+const isNoFolder = (error: unknown): boolean => isMissing(error) || codeIs(error, 'ENOTDIR', 'ENOTDIR')
+
+const discarding = new Set<string>()
+
+/** Deletes a folder a removal moved out of the way. A failure is left for a later listing to try again. */
+export async function discardTrash (path: string): Promise<void> {
+  if (discarding.has(path)) return
+  discarding.add(path)
+  await asked(async () => { await storeFs().rm(path, { recursive: true }) }).catch(() => {})
+  discarding.delete(path)
+}
+
+/** `names`, after what an earlier removal left in the folder (a page closed during it) is set to be deleted. */
+function swept (names: readonly string[]): readonly string[] {
+  for (const name of names) if (name.startsWith(TRASH_NAME)) void discardTrash(pathOf(name))
+  return names
+}
+
 /** The files in the folder, entries and records: none when it is not there yet. */
 export async function listStore (): Promise<readonly string[]> {
   try {
-    return await asked(async () => await storeFs().readdir(LINK_DIR))
+    return swept(await asked(async () => await storeFs().readdir(LINK_DIR)))
   } catch (error) {
-    if (isMissing(error)) return []
+    if (isNoFolder(error)) return []
     throw storeError(error)
   }
 }
@@ -228,9 +247,9 @@ export async function writeAll (handle: FileHandle, data: Uint8Array): Promise<v
 
 export function listStoreSync (twin: SyncOrivonFs): readonly string[] {
   try {
-    return retriedSync(() => twin.readdir(LINK_DIR))
+    return swept(retriedSync(() => twin.readdir(LINK_DIR)))
   } catch (error) {
-    if (isMissing(error)) return []
+    if (isNoFolder(error)) return []
     throw storeError(error)
   }
 }

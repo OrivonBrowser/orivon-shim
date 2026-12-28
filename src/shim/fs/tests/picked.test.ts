@@ -147,17 +147,25 @@ describe('a picked file', () => {
     expect(await new Promise((resolve) => { fs.access(path, (error) => { resolve(error) }) })).toBeNull()
   })
 
-  it('another name in its folder does not exist, cannot be created, and nothing can be removed or renamed', async () => {
+  it('another name in its folder lives only in the page, and the file itself cannot be removed', async () => {
     const { registerPickedFile, promises } = await load()
-    const path = registerPickedFile(pickedFile('x').handle, 'only.txt')
+    const file = pickedFile('x')
+    const path = registerPickedFile(file.handle, 'only.txt')
     const folder = path.slice(0, path.lastIndexOf('/'))
     await expect(promises.readFile(`${folder}/other.txt`)).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(promises.access(`${folder}/other.txt`)).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect(promises.writeFile(`${folder}/other.txt`, 'y')).rejects.toMatchObject({ code: 'EACCES' })
-    await expect(promises.open(`${folder}/other.txt`, 'w')).rejects.toMatchObject({ code: 'EACCES' })
+    await promises.writeFile(`${folder}/other.txt`, 'y')
+    expect(await promises.readFile(`${folder}/other.txt`, 'utf8')).toBe('y')
+    expect(await promises.readdir(folder)).toEqual(['only.txt', 'other.txt'])
+    expect(await promises.readFile(path, 'utf8')).toBe('x')
     await expect(promises.rm(path)).rejects.toMatchObject({ code: 'EACCES' })
     await expect(promises.unlink(path)).rejects.toMatchObject({ code: 'EACCES' })
-    await expect(promises.rename(path, `${folder}/moved.txt`)).rejects.toMatchObject({ code: 'EACCES' })
+    await promises.rename(path, `${folder}/moved.txt`)
+    await expect(promises.access(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await promises.readFile(`${folder}/moved.txt`, 'utf8')).toBe('x')
+    await promises.rename(`${folder}/other.txt`, path)
+    expect(await promises.readFile(path, 'utf8')).toBe('y')
+    expect(await promises.readFile(`${folder}/moved.txt`, 'utf8')).toBe('x')
   })
 
   it('mkdir -p of its folder succeeds, as Node does for a directory that exists', async () => {

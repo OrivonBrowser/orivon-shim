@@ -10,6 +10,7 @@ import { fileAt, isEmptyFile, isHidden, isShared, keyOf, linkTargetOf, linkTarge
 import { hasStore, type Serves } from './link-store.js'
 import { isAbandoned, againFlags, removeOne, removeOneSync, removeTree, removeTreeSync, renameOne, renameOneSync, ROUNDS } from './names.js'
 import { doubtState } from './notices.js'
+import { isPickedPath } from '../worker/picked-client.js'
 import { flushDueRecords, flushRecordsSync, loadRecords, loadRecordsToMove } from './records.js'
 import { dropTimes, dropTimesUnder, moveTimes } from './times.js'
 import { trySyncFs, type SyncFileHandleWire, type SyncOrivonFs } from './sync-orivon.js'
@@ -132,22 +133,25 @@ function atNameSync<T> (path: string, run: (at: string, again: boolean) => T, is
   }
 }
 
+/** Whether the store has nothing to say of `path`: there is none, or the path is in what the person picked, which is not the site's. */
+const plain = (path: string): boolean => !hasStore() || isPickedPath(keyOf(path))
+
 /** `fs`, the app's own orivon.fs, with the names of hard links followed. */
 export function namedFs (fs: NamedFs): NamedFs {
   const served = (path: string): boolean => ['file', 'folder'].includes(fs.serves?.(path) as string)
   return {
-    open: async (path, flags) => await atName<FileHandle>(path, async (at, again) => await fs.open(at, again ? againFlags(flags) : flags),
+    open: async (path, flags) => isPickedPath(keyOf(path)) ? await fs.open(path, flags) : await atName<FileHandle>(path, async (at, again) => await fs.open(at, again ? againFlags(flags) : flags),
       async (handle) => (await handle.stat()).size === 0,
       async (handle, at) => {
         await handle.close().catch(() => {})
         if (isAbandoned(at)) await fs.rm(at).catch(() => {})
       }, /^w/.test(flags), async (handle) => { await handle.close().catch(() => {}) }, flags.includes('x')),
-    stat: async (path) => await atName<FileStat>(path, async (at) => await fs.stat(at), async (stat) => isEmptyFile(stat), async () => {}),
+    stat: async (path) => isPickedPath(keyOf(path)) ? await fs.stat(path) : await atName<FileStat>(path, async (at) => await fs.stat(at), async (stat) => isEmptyFile(stat), async () => {}),
     readdir: (async (path: string) => await fs.readdir(path)) as NamedFs['readdir'],
     mkdir: async (path, options) => { await fs.mkdir(path, options) },
     rm: async (path, options) => {
-      // The store is changed by a realm that sees the app's own files alone: what the site serves is refused before it is asked.
-      if (!hasStore() || served(path)) return await fs.rm(path, options)
+      // What the person picked is not in the store, which is changed by a realm that sees the app's own files alone: what the site serves is refused before it is asked.
+      if (plain(path) || served(path)) return await fs.rm(path, options)
       await loadTable()
       const call = { syscall: 'unlink', path }
       const plainly = async (): Promise<void> => { await fs.rm(path, options) }
@@ -161,7 +165,7 @@ export function namedFs (fs: NamedFs): NamedFs {
       await flushDueRecords().catch(() => {})
     },
     rename: async (from, to) => {
-      if (!hasStore() || served(from) || served(to)) return await fs.rename(from, to)
+      if (plain(from) || served(from) || served(to)) return await fs.rename(from, to)
       await loadTable()
       await loadRecordsToMove(keyOf(from), async () => (await fs.stat(from)).isDirectory)
       if (!await renameOne(from, to, { syscall: 'rename', path: from, dest: to }, async () => { await fs.rename(from, to) })) return

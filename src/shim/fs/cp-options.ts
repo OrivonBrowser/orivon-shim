@@ -27,6 +27,8 @@ export interface ResolvedCpOptions {
   readonly verbatimSymlinks: boolean
   readonly filter: CpOptions['filter'] | undefined
   readonly mode: number
+  /** The names under the source, read ahead of a copy between picks (cp.ts). */
+  readonly listed?: ReadonlyMap<string, readonly string[]>
 }
 
 const DEFAULTS = {

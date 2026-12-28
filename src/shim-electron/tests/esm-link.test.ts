@@ -36,6 +36,29 @@ describe('modules linked from source', () => {
     expect((await load('./x/main.js'))['out']).toEqual([3, 'https://a.test/x/main.js', 'https://a.test/y.js'])
   })
 
+  it('never runs what is imported as anything but a script', async () => {
+    const { load, realm } = linker({
+      '/css.js': 'import sheet from "./s.css" with { type: "css" }',
+      '/other.js': 'await import("./t.txt", { with: { type: "text" } })',
+      '/s.css': 'globalThis.ran = true',
+      '/t.txt': 'globalThis.ran = true'
+    })
+    await expect(load('./css.js')).rejects.toThrow('"css" is not a supported import type')
+    await expect(load('./other.js')).rejects.toThrow('"text" is not a supported import type')
+    expect(realm['ran']).toBeUndefined()
+  })
+
+  it('asks the engine for another site\'s module with the type the import names', async () => {
+    const asked: Array<[string, string | undefined]> = []
+    const made = createLinker(toolkit, {
+      read: () => 'import data from "https://b.test/d.json" with { type: "json" }; import "https://b.test/m.js"; export const n = data.n',
+      evaluate: (code) => runInNewContext(code, createContext({})),
+      outside: (url, type) => url.startsWith('https://b.test') ? (asked.push([url, type]), Promise.resolve({ default: { n: 1 } })) : undefined
+    })
+    expect((await made.import('./main.js', 'https://a.test/'))['n']).toBe(1)
+    expect(asked).toEqual([['https://b.test/d.json', 'json'], ['https://b.test/m.js', undefined]])
+  })
+
   it('fails as a page does for a missing name, a missing file and a bare name', async () => {
     const { load } = linker({ '/m.js': 'import { nope } from "./a.js"', '/a.js': 'export const yes = 1', '/bare.js': 'import "lodash"' })
     await expect(load('./m.js')).rejects.toThrow("does not provide an export named 'nope'")

@@ -6,6 +6,9 @@
 import './early-globals.js'
 import { parentOf } from './parent.js'
 import type { ToWorker } from './protocol.js'
+import { type IntegrationParent, runIntegrationComponent } from './integration-component.js'
+import type { ToComponent } from './integration-component-protocol.js'
+import { workerDeps } from './integration-component-runtime.js'
 import { type ForkScope, runFork } from './runtime-fork.js'
 import { runThread, type LoadThreadBuiltins } from './runtime-thread.js'
 import { runSpawn } from './runtime-spawn.js'
@@ -13,11 +16,16 @@ import { carryFrom } from './origin-link.js'
 
 const scope = globalThis as unknown as ForkScope & {
   postMessage (message: unknown, transfer: Transferable[]): void
-  onmessage: ((event: MessageEvent<ToWorker>) => void) | null
+  onmessage: ((event: MessageEvent<ToWorker | ToComponent>) => void) | null
 }
 const handlers: Array<(message: ToWorker) => void> = []
 const post = scope.postMessage.bind(scope)
 const parent = parentOf(post, (handler) => { handlers.push(handler) })
+
+const component: IntegrationParent = {
+  post: (message) => { post(message, []) },
+  onMessage: (handler) => { handlers.push(handler as unknown as (message: ToWorker) => void) }
+}
 
 // Imported where the thread starts, not here: `worker_threads` reads the thread's identity as it evaluates, which the
 // runtime publishes only once a thread's start has arrived.
@@ -49,11 +57,18 @@ let isLinks: ((message: ToWorker) => boolean) | undefined
 
 scope.onmessage = (event) => {
   const message = event.data
-  if (isLinks?.(message) === true) return
+  if (message.type === 'integration-component') {
+    void workerDeps().then(
+      async (deps) => { await runIntegrationComponent(message, component, deps) },
+      (error: unknown) => { component.post({ type: 'component-failed', reason: `the component's Worker has no file system: ${String((error as Error)?.message ?? error)}` }) }
+    )
+    return
+  }
+  if (isLinks?.(message as ToWorker) === true) return
   if ((message.type === 'fork' || message.type === 'spawn') && message.origin !== undefined) isLinks = carryFrom(message.origin, parent.post, message.type === 'fork')
   if (message.type === 'fork' || message.type === 'thread') asNodesChild()
   if (message.type === 'spawn') void runSpawn(message, parent).finally(() => { scope.close() })
   else if (message.type === 'fork') void runFork(message, parent, scope, async (url) => await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ url)).catch(failedToStart)
   else if (message.type === 'thread') void runThread(message, parent, scope, async (url) => await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ url), loadThreadBuiltins).catch(failedToStart)
-  else for (const handler of handlers) handler(message)
+  else for (const handler of handlers) handler(message as ToWorker)
 }

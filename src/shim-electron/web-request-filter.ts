@@ -41,6 +41,9 @@ const refused = (pattern: string, why: string): TypeError => new TypeError(`Inva
 /** `host` lower-cased and without its trailing dot, as Chromium compares hosts. */
 const hostForMatching = (host: string): string => host.toLowerCase().replace(/\.$/, '')
 
+/** `rest`, what follows a scheme's colon, with the host it names, if it names one, in lower case. */
+const lowerHost = (rest: string): string => rest.replace(/^\/\/[^/?#]*/, (authority) => authority.toLowerCase())
+
 /** Whether `text` is `glob`, where `*` in `glob` stands for any run of characters. */
 function globMatches (glob: string, text: string): boolean {
   const parts = glob.split('*')
@@ -66,9 +69,10 @@ export function parsePattern (pattern: string): UrlPattern {
   if (!/^(?:\*|[a-z][a-z0-9+.-]*)$/.test(scheme)) throw refused(pattern, 'Invalid scheme.')
   const schemeMatches = scheme === '*' ? (test: string) => test === 'http:' || test === 'https:' : (test: string) => test === `${scheme}:`
   if (!STANDARD.has(scheme)) {
-    // A scheme with no host (`data:`, `about:`): the rest is matched against the whole address after the colon.
-    const rest = pattern.slice(colon + 1)
-    return { matches: (url) => schemeMatches(url.protocol) && globMatches(rest, url.href.slice(url.protocol.length)) }
+    // A scheme of the app's, or one with no host (`data:`, `about:`): the rest is matched against the address after
+    // the colon, but for its fragment, which Chromium leaves out of a match, and with a host in any case.
+    const rest = lowerHost(pattern.slice(colon + 1))
+    return { matches: (url) => schemeMatches(url.protocol) && globMatches(rest, lowerHost(url.href.slice(url.protocol.length).replace(/#.*$/s, ''))) }
   }
   if (!pattern.startsWith('://', colon)) throw refused(pattern, 'Wrong scheme type.')
   const hostStart = colon + 3

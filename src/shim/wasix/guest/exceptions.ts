@@ -36,7 +36,10 @@ interface Invoke {
   readonly kinds: { readonly parameters: ScalarKind[], readonly results: ScalarKind[] }
 }
 
-const zero = (kind: ScalarKind): number[] => kind === 'i32' ? [Op.I32_CONST, ...signedLeb(0)] : kind === 'i64' ? [0x42, 0] : kind === 'f32' ? [0x43, 0, 0, 0, 0] : [0x44, 0, 0, 0, 0, 0, 0, 0, 0]
+/** The instructions that leave a zero of each kind: a constant of it, of value zero. */
+const ZERO: Readonly<Record<ScalarKind, readonly number[]>> = {
+  i32: [Op.I32_CONST, 0], i64: [0x42, 0], f32: [0x43, 0, 0, 0, 0], f64: [0x44, 0, 0, 0, 0, 0, 0, 0, 0], v128: [Op.SIMD, 0x0c, ...new Array<number>(16).fill(0)]
+}
 
 /** `(module (table n funcref) (func (export "f0") ... call_indirect 0) ...)`, the table exported as `t`. */
 function forwarders (list: readonly Invoke[]): Uint8Array {
@@ -69,7 +72,7 @@ function catchers (list: readonly Invoke[]): Uint8Array {
       CATCH, 0,
       Op.CALL, 0,
       Op.LOCAL_GET, ...unsignedLeb(count), Op.GLOBAL_SET, 0,
-      ...result === undefined ? [] : zero(result),
+      ...result === undefined ? [] : ZERO[result],
       Op.END
     ])
   })

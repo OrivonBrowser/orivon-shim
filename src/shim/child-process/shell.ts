@@ -39,8 +39,8 @@ export interface Invocation {
 const IDLE_LONG = new Set(['--login', '--noprofile', '--norc', '--noediting', '--posix', '--verbose', '--rcfile', '--init-file', '--debugger', '--restricted'])
 const OPTION_NAMES = new Set(['allexport', 'errexit', 'errtrace', 'noclobber', 'noexec', 'noglob', 'nounset', 'pipefail', 'posix', 'verbose', 'xtrace', 'monitor', 'ignoreeof', 'interactive', 'vi', 'emacs', 'notify', 'braceexpand', 'hashall', 'physical', 'functrace', 'histexpand', 'keyword', 'onecmd', 'privileged', 'history', 'interactive-comments', 'nolog', 'stdin'])
 /** The options of `set` the engine takes; the others change nothing a script run this way can see. */
-const SET_LETTERS = /[euxfCa]/
-const SET_NAMES = new Set(['allexport', 'errexit', 'noclobber', 'noglob', 'nounset', 'pipefail', 'xtrace'])
+const SET_LETTERS = /[euxfCan]/
+const SET_NAMES = new Set(['allexport', 'errexit', 'noclobber', 'noexec', 'noglob', 'nounset', 'pipefail', 'xtrace'])
 
 export function invocationOf (spelled: string, args: readonly string[]): Invocation {
   const bash = spelled.endsWith('bash')
@@ -95,7 +95,8 @@ function shellArguments (spelled: string, args: readonly string[]): ShellStart {
 
 /** The shell start `spawn(command, args, options)` asks for by itself: `options.shell`, or a shell by name. */
 export function shellStart (command: string, args: readonly string[], shell: boolean | string | undefined): ShellStart | undefined {
-  if (shell !== undefined && shell !== false && shell !== '') {
+  // Node starts a shell for a true value only: `null` is no shell, like `false`.
+  if (shell) {
     const spelled = typeof shell === 'string' ? shell : '/bin/sh'
     // Node joins the command and its arguments with spaces and hands the line to the shell, unquoted.
     const script = [command, ...args].join(' ')
@@ -125,6 +126,7 @@ export async function startShell (child: ChildProcess, start: ShellStart, cwd: s
   }
   if (child.stopped) return
   child.attach(shellWorker({ ...start, cwd: directory, env }, startProgram), { dispose: async () => {} })
-  // The shell takes its input as messages: it reads no pipe in shared memory.
+  // The shell takes its input as messages: it reads no pipe in shared memory. It says what its commands have taken.
+  child.input.acked(0)
   child.input.useMessages()
 }

@@ -141,7 +141,7 @@ describe('the row of util.isDeepStrictEqual', () => {
   it('stays different, and names the platform objects whose state the engine keeps', () => {
     expect(row?.level).toBe('different')
     for (const named of ['`CryptoKey`', '`Event`', '`AbortSignal`', 'own symbol properties', 'typed array']) expect(row?.note, named).toContain(named)
-    expect(row?.report).toBe('two different CryptoKeys or Events compare equal')
+    expect(row?.report).toBe('two different Events compare equal')
   })
 })
 

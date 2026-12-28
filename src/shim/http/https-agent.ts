@@ -11,6 +11,7 @@ import { connectNeedsEngine } from '../tls-engine/route.js'
 import { kDial, type NetDialFn } from '../net/socket.js'
 import { checkShouldUseProxy, kProxyConfig } from './proxy.js'
 import { isIP } from '../net/isip.js'
+import { checkServerIdentity } from '../net/tls-identity.js'
 import { openTunnel } from './proxy-tunnel.js'
 import type { RequestSocket } from './client.js'
 
@@ -106,13 +107,39 @@ const NAME_PARTS: ReadonlyArray<readonly [string, 'truthy' | 'defined' | 'json' 
   ['secureOptions', 'defined'], ['sessionIdContext', 'truthy'], ['sigalgs', 'json'], ['privateKeyIdentifier', 'truthy'], ['privateKeyEngine', 'truthy']
 ]
 
+/**
+ * A `key` or `pfx` as the name holds it: the object form, `{ buf or pem, passphrase }`, by what is in it, where its own
+ * text is `[object Object]` for every one, which would give two identities one connection.
+ */
+function identity (value: unknown): string {
+  if (Array.isArray(value)) return value.map(identity).join(',')
+  if (typeof value !== 'object' || value === null) return String(value)
+  const { buf, pem, passphrase } = value as { buf?: unknown, pem?: unknown, passphrase?: unknown }
+  if (buf === undefined && pem === undefined) return String(value)
+  return JSON.stringify([String(buf ?? pem), passphrase ?? null])
+}
+
+/** A number for each object a connection is checked with, which has no content to name it by. */
+const numbers = new WeakMap<object, number>()
+let numbered = 0
+function numberOf (value: unknown): string {
+  if ((typeof value !== 'object' || value === null) && typeof value !== 'function') return ''
+  let number = numbers.get(value as object)
+  if (number === undefined) numbers.set(value as object, number = ++numbered)
+  return String(number)
+}
+
 proto.getName = function getName (this: HttpsAgent, options: ConnectionOptions = {}): string {
   let name = Agent.prototype.getName.call(this, options)
   for (const [field, kind] of NAME_PARTS) {
     name += ':'
     const value = options[field]
-    if (kind === 'defined') { if (value !== undefined) name += String(value) } else if (kind === 'servername') { if (value && value !== options.host) name += String(value) } else if (kind === 'json') { if (value) name += JSON.stringify(value) } else if (value) name += String(value)
+    if (kind === 'defined') { if (value !== undefined) name += String(value) } else if (kind === 'servername') { if (value && value !== options.host) name += String(value) } else if (kind === 'json') { if (value) name += JSON.stringify(value) } else if (value) name += identity(value)
   }
+  // Beyond Node's name: a connection or a session accepted under one check is not handed to a request with another.
+  const { checkServerIdentity: check, secureContext } = options as { checkServerIdentity?: unknown, secureContext?: unknown }
+  if (check !== undefined && check !== checkServerIdentity) name += `:check=${numberOf(check)}`
+  if (secureContext !== undefined) name += `:context=${numberOf(secureContext)}`
   // Set by the Electron half on a request Chromium would make there (`app.importCertificate`): its connections are kept
   // apart from Node's own, which present no imported certificate.
   if ((options as { [key: symbol]: unknown })[Symbol.for('orivon.tls.chromiumRequest')] === true) name += ':chromium'

@@ -2,7 +2,7 @@
 // on the disk after a page killed in mid-commit, a helper that dies, a reload and a second writer. Node's own
 // node:sqlite reads what is left.
 
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -95,6 +95,7 @@ const settle = async (ms = 60): Promise<void> => await new Promise((resolve) => 
 function onDisk (name = DB): { integrity: string, rows: number } {
   const copy = mkdtempSync(join(tmpdir(), 'orivon-sqlite-page-check-'))
   try {
+    mkdirSync(join(copy, name, '..'), { recursive: true })
     for (const file of [name, `${name}-journal`]) if (existsSync(join(root, file))) copyFileSync(join(root, file), join(copy, file))
     const db = new NodeDatabaseSync(join(copy, name))
     const { integrity_check: integrity } = db.prepare('pragma integrity_check').get() as { integrity_check: string }
@@ -139,6 +140,19 @@ describe.each([['with the helper', true], ['without the helper', false]] as cons
     await settle()
     expect(onDisk()).toEqual({ integrity: 'ok', rows: 61 })
     expect(readdirSync(root).filter((name) => !name.startsWith('.'))).toEqual([DB])
+  })
+
+  it('keeps a database whose folder is named like a lock folder', async () => {
+    const { DatabaseSync } = await realm(helper)
+    mkdirSync(join(root, 'project.lock'))
+    const db = new DatabaseSync('project.lock/data.db')
+    db.exec('create table t (id integer primary key, body text)')
+    db.prepare('insert into t (body) values (?)').run('a')
+    change(db)
+    expect(count(db)).toBe(61)
+    db.close()
+    await settle()
+    expect(onDisk('project.lock/data.db')).toEqual({ integrity: 'ok', rows: 61 })
   })
 
   it.each([

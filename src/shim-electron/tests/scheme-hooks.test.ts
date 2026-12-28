@@ -2,6 +2,7 @@
 // answer is what the handler is asked and what the page is given.
 
 import { describe, expect, it } from 'vitest'
+import { sourceOf } from '../answer-source.js'
 import { createPageRequests } from '../page-requests.js'
 import { createProtocol, schemeTable } from '../protocol.js'
 import { heardBy } from '../scheme-hooks.js'
@@ -59,6 +60,19 @@ describe('a request of a scheme the app serves', () => {
     const answer = await table.serve(new Request('app://h/redirect'))
     expect(answer.url).toBe('app://h/echo?from=redirect')
     expect(heard.map((each) => each[0] === 'before' ? each[2] : each[0])).toEqual(['app://h/redirect', 'app://h/echo?from=redirect', 'completed'])
+  })
+})
+
+describe('another site\'s answer that a listener\'s headers rebuild', () => {
+  it('is still known as that site\'s', async () => {
+    const protocol = createProtocol()
+    // What a `fetch` the app kept from before the page's was wrapped answers: an address and no mark.
+    class Unmarked extends Response { override get url (): string { return 'https://other.test/a' } }
+    protocol.handle('app', () => new Unmarked('<p>x</p>'))
+    const webRequest = createWebRequest({ report: (error) => { throw error }, warn: () => {} })
+    webRequest.onHeadersReceived((details: { responseHeaders: object }, answer: (given: object) => void) => answer({ responseHeaders: { ...details.responseHeaders, 'x-hr': ['H'] } }))
+    const answer = await heardBy(schemeTable(protocol) as NonNullable<ReturnType<typeof schemeTable>>, () => webRequestHooks(webRequest), { id: 7 }).serve(new Request('app://h/a'))
+    expect([answer.headers.get('x-hr'), sourceOf('app://h/a', answer)]).toEqual(['H', { own: false, site: 'https://other.test/a' }])
   })
 })
 

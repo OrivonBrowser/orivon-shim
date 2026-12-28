@@ -1,7 +1,7 @@
 // The modules of an extension's own contexts and content scripts, read from its folder and linked in the context
 // (esm-link.ts), and `import()` in its classic scripts.
 
-import { createLinker, type Linker } from '../esm-link.js'
+import { createLinker, ENGINE_IMPORT, type EngineImport, type Linker } from '../esm-link.js'
 import type { ExtensionEnv, Loaded } from './host.js'
 import { extensionPath } from './pages.js'
 
@@ -20,9 +20,9 @@ export function extensionLinker (env: ExtensionEnv, loaded: Loaded, evaluate: (c
     },
     evaluate,
     ...(refuse === undefined ? {} : { refuse }),
-    outside: (url) => url.startsWith(loaded.extension.url)
+    outside: (url, type) => url.startsWith(loaded.extension.url)
       ? undefined
-      : (evaluate('(function (address) { return import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ address) })') as (address: string) => Promise<Record<string, unknown>>)(url)
+      : (evaluate(ENGINE_IMPORT) as EngineImport)(url, type)
   })
 }
 

@@ -5,7 +5,7 @@
 // `will-move` comes too late to be asked. `focus` and `blur` of the window are `browser-window-focus` and `-blur` of
 // `app`, and a window painted over the tab takes the focus from the first one (`tabFocusMoved`).
 
-import type { EventEmitter } from './emitter.js'
+import { watchListeners, type EventEmitter } from './emitter.js'
 import { inFocusOrder, pageFocused } from './focus-order.js'
 import type { BrowserWindowLike, RealmGlobal } from './seams.js'
 import { electronEvent } from './window-load.js'
@@ -151,8 +151,8 @@ export function watchTabWindow (global: RealmGlobal, app: EventEmitter, window: 
       start()
     }
   }
-  window.on('newListener', want)
-  app.on('newListener', (event: unknown) => { if (event === 'browser-window-focus' || event === 'browser-window-blur') want('focus') })
+  watchListeners(window, { adding: want })
+  watchListeners(app, { adding: (event) => { if (event === 'browser-window-focus' || event === 'browser-window-blur') want('focus') } })
   for (const [, events] of groups) for (const event of events) if (window.listenerCount(event) > 0) want(event)
   if (app.listenerCount('browser-window-focus') + app.listenerCount('browser-window-blur') > 0) want('focus')
 }

@@ -6,7 +6,7 @@ import type { IpcMainLike, RealmGlobal } from '../seams.js'
 import { createMainFrame, createWebFrameMain, type FrameOwner } from '../web-frame-main.js'
 
 function make () {
-  const view = new DomWindow({ url: 'https://app.example/index.html' }) as unknown as RealmGlobal
+  const view = new DomWindow({ url: 'https://app.example/index.html', settings: { enableIframePageLoading: true } }) as unknown as RealmGlobal
   const owner: FrameOwner = {
     id: 1,
     page: () => view,

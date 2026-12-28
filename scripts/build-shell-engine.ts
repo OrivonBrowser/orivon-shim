@@ -1,8 +1,7 @@
 // Builds the shell engine: the `just-bash` shell (a parser and interpreter for bash's language, with the usual
 // utilities written in JavaScript), the three packages its browser build imports, and modern-tar for `tar`, bundled
-// by esbuild into the one module src/shim/shell/engine.generated.mjs. No code of ours is in it, past the two edits of
-// `PATCHES`. A package of the npm
-// registry is fetched at a fixed version and its SHA-256 checked, because just-bash's own dependencies hold native
+// by esbuild into the one module src/shim/shell/engine.generated.mjs. No code of ours is in it, past the edits of
+// `PATCHES`. A package of the npm registry is fetched at a fixed version and its SHA-256 checked, because just-bash's own dependencies hold native
 // optional ones, which this package's installs must never fetch.
 //
 //   node --experimental-strip-types scripts/build-shell-engine.ts [--source <folder>]   write the module
@@ -45,14 +44,73 @@ export const GENERATED_MODULE = fileURLToPath(new URL('../src/shim/shell/engine.
 export const LICENCE_FILE = fileURLToPath(new URL('../src/shim/shell/LICENSES.engine.txt', import.meta.url))
 
 /**
- * How the engine searches PATH, over files that hold the system's programs (src/shim/system-programs.ts). It runs a
- * command of its own for a name it finds no file for, whether or not `/usr/bin` is there, since the shell's own names
+ * The edits made to just-bash, each of which must find its place exactly `count` times.
+ *
+ * PATH: how the engine searches it, over files that hold the system's programs (src/shim/system-programs.ts). It runs
+ * a command of its own for a name it finds no file for, whether or not `/usr/bin` is there, since the shell's own names
  * and the app's programs have no file; and `/usr/local/bin/<name>` is its command as `/bin/<name>` is.
+ *
+ * Quoting: quoted text is data wherever it sits, as in `sh`. A word that begins `{`, a word that holds `name[` or `@(`, brace
+ * expansion's commas and braces, and the elements of `declare`, `local`, `typeset` or `readonly` arrays are all read
+ * with their quotes.
  */
-export const PATCHES = [
+export const PATCHES: ReadonlyArray<{ readonly find: RegExp, readonly replace: string, readonly count: number }> = [
   { find: /!await ([\w$]+)\.fs\.exists\("\/usr\/bin"\)/g, replace: '!0', count: 1 },
-  { find: /([\w$]+)===`\/usr\/bin\/\$\{([\w$]+)\}`/g, replace: '$&||$1===`/usr/local/bin/${$2}`', count: 1 }
-] as const
+  { find: /([\w$]+)===`\/usr\/bin\/\$\{([\w$]+)\}`/g, replace: '$&||$1===`/usr/local/bin/${$2}`', count: 1 },
+  // A word that begins `{` is read by the reader of every other word: the one of its own took no notice of quotes.
+  {
+    find: /this\.scanBraceExpansion\(([\w$]+)\)!==null\?this\.readWordWithBraceExpansion\(\1,([\w$]+),([\w$]+)\):this\.scanLiteralBraceWord\(\1\)!==null\?this\.readWordWithBraceExpansion\(\1,\2,\3\):/g,
+    replace: 'this.scanBraceExpansion($1)!==null||this.scanLiteralBraceWord($1)!==null?this.readWord($1,$2,$3):',
+    count: 1
+  },
+  // Inside `name[...]` a quote, an escape or a substitution is still read as one.
+  { find: /if\(([\w$]+)>0\)\{if\(([\w$]+)===`\n`\)break;/g, replace: 'if($1>0&&!"\'\\"\\\\$$`".includes($2)){if($2===`\n`)break;', count: 1 },
+  // Brace expansion: a comma or a brace that is quoted or escaped is text. `orivonSkip` answers where what starts at `i` ends.
+  {
+    find: /function ([\w$]+)\(([\w$]+)\)\{let ([\w$]+)=\[\],([\w$]+)=0,([\w$]+)=0;for\(let ([\w$]+)=0;\6<\2\.length;\6\+\+\)\{let ([\w$]+)=\2\[\6\];\7==="\{"/g,
+    replace: 'function orivonSkip(t,i){const c=t[i];if(c==="\\\\")return i+1;const d=c==="$$"&&t[i+1]==="\'";if(c==="\'"){const e=t.indexOf("\'",i+1);return e<0?i:e}if(c===\'"\'||c==="`"||d){const q=d?"\'":c;for(let j=i+(d?2:1);j<t.length;j++){if(t[j]==="\\\\")j++;else if(t[j]===q)return j}return i}if(c==="$$"&&t[i+1]==="("){let n=1;for(let j=i+2;j<t.length;j++){if(t[j]==="(")n++;else if(t[j]===")"){if(--n===0)return j}else j=orivonSkip(t,j)}}return i}function $1($2){let $3=[],$4=0,$5=0;for(let $6=0;$6<$2.length;$6++){const k=orivonSkip($2,$6);if(k!==$6){$6=k;continue}let $7=$2[$6];$7==="{"',
+    count: 1
+  },
+  {
+    find: /for\(let ([\w$]+)=0;\1<([\w$]+)\.length;\1\+\+\)\{let ([\w$]+)=\2\[\1\];if\(\3==="\{"\)([\w$]+)\.length>0&&/g,
+    replace: 'for(let $1=0;$1<$2.length;$1++){const k=orivonSkip($2,$1);if(k!==$1){$1=k;continue}let $3=$2[$1];if($3==="{")$4.length>0&&',
+    count: 1
+  },
+  // `@(...)` and its like end at a parenthesis that is not quoted, where the word is read and where it is cut in parts.
+  {
+    find: /for\(;([\w$]+)<([\w$]+);\)\{let ([\w$]+)=([\w$]+)\[\1\];if\(\3==="\\\\"&&\1\+1<\2\)\{\1\+=2;continue\}(?=if\(\3===`\n`\)break;if\("@\*\+\?!")/g,
+    replace: 'for(;$1<$2;){let $3=$4[$1];const k=orivonSkip($4,$1);if(k!==$1){$1=k+1;continue}',
+    count: 1
+  },
+  {
+    find: /for\(;([\w$]+)<([\w$]+)\.length(&&[\w$]+>0)?;\)\{let ([\w$]+)=\2\[\1\];if\(\4==="\\\\"\)\{\1\+=2;continue\}(?=if\("@\*\+\?!")/g,
+    replace: 'for(;$1<$2.length$3;){let $4=$2[$1];const k=orivonSkip($2,$1);if(k!==$1){$1=k+1;continue}',
+    count: 2
+  },
+  // A bracket of a glob pattern ends before quoted words: what they hold is not split, or read as a pattern.
+  {
+    find: /\{([\w$]+)=-1;break\}if\(([\w$]+)==="'"\)\{let ([\w$]+)=([\w$]+)\(([\w$]+),"'",([\w$]+)\+1,([\w$]+),([\w$]+)\);if\(\3!==-1\)\{\6=\3\+1;continue\}\}/g,
+    replace: '{$1=-1;break}if($2==="\'"){let $3=$4($5,"\'",$6+1,$7,$8);if($3!==-1){const q=$5.slice($6+1,$3);if(q.length>1&&/\\S/.test(q)&&/[\\s*?]/.test(q)){$1=-1;break}$6=$3+1;continue}}',
+    count: 1
+  },
+  // A word with a glob character and quoted text that matches no file stays one word: quoted text is never split.
+  {
+    find: /(function [\w$]+\([\w$]+,[\w$]+,[\w$]+,[\w$]+,([\w$]+),[\w$]+\)\{let [\w$]+=[\w$]+\.some\(([\w$]+)=>\3\.type==="Glob"\);if\(![\w$]+\.state\.options\.noglob&&[\w$]+\)\{.{0,300}?let [\w$]+=[\w$]+\([\w$]+\);)if\(!/g,
+    replace: '$1if(!$2&&!',
+    count: 1
+  },
+  // With one element left there is nothing to expand: the braces and what they hold are the word as written.
+  { find: /if\(([\w$]+)\.includes\(","\)&&([\w$]+)\)\{let ([\w$]+)=([\w$]+)\(\1\),/g, replace: 'if($1.includes(",")&&$4($1).length<2)return null;$&', count: 1 },
+  // An array given to `declare` and its like is handed on as it was written.
+  {
+    find: /let ([\w$]+)=([\w$]+)\(([\w$]+)\);\3\.expect\(([\w$]+)\.RPAREN\);let ([\w$]+)=\1\.map\([\w$]+=>[\w$]+\(\3,[\w$]+\)\),/g,
+    replace: 'const from=$3.pos;$2($3);const words=$3.tokens.slice(from,$3.pos).filter(x=>x.type!==$4.NEWLINE&&x.type!==$4.COMMENT);$3.expect($4.RPAREN);let $5=words.map((x,i)=>(i>0&&words[i-1].end!==x.start?" ":"")+$3.getInput().slice(x.start,x.end)),',
+    count: 1
+  },
+  // Each element, its quotes gone, is quoted again before `declare` reads it: one that starts with a quote is text too.
+  { find: /&&!([\w$]+)\.startsWith\("'"\)&&!\1\.startsWith\('"'\)\?/g, replace: '?', count: 1 },
+  { find: /(\[2\]\.replace\(\/\\\\\/g,"\\\\\\\\"\)\.)replace\(\/"\/g,'\\\\"'\);/g, replace: '$1replace(/["$$`]/g,"\\\\$$&");', count: 1 }
+]
 
 function patched (source: string): string {
   return PATCHES.reduce((code, { find, replace, count }) => {

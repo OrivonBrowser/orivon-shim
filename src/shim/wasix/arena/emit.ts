@@ -3,21 +3,18 @@
 
 import { type Access, BULK, type Bulk, constant, I32, leb, PREFIX } from '../wasm-code.js'
 import { ARENA } from './layout.js'
+import { Writer } from './writer.js'
 
 const OP = { IF: 0x04, ELSE: 0x05, END: 0x0b, DROP: 0x1a, GET: 0x20, SET: 0x21, TEE: 0x22, SIZE: 0x3f, GROW: 0x40, CONST: 0x41, GE_U: 0x4f, ADD: 0x6a, SUB: 0x6b, SHR_U: 0x76 } as const
 const VOID = 0x40
 
 const get = (local: number): number[] => [OP.GET, ...leb(local)]
 const number = (value: number): number[] => [OP.CONST, ...constant(value)]
+const ARENA_NUMBER = number(ARENA)
 /** `address >= ARENA`, over the address on the stack. */
-const inArena = [...number(ARENA), OP.GE_U]
+const inArena = [...ARENA_NUMBER, OP.GE_U]
 /** The address in memory 1 of the arena address in `local`. */
-const within = (local: number): number[] => [...get(local), ...number(ARENA), OP.SUB]
-
-/** `alignment, memory, offset`: bit 6 of the first says that a memory's number follows. */
-function memarg ({ align, offset }: Access, memory: number): number[] {
-  return memory === 0 ? [...leb(align), ...leb(offset)] : [...leb(align | 0x40), memory, ...leb(offset)]
-}
+const within = (local: number): number[] => [...get(local), ...ARENA_NUMBER, OP.SUB]
 
 /**
  * Brings this thread's size of a memory up to date where `end` (an address within it, on the stack) is past what it
@@ -27,30 +24,55 @@ function follow (end: readonly number[], memory: 0 | 1): number[] {
   return [...end, ...number(16), OP.SHR_U, OP.SIZE, memory, OP.GE_U, OP.IF, VOID, ...number(0), OP.GROW, memory, OP.DROP, OP.END]
 }
 
+function local (out: Writer, op: number, index: number): void {
+  out.byte(op)
+  out.unsigned(index)
+}
+
+/** The instruction on a memory: `alignment, memory, offset`, bit 6 of the first saying that a memory's number follows. */
+function operation (out: Writer, found: Access, memory: number): void {
+  out.put(found.op)
+  if (memory === 0) out.unsigned(found.align)
+  else { out.unsigned(found.align | 0x40); out.byte(memory) }
+  out.unsigned(found.offset)
+  out.put(found.tail)
+}
+
 /** The access, with its address in `address` and its other operands in `rest`. */
-function branches (found: Access, address: number, rest: readonly number[], following: boolean): number[] {
-  const operands = rest.flatMap(get)
-  const type = found.results[0] ?? VOID
-  const grown = following && found.kind === 'atomic' ? follow([...within(address), ...number(found.offset + found.size - 1), OP.ADD], 1) : []
-  return [
-    OP.IF, type,
-    ...grown, ...within(address), ...operands, ...found.op, ...memarg(found, 1), ...found.tail,
-    OP.ELSE,
-    ...get(address), ...operands, ...found.op, ...memarg(found, 0), ...found.tail,
-    OP.END
-  ]
+function branches (out: Writer, found: Access, address: number, rest: readonly number[]): void {
+  out.byte(OP.IF)
+  out.byte(found.results[0] ?? VOID)
+  if (found.kind === 'atomic') out.put(follow([...within(address), ...number(found.offset + found.size - 1), OP.ADD], 1))
+  local(out, OP.GET, address)
+  out.put(ARENA_NUMBER)
+  out.byte(OP.SUB)
+  for (const operand of rest) local(out, OP.GET, operand)
+  operation(out, found, 1)
+  out.byte(OP.ELSE)
+  local(out, OP.GET, address)
+  for (const operand of rest) local(out, OP.GET, operand)
+  operation(out, found, 0)
+  out.byte(OP.END)
 }
 
 /** In place of the instruction: its operands are moved from the stack to the scratch locals. */
-export function inline (found: Access, address: number, rest: readonly number[]): number[] {
-  const moved = rest.slice().reverse().flatMap((local) => [OP.SET, ...leb(local)])
-  return [...moved, OP.TEE, ...leb(address), ...inArena, ...branches(found, address, rest, true)]
+export function inline (out: Writer, found: Access, address: number, rest: readonly number[]): void {
+  for (let index = rest.length - 1; index >= 0; index--) local(out, OP.SET, rest[index] as number)
+  local(out, OP.TEE, address)
+  out.put(ARENA_NUMBER)
+  out.byte(OP.GE_U)
+  branches(out, found, address, rest)
 }
 
 /** A function's body whose parameters are the instruction's operands. */
 export function accessHelper (found: Access): number[] {
-  const rest = found.params.slice(1).map((_, index) => index + 1)
-  return [0, ...get(0), ...inArena, ...branches(found, 0, rest, true), OP.END]
+  const out = new Writer(128)
+  out.byte(0)
+  local(out, OP.GET, 0)
+  out.put(inArena)
+  branches(out, found, 0, found.params.slice(1).map((_, index) => index + 1))
+  out.byte(OP.END)
+  return [...out.taken()]
 }
 
 /** `memory.init`, `copy` or `fill` as a function of its three operands: each side may be in either memory. */

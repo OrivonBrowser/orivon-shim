@@ -73,6 +73,15 @@ describe('node as a program', () => {
     expect(child.spawnargs).toEqual([command, 'script.js', 'a', 'b'])
   })
 
+  it.each([['a backslash', '/\\other.test/x.js'], ['a tab', '/\t/other.test/x.js'], ['a line break', '/\n/other.test/x.js']])('asks only the app\'s own origin for a script whose name holds %s', async (_name, script) => {
+    const asked: string[] = []
+    vi.stubGlobal('fetch', async (url: string) => { asked.push(url); return new Response(null, { status: 404 }) })
+    const child = spawn('node', [script])
+    await closed(child)
+    expect(asked.length).toBeGreaterThan(0)
+    expect(asked.map((url) => new URL(url).origin)).toEqual(asked.map(() => ORIGIN))
+  })
+
   it('answers --version with no Worker, and takes env and /usr/bin/env', async () => {
     const child = spawn('/usr/bin/env', ['node', '--version'])
     const text = output(child)

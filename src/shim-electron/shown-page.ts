@@ -34,6 +34,9 @@ export interface ShownPage {
   gone? (): void
 }
 
+/** The `<webview>` elements made here to show a page in: known by what they are, never by an attribute that markup can carry. */
+export const shimWebviews = new WeakSet<Element>()
+
 /** Whether `origin` is one the grant lists: exactly, `*`, or a `*.` pattern of a `localhost` name. */
 function listed (origins: readonly string[], origin: string): boolean {
   return origins.some((entry) => entry === '*' || entry === origin ||
@@ -71,6 +74,7 @@ export function openShownPage (tab: RealmGlobal, address: string, lay: (element:
     throw refuse('webContents.loadURL', 'desktop-shell',
       `the window cannot load '${address}': it is a page of another site, shown in a <webview>, and this page has none that loads.`)
   }
+  shimWebviews.add(element)
   lay(element)
   // Until its first `dom-ready` a `<webview>` throws from every method.
   let answers = false

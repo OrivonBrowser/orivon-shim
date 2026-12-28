@@ -3,8 +3,25 @@
 import { describe, expect, it } from 'vitest'
 import { cutPages, type Column } from '../print-breaks.js'
 import { onPaper, readRule } from '../print-paper.js'
-import { pagesOf, readPdfOptions } from '../print-pdf.js'
+import { printStyle } from '../print-page.js'
+import { pagesOf, readPdfOptions, targetOf } from '../print-pdf.js'
 import { pictureObject, writePdf } from '../pdf-writer.js'
+
+describe('a header or a footer of a printed page', () => {
+  it('stays one CSS string whatever characters it holds', () => {
+    const style = printStyle({ header: 'a\rb\fc\nd\te\u0000f "g" \\h', footer: 'plain' })
+    expect(style).toContain('@top-center { content: "a\\d b\\c c\\a d\\9 e\\0 f \\"g\\" \\\\h"; }')
+    expect(style).toContain('@bottom-center { content: "plain"; }')
+  })
+})
+
+describe('a link inside the page', () => {
+  const targets = new Map([['50%', 1], ['a b', 2], ['x%20y', 3]])
+
+  it('leads to the element its fragment names, as written or decoded, and nowhere where neither does', () => {
+    expect(['#50%', '#a%20b', '#x%20y', '#100%', '#caf%E9', '#none'].map((href) => targetOf(targets, href))).toEqual([1, 2, 3, undefined, undefined, undefined])
+  })
+})
 
 describe('readPdfOptions', () => {
   it('has the defaults of Electron, in inches', () => {

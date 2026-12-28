@@ -9,12 +9,23 @@ page-side server and Worker-side client that carry the Worker's `orivon.*` calls
 (`orivon-server.ts`, `orivon-client.ts`; `served-picks.ts` answers a Worker's calls on what the person picked in the page, and `picked-link.ts` brings those calls to the page from a child the child host runs), the shared-memory channel for its synchronous calls
 (`sync-channel.ts`), `node-port.ts` (a web `MessagePort` in Node's shape: `worker_threads`'
 `parentPort`, `MessageChannel` and `MessagePort`), `held-program.ts` (a classic script that runs only
-once the SQLite engine has loaded), and `launch.ts`, which starts a Worker.
+once the SQLite engine has loaded), and `launch.ts`, which starts a Worker. A logic component has its own pair: `integration-component.ts`
+runs inside the Worker (its dependencies are `integration-component-runtime.ts`, and its files
+`integration-opfs.ts`, over the origin's private file system; `integration-libraries.ts` links the libraries its glue imports), `integration-component-host.ts`
+runs in the host document that owns the Worker (and `integration-component-net.ts` answers its sockets, which `socket-binding.ts` asks for), `integration-component-protocol.ts` is what they say
+to each other, and `integration-value.ts` turns the component's node tables into values and back.
 [`../child-process/`](../child-process/) is the one user today: `child.ts`'s `ChildProcess` and
 `spawn.ts`'s launch routing back `fork` and `thread.ts`'s `Worker` alike. A Worker reaches exactly
 what its page could, since it is the app's own code
 ([`ADR-0040`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0040-native-shaped-node-features-run-as-webassembly.md)).
 Durable: it uses Web Workers, `MessagePort` and JSPI, no Electron API.
+
+**`orivon.pay` and `orivon.use` are the calls made at the top of a Worker's `orivon`** (`orivon-client.ts`'s `TOP_LEVEL_CALLABLE`); every other member
+is a namespace. A handle the page returns with a Promise-valued property (a payment's `done`) is described to the Worker with that name listed as
+awaited and left out of its data. The client rebuilds it as one call that settles when the page's promise does, with a no-op catch on it, as `closed`
+has, so a rejection nobody reads is not the Worker's unhandled one. The server records those promises when it describes the handle and serves each
+once, never reading the live handle for a name a Worker sends, and a synchronous reply refuses a handle that holds one. A Worker's call reaches the
+page's own function when it arrives, so what the page checks of the person (a payment's click) is checked then, not when the Worker started.
 
 **`host.ts`/`host-protocol.ts`: the child host's own relay** (ADR-0046). A spawn or a fork runs in
 a Worker of the app's hidden host, never the page that started it; `host.ts` is what runs inside
@@ -89,6 +100,12 @@ a forked child or a thread runs in the whole runtime, which holds the same kerne
 script as a file, for a build that places it so that the app's first program (`BootConfig.early`) starts before the runtime
 script is there.
 
+**What only a program with a window needs is a second script**, `runtime-wasix-window.generated.json`
+(`../wasix/kernel/window/part.ts`): both `runtime-wasix` and the whole runtime are built without it. The page joins it
+before the kernel's script, in one blob, for a start with `sockets`, `devices`, files with a `size` or
+`ORIVON_MEMFD_OWN=1` (`window-part.ts`), so there is no request and no wait. A build with `workerRuntime: 'file'` has
+the two joined as a third file. The Worker the boot started holds the kernel alone, so such a start takes one of its own.
+
 **A WASIX program's descriptors past stderr are the child's ends of its pipes, and of Node's IPC channel**
 (`wasix-descriptors.ts`): a pipe goes over the same messages and window as a forked child's
 ([`../child-process/`](../child-process/README.md), "stdio and signals").
@@ -153,6 +170,22 @@ variant, `sync-channel.ts`'s `Symbol.for('orivon.spawnSync')` on the Worker's `o
 takes an optional `runSpawnSync` to answer it, given only where a Worker's `orivon.*` is served
 ([`../child-process/`](../child-process/)'s `spawn.ts`'s `launch()`) -- the grandchild it starts
 runs on THIS thread, asynchronously, same as any other child; only the Worker that asked blocks.
+
+**`orivon.use` is a call at the top of a Worker's `orivon`, and its handles cross as code handles.**
+`orivon-client.ts`'s `TOP_LEVEL_CALLABLE` names the members of `orivon` that are functions themselves, not
+namespaces of calls; `use` is the only one today, and the Worker's synchronous twin has none. The page's
+`orivon.use` answers handles that are frozen, have no prototype and hold only `code` and functions
+(Orivon's `src/preload/surface/`), which structured clone cannot copy, so the server
+(`orivon-server.ts`'s `isCodeHandle`) describes one as a `HandleDescriptor` with `code: true`, its function names and its
+`code` as data, and the client freezes the list it answers and rebuilds each handle frozen, with no prototype, `code` and one function per name, each calling the
+page by the descriptor's number. A code handle has no `close` and no `closed`: it holds nothing open, so it never keeps
+a forked child alive and nothing closes it before the port is disposed (`dispose()` skips it even when one of its functions
+is called `close`). A handle's functions only ask the page for that code's function, so the server gives one number to every
+handle with the same code and function names, and a Worker that asks again and again adds nothing to its table. A
+synchronous reply refuses a code handle by name (`not-applicable`), as it refuses a stream. A function of a code that streams its
+result gives the page a `CodeStream`, which holds an async iterator the port cannot carry: in this build the server ends the stream and
+answers `unavailable`, so a Worker that calls one is told at once and does not wait. A Worker that serves its own
+`orivon` to a child relays the call and the handle up the same way.
 
 **A Worker that starts a child serves its own `orivon` to it, and the call travels up to the page.**
 `serveOrivon` finds a method only among an object's own properties, so a name inherited from
@@ -279,7 +312,7 @@ constructor, as Node does); the thread publishes both, with its `name`, under th
 `worker_threads` reads. A thread's `setEnvironmentData` writes to its own realm's map, so it reaches the threads
 that thread starts later and never the one that started it. `workerData`, a message and a
 `postMessageToThread` value are converted at any depth (`deep-map.ts`: plain objects, arrays, `Map` and `Set` are
-entered, anything else is a leaf), so a port in a nested array reaches the thread in Node's shape, as it does in Node. `thread-process.ts` gives the thread the `process`
+entered, anything else is a leaf), so a port in a nested array reaches the thread in Node's shape, as it does in Node. What the package sends in place of a value (a signal, a key, a port with memory, a mailbox notice) is an object under a reserved key, and an app's own object with such a key is renamed for the crossing (`escaped`), so data always arrives as data. `thread-process.ts` gives the thread the `process`
 Node has in a worker: `abort`, `chdir`, the six id setters and `umask(mask)` throw
 `ERR_WORKER_UNSUPPORTED_OPERATION`, four debugger internals are absent, and the report names the thread; a
 forked child keeps every one of them.
@@ -382,6 +415,82 @@ answers on the verdict port. The thread runtime sets its end up (`installThreadM
 root answers once per realm (`installRootRouter`, called when the `worker_threads` module loads
 there). A listener on `workerMessage` does not keep a thread alive, as in Node.
 
+**The Worker of a component holds one instance, and one call is in flight in it.** A call that
+suspends in `uses.call` (or a poll) leaves linear memory and the compiler's shadow-stack pointer
+where it stopped; a second entry would run on top of that and corrupt it or trap. So the host
+document queues calls (`integration-component-host.ts`) and posts the next only when the last has
+answered, and the Worker answers `limit` to a second one that arrives anyway, which only a host that
+is not this one could send. A call that passes its deadline cannot be asked to stop, because a loop
+in WebAssembly never yields: the document terminates the Worker, rejects that call `timeout`, and
+starts a fresh Worker for the next. A queued call whose deadline passes is dropped without being
+sent. A stopped Worker costs a restart: its instance, memory and anything it held but did not write
+to its files are gone, and the first call after it pays the start again.
+
+**The background instance is a second Worker, not a second call.** A component that exports
+`background.run` is started there once the person's Background execution switch is on. It shares
+the files of the host's session and nothing else: it serves no call, and the calls it makes
+through `uses` are made on the integration's own behalf, never for a call another instance serves.
+
+**What the browser retired is told to the instance that serves calls, as a call is.** `forget(partitions)` and `clear()` of
+`integration-component-host.ts` wait in the same queue as the calls, so one entry is in flight: a call asked before one runs
+first, and what it kept under a retired stamp is dropped by the erasure behind it. The Worker calls the
+component's `forgetting` export (`forget`) or its `clearing` export (`clear`) by name and answers `done` only once it has returned,
+`unsupported` when the component does not export it, and `failed` for a trap or a throw. An export jco was not told is
+asynchronous would trap at its first suspending import each time it was called, so it is refused at load, read as missing
+(`unsupported`), and the host document logs why once; the component still loads and serves its calls. A Worker the browser ended
+(a withdrawn grant) posts `component-failed` alone, for a call or an erasure, so the failure ends the entry the document is serving and no
+answer lets the next entry go to a Worker about to stop. A failure rejects, never resolves, so the browser keeps
+owing what it was not told. An erasure that outlives `ERASE_MS` once it is the entry in the component stops the Worker as a call that outlives its deadline does; one that waits is ended only when nothing before it has settled for `ERASE_MS`, so the 64 batches of a Clear are each given the time and do not share one window. A
+component with no `clearing` export is not wiped: its files hold what it keeps on its own account too, so the caller tells it every
+stamp it was handed instead.
+The background instance shares the component's files and is inside its `run`, which a second entry would corrupt, so an
+erasure stops it before it reaches the component. Its listeners are told so with `'erasure'` as the second argument, which is no ending of
+the component's own: the supervisor starts a fresh one over the files the erasure dropped, with no ending reported, no strike and its
+wait unchanged. They are told once no erasure runs or waits, so erasures asked together are one stretch with no instance (a Clear asks the component's clear first and the stamps only once it said it has no such export, so one instance may start between the two, and the first batch stops it again); a
+`background.start()` asked while one runs or waits resolves `false` and starts nothing, and its listeners are told the same way afterwards. An instance stopped before it said it was ready, by an erasure or by `background.stop()`, settles its `start()` with `false`.
+An instance that was not running is left alone.
+
+**A component's sockets are requests to the host document, and the document decides.** `socket-binding.ts` is `orivon.net` for
+`wasi:sockets` inside the Worker, and each call becomes a `component-net` message that `integration-component-net.ts` answers in
+the host document over the browser's sockets for the integration. The Worker is given a binding only when it was started
+`egress`, a flag the document sets from what the browser says at that start (`integration-component-host.ts`'s `egress`), so a
+Worker started after a take-back is socketless and its glue naming sockets is refused (the document answers `egress` for an integration
+that holds a connect grant or any socket grant). A Worker for a run before any grant exists
+(an install testing a network node) is started `offline` instead: its glue may name sockets so the component can be started and
+tried, and the document, holding no network for it, answers every request `denied`. A read is one request for at most 64 KiB
+and a write one request of at most 64 KiB: bytes travel as messages between the Worker and its document, never on the host's
+channel of calls, and the document tells the browser a byte was consumed only when a read hands it over, so the broker's credit
+window still bounds what is buffered. The Worker is untrusted, so the document checks every request, names a socket by a number
+of its own, and caps a session at `MAX_SOCKETS`, the connections still opening counted with the open ones. A listener and a datagram socket are requests like a
+connection: `listen` and `udp-bind` name a port and a scope, `accept` waits for one accepted connection and `udp-recv` for one datagram
+(each is a socket of the session, so it counts against `MAX_SOCKETS`), and `udp-send` sends one. The browser asks the broker for the
+bind under the integration's name and refuses it as it refuses a site's: by the ports and scope of the grant the integration holds, so
+a `network` bind that no grant covers is refused `denied`, and `../bind-scope.ts`'s retry on loopback asks again at the narrower scope,
+which a grant covers or does not. A bridge with no bind members refuses the request `denied`. Connections are asked of the browser one
+for each `accept` that finds none waiting, so the listener takes nothing the Worker has not asked for, and a connection that arrives
+with no room is closed; the `accept` it was for is asked of the browser again once a place is free. A send the browser refuses answers the waiting `udp-recv` with its destination, so a program under a grant that names hosts is reached by name (`../wasi-p2/by-name.ts`); the counts of datagrams dropped and refused stay with the browser. A revoked grant is read as `WasiTerminated`, and the Worker reports itself failed so the document stops it and closes
+its sockets.
+
+**A component's answer is untrusted until its table is checked whole.** `integration-value.ts`
+checks the table rule (every node but the root listed exactly once, by a container at a lower
+index) before expanding any node, so a cycle, a shared node or a table past `MAX_NODES` is refused
+`invalid` and never walked.
+
+**A component says what it is doing through `orivon:integration/progress`, and the host takes the line only for the call it is serving.**
+The import's `report(serving, detail, fraction)` never throws and cuts the text to `PROGRESS_TEXT_LENGTH` before posting it to the host;
+[`integration-component-host.ts`](integration-component-host.ts) accepts it from the provider role only, for the call id it is serving
+now, and hands it to that call's context, where the rest of the path is the one a page-hosted integration takes.
+
+**A component says more of its answer through `orivon:integration/answer`, under the same rule as `progress`.**
+`prove(serving, block)` posts a `component-prove` (a block above 9007199254740991 or below 0 is not sent at all, so the answer stays unproven) and
+`unavailable(serving, words)` a `component-unavailable` (the text cut to `ANSWER_WORDS_LENGTH`); both never throw. The host hands a mark to the
+`prove` of the context of the call it is serving, if the context has one, and keeps the words for that call only: they ride on the error of a call
+that ends `unavailable`, as its `words`, and on no other failure. What the browser lets a page read of them is its own rule, never the shim's.
+
+A call that asked for proof (`ProvidedCallContext.proof`, `'with'` or `'only'`) reaches the component in the `proof` of its `call-context`, in the spelling the world gives `proof-ask`, and a call that asked none carries no `proof`.
+
+A call that serves a site (`ProvidedCallContext.partition`, the opaque stamp of the space the browser keeps for it) reaches the component in the `partition` of its `call-context`, which is the only way the component can name what it kept when the browser later retires the stamp (`forget`); a call that serves no site carries none.
+
 ## A transferable AbortSignal
 
 A web channel cannot carry an `AbortSignal`. A signal `util.transferableAbortSignal` marked
@@ -397,7 +506,10 @@ cross-origin isolated app a child's input is a ring in shared memory (`stdin-pip
 
 - **One writer:** the parent (`../child-process/child-input.ts`), or the child host for a child it runs, since a
   `SharedArrayBuffer` cannot cross to it from the page. `write` calls back once the bytes are in the ring, so the
-  parent's stream answers false while the child is behind. The host's children get no such backpressure.
+  parent's stream answers false while the child is behind.
+- **Input as messages** (a thread, a child the host runs, an app without shared memory): the child sends `stdin-ack` for
+  what it has read, and `write` waits once more than 64 KiB is unread. A stream or descriptor wired to a child's stdin,
+  or to a pipe past stderr, is read no faster.
 - **Several readers, one position:** `process.stdin` (`stdin-stream.ts`) takes from the ring only when it is read, and
   synchronous reads take what the stream already holds first. A child given `stdin: 'inherit'`, and every thread, gets
   the same buffer as its descriptor 0 and takes from the same position. A WASI program reads it through `PipeReader`, a

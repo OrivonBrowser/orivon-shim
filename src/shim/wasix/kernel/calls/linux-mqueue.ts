@@ -42,7 +42,7 @@ export function deadline (call: Call, at: number): number | undefined {
   const seconds = BigInt.asIntN(64, call.memory.readU64(at))
   const nanoseconds = call.memory.readU32(at + 8) | 0
   if (seconds < 0n || nanoseconds < 0 || nanoseconds >= 1_000_000_000) refuse(E.INVAL)
-  return fromRealtime(seconds * 1_000_000_000n + BigInt(nanoseconds))
+  return fromRealtime(seconds * 1_000_000_000n + BigInt(nanoseconds), call.process.clockOffsets)
 }
 
 /** A message came to an empty queue nobody was receiving from: whoever asked is told, once. */

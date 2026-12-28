@@ -26,12 +26,14 @@ describe('the runtime script in a page given Node', () => {
     frame = await openPage({ html: '<!doctype html><html><head></head><body></body></html>', url: 'about:blank', inlineScripts: false })
     const view = frame.view
     const tag = view.document.createElement('script')
-    tag.setAttribute(ISOLATED_ATTRIBUTE, JSON.stringify({ key: 'k', node: { env: { SET: '1' }, identity: { electron: '44.0.0', chrome: '146.0.0.0' } }, address: 'data:text/html,', inline: true } satisfies AgentOptions))
+    tag.setAttribute(ISOLATED_ATTRIBUTE, JSON.stringify({ key: 'k', node: { env: { SET: '1' }, identity: { electron: '44.0.0', chrome: '146.0.0.0' } }, address: 'data:text/html,', policies: [], scripts: true } satisfies AgentOptions))
     let port: MessagePort | undefined
     class Channel { constructor () { const made = new NodeChannel(); made.port1.unref(); made.port2.unref(); return made } }
     Object.assign(view, { MessageChannel: Channel })
     // orivon:locked-global -- the document of a test DOM's page; configurable
     Object.defineProperty(view.document, 'currentScript', { configurable: true, get: () => tag })
+    // orivon:locked-global -- the window of a test DOM's page, given the origin an isolated frame's has; configurable
+    Object.defineProperty(view, 'origin', { configurable: true, value: 'null' })
     // orivon:locked-global -- the window of a test DOM's page; configurable
     Object.defineProperty(view, 'parent', { configurable: true, value: { postMessage: (data: Record<string, unknown>, _to: string, ports: readonly MessagePort[]) => { if (data[HELLO] === 'k') port = ports[0] } } })
     try { (view as unknown as { eval: (code: string) => void }).eval(script) } catch (error) { expect((error as Error).message).toBe('This page needs none of the Electron runtime.') }

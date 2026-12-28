@@ -9,10 +9,12 @@ import { asCopyFileError, copyfileError, copyFileMode, COPYFILE_EXCL, COPYFILE_F
 import { confine, fsError, type PathLike } from './paths.js'
 import { ancestorOf } from './ancestors.js'
 import { openHandle, type NodeFileHandle } from './handle.js'
-import { READ_CHUNK } from './picked.js'
+import { isPicked } from './sync-target.js'
+import { learnCopyPlaces, READ_CHUNK, sameFile } from './picked.js'
 import { FILE_MODE, keepNewMode, diskModeOf, modeOf } from './modes.js'
 import { flushRecords, setRecord } from './records.js'
 import { keyOf } from './store-keys.js'
+import { progress } from './progress.js'
 
 /** What a stat finds at `path`, or `undefined` when nothing is there. */
 async function foundIfExists (path: string): Promise<Found | undefined> {
@@ -24,20 +26,20 @@ async function foundIfExists (path: string): Promise<Found | undefined> {
   }
 }
 
-/** The bytes of `reader` from 0 to `size`, written to `writer` at the same positions, one chunk at a time. A file that is shorter than it was said to be ends the copy. */
-async function streamBytes (reader: NodeFileHandle, writer: NodeFileHandle, size: number): Promise<void> {
+/** The bytes of `reader` from 0 to `size`, written to `writer` at the same positions, one chunk at a time. A file that is shorter than it was said to be ends the copy. Answers how many were written. */
+async function streamBytes (reader: NodeFileHandle, writer: NodeFileHandle, size: number): Promise<number> {
   const chunk = new Uint8Array(Math.min(size, READ_CHUNK))
   let position = 0
   while (position < size) {
     const { bytesRead } = await reader.read(chunk, 0, Math.min(chunk.length, size - position), position)
-    if (bytesRead === 0) return
+    if (bytesRead === 0) return position
     for (let written = 0; written < bytesRead;) {
       const { bytesWritten } = await writer.write(chunk, written, bytesRead - written, position + written)
-      if (bytesWritten === 0) throw fsError('EIO', 'i/o error', 'write')
-      written += bytesWritten
+      written += progress(bytesWritten, bytesRead - written)
     }
     position += bytesRead
   }
+  return position
 }
 
 /** A close that fails after the copy failed is not the failure to report. */
@@ -60,12 +62,16 @@ async function copyThroughHandles (from: string, to: string, flags: number): Pro
   if (target !== undefined) {
     if ((flags & COPYFILE_EXCL) !== 0) throw copyfileError('EEXIST', from, to)
     if (target.stat.isDirectory) throw copyfileError('EISDIR', from, to)
-    if (target.identity === source.identity) return
+    if (!source.stat.isDirectory && isPicked(from) && isPicked(to)) await learnCopyPlaces(from, to, false)
+    if (sameFile(source.identity, target.identity)) return
   }
+  // Two picks may be one place where that cannot be found out (a picked file, a folder that cannot be written): a picked
+  // file written over from another pick is written in place and cut to length, never emptied first and never removed.
+  const mayBeItself = target !== undefined && !source.stat.isDirectory && isPicked(from) && isPicked(to)
   const reader = source.stat.isDirectory ? undefined : await openHandle(from, 'r')
   let writer: NodeFileHandle
   try {
-    writer = await openHandle(to, (flags & COPYFILE_EXCL) !== 0 ? 'wx' : 'w')
+    writer = await openHandle(to, mayBeItself ? 'r+' : (flags & COPYFILE_EXCL) !== 0 ? 'wx' : 'w')
   } catch (error) {
     await closeQuietly(reader)
     throw error
@@ -73,15 +79,18 @@ async function copyThroughHandles (from: string, to: string, flags: number): Pro
   try {
     if (reader === undefined) throw copyfileError('EISDIR', from, to)
     if ((flags & COPYFILE_FICLONE_FORCE) !== 0) throw copyfileError('ENOTSUP', from, to)
-    await streamBytes(reader, writer, source.stat.size)
+    const copied = await streamBytes(reader, writer, source.stat.size)
+    if (mayBeItself) await writer.truncate(copied)
     await writer.close()
   } catch (error) {
     await closeQuietly(writer)
     await closeQuietly(reader)
-    await doUnlink(to).catch(() => {})
+    if (!mayBeItself) await doUnlink(to).catch(() => {})
     throw error
   }
   await closeQuietly(reader)
+  // A pick keeps no record of times or modes.
+  if (isPicked(to)) return
   // libuv gives the destination the source's mode, and a file written over starts its times again.
   if (target !== undefined) setRecord(keyOf(target.identity), null)
   const mode = modeOf(source.identity, false, source.stat)

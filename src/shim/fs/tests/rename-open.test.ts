@@ -4,17 +4,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createFakeDirectoryHandle } from '../../tests/support/fake-directory-handle.js'
 import { windowsRules } from '../../tests/support/windows-host.js'
-import { loadShim, rejectionOf, unloadShim } from './support/shim-on-disk.js'
+import { SYNCHRONOUS } from '../../worker/sync-channel.js'
+import { loadShim, rejectionOf, thrownBy, unloadShim } from './support/shim-on-disk.js'
 
 afterEach(async () => {
   vi.unstubAllGlobals()
   await unloadShim()
 })
 
-async function on (system: 'Linux x86_64' | 'Win32') {
+async function on (system: 'Linux x86_64' | 'Win32', twin?: 'worker' | 'page') {
   vi.stubGlobal('navigator', { platform: system })
-  const loaded = await loadShim()
-  const rules = system === 'Win32' ? windowsRules((globalThis as unknown as { orivon: { fs: Parameters<typeof windowsRules>[0] } }).orivon.fs) : undefined
+  const loaded = await loadShim(twin)
+  const { orivon } = globalThis as unknown as { orivon: { fs: Parameters<typeof windowsRules>[0], [SYNCHRONOUS]?: { fs: Parameters<typeof windowsRules>[1] } } }
+  const rules = system === 'Win32' ? windowsRules(orivon.fs, orivon[SYNCHRONOUS]?.fs) : undefined
   return { ...loaded, rules }
 }
 
@@ -63,6 +65,24 @@ describe.each(['Linux x86_64', 'Win32'] as const)('rename with files open, on %s
     await handle.close()
   })
 
+  it.skipIf(hostCannot)('renameSync renames a file onto an open one, however it was opened', async () => {
+    const { fs, rules } = await on(system, 'worker')
+    for (const open of ['open', 'openSync'] as const) {
+      fs.writeFileSync('old', 'old bytes')
+      fs.writeFileSync('new', 'new bytes')
+      const handle = open === 'open' ? await fs.promises.open('old', 'r') : undefined
+      const fd = handle?.fd ?? fs.openSync('old', 'r')
+      fs.renameSync('new', 'old')
+      expect(fs.readFileSync('old', 'utf8')).toBe('new bytes')
+      const bytes = new Uint8Array(32)
+      expect(new TextDecoder().decode(bytes.subarray(0, fs.readSync(fd, bytes, 0, 32, 0)))).toBe('old bytes')
+      expect(fs.readdirSync('.')).toEqual(['old'])
+      if (handle === undefined) fs.closeSync(fd)
+      else await handle.close()
+    }
+    expect(rules?.heldOpen() ?? []).toEqual([])
+  })
+
   it('does the same in a picked folder', async () => {
     const { fs } = await on(system)
     const { registerPickedDirectory } = await import('../../../shim-electron/picked-paths.js')
@@ -84,4 +104,21 @@ it('passes on a refusal that no open file explains', async () => {
   const files = (globalThis as unknown as { orivon: { fs: { rename: unknown } } }).orivon.fs
   files.rename = async () => { throw Object.assign(new Error('the filesystem operation failed'), { code: 'denied', platformCode: 'EACCES' }) }
   expect(await rejectionOf(async () => { await fs.promises.rename('a', 'b') })).toMatchObject({ code: 'denied' })
+})
+
+it('leaves the open file whole under its name where renameSync cannot take it', async () => {
+  const { fs } = await on('Win32', 'worker')
+  fs.writeFileSync('old', 'old bytes')
+  fs.writeFileSync('new', 'new bytes')
+  const fd = fs.openSync('old', 'r')
+  const twin = (globalThis as unknown as { orivon: Record<symbol, { fs: { rename: (from: string, to: string) => void } }> }).orivon[SYNCHRONOUS]!.fs
+  const rename = twin.rename.bind(twin)
+  twin.rename = (from, to) => {
+    if (from === 'new') throw Object.assign(new Error('the filesystem operation failed'), { code: 'denied', platformCode: 'EPERM' })
+    rename(from, to)
+  }
+  expect(thrownBy(() => { fs.renameSync('new', 'old') })).toMatchObject({ code: 'denied', syscall: 'rename', path: 'new', dest: 'old' })
+  expect(fs.readdirSync('.')).toEqual(['new', 'old'])
+  expect(fs.readFileSync('old', 'utf8')).toBe('old bytes')
+  fs.closeSync(fd)
 })

@@ -26,6 +26,7 @@ export const Rights = {
   PATH_RENAME_SOURCE: rights(16),
   PATH_RENAME_TARGET: rights(17),
   PATH_FILESTAT_GET: rights(18),
+  PATH_FILESTAT_SET_SIZE: rights(19),
   PATH_FILESTAT_SET_TIMES: rights(20),
   FD_FILESTAT_GET: rights(21),
   FD_FILESTAT_SET_SIZE: rights(22),
@@ -43,7 +44,7 @@ export const Rights = {
 const FILE_COMMON = rights(0, 2, 3, 4, 5, 7, 21, 23, 27)
 const FILE_READ = rights(1)
 const FILE_WRITE = rights(6, 8, 22)
-export const DIRECTORY_RIGHTS = rights(9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 21, 23, 24, 25, 26)
+export const DIRECTORY_RIGHTS = rights(9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25, 26)
 export const DIRECTORY_INHERITING = DIRECTORY_RIGHTS | FILE_COMMON | FILE_READ | FILE_WRITE
 /** No seek or tell, which is how wasi-libc's isatty() recognises a character device. */
 export const STDIO_RIGHTS = rights(0, 1, 3, 4, 6, 21, 27)

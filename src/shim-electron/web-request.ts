@@ -13,7 +13,8 @@
 // `onSendHeaders`, `onHeadersReceived` (`cancel`, or `responseHeaders`: the answer is taken to carry these, and with
 // them `statusLine` its status), then `onBeforeRedirect` for a redirect, or `onResponseStarted` and, once the body has
 // been read, `onCompleted`. A request that fails, is cancelled or is aborted ends with `onErrorOccurred` and Chromium's
-// name for why (`net::ERR_BLOCKED_BY_CLIENT`). A listener given a callback holds the request until it is called; one
+// name for why (`net::ERR_BLOCKED_BY_CLIENT`). Where the app's listener and extensions' answer the same event, what each
+// changes in the headers is joined; the app's wins a name two change. A listener given a callback holds the request until it is called; one
 // that throws is reported where an uncaught error goes.
 //
 // The details are Electron's: `id`, `url`, `method`, `resourceType` (`xhr` for a page's request, `other` for one of
@@ -142,17 +143,58 @@ const STATUS_LINE = /^HTTP\/(\d+(?:\.\d+)?)\s+(\d{3})(?:\s+(.*))?$/i
 
 const statusLineOf = (head: AnswerHead): string => `HTTP/${head.httpVersion} ${String(head.status)}${head.statusText === '' ? '' : ` ${head.statusText}`}`
 
-/** The headers of an answer as Electron gives them: each name, in lower case, with the list of its values. */
+/**
+ * The headers of an answer as Electron gives them: each name, in lower case, with the list of its values. Gathered in a
+ * `Map`: a name such as `constructor` is a header like any other.
+ */
 function responseHeadersOf (raw: readonly string[]): Record<string, string[]> {
-  const headers: Record<string, string[]> = {}
+  const headers = new Map<string, string[]>()
   for (let at = 0; at + 1 < raw.length; at += 2) {
     const name = (raw[at] ?? '').toLowerCase()
-    ;(headers[name] ??= []).push(raw[at + 1] ?? '')
+    const values = headers.get(name)
+    if (values === undefined) headers.set(name, [raw[at + 1] ?? ''])
+    else values.push(raw[at + 1] ?? '')
   }
-  return headers
+  return Object.fromEntries(headers)
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
+
+/** Headers by lower-case name, each with the name as written. */
+const byName = (headers: unknown): Map<string, readonly [string, unknown]> =>
+  new Map(Object.entries(isObject(headers) ? headers : {}).map(([name, value]) => [name.toLowerCase(), [name, value] as const]))
+
+/**
+ * What several listeners made of the headers they were each given, as Chromium joins them: every name one added,
+ * changed or took out of `original`. Of two that change the same name, the one earlier in `answers` wins.
+ */
+function joinHeaders (original: unknown, answers: readonly unknown[]): Record<string, unknown> {
+  const before = byName(original)
+  const out = new Map(before)
+  const same = (a: unknown, b: unknown): boolean => JSON.stringify([a].flat()) === JSON.stringify([b].flat())
+  for (const answer of [...answers].reverse()) {
+    const after = byName(answer)
+    for (const key of before.keys()) if (!after.has(key)) out.delete(key)
+    for (const [key, entry] of after) {
+      const had = before.get(key)
+      if (had === undefined || !same(had[1], entry[1])) out.set(key, entry)
+    }
+  }
+  return Object.fromEntries(out.values())
+}
+
+/** One answer out of those of several listeners, the first winning where two say otherwise; any of them may cancel. */
+function join (details: () => Record<string, unknown>, answers: ReadonlyArray<Record<string, unknown>>): Record<string, unknown> | undefined {
+  if (answers.length < 2) return answers[0]
+  const out: Record<string, unknown> = Object.assign({}, ...[...answers].reverse().map((answer) =>
+    Object.fromEntries(Object.entries(answer).filter(([, value]) => value !== undefined))))
+  if (answers.some((answer) => answer['cancel'] === true)) out['cancel'] = true
+  for (const key of ['requestHeaders', 'responseHeaders']) {
+    const given = answers.map((answer) => answer[key]).filter(isObject)
+    if (given.length > 1) out[key] = joinHeaders(details()[key], given)
+  }
+  return out
+}
 
 export function createWebRequest (deps: WebRequestDeps): ElectronWebRequest {
   const listeners = new Map<HookEvent, { readonly filter: RequestFilter, readonly listener: (...args: unknown[]) => unknown }>()
@@ -199,15 +241,15 @@ export function createWebRequest (deps: WebRequestDeps): ElectronWebRequest {
     }
 
     const extrasOf = (event: HookEvent, request: Outgoing): ExtraHook[] => [...extras.get(event) ?? []].filter((hook) => hook.matches(request.url, resourceType))
-    const heard = (hooks: readonly ExtraHook[], details: () => Record<string, unknown>): Record<string, unknown> | undefined => {
-      let answer: Record<string, unknown> | undefined
-      for (const hook of hooks) {
-        let given: Record<string, unknown> | undefined
-        try { given = hook.hear(details()) } catch (error) { deps.report(error); continue }
-        if (given !== undefined) answer = { ...given, ...answer?.cancel === true ? { cancel: true } : {}, ...answer?.redirectURL === undefined ? {} : { redirectURL: answer.redirectURL } }
-      }
-      return answer
-    }
+    /** What each hook answers, every one given the details as they are; one that throws is passed over. */
+    const heard = (hooks: readonly ExtraHook[], details: () => Record<string, unknown>): Array<Record<string, unknown>> =>
+      hooks.flatMap((hook) => {
+        const mine = details()
+        try {
+          const given = hook.hear(mine)
+          return given === undefined ? [] : [given]
+        } catch (error) { deps.report(error); return [] }
+      })
 
     /** Tells the listeners of `event`, which are given no callback. */
     const tell = (event: HookEvent, request: Outgoing, details: () => Record<string, unknown>): void => {
@@ -220,8 +262,10 @@ export function createWebRequest (deps: WebRequestDeps): ElectronWebRequest {
     const ask = async (event: HookEvent, request: Outgoing, details: () => Record<string, unknown>): Promise<Record<string, unknown> | undefined> => {
       const listener = listenerOf(event, request)
       const extra = heard(extrasOf(event, request), details)
-      if (listener === undefined) return extra
+      if (listener === undefined) return join(details, extra)
       if (signal.aborted) throw signal.reason
+      // Built before the wait: a failure here fails the request, and leaves none waiting on a listener never called.
+      const given = details()
       return await new Promise((resolve, reject) => {
         let settled = false
         const stop = (): void => { settled = true; reject(signal.reason) }
@@ -230,11 +274,10 @@ export function createWebRequest (deps: WebRequestDeps): ElectronWebRequest {
           if (settled) return
           settled = true
           signal.removeEventListener('abort', stop)
-          // An extension's answer stands where the app's says nothing; either may cancel.
-          const own = isObject(response) ? response : undefined
-          resolve(extra === undefined ? own : { ...extra, ...own, ...(extra['cancel'] === true || own?.['cancel'] === true ? { cancel: true } : {}) })
+          // The app's answer comes first: an extension's stands where the app's says nothing.
+          resolve(join(details, isObject(response) ? [response, ...extra] : extra))
         }
-        try { listener(details(), callback) } catch (error) { deps.report(error) }
+        try { listener(given, callback) } catch (error) { deps.report(error) }
       })
     }
 

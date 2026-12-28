@@ -87,6 +87,8 @@ export function createWebFrame (page: RealmGlobal): ElectronWebFrame {
   const styles = new Map<string, () => void>()
   let inserted = 0
   let zoom = 1
+  /** The document `zoom` was set on: a frame that goes to another has that one unzoomed, and this object lives on. */
+  let zoomed: unknown
   /** The element of the frame a window's page runs in, which the zoom lays out: none for the tab's own page. */
   const frame = (): HTMLElement | undefined => {
     const element = (page as { frameElement?: HTMLElement | null }).frameElement
@@ -108,11 +110,12 @@ export function createWebFrame (page: RealmGlobal): ElectronWebFrame {
     setZoomFactor: (factor) => {
       if (typeof factor !== 'number' || !(factor > 0)) throw refuse('webFrame.setZoomFactor', 'invalid-usage', "'zoomFactor' must be a double greater than 0.0")
       zoom = factor
+      zoomed = page.document
       const element = frame()
       if (element !== undefined) zoomFrame(element, factor)
       else page.document?.documentElement?.style.setProperty('zoom', String(factor))
     },
-    getZoomFactor: () => { const element = frame(); return element === undefined ? zoom : frameZoom(element) },
+    getZoomFactor: () => { const element = frame(); return element !== undefined ? frameZoom(element) : page.document === zoomed ? zoom : 1 },
     setZoomLevel: (level) => { known.setZoomFactor(LEVEL_STEP ** Number(level)) },
     getZoomLevel: () => Math.log(known.getZoomFactor()) / Math.log(LEVEL_STEP),
     executeJavaScript: (code, _userGesture, callback) => answered(evaluate('webFrame.executeJavaScript', code), callback),

@@ -15,7 +15,7 @@ import type { Connections } from './connections.js'
 import type { ProxyRoute } from './proxy-route.js'
 import { netObserver } from './net-observer.js'
 import type { CookieAccess } from './session-cookies.js'
-import type { SchemeTable } from './protocol.js'
+import { isPageHeaders, type SchemeTable } from './protocol.js'
 import type { RequestHooks } from './web-request.js'
 
 export type { NodeLayer } from './client-fetch.js'
@@ -78,11 +78,16 @@ export function createMainFetch (deps: MainFetchDeps): (input: any, init?: any) 
     }
     const request = new Request(typeof input === 'object' && input !== null && 'url' in input ? input : url.href, init)
     // A header a page would drop (`Cookie`, `Origin`, `Referer`) is read from the app's own headers, which a `Headers` of no guard keeps whole.
-    const own = new Headers(init?.headers ?? (typeof input === 'object' && input !== null && 'headers' in input ? input.headers : undefined))
+    const given = init?.headers ?? (typeof input === 'object' && input !== null && 'headers' in input ? input.headers : undefined)
+    const own = new Headers(given)
     const access = request.credentials === 'omit' ? undefined : deps.access()
+    // As in Electron, a request with an `Origin` is one of that origin's, whose rule for cookies holds at each address
+    // (`client-fetch.ts`): a page's that a handler passes on, its headers copied or not, or one the app wrote so itself.
+    const origin = own.get('origin')
+    const from = origin === null ? undefined : { origin: isPageHeaders(given) ? origin : parse(origin)?.origin ?? 'null', include: request.credentials === 'include', sameSite: false, written: !isPageHeaders(given) }
     const hooks = deps.hooks?.()
     const asker = { resourceType: 'other' } as const
     const connections = deps.connections?.()
-    return await clientFetch({ node, access, userAgent: deps.userAgent(), classes: globalThis, own, page: false, schemes: deps.schemes?.(), hooks: hooks === undefined ? undefined : { hooks, asker }, connections, proxy: deps.proxy?.() }, url, request)
+    return await clientFetch({ node, access, userAgent: deps.userAgent(), classes: globalThis, own, from, page: false, schemes: deps.schemes?.(), hooks: hooks === undefined ? undefined : { hooks, asker }, connections, proxy: deps.proxy?.() }, url, request)
   }
 }

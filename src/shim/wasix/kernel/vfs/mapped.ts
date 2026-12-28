@@ -10,6 +10,8 @@ export interface Mapped {
   resized (length: number): void
   /** Where the mapped bytes end: a write from there on touches none of them. */
   readonly end: number
+  /** Mapped where a program may write through it. */
+  readonly mappedForWriting?: boolean
   /** Runs `task` after the write-backs and the changes of length already under way. */
   ordered<T> (task: () => Promise<T>): Promise<T>
 }

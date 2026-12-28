@@ -4,6 +4,7 @@
 import { Buffer } from 'buffer'
 import type { ChildProcess } from '../child-process/child.js'
 import type { FromWorker, ToWorker, WorkerLike } from '../worker/protocol.js'
+import type { Input } from './pipe.js'
 
 /** Starts one program of the app, or `node`, without a shell. */
 export type ProgramStarter = (name: string, args: readonly string[], options: { cwd: string, env: Record<string, string> }) => ChildProcess
@@ -23,23 +24,33 @@ export interface ShellRequest {
   readonly env: Record<string, string>
 }
 
+type Sink = Parameters<Input['feedInput']>[0]
+
 export function shellWorker (request: ShellRequest, startProgram: ProgramStarter): WorkerLike {
   const controller = new AbortController()
+  /** What was written and no command has taken: a writer waits past a pipe's worth of it, as it does with a real one. */
   const chunks: Uint8Array[] = []
+  /** Set once the input is read whole, so that all of it is taken as it comes. */
+  let reading = false
   let ended = false
   let exited = false
-  let sink: { write: (data: Uint8Array) => void, end: () => void } | undefined
+  let sink: Sink | undefined
   let finished: ((input: Uint8Array) => void) | undefined
   const post = (message: FromWorker): void => {
     if (!controller.signal.aborted) worker.onmessage?.({ data: message } as MessageEvent<FromWorker>)
   }
+  const took = (data: Uint8Array): void => { post({ type: 'stdin-ack', bytes: data.length }) }
+  const give = (to: Sink, data: Uint8Array): void => { to.write(data, () => { took(data) }) }
   const worker: WorkerLike = {
     onmessage: null,
     onerror: null,
     postMessage (message: ToWorker): void {
       if (message.type === 'stdin') {
-        if (sink === undefined) chunks.push(message.data)
-        else sink.write(message.data)
+        if (sink !== undefined) give(sink, message.data)
+        else {
+          chunks.push(message.data)
+          if (reading) took(message.data)
+        }
       } else if (message.type === 'stdin-end') {
         ended = true
         sink?.end()
@@ -54,10 +65,14 @@ export function shellWorker (request: ShellRequest, startProgram: ProgramStarter
     const { runSession } = await import('./session.js')
     const status = await runSession(request, {
       write: (stream, data) => { post({ type: 'output', stream, data }) },
-      readInput: async () => ended ? Buffer.concat(chunks) : await new Promise((done) => { finished = done }),
+      readInput: async () => {
+        if (!reading) for (const chunk of chunks) took(chunk)
+        reading = true
+        return ended ? Buffer.concat(chunks) : await new Promise((done) => { finished = done })
+      },
       feedInput: (next) => {
         sink = next
-        for (const chunk of chunks.splice(0)) next.write(chunk)
+        for (const chunk of chunks.splice(0)) if (reading) next.write(chunk, () => {}); else give(next, chunk)
         if (ended) next.end()
       },
       signal: controller.signal,

@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest'
 import { createProtocol, schemeTable } from '../protocol.js'
 import { Window } from 'happy-dom'
 import { createServedPages, type PostedForm } from '../served-page.js'
+import { createContentsEvents } from '../web-contents-events.js'
+import { EventEmitter } from '../emitter.js'
 import type { RuntimeEnv } from '../seams.js'
 import FACTS from '../../../scripts/data/electron-facts.json' with { type: 'json' }
 
@@ -39,6 +41,28 @@ describe('a document a handler serves', () => {
   it('fails as Electron\'s loadURL does when the handler throws, or answers an error', async () => {
     expect(await failure(() => { throw new Error('nothing here') })).toEqual({ message: recorded.throws.rejected, errno: -9 })
     expect((await failure(() => Response.error())).errno).toBe(-2)
+  })
+})
+
+describe('a navigation of the served page', () => {
+  it.each([['before the page was shown', true], ['once it had been', false]])('stays where will-navigate, listened to %s, prevents it', async (_name, first) => {
+    const later = { ...env, task: (run: () => void) => { setTimeout(run) } }
+    const page = await createServedPages(later, () => {}).load('app://-/', table(() => new Response('', { headers: { 'content-type': 'text/html' } })))
+    const navigation = new EventTarget()
+    const contents = new EventEmitter()
+    const events = createContentsEvents({
+      contents, seat: { realm: () => ({ navigation, document: {} }) }, url: () => '', frame: () => ({ processId: 1, routingId: 1 }), starting: () => false, quiet: () => false, audible: () => false, report: () => {}
+    } as unknown as Parameters<typeof createContentsEvents>[0])
+    const gone: string[] = []
+    const listen = (): void => { contents.on('will-navigate', (event: unknown) => { (event as Event).preventDefault() }); events.sync() }
+    if (first) listen()
+    page.watch({ contentWindow: { navigation } } as unknown as HTMLIFrameElement, (address) => { gone.push(address) })
+    if (!first) listen()
+    navigation.dispatchEvent(Object.assign(new Event('navigate', { cancelable: true }), {
+      destination: { url: 'https://site.test/next', sameDocument: false }, hashChange: false, downloadRequest: null, navigationType: 'push'
+    }))
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(gone).toEqual([])
   })
 })
 
@@ -94,5 +118,37 @@ describe('a form the served page posts', () => {
   it('is a GET where nothing is posted', async () => {
     const { address, posted } = await submit(null, undefined)
     expect(await handled(address, posted)).toEqual({ method: 'GET', url: 'app://-/posted?a=1', type: '', body: '' })
+  })
+})
+
+/** The text the tab writes into the frame for the document `handler` serves at `app://-/`. */
+async function written (handler: (request: Request) => Response): Promise<string> {
+  const page = await createServedPages(env, () => {}).load('app://-/', table(handler))
+  let text = ''
+  const view = { document: { open: () => {}, write: (given: string) => { text += given }, close: () => {} }, history: { replaceState: () => {} }, addEventListener: () => {} }
+  await page.write({ contentWindow: view } as unknown as HTMLIFrameElement)
+  return text
+}
+
+describe('a style sheet a served page links', () => {
+  it('stays in its `<style>`, whatever its text says', async () => {
+    const css = 'a { content: "</style><p id=out></p>" } /* </STYLE > */'
+    const text = await written((request) => request.url.endsWith('.css')
+      ? new Response(css, { headers: { 'content-type': 'text/css' } })
+      : new Response('<link rel="stylesheet" href="theme.css">', { headers: { 'content-type': 'text/html' } }))
+    const parsed = new (new Window().DOMParser)().parseFromString(text, 'text/html')
+    expect([parsed.getElementById('out'), text.match(/<\/style/gi)?.length]).toEqual([null, 1])
+    expect(parsed.querySelector('style')!.textContent).toBe(css.replaceAll(/<\/(style)/gi, '<\\/$1'))
+  })
+})
+
+describe('the policy a handler\'s answer comes with', () => {
+  const answered = (policy: string) => (): Response => new Response('<p>x</p>', { headers: { 'content-type': 'text/html', 'content-security-policy': policy } })
+
+  it('keeps a document apart where it sandboxes without `allow-same-origin`, and goes with it there', async () => {
+    const page = await createServedPages(env, () => {}).load('app://-/', table(answered('sandbox allow-scripts')))
+    expect(page.apart).toMatchObject({ policy: 'sandbox allow-scripts', scripts: true })
+    expect((await createServedPages(env, () => {}).load('app://-/', table(answered('sandbox')))).apart).toMatchObject({ scripts: false })
+    expect((await createServedPages(env, () => {}).load('app://-/', table(answered('default-src \'self\'; sandbox allow-same-origin')))).apart).toBeUndefined()
   })
 })

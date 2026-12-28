@@ -17,6 +17,7 @@ import { ChildProcess as ChildOfWorker, type ChildOptions } from '../child.js'
 import childProcess, { type ChildProcess, exec, execFile, execFileSync, fork, spawn } from '../index.js'
 import type { SpawnOptions } from '../spawn.js'
 import { type SpawnFn, runSpawnSync } from '../spawn-sync.js'
+import fs from '../../fs/fs.js'
 import { failNext, forkModules, workers } from './support/in-process-worker.js'
 import { asOrdinaryUser } from './support/ordinary-user.js'
 
@@ -415,12 +416,73 @@ describe.skipIf(!hasJspi)('execFile and exec', () => {
     expect(error).toMatchObject({ code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' })
   })
 
+  it('counts maxBuffer in bytes, also of text', async () => {
+    const error = await new Promise<unknown>((resolve) => {
+      const child = execFile('/bin/echo', [], { maxBuffer: 10 }, (failure) => resolve(failure))
+      child.stdin?.end('\u00e9'.repeat(8))
+    })
+    expect(error).toMatchObject({ code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' })
+  })
+
   it('stops a child whose output passes maxBuffer', async () => {
     const error = await new Promise<unknown>((resolve) => {
       const child = execFile('/bin/echo', [], { maxBuffer: 4 }, (failure) => resolve(failure))
       child.stdin?.end('more than four bytes')
     })
     expect(error).toMatchObject({ code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' })
+  })
+
+  it('gives the program\'s own listeners on exec\'s streams text in the call\'s encoding, and Buffers without one, as Node does', async () => {
+    for (const [encoding, expected] of [[undefined, 'string'], ['buffer', 'object']] as const) {
+      const heard: unknown[] = []
+      const stdout = await new Promise<unknown>((resolve) => {
+        const child = execFile('/bin/echo', [], encoding === undefined ? {} : { encoding }, (_error, out) => resolve(out))
+        child.stdout?.on('data', (chunk) => heard.push(chunk))
+        child.stdin?.end('caf\u00e9')
+      })
+      expect(heard.map((chunk) => typeof chunk)).toContain(expected)
+      expect(String(expected === 'string' ? heard.join('') : Buffer.concat(heard as Buffer[]))).toBe('caf\u00e9')
+      expect(String(stdout)).toBe('caf\u00e9')
+    }
+  })
+
+  it('writes to and reads from a descriptor the parent closes right after spawn, as Node\'s duplicate of it allows', async () => {
+    await disk.orivon.fs.writeFile('given.txt', new TextEncoder().encode('kept input'))
+    const open = async (path: string, flags: string): Promise<number> => await new Promise((resolve, reject) => { fs.open(path, flags, (error, fd) => { if (error === null) resolve(fd as number); else reject(error) }) })
+    const input = await open('given.txt', 'r')
+    const log = await open('log.txt', 'a')
+    const child = spawn('/bin/echo', [], { stdio: [input, log, log] })
+    fs.closeSync(input)
+    fs.closeSync(log)
+    expect((await events(child)).at(-1)).toBe('close 0 null')
+    expect(await disk.readRealFile('log.txt')).toBe('kept input')
+  })
+
+  it('starts no shell for a `shell` of null, so an argument is never read as a command line, as in Node', async () => {
+    const child = spawn('echo', ['a; echo b'], { shell: null as unknown as boolean })
+    expect(child.spawnargs).toEqual(['echo', 'a; echo b'])
+    let out = ''
+    child.stdout?.on('data', (chunk) => { out += String(chunk) })
+    await events(child)
+    expect(out).toBe('a; echo b\n')
+  })
+
+  it('keeps a closed log open for the daemon a program leaves running, until that is gone too', async () => {
+    const log = await new Promise<number>((resolve, reject) => { fs.open('daemon.txt', 'a', (error, fd) => { if (error === null) resolve(fd as number); else reject(error) }) })
+    const child = new ChildOfWorker({ spawnfile: 'd', spawnargs: ['d'], stdio: ['ignore', 'ignore', 'ignore'], redirects: [undefined, { kind: 'fd', fd: log }, undefined], ipc: false, serialization: 'json' })
+    fs.closeSync(log)
+    const worker: WorkerLike = { onmessage: null, onerror: null, postMessage: () => {}, terminate: () => {} }
+    child.attach(worker, { dispose: async () => {} })
+    const tell = (data: unknown): void => { worker.onmessage?.({ data } as MessageEvent) }
+    const say = (text: string): void => { tell({ type: 'output', stream: 'stdout', data: new TextEncoder().encode(text) }) }
+    const over = new Promise((resolve) => { child.once('exit', resolve) })
+    tell({ type: 'started', takesSignals: true })
+    say('program ')
+    tell({ type: 'exit', code: 0, signal: null, orphans: true })
+    await over
+    say('daemon')
+    tell({ type: 'gone' })
+    await vi.waitFor(async () => { expect(await disk.readRealFile('daemon.txt')).toBe('program daemon') })
   })
 
   it('splits exec\'s command into a program and arguments', async () => {
@@ -499,6 +561,67 @@ describe('fork', () => {
     expect(warn.mock.calls.filter((call) => String(call[0]).includes('execArgv'))).toHaveLength(1)
     first.kill()
     second.kill()
+  })
+})
+
+describe.skipIf(!hasJspi)('a child of a signal that outlives it', () => {
+  it('lets go of the signal once it has closed', async () => {
+    const controller = new AbortController()
+    const removed = vi.spyOn(controller.signal, 'removeEventListener')
+    const child = spawn('/bin/echo', [], { signal: controller.signal })
+    child.stdin?.end()
+    child.stdout?.resume()
+    await new Promise((resolve) => child.on('close', resolve))
+    expect(removed).toHaveBeenCalledWith('abort', expect.any(Function))
+  })
+})
+
+describe('a child started where there is no orivon', () => {
+  it('leaves no Worker behind', async () => {
+    vi.stubGlobal('orivon', undefined)
+    const before = workers.length
+    const child = fork('/child.js')
+    const failure = await new Promise((resolve) => child.once('error', resolve))
+    expect(failure).toMatchObject({ code: 'ENOEXEC' })
+    expect(workers.slice(before).filter((worker) => !worker.terminated)).toEqual([])
+  })
+})
+
+describe('a report of the signals a child handles', () => {
+  /** A running child, with what it was posted and whether its Worker was ended. */
+  function running (takesSignals: boolean): { child: ChildOfWorker, worker: WorkerLike, posted: unknown[], ended: () => boolean } {
+    const posted: unknown[] = []
+    let ended = false
+    const child = new ChildOfWorker({ spawnfile: 'node', spawnargs: ['node'], stdio: ['ignore', 'ignore', 'ignore'], ipc: true, serialization: 'json' })
+    const worker: WorkerLike = { onmessage: null, onerror: null, postMessage: (message) => { posted.push(message) }, terminate: () => { ended = true } }
+    child.attach(worker, { dispose: async () => {} })
+    worker.onmessage?.({ data: { type: 'started', takesSignals } } as never)
+    return { child, worker, posted, ended: () => ended }
+  }
+  const report = (worker: WorkerLike, signal: string): void => {
+    worker.onmessage?.({ data: { type: 'ipc', message: { cmd: 'NODE_ORIVON_SIGNALS', signal, listening: true } } } as never)
+  }
+
+  it('never counts for SIGKILL', () => {
+    const { child, worker, posted, ended } = running(false)
+    report(worker, 'SIGKILL')
+    expect(child.kill('SIGKILL')).toBe(true)
+    expect(posted).not.toContainEqual(expect.objectContaining({ type: 'ipc' }))
+    return vi.waitFor(() => { expect(ended()).toBe(true) })
+  })
+
+  it('leaves a program that takes signals through its kernel to be killed there', () => {
+    const { child, worker, posted } = running(true)
+    report(worker, 'SIGKILL')
+    child.kill('SIGKILL')
+    expect(posted).toContainEqual({ type: 'signal', signal: 9 })
+  })
+
+  it('still counts for a signal a program may handle', () => {
+    const { child, worker, posted } = running(false)
+    report(worker, 'SIGTERM')
+    child.kill('SIGTERM')
+    expect(posted).toContainEqual(expect.objectContaining({ type: 'ipc' }))
   })
 })
 

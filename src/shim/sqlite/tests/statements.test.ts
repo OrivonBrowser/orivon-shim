@@ -35,6 +35,25 @@ describe('run', () => {
   }, { readBigInts: true })
 })
 
+describe('a statement with RETURNING whose commit fails', () => {
+  const SCHEMA = 'create table p (id integer primary key); create table c (p references p deferrable initially deferred)'
+  for (const method of ['run', 'get', 'all'] as const) {
+    same(`${method} answers as Node does, and the row is not there`, (db) => {
+      db.exec(SCHEMA)
+      const insert = db.prepare('insert into c values (1) returning p')
+      return [outcome(() => insert[method]()), db.prepare('select count(*) as n from c').get()]
+    })
+  }
+})
+
+describe('text that begins with a byte order mark', () => {
+  same('keeps it, as a column and as a function argument', (db) => {
+    db.function('length_of', (text) => (text as string).length)
+    const kept = db.prepare("select char(65279) || 'name' as t").get() as { t: string }
+    return [kept.t.length, db.prepare("select length_of(char(65279) || 'name') as n").get()]
+  })
+})
+
 describe('get, all and iterate', () => {
   same('a row has the column names and Node\'s value types', (db) => {
     db.exec(SETUP)

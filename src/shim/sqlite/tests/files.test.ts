@@ -183,6 +183,35 @@ describe('a commit reaches the file without a read, a sync or a close after it',
   })
 })
 
+describe('a write that takes only part of its bytes', () => {
+  it('is carried on until every byte is in the file', () => {
+    fs.takes = (length) => Math.min(length, 700)
+    const db = new DatabaseSync(DB)
+    fill(db, 100)
+    db.close()
+    fs.takes = (length) => length
+    const again = new DatabaseSync(DB)
+    expect(count(again)).toBe(100)
+    expect(again.prepare('pragma integrity_check').get()).toEqual({ integrity_check: 'ok' })
+    again.close()
+  })
+
+  it('fails the commit when no more is taken, and the earlier content stays', () => {
+    const db = new DatabaseSync(DB)
+    fill(db, 20)
+    // The disk is full from here: every write takes what room is left, then nothing.
+    let room = 3000
+    fs.takes = (length) => { const taken = Math.min(length, room); room -= taken; return taken }
+    expect(() => fill(db, 200)).toThrow()
+    fs.takes = (length) => length
+    db.close()
+    const again = new DatabaseSync(DB)
+    expect(again.prepare('pragma integrity_check').get()).toEqual({ integrity_check: 'ok' })
+    expect(count(again)).toBe(20)
+    again.close()
+  })
+})
+
 describe('a crash at any file call of a commit', () => {
   it('leaves the old state or the new one, never a mix', () => {
     const db = new DatabaseSync(DB)

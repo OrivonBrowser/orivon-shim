@@ -1,6 +1,7 @@
 // `struct sockaddr` as the C library's headers lay it out: a 16-bit family first, then what the family holds. A port and
 // an IP address are in network order. sockaddr_in is 16 bytes, sockaddr_in6 28, sockaddr_un 110, sockaddr_nl 12.
 
+import { bytesOfText, textOfBytes } from '../../../fs/name-bytes.js'
 import type { Call } from '../types.js'
 import { type Endpoint, addressFromBytes, bytesOfAddress, familyOf } from './address.js'
 import { fail } from './errnos.js'
@@ -19,7 +20,6 @@ export type Address =
   | { readonly family: 'unspec' }
 
 const latin = new TextDecoder('latin1')
-const utf8 = new TextDecoder()
 
 /** Reads `length` bytes at `ptr`. A structure too short for its family is EINVAL. */
 export function readAddress (call: Call, ptr: number, length: number): Address {
@@ -44,7 +44,7 @@ export function readAddress (call: Call, ptr: number, length: number): Address {
     if (path.length === 0) return { family: 'unix', name: { kind: 'unnamed' } }
     if (path[0] === 0) return { family: 'unix', name: { kind: 'abstract', name: latin.decode(path.subarray(1)) } }
     const end = path.indexOf(0)
-    return { family: 'unix', name: { kind: 'path', path: utf8.decode(end === -1 ? path : path.subarray(0, end)) } }
+    return { family: 'unix', name: { kind: 'path', path: textOfBytes(end === -1 ? path : path.subarray(0, end)) } }
   }
   if (family === AF.NETLINK) {
     if (length < 12) fail('INVAL')
@@ -69,7 +69,7 @@ export function addressBytes (address: Address): Uint8Array {
     const { name } = address
     if (name.kind === 'unnamed') return Uint8Array.from([AF.UNIX, 0])
     const encoded = name.kind === 'path'
-      ? Uint8Array.from([...new TextEncoder().encode(name.path), 0])
+      ? Uint8Array.from([...bytesOfText(name.path), 0])
       : Uint8Array.from([0, ...Array.from(name.name, (c) => c.charCodeAt(0))])
     const out = new Uint8Array(2 + encoded.length)
     out[0] = AF.UNIX

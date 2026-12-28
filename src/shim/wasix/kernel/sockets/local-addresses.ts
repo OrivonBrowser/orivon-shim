@@ -7,7 +7,7 @@ import { isLoopback, isUnspecified, type IpAddress, parseAddress } from '../../.
 import type { GuestMemory } from '../../../wasi/memory.js'
 import type { LookupAddress } from '../../../../contracts/handles.js'
 import { ownAddresses } from '../browser-members.js'
-import { STAND_IN, Tag, bytesOfAddress, loopbackAddress, sameAddress, unmapped } from './address.js'
+import { STAND_IN, Tag, bytesOfAddress, isHere, loopbackAddress, sameAddress, unmapped } from './address.js'
 import { E, failWith, socketErrno } from './errnos.js'
 import type { FamilyNet } from './family.js'
 
@@ -52,6 +52,11 @@ export async function isOwn (net: FamilyNet, named: IpAddress): Promise<boolean>
   const address = unmapped(named)
   if (isLoopback(address) || isUnspecified(address)) return true
   return (await localAddresses(net)).some((own) => sameAddress(own.address, address))
+}
+
+/** Whether `address` is another computer's, which the loopback device reaches nowhere. */
+export async function isElsewhere (net: FamilyNet, address: IpAddress): Promise<boolean> {
+  return !isHere(address) && !await isOwn(net, address)
 }
 
 export function writeCidr (memory: GuestMemory, ptr: number, { address, prefix }: LocalAddress): void {

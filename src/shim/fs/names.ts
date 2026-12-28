@@ -5,8 +5,7 @@
 
 import { confine, confineSync, type PathLike } from './paths.js'
 import { fsError, toFsError, type FsCall, type NodeFsError } from './errors.js'
-import { retryLimited, storeQueue } from '../limit-retry.js'
-import { storeFs } from './link-store.js'
+import { storeFs, discardTrash } from './link-store.js'
 import { guardedSync, syncFs, trySyncFs, type SyncOrivonFs } from './sync-orivon.js'
 import { hasEntry, isHidden, isShared, keyOf, lastGroupOf, lastNameOf, namesOf, refresh, refreshSync, tableVersion, touchesLinks, wasNameSince } from './links.js'
 import { change, changeSync, didPlainly, type Order, type Outcome } from './link-changes.js'
@@ -102,12 +101,15 @@ export function removeOneSync (api: string, confined: string, call: FsCall, plai
   if (didPlainly(key, 'removed') && !knew) mendSync(api, call, ['mending', key, { did: 'removed' }, 0])
 }
 
-/** Removes `confined` and everything in it: with a link in it, out of its place in one step and then for good. */
-export async function removeTree (confined: string, call: FsCall, plainly: () => Promise<void>): Promise<void> {
+/**
+ * Removes `confined` and everything in it: with a link in it, out of its place in one step and then for good. With
+ * `onlyEmpty` (an `rmdir`) only the entries of links already gone are dropped first, and `plainly` removes the folder.
+ */
+export async function removeTree (confined: string, call: FsCall, plainly: () => Promise<void>, onlyEmpty = false): Promise<void> {
   const key = keyOf(confined)
   if (isShared() || touchesLinks(key)) {
-    const { done, trash } = await changeFor(call, ['clearing', key])
-    if (trash !== undefined) await storeQueue(async () => await retryLimited(async () => { await storeFs().rm(trash, { recursive: true }) })).catch(() => {})
+    const { done, trash } = await changeFor(call, [onlyEmpty ? 'emptying' : 'clearing', key])
+    if (trash !== undefined) await discardTrash(trash)
     if (done === true) return
   }
   const knew = isShared()
@@ -115,12 +117,13 @@ export async function removeTree (confined: string, call: FsCall, plainly: () =>
   if (didPlainly(key, 'removed') && !knew) await mend(call, ['mending', key, { did: 'removed' }, 0])
 }
 
-export function removeTreeSync (api: string, confined: string, call: FsCall, plainly: () => void): void {
+export function removeTreeSync (api: string, confined: string, call: FsCall, plainly: () => void, onlyEmpty = false): void {
   const key = keyOf(confined)
   if (isShared() || touchesLinks(key)) {
-    const { done, trash } = changeForSync(api, call, ['clearing', key])
+    const { done, trash } = changeForSync(api, call, [onlyEmpty ? 'emptying' : 'clearing', key])
     if (trash !== undefined) {
-      try { guardedSync(() => { syncFs(api).rm(trash, { recursive: true }) }) } catch { /* it is out of its place already */ }
+      // Out of its place already. What a blocking call may not delete (a tree too large for one) is deleted behind it.
+      try { guardedSync(() => { syncFs(api).rm(trash, { recursive: true }) }) } catch { void discardTrash(trash) }
     }
     if (done === true) return
   }
@@ -274,4 +277,4 @@ export function openedElsewhereSync (api: string, path: PathLike, at: string, op
 }
 
 /** The flags to open the right file with after another was made or emptied: an exclusive create that made a file is not asked for again. */
-export const againFlags = (flags: string): string => flags.replace('x', '').replace(/^w/, (first) => flags.includes('x') ? 'r' : first)
+export const againFlags = (flags: string): string => flags.includes('x') ? flags.replace('x', '').replace(/^w\+?/, 'r+') : flags

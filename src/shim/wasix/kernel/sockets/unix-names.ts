@@ -17,6 +17,7 @@ import { isErrno } from '../vfs/errno.js'
 import { E, failWith, fail } from './errnos.js'
 import type { UnixName } from './sockaddr.js'
 import type { UnixSocket } from './unix.js'
+import { pageSocketTaken } from './page-server.js'
 
 interface Names {
   readonly abstract: Map<string, UnixSocket>
@@ -75,6 +76,7 @@ export async function claim (call: Call, name: UnixName, socket: UnixSocket): Pr
   }
   await file.release()
   if (node !== undefined) names.files.set(node, socket)
+  pageSocketTaken(call, name.path)
   const kept = node
   return () => { if (kept !== undefined && names.files.get(kept) === socket) names.files.delete(kept) }
 }
@@ -90,6 +92,7 @@ export async function lookup (call: Caller, name: UnixName): Promise<UnixSocket>
     if (place.kind !== 'files') return undefined
     if (place.key !== '.' && await statIfPresent(vfs.fs, place.key) === undefined && placeOf(name.path).kind !== 'none') fail('NOENT')
     return vfs.nodes.find(place.key)
-  })
+    // A program's own call has its descriptors, which `/proc/self/fd` names; a send of the kernel's own has none.
+  }, 'fds' in call ? call as Call : undefined)
   return (node === undefined ? undefined : names.files.get(node)) ?? fail('CONNREFUSED')
 }

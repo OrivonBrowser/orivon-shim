@@ -1,7 +1,7 @@
 // The real-Node half of the express and socket.io app: the app's files (a
 // temporary directory, served through orivon.fs) and the loopback listener,
 // both built on the real builtins. The bundling test lets only this file, and
-// the two support files it imports, see Node's own modules; everything else
+// the support files it imports, see Node's own modules; everything else
 // in the bundle sees the shim's.
 
 import { mkdirSync, writeFileSync } from 'node:fs'

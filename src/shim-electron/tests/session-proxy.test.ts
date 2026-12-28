@@ -2,6 +2,7 @@
 // The site may reach only what each test grants: where that is the proxy alone, a request that arrives at the target
 // went through it. `target.invalid` resolves nowhere, and every lookup of the realm's `dns` is counted.
 
+import { watchShown } from '../proxy-shown.js'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { createServer as createHttpsServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
@@ -170,6 +171,30 @@ describe('a session with a proxy', () => {
   })
 })
 
+describe('the command line\'s proxy switches', () => {
+  it('give every session its proxy from the start, until setProxy gives it another', async () => {
+    const proxy = await httpProxy()
+    const { electron, session, app: electronApp } = app()
+    only(proxy)
+    electronApp.commandLine.appendSwitch('proxy-server', `127.0.0.1:${String(proxy.port)}`)
+    await electronApp.whenReady()
+    const through = `PROXY 127.0.0.1:${String(proxy.port)}`
+    await expect(session.resolveProxy('http://target.invalid/')).resolves.toBe(through)
+    await expect((electron.session as any).fromPartition('later').resolveProxy('http://target.invalid/')).resolves.toBe(through)
+    await expect(text(session.fetch(`http://target.invalid:${String(port)}/switch`))).resolves.toBe('target saw /switch')
+    expect([proxy.targets.length, lookups]).toEqual([1, []])
+    await session.setProxy({ mode: 'direct' })
+    await expect(session.resolveProxy('http://target.invalid/')).resolves.toBe('DIRECT')
+  })
+
+  it('warn by name for a switch that restricts traffic and has no effect here', () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    app().app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND')
+    expect(warned).toHaveBeenCalledWith(expect.stringContaining('host-resolver-rules'))
+    warned.mockRestore()
+  })
+})
+
 describe('rules that give no proxy to use', () => {
   it('are refused by setProxy, and the session keeps the proxy it had', async () => {
     const proxy = await httpProxy()
@@ -261,10 +286,11 @@ describe('a PAC script', () => {
     expect(seen).toEqual([])
   })
 
-  it('is refused where the page may not evaluate, naming the policy line', async () => {
+  it('runs where the page may not evaluate text, since the page never does', async () => {
     const { session } = app()
     vi.stubGlobal('Function', function () { throw new EvalError('blocked') })
-    await expect(session.setProxy({ pacScript: pac('') })).rejects.toThrow(/'unsafe-eval' to script-src/)
+    await session.setProxy({ pacScript: pac("function FindProxyForURL () { return 'PROXY 127.0.0.1:8' }") })
+    await expect(session.resolveProxy('http://target.invalid/')).resolves.toBe('PROXY 127.0.0.1:8')
   })
 
   it('detected: nothing answering wpad leaves the ordinary route', async () => {
@@ -274,5 +300,14 @@ describe('a PAC script', () => {
     await expect(session.resolveProxy('http://target.invalid/')).resolves.toBe('DIRECT')
     await expect(text(session.fetch(`http://target.invalid:${String(port)}/w`))).resolves.toBe('target saw /w')
     expect(dials[0]).toBe('wpad:80')
+  })
+
+  it('asks every shown page again when the configuration is read again, as when a proxy is set', async () => {
+    const { session } = app()
+    await session.setProxy({ mode: 'auto_detect' })
+    const asked = vi.fn()
+    watchShown(session, asked)
+    await session.forceReloadProxyConfig()
+    expect(asked).toHaveBeenCalledOnce()
   })
 })

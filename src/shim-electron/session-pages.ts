@@ -10,8 +10,10 @@ import { interruptedDownload, type Interrupted } from './interrupted-download.js
 import type { EventEmitter } from './emitter.js'
 import { inEveryFrame } from './page-frames.js'
 import { installPermissionHandlers } from './permission-handlers.js'
+import { dropGone, markOf, setMark } from './realm-mark.js'
 import { sessionHandlers, sessionPartition, sessionProxy } from './session.js'
-import { clearStorage, createPartitionRun, filterStorageEvents, hidePartitions, holdsPartitionKeys, holdsPartitions, installStorage, nativeStorages, type NativeStorages, type StorageKind, type StorageRealm } from './session-storage.js'
+import { clearStorage, createPartitionRun, filterStorageEvents, hidePartitions, holdsPartitionKeys, holdsPartitions, installStorage, nativeStorages, type NativeStorages, type StorageKind, type StorageRealm, bareOwner, writeBareOwner } from './session-storage.js'
+import { percentBytes, percentText } from './data-url.js'
 
 export interface SessionContents {
   readonly id: number
@@ -58,23 +60,18 @@ function fromData (url: string): Response {
   const meta = url.slice(5, comma)
   const binary = /;\s*base64\s*$/i.test(meta)
   const text = url.slice(comma + 1).replace(/#.*$/, '')
-  const percent = (value: string): Uint8Array => {
-    const bytes: number[] = []
-    const source = new TextEncoder().encode(value)
-    for (let at = 0; at < source.length; at++) {
-      const hex = source[at] === 37 ? String.fromCharCode(source[at + 1] ?? 0, source[at + 2] ?? 0) : ''
-      if (/^[0-9a-f]{2}$/i.test(hex)) { bytes.push(parseInt(hex, 16)); at += 2 } else bytes.push(source[at]!)
-    }
-    return new Uint8Array(bytes)
-  }
-  const body = binary ? Uint8Array.from(atob(new TextDecoder().decode(percent(text))), (character) => character.charCodeAt(0)) : percent(text)
+  const body = binary ? Uint8Array.from(atob(percentText(text)), (character) => character.charCodeAt(0)) : percentBytes(text)
   const type = meta.replace(/;\s*base64\s*$/i, '') || 'text/plain;charset=US-ASCII'
   return new Response(body as BodyInit, { headers: { 'content-type': type, 'content-length': String(body.length) } })
 }
 
 export function createSessionPages (deps: SessionPagesDeps): SessionPages {
   const pages: Page[] = []
-  const known = new WeakSet<object>()
+  /** On a realm that has joined, or been given to as a frame. */
+  const JOINED = Symbol('orivon.electron.sessionPage')
+  const givenFrames = new WeakSet<object>()
+  /** What stops watching the frames of each realm's document. */
+  const unwatch = new Map<StorageRealm, () => void>()
   const framed = new Set<Page>()
   let permissions = false
   let tabStorage: NativeStorages | undefined
@@ -82,12 +79,12 @@ export function createSessionPages (deps: SessionPagesDeps): SessionPages {
   const run = createPartitionRun(native, deps.token ?? (() => crypto.randomUUID()), deps.report)
 
   /** Each page that keeps the bare names, as what hides the partitions from it; run once the origin holds one. */
-  const bareNames: Array<() => void> = []
+  const bareNames = new Map<StorageRealm, () => void>()
   let partitioned = false
   const hide = (): void => {
     if (partitioned) return
     partitioned = true
-    for (const each of bareNames) each()
+    for (const each of bareNames.values()) each()
   }
 
   const keepBare = (realm: StorageRealm): void => {
@@ -95,7 +92,7 @@ export function createSessionPages (deps: SessionPagesDeps): SessionPages {
     let viewOf: ((area: unknown) => Storage | undefined) | undefined
     filterStorageEvents(realm, undefined, (area) => viewOf?.(area))
     const hideHere = (): void => { viewOf = hidePartitions(realm, own) }
-    bareNames.push(hideHere)
+    bareNames.set(realm, hideHere)
     if (partitioned) { hideHere(); return }
     // One an earlier run left is there before this run opens any.
     if (holdsPartitionKeys(own)) hide()
@@ -106,12 +103,31 @@ export function createSessionPages (deps: SessionPagesDeps): SessionPages {
     try { return contents.session } catch { return undefined }
   }
 
-  /** `''` for the bare names of the tab's session, the partition's prefix, or `null` for a session that shares the bare names and must not clear them. */
+  /**
+   * `''` for a session whose own are the bare names, the partition's prefix, or `null` for a session that shares the
+   * bare names and must not clear them. They belong to the persistent session that was first to have them, written down
+   * once there is more than the default one, so that a partition is found again whichever window is made first.
+   */
   const scopeOf = (session: unknown): string | null => {
-    if (session === sessionOf(deps.tab().contents)) return ''
+    const tab = sessionOf(deps.tab().contents)
     const partition = sessionPartition(session)
-    if (partition === undefined || partition.folder === undefined) return null
+    if (partition === undefined) return session === tab ? '' : null
+    const recorded = bareOwner(native())
+    const remember = (): void => {
+      const first = sessionPartition(tab)
+      if (recorded !== undefined || first?.persistent !== true) return
+      hide()
+      writeBareOwner(native(), first.folder ?? '')
+    }
+    // A session kept in memory never has them: it starts empty at each run. The default one has them while it is the tab's.
+    const tabs = session === tab || (partition.folder === undefined && sessionPartition(tab)?.persistent === false)
+    if (partition.persistent && (recorded === undefined ? tabs : (partition.folder ?? '') === recorded)) {
+      if (partition.folder !== undefined) remember()
+      return ''
+    }
+    if (partition.folder === undefined) return null
     hide()
+    remember()
     return run.prefix(partition.folder, partition.persistent)
   }
 
@@ -213,24 +229,34 @@ export function createSessionPages (deps: SessionPagesDeps): SessionPages {
    */
   const watchFrames = (realm: StorageRealm, contents: SessionContents): void => {
     if (typeof realm.document?.querySelectorAll !== 'function') return
-    inEveryFrame(realm, (window: StorageRealm, place) => {
+    unwatch.set(realm, inEveryFrame(realm, (window: StorageRealm, place) => {
       const frame = place.frames[place.frames.length - 1]
       const document = window.document as object | undefined
       // The empty document a frame holds before its own arrives is left alone: the browser may keep its `window`.
       const coming = frame?.getAttribute?.('src') ?? (frame?.hasAttribute?.('srcdoc') === true ? 'srcdoc' : null)
-      if (frame === undefined || document === undefined || known.has(document) ||
+      if (frame === undefined || document === undefined || givenFrames.has(document) ||
         (String(window.location?.href) === 'about:blank' && coming !== null && coming !== '' && !/^about:blank/i.test(coming))) return () => {}
-      known.add(document)
+      givenFrames.add(document)
       const page = give(window, contents)
       framed.add(page)
       return () => { framed.delete(page) }
-    })
+    }))
   }
 
   return {
     add (realm, contents) {
-      if (known.has(realm)) return
-      known.add(realm)
+      if (markOf(realm, JOINED) !== undefined) return
+      setMark(realm, JOINED)
+      // The next document of a window takes the place of the one before, and of the frames that one had.
+      const at = pages.findIndex((page) => page.realm === realm)
+      if (at !== -1) pages.splice(at, 1)
+      try { unwatch.get(realm)?.() } catch { /* its document is gone */ }
+      unwatch.delete(realm)
+      dropGone(pages, (page) => page.realm, (page) => {
+        try { unwatch.get(page.realm)?.() } catch { /* its document is gone */ }
+        unwatch.delete(page.realm)
+        bareNames.delete(page.realm)
+      })
       pages.push(give(realm, contents))
       watchFrames(realm, contents)
     },

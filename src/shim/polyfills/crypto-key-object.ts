@@ -13,7 +13,7 @@ import { type AsymmetricKey, UnrecognisedKeyError, UnsupportedKeyError, decodeAs
 import { BadDecryptError, UnknownCipherError, decryptPem, decryptPkcs8, encryptPem, encryptPkcs8 } from './crypto-key-encryption.js'
 import { PqKeyError } from './crypto-pq-encoding.js'
 import { readPemBlocks, toBase64Url, writePem } from './crypto-asn1.js'
-import { markKeyObject, registerKeyReviver } from './key-object-check.js'
+import { markKeyObject, registerKeyReviver, registerKeyReader } from './key-object-check.js'
 
 type Material = { type: 'secret', bytes: Uint8Array } | { type: 'public' | 'private', key: AsymmetricKey }
 
@@ -113,6 +113,7 @@ let bridge: CryptoKeyBridge | undefined
 
 export function registerCryptoKeyBridge (given: CryptoKeyBridge): void {
   bridge = given
+  registerKeyReader(given.keyObjectFrom)
 }
 
 export class KeyObject {
@@ -220,7 +221,7 @@ function exportAsymmetric (object: KeyObject, kind: 'public' | 'private', option
   const key = asymmetricOf(object)
   if (format !== 'pem' && format !== 'der' && format !== 'jwk') throw invalidValue('options.format', format)
   if (format === 'jwk') {
-    if (kind === 'private' && (cipher !== undefined || passphrase !== undefined)) throw incompatible('The selected key encoding jwk does not support encryption.')
+    if (kind === 'private' && passphrase !== undefined) throw incompatible('The selected key encoding jwk does not support encryption.')
     const jwk = encodeJwk(kind === 'public' ? publicPart(key) : key)
     if (jwk === undefined) throw codedError(Error, 'ERR_CRYPTO_JWK_UNSUPPORTED_KEY_TYPE', 'Unsupported JWK Key Type.')
     return jwk
@@ -230,7 +231,8 @@ function exportAsymmetric (object: KeyObject, kind: 'public' | 'private', option
   if (type === 'pkcs1' && key.kind !== 'rsa') throw incompatible('The selected key encoding pkcs1 can only be used for RSA keys.')
   if (type === 'sec1' && key.kind !== 'ec') throw incompatible('The selected key encoding sec1 can only be used for EC keys.')
   let secret: Uint8Array | undefined
-  if (kind === 'private' && (cipher !== undefined || passphrase !== undefined)) {
+  // A null cipher is none, as Node takes it; a passphrase still needs one.
+  if (kind === 'private' && (cipher != null || passphrase !== undefined)) {
     if (typeof cipher !== 'string') throw invalidValue('options.cipher', cipher)
     if (passphrase === undefined) throw invalidValue('options.passphrase', passphrase)
     secret = passphraseBytes(passphrase, encoding)

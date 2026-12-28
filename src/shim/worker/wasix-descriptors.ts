@@ -61,7 +61,7 @@ export class ChildDescriptors {
     if (message.type === 'pipe') this.#pipes.get(message.fd)?.page.receive(message.data)
     else if (message.type === 'pipe-ack') this.#pipes.get(message.fd)?.page.acked(message.bytes)
     else if (message.type === 'pipe-closed') this.#shut(message.fd)
-    else if (message.type === 'ipc') this.#say(message.message)
+    else if (message.type === 'ipc' || message.type === 'ipc-shim') this.#say(message.message)
     else if (message.type === 'disconnect') this.#hangUp()
     else return false
     return true

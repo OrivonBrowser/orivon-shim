@@ -27,11 +27,41 @@ export function isLimit (error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'limit'
 }
 
+/** A `limit` that no wait ends: a full disk, the storage quota, or a size no call may pass. */
+export function isLasting (error: unknown): boolean {
+  if (!isLimit(error)) return false
+  const { message, platformCode } = error as { message?: unknown, platformCode?: unknown }
+  return platformCode === 'ENOSPC' || /storage quota|quota exceeded|synchronous (read|write) size cap|too many entries/.test(String(message))
+}
+
+/** A `limit` worth asking again: the call budget, a full queue, or room another call may give back. */
+const isPassing = (error: unknown): boolean => isLimit(error) && !isLasting(error)
+
 const delay = async (ms: number): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, ms)) }
 
 /** A refusal that says the port asked for is taken: the broker's answer to a listen or a bind, as Node's EADDRINUSE is. */
 export function isTakenPort (error: unknown): boolean {
   return isLimit(error) && (error as { platformCode?: unknown }).platformCode === 'EADDRINUSE'
+}
+
+/** What the maker of a dial is told of it: `asked` each time the browser is asked, `refused` when the limiter turns that ask away. */
+export interface DialWatch { readonly asked: () => void, readonly refused: () => void }
+
+/** The watch of a dial, by the signal the dial is made with. */
+export const dialWatches = new WeakMap<AbortSignal, DialWatch>()
+
+/** A dial, asked again as a listen is; whoever watches `signal` is told of each ask and each refusal. */
+export async function retryLimitedDial<T> (signal: AbortSignal | undefined, run: () => Promise<T>): Promise<T> {
+  const watch = signal === undefined ? undefined : dialWatches.get(signal)
+  return await retryLimitedListen(async () => {
+    watch?.asked()
+    try {
+      return await run()
+    } catch (error) {
+      if (isLimit(error)) watch?.refused()
+      throw error
+    }
+  })
 }
 
 /** `run`, asked again while `busy` says its refusal is the limiter's; any other error, or the last refusal, is thrown as it came. */
@@ -49,7 +79,7 @@ async function retryWhile<T> (run: () => Promise<T>, busy: (error: unknown) => b
 
 /** `run`, asked again while the limiter refuses it; any other error, or the last refusal, is thrown as it came. */
 export async function retryLimited<T> (run: () => Promise<T>, pause: (ms: number) => Promise<void> = delay): Promise<T> {
-  return await retryWhile(run, isLimit, pause)
+  return await retryWhile(run, isPassing, pause)
 }
 
 /** A listen, asked again while the limiter refuses it. A taken port is thrown at once: it is the answer, not a busy limiter. */
@@ -86,7 +116,7 @@ async function started<T> (run: () => Promise<T>): Promise<Started<T>> {
     const verdict = await Promise.race([call.then((value) => ({ value }), (error: unknown) => ({ error })), admitted])
     if (verdict === 'running') return { running: call }
     if (!('error' in verdict)) return verdict
-    if (isLimit(verdict.error)) return { refusal: verdict.error }
+    if (isPassing(verdict.error)) return { refusal: verdict.error }
     throw verdict.error
   } finally {
     clearTimeout(timer)
@@ -108,7 +138,7 @@ export async function retryLimitedInLine<T> (run: () => Promise<T>, pause: (ms: 
   try {
     return await run()
   } catch (error) {
-    if (!isLimit(error)) throw error
+    if (!isPassing(error)) throw error
     refusal = error
   }
   const refusedAt = Date.now()
@@ -137,7 +167,7 @@ export async function retryLimitedInLine<T> (run: () => Promise<T>, pause: (ms: 
     try {
       return await turn.running
     } catch (error) {
-      if (!isLimit(error)) throw error
+      if (!isPassing(error)) throw error
       refusal = error
     }
   }

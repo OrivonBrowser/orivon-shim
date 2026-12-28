@@ -8,6 +8,7 @@
 import { Buffer } from 'buffer'
 import { decode as decodePng, encode as encodePng } from 'fast-png'
 import jpeg from 'jpeg-js'
+import { boundedPng } from './png-bounds.js'
 
 export interface Pixels {
   readonly width: number
@@ -59,8 +60,10 @@ function pngPixels (bytes: Uint8Array): Pixels | null {
   const width = header.getUint32(16)
   const height = header.getUint32(20)
   const depth = bytes[24] as number
-  if (width * height > MAX_PIXELS || (bytes[28] !== 0 && depth < 8)) return null
-  const png = decodePng(bytes)
+  if (bytes[28] !== 0 && depth < 8) return null
+  const bounded = boundedPng(bytes, MAX_PIXELS)
+  if (bounded === null) return null
+  const png = decodePng(bounded)
   const { channels, palette, transparency } = png
   const samples = png.data
   const data = new Uint8Array(width * height * 4)
@@ -83,7 +86,8 @@ function pngPixels (bytes: Uint8Array): Pixels | null {
         continue
       }
       const colour = channels >= 3 ? 3 : 1
-      const clear = transparency !== undefined && Array.from({ length: colour }, (_, channel) => raw[channel] === transparency[channel]).every(Boolean)
+      // Compared without an array of its own: this runs for each pixel.
+      const clear = transparency !== undefined && raw[0] === transparency[0] && (colour === 1 || (raw[1] === transparency[1] && raw[2] === transparency[2]))
       const red = byte(raw[0] as number)
       const green = colour === 3 ? byte(raw[1] as number) : red
       const blue = colour === 3 ? byte(raw[2] as number) : red

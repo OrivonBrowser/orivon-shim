@@ -60,12 +60,28 @@ export function encodeFrame (opcode: number, payload: Uint8Array): Uint8Array {
   return out
 }
 
+const NOTHING = new Uint8Array(0)
+
+/**
+ * `into` with a copy of `piece` at `filled`: the same buffer, or one at least twice its size and never past `limit`. A
+ * copy owns its bytes, so what a chunk came from is not kept alive by it.
+ */
+export function appended (into: Uint8Array<ArrayBuffer>, filled: number, piece: Uint8Array, limit: number): Uint8Array<ArrayBuffer> {
+  let buffer = into
+  if (filled + piece.length > buffer.length) {
+    buffer = new Uint8Array(Math.min(limit, Math.max(buffer.length * 2, filled + piece.length)))
+    buffer.set(into.subarray(0, filled))
+  }
+  buffer.set(piece, filled)
+  return buffer
+}
+
 /**
  * Reads frames off a byte stream, whatever size the chunks are. A frame is handed over once its payload is whole;
  * `push` throws a ProtocolError for what a server may not send (a masked frame, a reserved bit or opcode, a fragmented
  * or oversized control frame, a payload past the limit) and the parser is then finished. A header only names the length:
- * the payload is kept as the pieces that arrive and joined when the last one has, so a header that announces more than
- * the server then sends costs nothing.
+ * the payload is gathered in a buffer that grows with what arrives, so a header that announces more than the server then
+ * sends costs nothing, and a payload sent in tiny chunks holds no more than one sent whole.
  */
 export class FrameParser {
   private readonly head = new Uint8Array(10)
@@ -76,7 +92,7 @@ export class FrameParser {
   /** True from the header that named a payload until its last byte. */
   private inPayload = false
   private length = 0
-  private pieces: Array<Uint8Array<ArrayBuffer>> = []
+  private payload = NOTHING
   private filled = 0
   private failed = false
 
@@ -88,7 +104,7 @@ export class FrameParser {
       this.read(chunk)
     } catch (error) {
       this.failed = true
-      this.pieces = []
+      this.payload = NOTHING
       throw error
     }
   }
@@ -107,11 +123,7 @@ export class FrameParser {
         if (!this.inPayload) continue
       }
       const take = Math.min(this.length - this.filled, chunk.length - at)
-      // A copy into a plain Uint8Array (a Buffer's own slice() is a view), so a piece owns its bytes and does not keep
-      // the whole chunk it came from alive.
-      const piece = new Uint8Array(take)
-      piece.set(chunk.subarray(at, at + take))
-      this.pieces.push(piece)
+      this.payload = appended(this.payload, this.filled, chunk.subarray(at, at + take), this.length)
       this.filled += take
       at += take
       if (this.filled === this.length) this.finishFrame()
@@ -150,24 +162,15 @@ export class FrameParser {
     if (length > MAX_FRAME_PAYLOAD) throw new ProtocolError(1009, 'Received payload is too large.')
     this.length = length
     this.filled = 0
-    this.pieces = []
+    this.payload = NOTHING
     this.inPayload = length > 0
     if (length === 0) this.finishFrame()
   }
 
-  /** The payload is whole: its pieces become one buffer of exactly its size, and the parser is ready for the next header. */
+  /** The payload is whole, in a buffer of exactly its size, and the parser is ready for the next header. */
   private finishFrame (): void {
-    const pieces = this.pieces
-    let payload: Uint8Array<ArrayBuffer>
-    if (pieces.length === 1) {
-      payload = pieces[0] as Uint8Array<ArrayBuffer>
-    } else {
-      payload = new Uint8Array(this.length)
-      let at = 0
-      for (const piece of pieces) { payload.set(piece, at); at += piece.length }
-    }
-    const frame: Frame = { fin: this.fin, opcode: this.opcode, payload }
-    this.pieces = []
+    const frame: Frame = { fin: this.fin, opcode: this.opcode, payload: this.payload }
+    this.payload = NOTHING
     this.inPayload = false
     this.headLength = 0
     this.headNeeded = 2

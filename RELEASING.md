@@ -12,8 +12,8 @@ workflow it is with an OIDC token, so no npm token is stored in this repository 
 3. `release.yml` then:
    - fails unless the tag is `v` followed by the `version` in `package.json`;
    - runs `ci.yml`: the typecheck, the tests and the guards on Linux, Windows and macOS, and the pack smoke;
-   - publishes with `--provenance --access public`, on npm 11.5.1 or later and Node 22.14 or later, which trusted
-     publishing needs.
+   - publishes with `--provenance --access public`, on the exact Node release `release.yml` names and the npm it
+     ships. Trusted publishing needs npm 11.5.1 and Node 22.14 or later; raise the release on purpose.
 
 A prerelease version (`1.2.0-rc.1`) is published under the `next` dist-tag, so `npm install orivon-shim` never gets it.
 npm refuses a version it already holds: a release that failed after npm accepted the version needs a new version.

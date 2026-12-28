@@ -52,3 +52,15 @@ describe('webFrame', () => {
     expect((webFrame as unknown as Record<string, unknown>).notAMember).toBeUndefined()
   })
 })
+
+describe('webFrame of a frame that went to another document', () => {
+  it('answers the zoom the new document has, not the one set on the one before', () => {
+    const page = fakeWindow()
+    const webFrame = createWebFrame(page)
+    webFrame.setZoomFactor(2)
+    Object.defineProperty(page, 'document', { configurable: true, value: fakeWindow().document })
+    expect([webFrame.getZoomFactor(), webFrame.getZoomLevel()]).toEqual([1, 0])
+    webFrame.setZoomFactor(1.5)
+    expect(webFrame.getZoomFactor()).toBe(1.5)
+  })
+})

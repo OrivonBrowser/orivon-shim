@@ -21,8 +21,8 @@ type Electron = ReturnType<typeof electronOf>
 interface Opened { readonly electron: Electron, readonly tab: HeldPage, readonly log: string[], readonly frames: IsolatedFrames }
 
 /** An app whose main runs `main`, with `electron`'s parts in scope. */
-async function start (main: string): Promise<Opened> {
-  const code = `(() => { const { app, BrowserWindow, ipcMain } = ${RUNTIME_GLOBAL}.runtime.require('electron'); app.whenReady().then(async () => { const first = new BrowserWindow(); ${main}; log('ready') }) })()`
+async function start (main: string, before = ''): Promise<Opened> {
+  const code = `(() => { const { app, BrowserWindow, ipcMain, protocol, session, WebContentsView } = ${RUNTIME_GLOBAL}.runtime.require('electron'); ${before}; app.whenReady().then(async () => { const first = new BrowserWindow(); ${main}; log('ready') }) })()`
   const site: Site = { config: CONFIG, files: { 'orivon-electron/main.js': code }, log: [], pages: opened }
   let frames: IsolatedFrames | undefined
   const tab = await openTab(site, '<!doctype html><html><head></head><body></body></html>', (held) => { frames = openIsolatedFrames(held, opened) })
@@ -155,6 +155,23 @@ describe('what no page has', () => {
     }
     expect(await run(it, 2, '1 + 1')).toBe(2)
     expect(it.log).not.toContain('forged')
+  })
+
+  it('nor does one given Node in an app that called app.enableSandbox()', async () => {
+    const it = await start(`await new BrowserWindow({ webPreferences: ${JSON.stringify(NODE)} }).loadURL(${JSON.stringify(page(''))})`, 'app.enableSandbox()')
+    expect(await run(it, 2, '[typeof require, typeof process, typeof module]')).toEqual(['undefined', 'undefined', 'undefined'])
+  })
+
+  it('has its requests for a served scheme heard by the session\'s webRequest, in a view as in a window', async () => {
+    const asks = `fetch('app://kept/x').then(() => 'answered', () => 'refused')`
+    const it = await start(`
+      protocol.handle('app', () => new Response('x', { headers: { 'access-control-allow-origin': '*' } }))
+      session.defaultSession.webRequest.onBeforeRequest((details, callback) => callback({ cancel: details.url.startsWith('app://kept') }))
+      const view = new WebContentsView()
+      await view.webContents.loadURL(${JSON.stringify(page(''))})
+      log('view ' + await view.webContents.executeJavaScript(${JSON.stringify(asks)}))`)
+    await until('the answer', () => it.log.some((line) => line.startsWith('view ')))
+    expect(it.log).toContain('view refused')
   })
 
   it('hears its own window alone, and a document that greets the tab without the agent\'s key is given nothing', async () => {

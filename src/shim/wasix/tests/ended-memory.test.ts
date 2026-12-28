@@ -25,15 +25,17 @@ describe('the memory of programs that have ended', () => {
   })
 
   it('is given back, so that children that use much of it do not add up', async () => {
+    const CHILDREN = 72
     const before = size()
-    let most = before
-    const watch = setInterval(() => { most = Math.max(most, size()) }, 10)
+    const sizes: number[] = []
+    const watch = setInterval(() => { sizes.push(size() - before) }, 10)
     const program = fixture('thread-side')
-    const result = await runProgram(program, { guestSource, files: { 'thread-side.wasm': program }, args: ['thread-side', 'children', '24'], deepStack: false })
+    const result = await runProgram(program, { guestSource, files: { 'thread-side.wasm': program }, args: ['thread-side', 'children', String(CHILDREN)], deepStack: false })
     clearInterval(watch)
     expect(result.stdout).toBe('done\n')
-    // Twenty-four children of 100 MB held at once would be 2400 more. A system may take its time to count one as gone. Linux takes
-    // less: 140 on an idle computer and 550 on a busy one, and up to 1250 on either where the engine is asked too weakly.
-    expect(most - before).toBeLessThan(process.platform === 'linux' ? 800 : 1200)
+    // Each touches 100 MB. Held to the end they would come to 7200, and to half of it on average, a line that climbs. The engine gives
+    // them back when it gets to it, so the highest moment says little: on GitHub's Linux it was anything from 650 to 4300.
+    const usual = sizes.reduce((sum, one) => sum + one, 0) / sizes.length
+    expect(usual).toBeLessThan(CHILDREN * 100 / 4)
   })
 })

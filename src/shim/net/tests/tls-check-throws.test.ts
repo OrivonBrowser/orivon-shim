@@ -8,11 +8,12 @@
 //   'uncaughtException' (origin 'uncaughtException'). With no listener the process prints it and exits with 1.
 // - The socket emits no 'error' and never 'secureConnect'. It is not destroyed: `authorized` is false,
 //   `authorizationError` is null, `encrypted` is true, and a byte written before 'secureConnect' reached the server.
-// The shim reports it the same way, with the default `rejectUnauthorized` and with `false`: the socket stays open,
-// and what was written before the check is written. (A check that returns an error, or fails by default, is another
+// The shim reports it the same way. With a listener, under either `rejectUnauthorized`, the socket stays open and what
+// was written before the check is written. With none, where Node's process would end and a page does not, the
+// connection closes and no byte leaves. (A check that returns an error, or fails by default, is another
 // case: tls-identity-failure.test.ts holds every case to Node's measurements.)
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createFakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
 import { captureUncaught } from '../../tests/support/uncaught-capture.js'
 import type { Orivon } from '../../../contracts/capability-api.js'
@@ -93,6 +94,27 @@ describe('a checkServerIdentity that throws', () => {
     const tls = await import('../tls.js')
     const socket = tls.connect({ host: 'electrum.example', port: 50002, checkServerIdentity: () => pin })
     expect(await new Promise((resolve) => { socket.once('error', resolve) })).toBe(pin)
+    expect(fake.closed()).toBe(true)
+  })
+})
+
+describe('a checkServerIdentity that throws where nothing takes uncaught exceptions', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+
+  // Vitest listens to the process too, so the count the shim reads is answered here: the app has no listener.
+  const unheard = (): void => {
+    const count = process.listenerCount.bind(process)
+    vi.spyOn(process, 'listenerCount').mockImplementation((event) => event === 'uncaughtException' ? 0 : count(event))
+  }
+
+  it.each([true, false])('closes the connection and sends nothing, with rejectUnauthorized %s', async (rejectUnauthorized) => {
+    unheard()
+    const thrown = new Error('check threw')
+    const { events, socket, uncaught, fake } = await watched({ rejectUnauthorized, checkServerIdentity: () => { throw thrown } })
+    expect(uncaught).toEqual([thrown])
+    expect(events).toEqual(['close'])
+    expect([socket.destroyed, socket.authorized]).toEqual([true, false])
+    expect(fake.written).toEqual([])
     expect(fake.closed()).toBe(true)
   })
 })

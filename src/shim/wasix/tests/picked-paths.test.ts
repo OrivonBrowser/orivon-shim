@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createRealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { Errno } from '../../wasi/errno.js'
 import type { Call } from '../kernel/types.js'
+import { makeSymlink } from '../kernel/vfs/names.js'
 import { openPath } from '../kernel/vfs/open.js'
 import { Vfs } from '../kernel/vfs/vfs.js'
 
@@ -29,12 +30,28 @@ async function read (path: string): Promise<string> {
 
 describe('a path of what the person picked', () => {
   it('reaches the files the program is served', async () => {
-    expect((await new Vfs(fs).stat('/', '/orivon/picked/id/inner/deep.txt', true)).size).toBe(4n)
+    expect((await new Vfs(fs).stat('/', '/orivon/picked/id/inner/deep.txt', true, undefined)).size).toBe(4n)
     expect(await read('/orivon/picked/id/inner/deep.txt')).toBe('deep')
   })
 
   it('finds nothing where nothing was picked, and nothing else beside the app\'s files', async () => {
     await expect(read('/orivon/picked/none/deep.txt')).rejects.toMatchObject({ errno: Errno.NOENT })
     await expect(read('/orivon/other/deep.txt')).rejects.toMatchObject({ errno: Errno.NOENT })
+  })
+})
+
+describe('a link kept in the app\'s files that leads to a picked path', () => {
+  it('is not followed, while the link itself and the picked path are still there', async () => {
+    const vfs = new Vfs(fs)
+    mkdirSync(join(root, 'tree'), { recursive: true })
+    await makeSymlink(vfs, undefined, '/orivon/picked/id', '/', 'tree/absolute')
+    await makeSymlink(vfs, undefined, '../../picked', '/orivon/app', 'tree/relative')
+    for (const path of ['tree/absolute/inner/deep.txt', '/orivon/app/tree/relative/id/inner/deep.txt', 'tree/absolute/', '/orivon/app/tree/relative']) {
+      await expect(vfs.stat('/', path, true, undefined), path).rejects.toMatchObject({ errno: Errno.ACCES })
+    }
+    await expect(read('tree/absolute/inner/deep.txt')).rejects.toMatchObject({ errno: Errno.ACCES })
+    expect((await vfs.stat('/', 'tree/absolute', false, undefined)).size).toBeGreaterThan(0n)
+    expect(await read('/orivon/picked/id/inner/deep.txt')).toBe('deep')
+    expect((await vfs.stat('/orivon/picked/id', 'inner/deep.txt', true, undefined)).size).toBe(4n)
   })
 })

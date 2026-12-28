@@ -27,6 +27,11 @@ export function isBlocked (screen: AddressScreen | undefined, address: string, v
   return Boolean(screen?.check(address, `ipv${String(version)}`))
 }
 
+/** Whether `screen` has anything to refuse: a list with no rule holds no address. */
+export function screens (screen: AddressScreen | undefined): boolean {
+  return screen !== undefined && (screen as { readonly rules?: readonly unknown[] }).rules?.length !== 0
+}
+
 /** The error a connect to a listed address ends with. */
 export function ipBlocked (address: string): Error & { code: string } {
   return codedError(Error, 'ERR_IP_BLOCKED', `IP(${address}) is blocked by net.BlockList`)

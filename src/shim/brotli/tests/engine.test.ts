@@ -263,3 +263,10 @@ describe('an allocation the engine cannot satisfy', () => {
     forgetBrotliEngine()
   })
 })
+
+describe('an address in the upper half of the module\'s memory', () => {
+  it('is kept as the unsigned number it is', () => {
+    const exports = { malloc: () => -0x80000000, free: () => {} } as never
+    expect(new Scratch(exports).ensure(8)).toBe(0x80000000)
+  })
+})

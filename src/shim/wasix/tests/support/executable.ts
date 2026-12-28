@@ -1,6 +1,6 @@
 // `chmod +x` for what a test puts among a site's files: the record the store keeps of the mode.
 
-import { closeSync, type Dirent, mkdirSync, openSync, readdirSync, readSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, type Dirent, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { encodeRecord } from '../../../fs/link-store.js'
 import { LINK_DIR, recordNameFor } from '../../../fs/store-keys.js'
@@ -9,11 +9,20 @@ export function makeExecutable (root: string, key: string): void {
   recordMode(root, key, 0o755, 'w')
 }
 
-/** `flag` 'wx' leaves a mode the store already holds, which a program set itself. */
+/** `flag` 'wx' leaves a mode the store already holds, which a program set itself. Nothing is written through a link. */
 function recordMode (root: string, key: string, mode: number, flag: 'w' | 'wx'): void {
-  mkdirSync(join(root, LINK_DIR), { recursive: true })
+  const store = join(root, LINK_DIR)
+  mkdirSync(store, { recursive: true })
+  if (!lstatSync(store).isDirectory()) throw new Error(`${store} is not a folder: the store of modes and links is one`)
+  const file = join(store, recordNameFor(key))
   try {
-    writeFileSync(join(root, LINK_DIR, recordNameFor(key)), encodeRecord(key, { mode }), { flag })
+    if (flag === 'wx') writeFileSync(file, encodeRecord(key, { mode }), { flag })
+    else {
+      // Renamed into place: a link left at the name is replaced, not written through.
+      const writing = `${file}.${process.pid}`
+      writeFileSync(writing, encodeRecord(key, { mode }), { flag: 'wx' })
+      renameSync(writing, file)
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
   }

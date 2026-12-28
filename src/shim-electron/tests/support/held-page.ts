@@ -67,7 +67,8 @@ const CLASSIC_TYPES = new Set(['', 'text/javascript', 'application/javascript'])
 export async function openPage (options: PageOptions): Promise<HeldPage> {
   const dom = new DomWindow({
     url: options.url ?? 'http://site.test/index.html',
-    settings: { disableJavaScriptFileLoading: true, disableCSSFileLoading: true }
+    // Frames load, which the test DOM leaves off: a test turns it off where a frame's page would be fetched.
+    settings: { disableJavaScriptFileLoading: true, disableCSSFileLoading: true, enableIframePageLoading: true }
   })
   const view = dom as unknown as PageView
   // The IPC bus copies each message with the page's `structuredClone`, which every browser has and the test DOM lacks.

@@ -5,6 +5,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ElectronModule } from '../runtime.js'
+import { addExtraHook, createWebRequest, webRequestHooks, type ElectronWebRequest, type HookEvent } from '../web-request.js'
 import type { RealmGlobal } from '../seams.js'
 import { grantedHttp, serve, type Served } from './support/granted-http.js'
 import { realPage } from './support/real-page.js'
@@ -276,5 +277,64 @@ describe('session.webRequest, for the requests the browser sends', () => {
     await expect((await electron.net.fetch(`${SITE}/main`)).text()).resolves.toBe('from the site')
     await expect((await realm.fetch(`${SITE}/page`)).text()).resolves.toBe('from the site')
     expect([asked, called]).toEqual([[[`${SITE}/main`], [`${SITE}/page`]], []])
+  })
+})
+
+/** The hooks alone, with no page: one request through them. */
+function hooked (): { webRequest: ElectronWebRequest, add: (event: HookEvent, hear: (details: Record<string, any>) => Record<string, unknown> | undefined) => void, trip: () => NonNullable<ReturnType<NonNullable<ReturnType<typeof webRequestHooks>>['trip']>> } {
+  const webRequest = createWebRequest({ report: () => {}, warn: () => {} })
+  return {
+    webRequest,
+    add: (event, hear) => { addExtraHook(webRequest, event, { matches: () => true, hear }) },
+    trip: () => webRequestHooks(webRequest)!.trip({ resourceType: 'xhr' }, new AbortController().signal)!
+  }
+}
+
+const OUT = { url: new URL('http://other.test/x'), method: 'GET', body: undefined }
+const SENT = new Map([['user-agent', 'a'], ['referer', 'r'], ['accept', '*/*']])
+const HEAD = { status: 200, statusText: 'OK', httpVersion: '1.1', raw: ['content-type', 'text/plain', 'x-track', '1'] }
+
+describe('session.webRequest, several listeners of one request', () => {
+  it('joins what each changes in the request headers: added, changed and removed names', async () => {
+    const { webRequest, add, trip } = hooked()
+    add('onBeforeSendHeaders', ({ requestHeaders }) => { delete requestHeaders.Referer; return { requestHeaders } })
+    add('onBeforeSendHeaders', ({ requestHeaders }) => ({ requestHeaders: { ...requestHeaders, 'X-One': '1', 'User-Agent': 'first' } }))
+    webRequest.onBeforeSendHeaders(({ requestHeaders }: { requestHeaders: Record<string, string> }, callback: (r: unknown) => void) => {
+      callback({ requestHeaders: { ...requestHeaders, 'X-App': 'app' } })
+    })
+    await expect(trip().beforeSendHeaders(OUT, SENT)).resolves.toEqual(new Map([['user-agent', 'first'], ['accept', '*/*'], ['x-one', '1'], ['x-app', 'app']]))
+  })
+
+  it('the app wins a header both change, and among extensions the first', async () => {
+    const { webRequest, add, trip } = hooked()
+    add('onBeforeSendHeaders', ({ requestHeaders }) => ({ requestHeaders: { ...requestHeaders, 'User-Agent': 'one', Accept: 'one' } }))
+    add('onBeforeSendHeaders', ({ requestHeaders }) => ({ requestHeaders: { ...requestHeaders, 'User-Agent': 'two', Accept: 'two' } }))
+    webRequest.onBeforeSendHeaders(({ requestHeaders }: { requestHeaders: Record<string, string> }, callback: (r: unknown) => void) => {
+      callback({ requestHeaders: { ...requestHeaders, Accept: 'app' } })
+    })
+    const sent = await trip().beforeSendHeaders(OUT, SENT)
+    expect(sent).not.toBe('cancel')
+    expect([...(sent as Map<string, string>)]).toEqual([['user-agent', 'one'], ['referer', 'r'], ['accept', 'app']])
+  })
+
+  it('keeps an earlier listener\'s answer headers when a later one answers only a redirect', async () => {
+    const { add, trip } = hooked()
+    add('onHeadersReceived', ({ responseHeaders }) => { delete responseHeaders['x-track']; return { responseHeaders: { ...responseHeaders, 'x-one': ['1'] } } })
+    add('onHeadersReceived', () => ({ redirectURL: 'http://other.test/y' }))
+    await expect(trip().headersReceived(OUT, HEAD)).resolves.toMatchObject({ raw: ['content-type', 'text/plain', 'x-one', '1'] })
+  })
+})
+
+describe('a header whose name every object also has', () => {
+  it('is an ordinary header to the listeners, and the request goes on', async () => {
+    const { webRequest, trip } = hooked()
+    let seen: Record<string, string[]> | undefined
+    webRequest.onHeadersReceived(({ responseHeaders }: { responseHeaders: Record<string, string[]> }, callback: (r: unknown) => void) => {
+      seen = responseHeaders
+      callback({ responseHeaders })
+    })
+    const raw = ['Constructor', 'a', '__proto__', 'b', 'toString', 'c']
+    await expect(trip().headersReceived(OUT, { ...HEAD, raw })).resolves.toMatchObject({ raw: ['constructor', 'a', '__proto__', 'b', 'tostring', 'c'] })
+    expect(Object.entries(seen!)).toEqual([['constructor', ['a']], ['__proto__', ['b']], ['tostring', ['c']]])
   })
 })

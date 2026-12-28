@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import type { FileHandle } from '../../../contracts/handles.js'
+import type { LentFile, NodeFileHandle as Handle } from '../handle.js'
 import { createFakeFileHandle } from '../../tests/support/fake-file-handle.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { capturing, expectUncaught } from '../../tests/support/uncaught-capture.js'
@@ -193,5 +194,46 @@ describe('closeSync of a descriptor from openSync', () => {
     const synchronous = fs.openSync('sync.txt', 'w')
     expect(await new Promise((resolve) => { fs.close(synchronous, resolve) })).toBeNull()
     expect(() => { fs.closeSync(synchronous) }).toThrow(expect.objectContaining({ code: 'EBADF', syscall: 'close' }))
+  })
+})
+
+describe('a file a child was given (child_process stdio)', () => {
+  it('stays usable through its hold after closeSync, the descriptor gone, until the hold is let go', async () => {
+    const { fs, disk } = await load('worker')
+    const { openFiles } = await import('../open-files.js')
+    const { NodeFileHandle } = await import('../handle.js')
+    const fd = fs.openSync('lent.txt', 'w')
+    const handle = openFiles.get(fd)!.handle
+    const lent = NodeFileHandle.lend(handle)
+    fs.closeSync(fd)
+    expect(() => { fs.writeSync(fd, bytes('x')) }).toThrow(expect.objectContaining({ code: 'EBADF' }))
+    await lent.write(bytes('after the close'), 0, 15)
+    await expect(handle.write(bytes('x'))).rejects.toMatchObject({ code: 'EBADF' })
+    lent.release()
+    lent.release()
+    await later()
+    await expect(lent.write(bytes('x'), 0, 1)).rejects.toMatchObject({ code: 'EBADF' })
+    expect(await disk.readRealFile('lent.txt')).toBe('after the close')
+  })
+
+  it.each(['none', 'worker'] as const)('is closed for its owner at once, by fs.close and by a FileHandle, while the child still writes (channel: %s)', async (channel) => {
+    const { fs, disk } = await load(channel)
+    const { openFiles } = await import('../open-files.js')
+    const { NodeFileHandle } = await import('../handle.js')
+    const lend = (fd: number): LentFile => NodeFileHandle.lend(openFiles.get(fd)!.handle)
+    const fd = await open(fs, 'by-number.txt', 'as')
+    const first = lend(fd)
+    const started = new Promise((resolve) => { fs.write(fd, bytes('owner '), resolve) })
+    expect(await new Promise((resolve) => { fs.close(fd, resolve) })).toBeNull()
+    expect(await started).toBeNull()
+    const promised = await fs.promises.open('by-handle.txt', 'w')
+    const second = lend(promised.fd)
+    await promised.close()
+    await promised.close()
+    expect(promised.fd).toBe(-1)
+    await Promise.all([first.write(bytes('child'), 0, 5), second.write(bytes('child'), 0, 5)])
+    first.release()
+    second.release()
+    expect([await disk.readRealFile('by-number.txt'), await disk.readRealFile('by-handle.txt')]).toEqual(['owner child', 'child'])
   })
 })

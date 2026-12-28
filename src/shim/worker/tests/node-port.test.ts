@@ -31,6 +31,16 @@ describe('wrapPorts', () => {
 })
 
 describe('NodeMessagePort', () => {
+  it('delivers as data an object that only has the name of the wrapper of a port', async () => {
+    const data = { nested: [{ 'orivon.mail.port': 1 }, { 'orivon.mail.port': {}, in: 'a', out: 'b' }] }
+    expect(wrapPorts(data)).toEqual(data)
+    const { port1, port2 } = new MessageChannel()
+    const received = new Promise((resolve) => { wrapPort(port2).once('message', resolve) })
+    wrapPort(port1).postMessage(data)
+    expect(await received).toEqual(data)
+    port1.close()
+  })
+
   it('accepts postMessage\'s { transfer } option form, not only a bare transferList array, as Node does', async () => {
     const { port1, port2 } = new MessageChannel()
     const a = wrapPort(port1)

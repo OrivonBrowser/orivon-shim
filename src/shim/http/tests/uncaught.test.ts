@@ -48,7 +48,7 @@ describe('an OutgoingMessage (a response, or a request on the server side)', () 
   })
 
   it('write() of nothing calls its callback, and a callback that throws is the uncaught exception', async () => {
-    const message = new Message()
+    const message = connected()
     const capture = await capturing(() => { message.write('', thrower('write callback threw')) })
     expectUncaught(capture, ['write callback threw'])
   })

@@ -2,12 +2,14 @@
 // against the same real server, and the two traces must be equal. The shim's connections are real sockets, handed to it
 // as orivon.net.connect (../../tests/support/real-tcp-connect.ts).
 
+import { checkServerIdentity } from '../../net/tls-identity.js'
 import nodeHttp from 'node:http'
 import nodeHttps from 'node:https'
 import { createServer as createRawServer, type AddressInfo, type Server as RawServer } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import http from '../http.js'
 import https from '../https.js'
+import { BlockList } from '../../net/block-list.js'
 import { connectViaRealSocket } from '../../tests/support/real-tcp-connect.js'
 import { AsyncLocalStorage as NodeStorage } from 'node:async_hooks'
 import { AsyncLocalStorage as ShimStorage } from '../../polyfills/async-hooks.js'
@@ -313,5 +315,73 @@ describe('a server that answers one request twice', () => {
       const res = await new Promise<nodeHttp.IncomingMessage>((resolve, reject) => { req.once('response', resolve).once('error', reject) })
       return [await read(res), res.complete]
     }, ['hello', true])
+  })
+})
+
+describe('a request with a blockList and a kept-alive connection', () => {
+  it('is not handed a connection to a listed address, whether it was free or the request was waiting for it', async () => {
+    const port = await serve((_req, res) => { setTimeout(() => { res.end('ok') }, 10) })
+    const list = new BlockList()
+    list.addAddress('127.0.0.1')
+    for (const maxSockets of [Infinity, 1]) {
+      const agent = new shimHttp.Agent({ keepAlive: true, maxSockets })
+      const outcome = (options: object): Promise<string> => new Promise((resolve) => {
+        shimHttp.get({ host: '127.0.0.1', port, agent, ...options }, (res) => { void read(res).then(resolve) }).on('error', (error: NodeJS.ErrnoException) => { resolve(error.code ?? '') })
+      })
+      const first = outcome({})
+      if (maxSockets === 1) expect(await Promise.all([first, outcome({ blockList: list })])).toEqual(['ok', 'ERR_IP_BLOCKED'])
+      else {
+        expect(await first).toBe('ok')
+        await tick()
+        expect(await outcome({ blockList: list })).toBe('ERR_IP_BLOCKED')
+        expect(await outcome({ blockList: new BlockList() })).toBe('ok')
+      }
+      agent.destroy()
+    }
+  })
+})
+
+describe('a request through an HTTP proxy named by proxyEnv', () => {
+  it('asks the proxy for the host it was given, whatever the path begins with, however the headers were given', async () => {
+    const seen: string[] = []
+    const proxy = await serve((req, res) => { seen.push(req.url ?? ''); res.end() })
+    const agent = new shimHttp.Agent({ proxyEnv: { HTTP_PROXY: `http://127.0.0.1:${proxy}` } } as never)
+    for (const extra of [{ path: '/a' }, { path: '//other.test/x' }, { path: 'http://other.test/x' }, { path: '/b', headers: ['host', 'api.test'] }, { path: '/c', headers: { host: 'named.test' } }]) {
+      await new Promise<void>((resolve, reject) => {
+        shimHttp.get({ host: 'api.test', agent, ...extra } as never, (res) => { void read(res).then(() => { resolve() }) }).on('error', reject)
+      })
+    }
+    expect(seen).toEqual(['http://api.test/a', 'http://api.test//other.test/x', 'http://api.test/http://other.test/x', 'http://api.test/b', 'http://named.test/c'])
+    agent.destroy()
+  })
+})
+
+describe('an https agent\'s name for a client certificate', () => {
+  it('tells apart two given as objects, by their bytes and passphrase', () => {
+    const agent = new shimHttps.Agent()
+    const name = (options: object): string => agent.getName({ host: 'api.test', port: 443, ...options } as never)
+    for (const field of ['pfx', 'key']) {
+      const bytes = field === 'pfx' ? 'buf' : 'pem'
+      const of = (content: string, passphrase?: string): string => name({ [field]: [{ [bytes]: Buffer.from(content), passphrase }] })
+      expect(of('one')).toBe(of('one'))
+      expect(new Set([of('one'), of('two'), of('one', 'p'), name({ [field]: { [bytes]: 'three' } })]).size).toBe(4)
+    }
+    expect(name({ pfx: Buffer.from('plain') })).toContain('plain')
+  })
+})
+
+describe('an https agent\'s name for what the app checks a server with', () => {
+  const agent = new shimHttps.Agent()
+  const name = (options: object): string => agent.getName({ host: 'api.test', port: 443, ...options } as never)
+
+  it.each(['checkServerIdentity', 'secureContext'])('tells two values of %s apart, and keeps one value on one name', (field) => {
+    const make = (): object => field === 'secureContext' ? { context: {} } : () => undefined
+    const [one, two] = [make(), make()]
+    expect(name({ [field]: one })).toBe(name({ [field]: one }))
+    expect(new Set([name({}), name({ [field]: one }), name({ [field]: two })]).size).toBe(3)
+  })
+
+  it('leaves the name as Node writes it when the check is Node\'s own', () => {
+    expect(name({ checkServerIdentity })).toBe(name({}))
   })
 })

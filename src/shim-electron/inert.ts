@@ -21,7 +21,7 @@ import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
 import EXPORT_DATA from './generated/electron-exports.json'
 import type { ElectronExports, ModuleFactory } from './seams.js'
-import { SUPPORT_ROWS, type SupportRow, type SupportValue } from './support-rows.js'
+import { SUPPORT_ROWS, levelOf, type SupportRow, type SupportValue } from './support-rows.js'
 import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
@@ -125,9 +125,24 @@ function throwingExport (row: SupportRow): unknown {
   return refusingProxy(OBJECT_EXPORTS.has(row.api) ? {} : callable, (member) => refuseByRow({ ...row, api: `${row.api}.${member}` }), 'any')
 }
 
+/**
+ * An inert member whose row is filed under security: it is given a protection, which would not hold, so the first
+ * call that asks for one says so in the console. `null`, nothing and `'default'` ask for none.
+ */
+function unheld (row: SupportRow): (value?: unknown) => unknown {
+  let said = false
+  return (value) => {
+    if (!said && value !== undefined && value !== null && value !== 'default') {
+      said = true
+      console.warn(`(electron) ${row.api} changes nothing in an Orivon tab: ${row.report}.`)
+    }
+    return copyOf(row.returns)
+  }
+}
+
 /** The member a row describes, for a row that says it does nothing, rejects or throws. */
 function memberOf (row: SupportRow, name: string): unknown {
-  if (row.behaviour === 'inert') return named(name, () => copyOf(row.returns))
+  if (row.behaviour === 'inert') return named(name, levelOf(row) === 'security' ? unheld(row) : () => copyOf(row.returns))
   if (row.behaviour === 'rejects') return named(name, async () => { throw refuseByRow(row) })
   return named(name, () => { throw refuseByRow(row) })
 }

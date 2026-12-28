@@ -1732,10 +1732,12 @@ function markNodeModules (ctx: any, line: any) {
     tempLine += StringPrototypeSlice(line, lastPos, moduleStart);
 
     let moduleEnd = StringPrototypeIndexOf(line, separator, moduleStart);
-    if (line[moduleStart] === '@') {
+    if (line[moduleStart] === '@' && moduleEnd !== -1) {
       // Namespaced modules have an extra slash: @namespace/package
       moduleEnd = StringPrototypeIndexOf(line, separator, moduleEnd + 1);
     }
+    // A file directly inside node_modules: the rest of the line is its name. Node 24.11.1 loops here until memory ends.
+    if (moduleEnd === -1) moduleEnd = line.length;
 
     const nodeModule = StringPrototypeSlice(line, moduleStart, moduleEnd);
     tempLine += ctx.stylize(nodeModule, 'module');

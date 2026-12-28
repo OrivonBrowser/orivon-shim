@@ -67,7 +67,7 @@ export const linuxTimerfd: LinuxCalls = {
     let next: number | undefined
     if (value !== 0n) {
       if ((flags & ABSTIME) === 0) next = performance.now() + Number(value) / 1e6
-      else next = REALTIME_CLOCKS.has(timer.clock) ? fromRealtime(value) : fromMonotonic(value)
+      else next = REALTIME_CLOCKS.has(timer.clock) ? fromRealtime(value, call.process.clockOffsets) : fromMonotonic(value, call.process.clockOffsets)
     }
     timer.set(next, Number(interval) / 1e6)
     return 0

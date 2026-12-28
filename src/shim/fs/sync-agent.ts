@@ -12,6 +12,7 @@
 // files on the page".
 
 import { createRemoteWorker, hasChildHost } from '../child-process/host-client.js'
+import { currentScriptSrc } from '../current-script.js'
 import { getOrivon } from '../orivon-global.js'
 import type { SpawnSyncRequest } from '../child-process/spawn-sync.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
@@ -22,6 +23,9 @@ import { SYNCHRONOUS } from '../worker/sync-channel.js'
 import type { SyncOrivonFs } from './sync-orivon.js'
 import { holdWritten } from './held-writes.js'
 import { appFs, diskPath } from './disk-names.js'
+import { unansweredCalls } from './unanswered.js'
+import { OrivonFsUnsupportedError } from './unsupported.js'
+import { isRootPath } from './root-path.js'
 
 /** The browser's cap on one synchronous read or write of the page. */
 export const PAGE_CAP = 2 * 1024 * 1024
@@ -75,7 +79,7 @@ let noted = false
 let launched = 0
 
 /** The script holding this code, read while it runs: by the time the helper is first wanted another script may be. */
-const SCRIPT = (globalThis as { document?: { currentScript?: { src?: string } | null } }).document?.currentScript?.src
+const SCRIPT = currentScriptSrc()
 
 export function spin (ms: number): void {
   const end = performance.now() + ms
@@ -348,6 +352,19 @@ export function readLarge (twin: SyncOrivonFs, path: string, size: number): Uint
   return out
 }
 
+/** The posted writes with no answer yet: none is answered until the page has run again. */
+let unanswered = 0
+/** A posted write is waiting in the page, and no call has been answered since: another would wait behind it. */
+let holding = false
+
+function notSent (): Error {
+  return new OrivonFsUnsupportedError(
+    'fs.writeFileSync',
+    'the browser has not taken this write: a page sends only so many large file calls at once, and the ones before it are answered once the page runs again. The call works once the helper for files over 2 MiB is running',
+    'ERR_ORIVON_FS_SYNC_UNSUPPORTED'
+  )
+}
+
 /** A write posted to the browser and watched by `stat`: an error of it is never seen, only that the file does not come. */
 function postedWrite (twin: SyncOrivonFs, path: string, data: Uint8Array): void {
   const part = `${path}.orivon-shim-${token()}.part`
@@ -360,13 +377,20 @@ function postedWrite (twin: SyncOrivonFs, path: string, data: Uint8Array): void 
       throw error
     }
   }
+  if (holding) throw notSent()
   let posts = 0
   let size = -1
   let changed = performance.now()
+  /** Set once this call has ended: a post that lands after that has a temporary file to take away. */
+  let over: 'failed' | 'written' | undefined
   const post = (): void => {
     posts += 1
+    unanswered += 1
     changed = performance.now()
-    void appFs().writeFile(part, data).catch(() => {})
+    void appFs().writeFile(part, data)
+      .then(async () => { if (over === 'failed' || (over === 'written' && posts > 1)) await appFs().rm(part) })
+      .catch(() => {})
+      .finally(() => { unanswered -= 1; holding = false })
   }
   post()
   for (let gap = 2; size !== data.length; gap = Math.min(gap * 1.5, 20)) {
@@ -376,11 +400,20 @@ function postedWrite (twin: SyncOrivonFs, path: string, data: Uint8Array): void 
     const quiet = performance.now() - changed
     if (size < 0 && quiet > APPEAR_MS + data.length / 100_000 && posts < POSTS) post()
     else if (quiet > (size < 0 ? APPEAR_MS + data.length / 100_000 : STALL_MS)) {
+      over = 'failed'
       try { twin.rm(part) } catch { /* it never came */ }
+      // Never shown while other calls wait for an answer: it is in line behind them, and nothing was refused.
+      if (size < 0 && (unanswered > posts || unansweredCalls.count > 0)) {
+        holding = true
+        // A microtask runs before any answer can come, so it would only wait again.
+        setTimeout(() => { holding = false }, 0)
+        throw notSent()
+      }
       throw orivonError('internal', 'the file could not be written: the browser refused it, as past the storage quota', 'ENOSPC')
     }
   }
   twin.rename(part, path)
+  over = 'written'
 }
 
 /** Holds what a posted write put on the disk (held-writes.ts). A refused `stat` only means it is not held. */
@@ -403,7 +436,7 @@ export function writeLarge (twin: SyncOrivonFs, path: string, data: Uint8Array):
   // Asked before either route: the browser's asynchronous write makes a missing folder, which Node's does not, and a
   // posted write reports no error at all.
   const slash = path.lastIndexOf('/')
-  if (slash > 0) twin.stat(path.slice(0, slash))
+  if (slash > 0 && !isRootPath(path.slice(0, slash))) twin.stat(path.slice(0, slash))
   if (isFolder(twin, path)) throw orivonError('invalid', 'illegal operation on a directory', 'EISDIR')
   noteLarge()
   startSyncAgent()

@@ -43,8 +43,8 @@ export const inPage = (files: NonNullable<InPageOption['files']> = [{ path: DATA
 /** Terminating a kernel's thread ends its guests' with it. */
 class CountedWorker extends NodeKernelWorker {
   #gone = false
-  constructor () {
-    super(ORIGIN, guest, Object.fromEntries([...served].map(([path, bytes]) => [`${ORIGIN}${path}`, bytes])))
+  constructor (window: boolean) {
+    super(ORIGIN, guest, Object.fromEntries([...served].map(([path, bytes]) => [`${ORIGIN}${path}`, bytes])), window)
     live++
   }
 
@@ -59,7 +59,7 @@ class CountedWorker extends NodeKernelWorker {
   }
 }
 
-export const newKernel = (): Worker => new CountedWorker() as unknown as Worker
+export const newKernel = (_name?: string, _wasix?: boolean, window = false): Worker => new CountedWorker(window) as unknown as Worker
 
 export async function setUpSite (): Promise<void> {
   enableEngineFeatures()
@@ -80,7 +80,7 @@ export async function openPage (): Promise<Orivon> {
     const path = new URL(url, ORIGIN).pathname
     fetched.push(path)
     const body = served.get(path)
-    return body === undefined ? new Response('', { status: 404 }) : new Response(body.slice())
+    return body === undefined ? new Response('', { status: 404 }) : new Response(body.slice(), path.endsWith('.wasm') ? { headers: { 'content-type': 'application/wasm' } } : {})
   })
   return orivon
 }

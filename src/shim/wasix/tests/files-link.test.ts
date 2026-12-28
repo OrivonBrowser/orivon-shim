@@ -21,8 +21,8 @@ const family = async (before?: Before): Promise<Vfs> => await (here as Site).fam
 const of = (vfs: Vfs) => (here as Site).of(vfs)
 const at = (path: string): string => join((here as Site).disk.root, path)
 
-const link = async (vfs: Vfs, from: string, to: string): Promise<void> => { await of(vfs).makeHardLink(vfs, '/', from, false, '/', to) }
-const unlink = async (vfs: Vfs, path: string): Promise<void> => { await of(vfs).unlinkFile(vfs, '/', path) }
+const link = async (vfs: Vfs, from: string, to: string): Promise<void> => { await of(vfs).makeHardLink(vfs, undefined, '/', from, false, '/', to) }
+const unlink = async (vfs: Vfs, path: string): Promise<void> => { await of(vfs).unlinkFile(vfs, undefined, '/', path) }
 const names = async (): Promise<string[]> => (await readdir(at('d'))).filter((name) => !name.startsWith('.')).sort()
 const read = async (vfs: Vfs, path: string): Promise<string> => {
   const file = await of(vfs).openPath(vfs, noCall, { base: '/', path, follow: true, oflags: 0, rights: 2n, fdflags: 0 })
@@ -40,7 +40,7 @@ describe('a link that has answered', () => {
     expect(await names()).toEqual(['lock', 't1', 't2'])
     const two = await family()
     for (const vfs of [one, two]) {
-      expect((await vfs.stat('/', 'd/lock', true)).nlink).toBe(2n)
+      expect((await vfs.stat('/', 'd/lock', true, undefined)).nlink).toBe(2n)
       expect(await read(vfs, 'd/lock')).toBe('first file')
     }
     await expect(create(two, 'd/lock')).rejects.toThrow()
@@ -60,7 +60,7 @@ describe('a link of a file that went meanwhile', () => {
   it('is refused, not answered and then lost', async () => {
     here = await site()
     const vfs = await family()
-    await vfs.stat('/', 'd/t1', true)
+    await vfs.stat('/', 'd/t1', true, undefined)
     await rm(at('d/t1'))
     await expect(link(vfs, 'd/t1', 'd/o1')).rejects.toThrow()
     expect(await names()).toEqual(['t2'])
@@ -76,7 +76,7 @@ describe('link then rename over the first name, as a safe replace does', () => {
     const writer = await family(async (call) => { if (armed && call === 'rename d/new d/t1') { held.reach(); await held.wait } })
     await link(writer, 'd/t1', 'd/bak')
     armed = true
-    const renaming = of(writer).renamePath(writer, '/', 'd/new', '/', 'd/t1')
+    const renaming = of(writer).renamePath(writer, undefined, '/', 'd/new', '/', 'd/t1')
     await held.reached
     const other = await family()
     // The reader may wait for the change that is under way; it never finds no file.

@@ -72,6 +72,13 @@ describe('over the synchronous channel', () => {
     expect(cp.execFileSync('/bin/echo')?.toString()).toBe('ok')
   })
 
+  it.each([[undefined, true], ['pipe', false], ['ignore', false], ['overlapped', false]] as const)('execFileSync with stdio %s prints the child\'s stderr: %s', async (stdio, printed) => {
+    const { execFileSync } = await import('../index.js')
+    const calls = installFakeSpawnSync(() => ({ pid: 1, stdout: new Uint8Array(0), stderr: new Uint8Array(0), status: 0, signal: null }))
+    execFileSync('x', [], stdio === undefined ? {} : { stdio })
+    expect(calls[0]).toMatchObject({ forwardStderr: printed })
+  })
+
   it('execFileSync throws on a non-zero status, with status/signal/pid/output/stdout/stderr on the error', async () => {
     installFakeSpawnSync(() => ({ pid: 42, stdout: new Uint8Array(0), stderr: new TextEncoder().encode('bad'), status: 3, signal: null }))
     const cp = await import('../index.js')

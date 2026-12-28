@@ -26,6 +26,7 @@ import { openHiddenFrame } from './hidden-frame.js'
 import type { IsolatedDocument } from './isolated-page.js'
 import type { PageHost, RealmGlobal } from './seams.js'
 import { matchPage, type PageWindow } from './window-load.js'
+import { percentBytes, percentText } from './data-url.js'
 
 /** The attribute a view's frame carries, its value the id of the view's `webContents`. */
 export const VIEW_MARK = 'data-orivon-electron-view'
@@ -60,8 +61,8 @@ export function readDataAddress (address: string): { readonly type: string, read
   let bytes: Uint8Array
   try {
     bytes = base64
-      ? Uint8Array.from(atob(decodeURIComponent(body).replace(/\s+/g, '')), (character) => character.charCodeAt(0))
-      : new TextEncoder().encode(decodeURIComponent(body))
+      ? Uint8Array.from(atob(percentText(body).replace(/\s+/g, '')), (character) => character.charCodeAt(0))
+      : percentBytes(body)
   } catch {
     return undefined
   }
@@ -158,12 +159,13 @@ export function placeFrame (element: HTMLElement, place: FramePlace): void {
     visibility: place.shown ? 'visible' : 'hidden',
     'pointer-events': place.shown ? 'auto' : 'none'
   }
-  if (place.background !== undefined) declarations['background-color'] = place.background
   if (place.blur !== undefined && place.blur > 0) declarations['backdrop-filter'] = `blur(${pixels(place.blur)})`
   if (place.opacity !== undefined && place.opacity !== 1) declarations.opacity = String(place.opacity)
   if (place.clip !== undefined) declarations['clip-path'] = `inset(${place.clip.map(pixels).join(' ')})`
   element.toggleAttribute?.('inert', place.inert === true)
   element.style.cssText = Object.entries(declarations).map(([name, value]) => `${name}: ${value} !important;`).join(' ')
+  // The app's own text, which may be a page's: set as a property, so it is a colour or nothing and declares nothing else.
+  if (place.background !== undefined) element.style.setProperty('background-color', place.background, 'important')
   if (place.shown) {
     element.removeAttribute('aria-hidden')
     element.removeAttribute('tabindex')

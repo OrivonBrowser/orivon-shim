@@ -1,0 +1,7 @@
+exact 2
+extra arguments 5
+no result wanted 3
+no parameter 9
+int to long long -42
+long long result 1
+a pointer for an int 65

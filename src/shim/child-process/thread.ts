@@ -25,7 +25,7 @@ import { hasSharedMemory } from '../worker/sync-channel.js'
 import { refuseUntransferable } from '../untransferable.js'
 import { createWarnOnce } from '../warn-once.js'
 import { createPortMail, setPortMail, transferredAway, unwrapTransferred, wrapPort } from '../worker/node-port.js'
-import { mapDeep, unwrapPortsDeep } from '../worker/deep-ports.js'
+import { unwrapPortsDeep } from '../worker/deep-ports.js'
 import { carrySignals } from '../worker/signal-transfer.js'
 import { snapshotEnvironmentData } from '../worker/environment-data.js'
 import { hostedWorker, serveHostedWorkers } from '../worker/hosted-workers.js'
@@ -54,24 +54,24 @@ const SHARE_ENV = Symbol.for('nodejs.worker_threads.SHARE_ENV')
 const DEFAULT_THREAD_NAME = 'WorkerThread'
 const EVAL_FILENAME = '[worker eval]'
 
+/** A statement only a module may have, as node-runner.js reads it (that file is served as it stands and imports nothing). */
+const MODULE_SYNTAX = /^\s*(import\s*[\w*{'"]|export\s+[\w*{])/m
+
 /** `start` with the text of `file` as the thread's script, where the site's folder holds that file; `start` as it is where not. */
-async function writtenScript<T extends object> (file: string, start: T): Promise<T | (T & { evalSource: string })> {
+async function writtenScript<T extends object> (file: string, start: T): Promise<T | (T & { evalSource: string, evalFile: string, evalModule: boolean })> {
   if (!await inFolder(file)) return start
   const fs = await import('../fs/promises.js')
   const source = String(await fs.default.readFile(file, 'utf8'))
-  const names = `var __filename = ${JSON.stringify(file)}, __dirname = ${JSON.stringify(file.slice(0, file.lastIndexOf('/')))};`
-  return { ...start, evalSource: `${names}${source.startsWith('#!') ? '//' : ''}${source}` }
+  const evalModule = file.endsWith('.mjs') || (!file.endsWith('.cjs') && MODULE_SYNTAX.test(source))
+  return { ...start, evalSource: `${source.startsWith('#!') ? '//' : ''}${source}`, evalFile: file, evalModule }
 }
 
-/** Node throws `DataCloneError` synchronously from `new Worker()` for anything `workerData`/
- * `transferList` cannot actually carry (a function, a Symbol, ...); this shim's own send happens
- * later, inside `launchChild()`'s async local-Worker path, where the same failure would otherwise
- * only ever surface as an unhandled rejection. A value already named in `transferList` is real and
- * transferable, not something to clone, so it stands in for `null` here, wherever in `workerData` it sits
+/** What the thread is given, taken inside `new Worker()` as Node takes it: a clone, so what the program changes
+ * afterwards is not the thread's, with `transferList`'s buffers and ports moved into it, and `DataCloneError` thrown
+ * here for anything that cannot be carried. A port in `workerData` wherever it sits is the same one as in the list
  * (../worker/deep-ports.ts). */
-function assertCloneable (workerData: unknown, transferList: readonly unknown[]): void {
-  const transferred = new Set(transferList)
-  structuredClone(mapDeep(workerData, (item) => transferred.has(item) ? null : item))
+function takenNow (workerData: unknown, transferList: Transferable[]): { data: unknown, list: Transferable[] } {
+  return structuredClone({ data: workerData, list: transferList }, { transfer: transferList })
 }
 
 export interface WorkerOptions {
@@ -240,7 +240,7 @@ export class Worker extends EventEmitter {
     const workerData = unwrapPortsDeep(signals.value)
     const transferList = signals.list.map(unwrapTransferred) as Transferable[]
     refuseUntransferable(transferList)
-    assertCloneable(workerData, transferList)
+    const taken = takenNow(workerData, transferList)
     signals.commit()
     transferredAway(options.transferList ?? [])
     const environmentData = snapshotEnvironmentData()
@@ -329,7 +329,7 @@ export class Worker extends EventEmitter {
       threadId: this.#threadId,
       pid: globalThis.process.pid,
       ppid: globalThis.process.ppid,
-      workerData,
+      workerData: taken.data,
       name,
       resourceLimits: settledResourceLimits(options.resourceLimits),
       environmentData,
@@ -361,7 +361,7 @@ export class Worker extends EventEmitter {
     // `new Worker` returns, and reads nothing first.
     const written = file !== undefined && !built && createWorker === undefined && file.startsWith(`${VIRTUAL_ROOT}/`) ? file : undefined
     const local = written === undefined ? () => threadStart : async () => await writtenScript(written, threadStart)
-    void launchChild(child, label, threadStart as unknown as HostStart, local, [portChannel.port2, control.port2, ...transferList], false, createWorker, createWorker !== undefined)
+    void launchChild(child, label, threadStart as unknown as HostStart, local, [portChannel.port2, control.port2, ...taken.list], false, createWorker, createWorker !== undefined)
   }
 
   /** The thread's id, one counter per process, and -1 once it has exited, as Node's. */

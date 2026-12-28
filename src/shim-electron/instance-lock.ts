@@ -13,10 +13,12 @@ const RETRY_EVERY_MS = 50
 export interface SecondInstance { readonly argv: string[], readonly cwd: string, readonly additionalData: unknown }
 
 export interface InstanceLock {
-  /** Asks for the lock, once; resolves when the answer is known. */
-  acquire (): Promise<void>
+  /** Asks for the lock, once; resolves when the answer is known, with `false` where a release came first. */
+  acquire (): Promise<boolean>
   /** `true` when this tab is the one instance. */
   held (): boolean
+  /** `true` when another tab is known to hold it. */
+  taken (): boolean
   /** Tells the holder that this tab asked and was refused. */
   announce (second: SecondInstance): void
   /** Asks the holder to quit, for the button that takes the app over. */
@@ -30,10 +32,13 @@ interface Locks { request (name: string, options: { ifAvailable: true }, held: (
 interface Channel { postMessage (data: unknown): void, onmessage: ((event: { data: unknown }) => void) | null, close (): void }
 
 export function createInstanceLock (global: RealmGlobal): InstanceLock {
-  const realm = global as unknown as { navigator?: { locks?: Locks | null }, BroadcastChannel?: new (name: string) => Channel, setTimeout?: typeof setTimeout }
+  const realm = global as unknown as { navigator?: { locks?: Locks | null }, BroadcastChannel?: new (name: string) => Channel, addEventListener?: (type: 'pagehide', listener: () => void) => void }
   let holds = false
+  let other = false
   let release: (() => void) | undefined
-  let asked: Promise<void> | undefined
+  let asked: Promise<boolean> | undefined
+  /** Goes up with every release, which ends the asking under way: two at once would refuse each other the lock. */
+  let releases = 0
   let channel: Channel | undefined
   let heard: ((info: SecondInstance) => void) | undefined
   let quit: (() => void) | undefined
@@ -42,8 +47,9 @@ export function createInstanceLock (global: RealmGlobal): InstanceLock {
     if (channel === undefined && realm.BroadcastChannel !== undefined) {
       channel = new realm.BroadcastChannel(NAME)
       channel.onmessage = ({ data }) => {
+        const message = data as { second?: SecondInstance, quit?: boolean, holding?: boolean }
+        if (message.holding !== undefined) other = message.holding
         if (!holds) return
-        const message = data as { second?: SecondInstance, quit?: boolean }
         if (message.second !== undefined) heard?.(message.second)
         if (message.quit === true) quit?.()
       }
@@ -59,26 +65,49 @@ export function createInstanceLock (global: RealmGlobal): InstanceLock {
     }).catch(() => { answer(true) })
   })
 
+  /** What a tab that no longer holds it has to hear to answer a later request at once. */
+  const tell = (holding: boolean): void => {
+    try {
+      open()?.postMessage({ holding })
+    } catch {
+      // A channel that is gone tells nobody.
+    }
+  }
+  realm.addEventListener?.('pagehide', () => { if (holds) tell(false) })
+
   return {
     acquire: async () => {
       asked ??= (async () => {
         const locks = realm.navigator?.locks
         // A realm with no locks (a worker of an old engine) has no other tab to tell apart from.
-        if (locks === undefined || locks === null) { holds = true; return }
+        if (locks === undefined || locks === null) { holds = true; return true }
         const until = Date.now() + RETRY_FOR_MS
+        const mine = releases
         for (;;) {
-          holds = await tryOnce(locks)
-          if (holds || Date.now() >= until) return
+          const got = await tryOnce(locks)
+          if (mine !== releases) {
+            if (got) release?.()
+            return false
+          }
+          holds = got
+          other = !holds
+          if (holds) tell(true)
+          if (holds || Date.now() >= until) return true
           await new Promise((resolve) => { setTimeout(resolve, RETRY_EVERY_MS) })
+          if (mine !== releases) return false
         }
       })()
-      await asked
+      return await asked
     },
     held: () => holds,
+    taken: () => other,
     announce: (second) => { open()?.postMessage({ second }) },
     takeOver: () => { open()?.postMessage({ quit: true }) },
     release: () => {
+      if (holds) tell(false)
+      else open()
       holds = false
+      releases += 1
       release?.()
       release = undefined
       asked = undefined

@@ -4,6 +4,7 @@
 // to the app's files implements that interface.
 
 import { refuseShim } from '../errors.js'
+import { fsError } from '../fs/errors.js'
 import { confineSync } from '../fs/paths.js'
 import { guardedSync, syncFsForFiles, syncFsHasOpen, type SyncFileHandleWire } from '../fs/sync-orivon.js'
 import { VIRTUAL_TMPDIR } from '../virtual-root.js'
@@ -41,7 +42,8 @@ export interface SqliteFile {
 export interface SqliteFiles {
   /** Set where a file held open is not one handle but calls by path (a page): what the lock folder's marks are made with. */
   readonly byPath?: true
-  open (path: string, mode: SqliteOpenMode): SqliteFile
+  /** `ofLock` is set by lock-folder.ts alone: a name does not tell its files from an app's database. */
+  open (path: string, mode: SqliteOpenMode, ofLock?: boolean): SqliteFile
   /** Throws where the call is not answered: that the file is missing is an answer. */
   exists (path: string): boolean
   /** Throws an error whose `code` is `ENOENT` when there is no such file. */
@@ -86,7 +88,14 @@ function normalized (path: string): string {
 function wrap (handle: SyncFileHandleWire): SqliteFile {
   return {
     read: (position, length) => guardedSync(() => handle.read({ position, length })),
-    write: (position, data) => { guardedSync(() => handle.write({ position, data })) },
+    // A disk that is filling up takes part of a write and says so: SQLite must have every byte in, or hear that it is not.
+    write: (position, data) => {
+      for (let written = 0; written < data.length;) {
+        const count = guardedSync(() => handle.write({ position: position + written, data: data.subarray(written) }))
+        if (count === 0) throw fsError('ENOSPC', 'no space left on device', 'write')
+        written += count
+      }
+    },
     size: () => guardedSync(() => handle.stat().size),
     truncate: (length) => { guardedSync(() => { handle.truncate(length) }) },
     sync: () => { guardedSync(() => { handle.sync() }) },

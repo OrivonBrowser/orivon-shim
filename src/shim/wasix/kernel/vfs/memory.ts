@@ -2,6 +2,8 @@
 // has what orivon.fs lacks (inodes, hard links, times that are kept) and stops at a fixed number of bytes, and at a fixed
 // amount of names, as a tmpfs does. `/dev/shm` is one: the C library makes a named semaphore there by linking a temporary file to its name.
 
+import type { OpenFile } from '../types.js'
+import type { OwnViews } from '../shared/own-memory.js'
 import { inOrder, toldResized, type Mappable } from './mapped.js'
 import { IN } from '../events/masks.js'
 import { fail } from './errno.js'
@@ -45,6 +47,12 @@ interface Common {
   xattrs?: Map<string, Uint8Array>
 }
 
+/** A device node: what opening it gives (../input/page-device.ts). */
+export interface MemoryDevice {
+  readonly rdev: bigint
+  open (flags: number): OpenFile
+}
+
 export interface MemoryFileNode extends Common, Mappable {
   readonly kind: 'file'
   /** At least `size` long; what is past `size` is zero. */
@@ -53,8 +61,13 @@ export interface MemoryFileNode extends Common, Mappable {
   opens: number
   /** A Unix socket was bound here. */
   socket?: boolean
+  device?: MemoryDevice
   /** The seals of a `memfd_create` file (fcntl F_SEAL_*); undefined for any other file. */
   seals?: number
+  /** Where programs hold its bytes in their own memory, and who is told of that (../shared/own-memory.ts). */
+  own?: OwnViews
+  /** Set once anything but zeros may be in `data`. */
+  written?: boolean
 }
 
 export type MemoryNode =
@@ -163,11 +176,13 @@ export class MemoryFs {
   }
 
   statOf (node: MemoryNode): FullFilestat {
-    const filetype = node.kind === 'file' ? (node.socket === true ? Filetypes.SOCKET : Filetypes.REGULAR_FILE) : node.kind === 'directory' ? Filetypes.DIRECTORY : Filetypes.SYMBOLIC_LINK
+    const device = node.kind === 'file' ? node.device : undefined
+    const filetype = device !== undefined ? Filetypes.CHARACTER_DEVICE : node.kind === 'file' ? (node.socket === true ? Filetypes.SOCKET : Filetypes.REGULAR_FILE) : node.kind === 'directory' ? Filetypes.DIRECTORY : Filetypes.SYMBOLIC_LINK
     const size = node.kind === 'file' ? node.size : node.kind === 'link' ? bytesOfText(node.target).length : node.entries.size
     return {
       dev: this.device, ino: node.ino, filetype, nlink: BigInt(node.nlink), size: BigInt(size), ...node.times,
-      ...(node.mode === undefined ? {} : { mode: node.mode }), ...(node === this.root ? { uid: 0 } : {})
+      ...(node.mode === undefined ? {} : { mode: node.mode }), ...(node === this.root || device !== undefined ? { uid: 0 } : {}),
+      ...(device === undefined ? {} : { rdev: device.rdev })
     }
   }
 
@@ -286,6 +301,7 @@ export class MemoryFs {
     this.#used -= node.data.length
     node.size = 0
     node.data = new Uint8Array()
+    node.own?.forget()
   }
 
   /** What is held is each file's buffer, which is what the bound counts: a file cut short gives the rest back. */
@@ -306,6 +322,7 @@ export class MemoryFs {
     this.#used += node.data.length - held
     node.size = size
     touch(node)
+    node.own?.resized(size)
   }
 
   open (node: MemoryFileNode, flags: number, rightsBase: bigint): MemoryFile {
@@ -337,7 +354,9 @@ export class MemoryFile extends Positioned {
   }
 
   protected async fetch (offset: number, max: number): Promise<Uint8Array> {
-    return this.node.data.slice(offset, Math.min(offset + max, this.node.size))
+    const out = this.node.data.slice(offset, Math.min(offset + max, this.node.size))
+    this.node.own?.read(out, offset)
+    return out
   }
 
   get seals (): number | undefined { return this.node.seals }
@@ -345,7 +364,24 @@ export class MemoryFile extends Positioned {
   addSeals (seals: number): void {
     if (this.node.seals === undefined) fail('EINVAL')
     if ((this.node.seals & SEAL_SEAL) !== 0 || !this.writable) fail('EPERM')
+    // As Linux: a mapping that writes holds off the seal against all writes, not the one against future ones.
+    if ((seals & SEAL_WRITE) !== 0 && this.node.mapped?.mappedForWriting === true) fail('EBUSY')
     this.node.seals |= seals
+  }
+
+  override get writeSealed (): boolean { return ((this.node.seals ?? 0) & (SEAL_WRITE | SEAL_FUTURE_WRITE)) !== 0 }
+
+  /** The seals do not stop what an earlier mapping changed: it was allowed when the file was mapped. */
+  protected override async storeBack (offset: number, data: Uint8Array): Promise<unknown> {
+    this.#put(offset, data)
+    return undefined
+  }
+
+  #put (at: number, data: Uint8Array): void {
+    this.#fs.resize(this.node, Math.max(at + data.length, this.node.size))
+    this.node.data.set(data, at)
+    this.node.written = true
+    this.node.own?.write(data, at)
   }
 
   /** The same file opened again, with a position of its own. */
@@ -363,8 +399,7 @@ export class MemoryFile extends Positioned {
     if (end > Number.MAX_SAFE_INTEGER) fail('EFBIG')
     const seals = this.node.seals ?? 0
     if ((seals & (SEAL_WRITE | SEAL_FUTURE_WRITE)) !== 0 || ((seals & SEAL_GROW) !== 0 && end > this.node.size)) fail('EPERM')
-    this.#fs.resize(this.node, Math.max(end, this.node.size))
-    this.node.data.set(data, at)
+    this.#put(at, data)
     return { written: data.length, end }
   }
 

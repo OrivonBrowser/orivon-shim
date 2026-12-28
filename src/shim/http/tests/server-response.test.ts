@@ -268,4 +268,46 @@ describe('ServerResponse: events, state and errors', () => {
     const data = (await rawExchange(port, GET('/'), { until: '\r\n\r\nx' })).data
     expect(data.startsWith('HTTP/1.1 103 Early Hints\r\nLink: </a.css>; rel=preload\r\n\r\nHTTP/1.1 102 Processing\r\n\r\nHTTP/1.1 200 OK')).toBe(true)
   })
+
+  // The link is written as text, so nothing in it may end the line or stand for a byte other than itself.
+  it.each(['</a\r\nb>; rel=preload', '</a\nb>; rel=preload', '</a\u010d\u010ab>; rel=preload'])('writeEarlyHints() refuses the link %j, and writes no hint', async (link) => {
+    let refused: unknown
+    const { port } = await startServer((_req, res) => {
+      try { res.writeEarlyHints({ link }) } catch (error) { refused = (error as { code?: string }).code }
+      res.end('x')
+    })
+    const data = (await rawExchange(port, GET('/'), { until: '\r\n\r\nx' })).data
+    expect(refused).toBe('ERR_INVALID_CHAR')
+    expect(data.startsWith('HTTP/1.1 200 OK')).toBe(true)
+  })
+})
+
+describe('end() and write() with nothing to send', () => {
+  it.each([false, 0, undefined, null, ''])('end(%j) ends the response with no body', async (nothing) => {
+    let thrown: unknown
+    const { port } = await startServer((_req, res) => {
+      try { res.end(nothing as never); res.end(nothing as never) } catch (error) { thrown = error; res.end() }
+    })
+    const reply = await fetchFrom(port, '/')
+    expect(thrown).toBeUndefined()
+    expect(reply.headers['content-length']).toBe('0')
+    expect(reply.text).toBe('')
+  })
+
+  it('write(\'\') puts the head on the wire', async () => {
+    const { port } = await startServer((_req, res) => { res.writeHead(200); res.write('') })
+    const reply = (await rawExchange(port, GET('/'), { until: '\r\n\r\n', timeoutMs: 1000 })).data
+    expect(reply).toContain('Transfer-Encoding: chunked\r\n\r\n')
+  })
+
+  it('sends a trailer as latin1, as the head is', async () => {
+    const { port } = await startServer((_req, res) => {
+      res.setHeader('Trailer', 'X-Name')
+      res.write('a')
+      res.addTrailers({ 'X-Name': 'café' })
+      res.end()
+    })
+    const reply = (await rawExchange(port, GET('/', 'Connection: close\r\n'))).data
+    expect(reply).toContain('0\r\nX-Name: café\r\n\r\n')
+  })
 })

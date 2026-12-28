@@ -42,8 +42,12 @@ export class FifoNode extends Changes {
 
   /** A descriptor of either end closed. */
   gone (reads: boolean, writes: boolean): void {
-    if (reads && --this.readers === 0) this.#conduit?.breakOff()
-    if (writes && --this.writers === 0) this.#conduit?.end()
+    if (reads) this.readers--
+    if (writes) this.writers--
+    if (reads && this.readers === 0) this.#conduit?.unread()
+    if (writes && this.writers === 0) this.#conduit?.end()
+    // With no descriptor of either end left, what was written goes, and its room is the family's again.
+    if (this.readers === 0 && this.writers === 0) this.#conduit?.breakOff()
     this.changed()
   }
 
@@ -57,6 +61,8 @@ export class FifoFile extends KernelFile {
   readonly filetype = PIPE_TYPE
   readonly #node: FifoNode
   get node (): FifoNode { return this.#node }
+  /** The bytes a write takes now without waiting. */
+  get room (): number { return this.#conduit.room }
   readonly #conduit: Conduit
   readonly #reads: boolean
   readonly #writes: boolean

@@ -34,6 +34,8 @@ export type CallBody =
   | { readonly path: readonly string[], readonly args: readonly unknown[] }
   /** `sent`, on `close`: the chunks the Worker posted to each of the handle's writable streams before it, by stream number. */
   | { readonly handle: number, readonly method: string, readonly args: readonly unknown[], readonly sent?: ReadonlyArray<readonly [number, number]> }
+  /** What the page's promise on a handle came to (HandleDescriptor.awaited): one call that settles when it does. */
+  | { readonly handle: number, readonly awaited: string }
   /**
    * child_process's spawnSync/execSync/execFileSync (SPAWN_SYNC,
    * sync-channel.ts): not an orivon.* call, so it carries its own opaque
@@ -50,8 +52,8 @@ export type CallBody =
 /** `abandonable`: the Worker's call carried an AbortSignal, which cannot cross the port; a later `{ abandon: id }` stands for its abort (ADR-0071). */
 export type CallRequest = CallBody & { readonly id: number, readonly sync?: true, readonly abandonable?: true, /** Not to be made after this time (CALL_BY). */ readonly by?: number, /** STORE_SHARED, as the Worker knows it. */ readonly shared?: true, /** The file opened keeps its name while it is used (by-name.ts). */ readonly byName?: true }
 
-/** Everything call() dispatches through target() -- CallRequest minus the variants that are no orivon.* call. */
-type OrivonCallRequest = Exclude<CallRequest, { readonly spawnSync: unknown } | { readonly storeChange: unknown }>
+/** Everything call() dispatches through target() -- CallRequest minus the variants that are no orivon.* call, and the awaited one, which it answers from `awaiting`. */
+type OrivonCallRequest = Exclude<CallRequest, { readonly spawnSync: unknown } | { readonly storeChange: unknown } | { readonly awaited: string }>
 
 /**
  * child_process's spawnSync/execSync/execFileSync, served where a Worker's
@@ -80,8 +82,12 @@ export interface HandleDescriptor {
   readonly data: Readonly<Record<string, unknown>>
   /** Property name to pumped-stream number. */
   readonly pumped: Readonly<Record<string, number>>
+  /** A code handle (`orivon.use`'s): it never closes and has no `closed`, and the Worker builds it frozen with no prototype. */
+  readonly code?: true
   /** A UDP socket's `readable` and `writable`, on a port of their own (datagram-lane.ts); `writable` is the number `written` names. */
   readonly datagrams?: { readonly port: MessagePort, readonly writable: number }
+  /** Names of the handle's Promise-valued properties (a payment's `done`): not in `data`, each rebuilt in the Worker as one call that settles when the page's promise does. */
+  readonly awaited?: readonly string[]
 }
 
 export type ServerMessage =
@@ -95,6 +101,8 @@ export type ServerMessage =
 
 interface LiveHandle {
   readonly handle: Record<string, unknown>
+  /** A code handle: nothing to close; it lasts as long as the port. */
+  readonly code?: true
   /** Its writable streams. */
   readonly writing?: readonly Written[]
   /** What a page that waits opens in the handle's place (by-name.ts). */
@@ -139,6 +147,29 @@ function isUdpSocket (handle: object): handle is UdpSocket {
   return refusals instanceof ReadableStream && readable instanceof ReadableStream && writable instanceof WritableStream
 }
 
+/** What `orivon.use` hands out: frozen, no prototype, a string `code` and functions, nothing else (no getter, no symbol). */
+function isCodeHandle (value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Object.getPrototypeOf(value) !== null || !Object.isFrozen(value)) return false
+  let named = false
+  for (const key of Reflect.ownKeys(value)) {
+    const member = Object.getOwnPropertyDescriptor(value, key)?.value as unknown
+    if (key === 'code') named = typeof member === 'string'
+    else if (typeof key !== 'string' || typeof member !== 'function') return false
+  }
+  return named
+}
+
+/** What a code handle's function that streams its result gives: frozen, no prototype, `cancel`, and an async iterator a Worker's port cannot carry. */
+function isCodeStream (value: unknown): value is { cancel: () => void } {
+  return typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === null && Object.isFrozen(value) &&
+    typeof (value as { cancel?: unknown }).cancel === 'function' && typeof (value as Record<symbol, unknown>)[Symbol.asyncIterator] === 'function'
+}
+
+/** The names a code handle's functions go by, in a fixed order. */
+function codeHandleMethods (handle: Record<string, unknown>): string[] {
+  return Object.keys(handle).filter((name) => name !== 'code').sort()
+}
+
 function isStream (value: unknown): value is ReadableStream | WritableStream {
   return value instanceof ReadableStream || value instanceof WritableStream
 }
@@ -168,7 +199,7 @@ function wireErrorOf (error: unknown): WireError & { platformCode?: string } {
 const FALLBACK_REPLY_ERROR: WireError = { name: 'OrivonShimError', message: 'the reply to this call was too large to deliver', code: 'limit' }
 
 function notSynchronous (): Error {
-  return Object.assign(new Error('a stream cannot be returned by a synchronous call'), { name: 'OrivonShimError', reason: 'not-applicable' })
+  return Object.assign(new Error('a stream, a code handle or a handle holding a promise cannot be returned by a synchronous call'), { name: 'OrivonShimError', reason: 'not-applicable' })
 }
 
 /** The one of fs/notices.ts's messages this file reads: a change to the link store. */
@@ -201,9 +232,9 @@ function isPlainData (value: unknown): boolean {
   return typeof value !== 'object' || value === null || ArrayBuffer.isView(value) || value instanceof ArrayBuffer
 }
 
-/** Whether a synchronous reply can carry `value`: no stream, and no handle whose streams are pumped. */
+/** Whether a synchronous reply can carry `value`: no stream, no promise (which would arrive as `{}`), and no handle whose streams are pumped. */
 function crossesSynchronously (value: unknown): boolean {
-  if (isStream(value)) return false
+  if (isStream(value) || isCodeHandle(value) || value instanceof Promise) return false
   if (isHandle(value)) {
     return propertyNames(value).every((name) => !HANDLE_STREAMS.has(name) &&
       (name === 'closed' || typeof value[name] === 'function' || crossesSynchronously(value[name])))
@@ -216,6 +247,7 @@ function crossesSynchronously (value: unknown): boolean {
 function release (value: unknown): void {
   if (value instanceof ReadableStream) void value.cancel().catch(() => {})
   else if (value instanceof WritableStream) void value.abort().catch(() => {})
+  else if (isCodeHandle(value)) return
   else if (isHandle(value)) void value.close().catch(() => {})
   else if (Array.isArray(value)) value.forEach(release)
   else if (!isPlainData(value)) Object.values(value as object).forEach(release)
@@ -232,6 +264,10 @@ function channelOf (buffer: unknown): ReplyWriter | undefined {
 
 export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: RunSpawnSync, mail?: PageMail, picks?: PickCalls): OrivonServer {
   const handles = new Map<number, LiveHandle>()
+  /** The number a code handle was given, by its code and function names: a handle's functions only ask the page for that code's function, so one stands for every later handle that looks the same, and a Worker that asks again and again adds nothing. */
+  const codeHandles = new Map<string, number>()
+  /** The promises on handles this server described, by handle number and property name: all a Worker's `awaited` call can reach, each served once. Kept apart from `handles` so a handle that closes before the Worker's call arrives still answers it. */
+  const awaiting = new Map<number, Map<string, Promise<unknown>>>()
   const readers = new Map<number, ReadableStreamDefaultReader<unknown>>()
   /** The writable streams a Worker holds, until each is over. */
   const writables = new Map<number, Written>()
@@ -249,6 +285,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
   const encode = (value: unknown, transfer: Transferable[]): unknown => {
     if (value instanceof WritableStream) return relay(value, transfer)
     if (isStream(value)) { transfer.push(value as unknown as Transferable); return value }
+    if (isCodeHandle(value)) return describeCode(value)
     if (isHandle(value)) return describe(value, transfer)
     if (Array.isArray(value)) return value.map((item) => encode(item, transfer))
     if (isPlainData(value)) return value
@@ -284,11 +321,13 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
     const methods: string[] = []
     const data: Record<string, unknown> = {}
     const pumped: Record<string, number> = {}
+    const promises = new Map<string, Promise<unknown>>()
     const datagrams = isUdpSocket(handle) ? laneFor(handle, writing, transfer) : undefined
     for (const name of propertyNames(handle)) {
       if (name === 'closed' || (datagrams !== undefined && (name === 'readable' || name === 'writable'))) continue
       const value = handle[name]
       if (typeof value === 'function') methods.push(name)
+      else if (value instanceof Promise) promises.set(name, value)
       else if (value instanceof ReadableStream && HANDLE_STREAMS.has(name)) pumped[name] = pump(value)
       else {
         const encoded = data[name] = encode(value, transfer)
@@ -296,12 +335,25 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
         if (relayed !== undefined) writing.push(relayed)
       }
     }
+    if (promises.size > 0) awaiting.set(id, promises)
     const closed = handle.closed as Promise<void> | undefined
     void closed?.then(
       () => { handles.delete(id); post({ closed: id }) },
       (error: unknown) => { handles.delete(id); post({ closed: id, error: wireErrorOf(error) }) }
     )
-    return { __orivonHandle: id, methods, data, pumped, ...(datagrams === undefined ? {} : { datagrams }) }
+    return { __orivonHandle: id, methods, data, pumped, ...(datagrams === undefined ? {} : { datagrams }), ...(promises.size === 0 ? {} : { awaited: [...promises.keys()] }) }
+  }
+
+  const describeCode = (handle: Record<string, unknown>): HandleDescriptor => {
+    const methods = codeHandleMethods(handle)
+    const key = `${handle.code as string}\n${methods.join(',')}`
+    let id = codeHandles.get(key)
+    if (id === undefined) {
+      id = nextId++
+      codeHandles.set(key, id)
+      handles.set(id, { handle, code: true })
+    }
+    return { __orivonHandle: id, methods, data: { code: handle.code }, pumped: {}, code: true }
   }
 
   const pump = (stream: ReadableStream<unknown>): number => {
@@ -322,6 +374,16 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
       readers.delete(id)
       post({ stream: id, error: wireErrorOf(error) })
     }
+  }
+
+  /** What a Worker's `awaited` call waits on: a promise recorded when its handle was described, taken once, and nothing it merely names. */
+  const awaitedOf = (handle: number, name: string): Promise<unknown> => {
+    const promises = typeof handle === 'number' ? awaiting.get(handle) : undefined
+    const promise = promises?.get(name)
+    if (promises === undefined || promise === undefined) throw Object.assign(new Error(`handle ${String(handle)} has no awaited value ${String(name)}`), { name: 'OrivonError', code: 'closed' })
+    promises.delete(name)
+    if (promises.size === 0) awaiting.delete(handle)
+    return promise
   }
 
   const target = (request: OrivonCallRequest): { fn: unknown, self: unknown } => {
@@ -385,6 +447,9 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
         } finally {
           if (kill !== undefined) liveSpawnSync.delete(kill)
         }
+      } else if ('awaited' in request) {
+        if (sync) throw notSynchronous()
+        value = await awaitedOf(request.handle, request.awaited)
       } else if ('storeChange' in request) {
         value = await (globalThis as { [STORE_CHANGE]?: (order: unknown) => Promise<unknown> })[STORE_CHANGE]?.(request.storeChange)
       } else {
@@ -413,6 +478,11 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
         } finally {
           abandoning.delete(request.id)
         }
+      }
+      // A Worker's port carries no async iterator: the stream is ended at once, so the page that answers it is not left waiting for reads.
+      if (isCodeStream(value)) {
+        value.cancel()
+        throw Object.assign(new Error('a function of a code that streams its result cannot be called from a Worker'), { name: 'OrivonError', code: 'unavailable' })
       }
       // dispose() ran while this call was still pending: no Worker is left to receive what it returned, so a handle
       // is closed here rather than kept open in the broker for nobody.
@@ -503,8 +573,8 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
     ;(handles.get(id)?.handle as BlockingFile).close!()
     const { path, flags } = opened
     // Neither cut short again nor refused for being there.
-    const handle = (orivon as { fs: { open: (path: string, flags: string) => Promise<Record<string, (...args: unknown[]) => unknown>> } }).fs
-      .open(path, flags.includes('w') ? 'r+' : flags.replace('x', ''))
+    const { fs } = orivon as { fs: { open: (path: string, flags: string) => Promise<Record<string, (...args: unknown[]) => unknown>> } }
+    const handle = fs.open(path, flags.includes('w') ? 'r+' : flags.replace('x', ''))
     handle.catch(() => {})
     const members = Object.fromEntries(BLOCKING_HANDLE.map((method) => [method, async (...args: unknown[]) => await (await handle)[method]!(...args)]))
     const { close } = members
@@ -548,7 +618,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
   /** `request` answered now from the page's blocking `fs`, or false where that has no form of it. */
   const answerNow = (request: CallRequest): boolean => {
     const blocking = pageFs()
-    if (blocking === undefined || 'spawnSync' in request || 'storeChange' in request) return false
+    if (blocking === undefined || 'spawnSync' in request || 'storeChange' in request || 'awaited' in request) return false
     let run: (...args: unknown[]) => unknown
     let opens = false
     if ('handle' in request) {
@@ -624,8 +694,10 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
       for (const controller of abandoning.values()) controller.abort()
       for (const kill of liveSpawnSync) kill()
       liveSpawnSync.clear()
-      const open = [...handles.values()]
+      const open = [...handles.values()].filter((live) => live.code !== true)
       handles.clear()
+      codeHandles.clear()
+      awaiting.clear()
       await Promise.allSettled(open.map(async ({ handle, writing = [] }) => {
         // In this turn unless something the Worker wrote is still being written: what it held may be asked for at once.
         const before = writing.flatMap((relayed) => relayed.written(relayed.arrived) ?? [])

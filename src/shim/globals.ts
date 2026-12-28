@@ -458,10 +458,21 @@ export function installGlobals (
   memoryUsage.rss = (): number => memoryUsage().rss
 
   let mask = 0o022
-  function umask (next?: number): number {
+  function umask (next?: number | string): number {
     const previous = mask
-    if (next !== undefined) mask = next
+    if (next !== undefined) mask = fileMode(next)
     return previous
+  }
+
+  // Node's parseFileMode for `umask`: an integer, or a string of octal digits; only the permission bits are kept.
+  function fileMode (value: unknown): number {
+    if (typeof value === 'string' && !/^[0-7]+$/.test(value)) {
+      throw nodeError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'mask' must be a 32-bit unsigned integer or an octal string. Received '${value}'`)
+    }
+    const mode = typeof value === 'string' ? parseInt(value, 8) : value
+    validateInteger(mode, 'mask')
+    if (mode < 0 || mode > 0xffffffff) throw outOfRange('mask', '>= 0 && <= 4294967295', mode)
+    return mode % 0o1000
   }
 
   // ---- Errors and slots, shared by every group of members below.

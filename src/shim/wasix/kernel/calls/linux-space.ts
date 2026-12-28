@@ -79,7 +79,7 @@ const statfs: LinuxHandler = async (call, path, buf) => {
   const text = pathAt(call, path)
   const vfs = vfsFor(call.kernel)
   await vfs.stat(call.process.cwd, text, true, call)
-  const found = await vfs.resolve(call.process.cwd, text, true)
+  const found = await vfs.resolve(call.process.cwd, text, true, call)
   return writeStatfs(call, buf, await spaceAt(call, found.path))
 }
 
@@ -138,18 +138,18 @@ async function exchange (call: Call, fromBase: string, source: string, toBase: s
     if (place.kind === 'files' && isPickedPath(place.key)) fail('EINVAL')
   }
   const aside = `${source.replace(/\/+$/, '')}.exchange-${crypto.randomUUID()}`
-  await renamePath(vfs, fromBase, source, fromBase, aside)
+  await renamePath(vfs, call, fromBase, source, fromBase, aside)
   try {
-    await renamePath(vfs, toBase, target, fromBase, source)
+    await renamePath(vfs, call, toBase, target, fromBase, source)
   } catch (error) {
-    await renamePath(vfs, fromBase, aside, fromBase, source)
+    await renamePath(vfs, call, fromBase, aside, fromBase, source)
     throw error
   }
   try {
-    await renamePath(vfs, fromBase, aside, toBase, target)
+    await renamePath(vfs, call, fromBase, aside, toBase, target)
   } catch (error) {
-    await renamePath(vfs, fromBase, source, toBase, target)
-    await renamePath(vfs, fromBase, aside, fromBase, source)
+    await renamePath(vfs, call, fromBase, source, toBase, target)
+    await renamePath(vfs, call, fromBase, aside, fromBase, source)
     throw error
   }
 }
@@ -161,7 +161,7 @@ const renameat2: LinuxHandler = async (call, oldDir, oldPtr, newDir, newPtr, fla
   const target = pathAt(call, newPtr)
   const fromBase = from(call, oldDir, source)
   const toBase = from(call, newDir, target)
-  if (flags === 0) await renamePath(vfsFor(call.kernel), fromBase, source, toBase, target)
+  if (flags === 0) await renamePath(vfsFor(call.kernel), call, fromBase, source, toBase, target)
   else if (flags === RENAME_EXCHANGE) await exchange(call, fromBase, source, toBase, target)
   else await renameUnlessThere(vfsFor(call.kernel), call, fromBase, source, toBase, target)
   return 0

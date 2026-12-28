@@ -103,14 +103,19 @@ async function readSource (build: PluginBuild, file: string): Promise<Source> {
   if (loader === 'js' && ![ALWAYS, LARGE, WAITS, LOOKS, DATABASE, CHILD].some((name) => name.test(source))) {
     const code = maskSource(source)
     const imports = literalSpecifiers(source).map(({ text, kind }) => [text, kind === 'require-call' ? 'require-call' : 'import-statement'] as const)
-    return { child: false, need: undefined, waits: false, database: false, looks: false, imports, exportsAnything: /\bexports?\b/.test(code), exportsDefault: /\bexport\s*default\b|\bas default\b/.test(code) }
+    return { child: false, need: undefined, waits: false, database: false, looks: false, imports, ...exportsOf(code) }
   }
   let code = source
   try {
     code = (await build.esbuild.transform(source, { loader, minifyWhitespace: true, legalComments: 'none', logLevel: 'silent' })).code
   } catch {}
   const imports = [...code.matchAll(IMPORTS)].map((match) => [match[2]!, match[0].startsWith('require') ? 'require-call' : 'import-statement'] as const)
-  return { child: CHILD.test(code), need: ALWAYS.test(code) ? 'always' : LARGE.test(code) ? 'large' : undefined, waits: WAITS.test(code), database: DATABASE.test(code), looks: LOOKS.test(code), imports, exportsAnything: /\bexports?\b/.test(code), exportsDefault: /\bexport\s*default\b|\bas default\b/.test(code) }
+  return { child: CHILD.test(code), need: ALWAYS.test(code) ? 'always' : LARGE.test(code) ? 'large' : undefined, waits: WAITS.test(code), database: DATABASE.test(code), looks: LOOKS.test(code), imports, ...exportsOf(maskSource(code)) }
+}
+
+/** What a compiled file exports, read with its strings blanked: a text that says `as default` is no export. */
+function exportsOf (mask: string): Pick<Source, 'exportsAnything' | 'exportsDefault'> {
+  return { exportsAnything: /\bexports?\b/.test(mask), exportsDefault: /\bexport\s*default\b|\bas default\b/.test(mask) }
 }
 
 /**

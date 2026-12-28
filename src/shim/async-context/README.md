@@ -21,10 +21,17 @@ decides when and feeds it files. `tests/` runs both halves beside Node: named pr
 its next suspension or end, and `enterWith` queues a microtask that restores the root. So nothing that starts later
 reads a store it was not given. A callback of the event loop is a scope of its own (`../uncaught.ts`).
 
+**`enterWith` in code that no scope holds is the one exception.** Past a native `await` in a function or file that was
+not rewritten, or in the page's own `eval`, no engine says where the running continuation ends: the entered store stays
+until that microtask runs, so continuations of other unrewritten code already queued in the same turn read it, and what
+they schedule keeps it. Rewritten functions and callbacks restore their own frame and are not affected. An app that
+keeps per-request state in a store is served by `run`, which puts the frame back when its function returns, or by having
+its code rewritten.
+
 **A rewritten program does what the written one does.** The calls are text put between the author's, on the author's
 lines, and add no turn to the microtask queue. Where no text can be put without changing what a function does, the
-function stays as it was written: it loses the store at its first `await`, and never leaves one behind for another
-request. The build prints a warning that names it, by file and line. Such a function
+function stays as it was written: it loses the store at its first `await`, and leaves none behind for another request
+(but see `enterWith` above). The build prints a warning that names it, by file and line. Such a function
 
 - declares a function under a name that a `var`, a parameter or another declaration of it shares, or, in sloppy code,
   calls `eval` beside one: the added block would change which one the name means;

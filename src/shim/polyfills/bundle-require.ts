@@ -6,6 +6,7 @@
 
 import Module from 'module'
 import { dirname, isAbsolute, resolve } from 'path/posix'
+import { servedAddress } from './page-file-url.js'
 
 type Factory = (this: unknown, exports: unknown, module: BundledModule) => void
 
@@ -105,12 +106,10 @@ function heldAt (request: string, directory: string): string | undefined {
 
 /** `request`, where it is the path of a script the build bundled for a thread or a child (bundler/child-modules.ts). */
 function servedAt (request: string): string | undefined {
-  const served = (globalThis as unknown as Record<symbol, Map<string, string> | undefined>)[Symbol.for('orivon.shim.served')]
-  if (served === undefined) return undefined
   // A package that joins the served path onto its caller's folder, which on a page is an address, and that onto its
   // own folder (`threads`), asks for `/orivon/app/node_modules/x/https:/host/orivon/app/y.js`.
   const path = /(?:^|\/)https?:\/\/?[^/]+(\/.*)$/.exec(request)?.[1] ?? request
-  return served.has(path) ? path : undefined
+  return servedAddress(path) === undefined ? undefined : path
 }
 
 /**

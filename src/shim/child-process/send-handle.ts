@@ -52,12 +52,15 @@ interface Waiting { readonly message: unknown, readonly sent: SendArguments }
 
 export class HandleChannel {
   readonly #post: (message: unknown) => void
+  readonly #postOwn: (message: unknown) => void
   readonly #held = new Map<string, Held>()
   /** Messages waiting for the acknowledgement of a handle; null when none is owed. */
   #queue: Waiting[] | null = null
 
-  constructor (post: (message: unknown) => void) {
+  /** `post` carries the app's messages and `postOwn` this protocol's, which only reach `receive`. */
+  constructor (post: (message: unknown) => void, postOwn: (message: unknown) => void) {
     this.#post = post
+    this.#postOwn = postOwn
   }
 
   /** `message` is already serialized. */
@@ -75,7 +78,7 @@ export class HandleChannel {
     if (carried === undefined) this.#post(message)
     else {
       this.#queue = []
-      this.#post({ cmd: HANDLE, msg: message, type: carried.type, passed: carried.passed } satisfies HandleMessage)
+      this.#postOwn({ cmd: HANDLE, msg: message, type: carried.type, passed: carried.passed } satisfies HandleMessage)
     }
     const { callback } = sent
     if (callback !== undefined) queueFromEventLoop(() => { callback(null) })
@@ -123,11 +126,11 @@ export class HandleChannel {
     }
     if (cmd !== HANDLE) return false
     const { msg, type, passed } = message as HandleMessage
-    this.#post({ cmd: ACK })
+    this.#postOwn({ cmd: ACK })
     let handle: unknown
     let held: Held
     if (type === 'net.Socket') {
-      const made = receiveSocket(passed as PassedSocket, () => { this.#held.delete(passed.channel); this.#post({ cmd: CLOSED, id: passed.channel }) })
+      const made = receiveSocket(passed as PassedSocket, () => { this.#held.delete(passed.channel); this.#postOwn({ cmd: CLOSED, id: passed.channel }) })
       handle = made.socket
       held = made.held
     } else if (type === 'net.Server') {

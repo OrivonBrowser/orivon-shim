@@ -15,6 +15,7 @@ import { constructCallRequired, exposeMethods, illegalInvocation, nativeConstruc
 import { createTagStore, type SQLTagStore } from './tagstore.js'
 import { checkCStack } from './stack.js'
 import { failureOf, finalizeStatement, prepareStatement, type DatabaseState, type StatementSync, tidyLogs } from './statement.js'
+import { fileURLToPath } from '../polyfills/url-file.js'
 
 export interface DatabaseSyncOptions {
   open?: boolean
@@ -57,8 +58,8 @@ const INT32_MAX = 2 ** 31 - 1
 function pathText (path: unknown): string {
   if (path instanceof URL && path.protocol !== 'file:') throw codedError(TypeError, 'ERR_INVALID_URL_SCHEME', 'The URL must be of scheme file:')
   const text = path instanceof URL
-    ? decodeURIComponent(path.pathname)
-    : path instanceof Uint8Array ? new TextDecoder().decode(path) : path
+    ? fileURLToPath(path, { windows: false })
+    : path instanceof Uint8Array ? new TextDecoder('utf-8', { ignoreBOM: true }).decode(path) : path
   if (typeof text !== 'string' || text.includes('\0')) {
     throw invalidArgType('The "path" argument must be a string, Uint8Array, or URL without null bytes.')
   }

@@ -6,6 +6,8 @@
 // costs is picked-budget.ts's; README.md's Design notes, "picks", has the limits.
 
 import { pickedName, registerPickedDirectory, registerPickedFile, resolvePickedPath, type PickedResolution } from './picked-paths.js'
+import { addChange, appendOf, applyChanges, writeAt, writeWhole, type Change } from './picked-changes.js'
+import { bareHandles, isMarker, knownSameness, onePlace, outermost, pathIn, sameFolder, sweepMarkers, type Spot } from './picked-places.js'
 import { account, patiently, patience, release, touch, type Patience } from './picked-budget.js'
 import type { DirectoryHandle, FileHandle, FileStat } from '../contracts/handles.js'
 
@@ -37,6 +39,8 @@ interface FileNode {
   /** Room for at least `size` bytes; `undefined` where they are not held. */
   data: Uint8Array | undefined
   pinned?: boolean
+  /** How many changes were made to it here: a read in the background that one overtook is dropped. */
+  changes?: number
 }
 interface FolderNode {
   readonly kind: 'folder'
@@ -63,8 +67,10 @@ interface Held {
   tail: Promise<unknown>
   /** The writes made behind that failed and nobody has been told of, by relative path. */
   readonly failed: Map<string, unknown>
-  /** The files with a write of what is held waiting its turn (`writeBehind`). */
-  readonly queued: Set<string>
+  /** The changes of a descriptor waiting their turn, by the file they are to (`writeBehind`). */
+  readonly queued: Map<FileNode, Change[]>
+  /** Makes `changes` to `relative` through the pick's own handle. */
+  readonly apply: (relative: string, changes: readonly Change[]) => Promise<void>
   /** How `relative` is looked at and read through the pick's own handle. */
   readonly source: Source
   /** The paths being read now because a call asked for them. */
@@ -109,9 +115,12 @@ function placeOf (held: Held, relative: string): { entries: Map<string, Node>, n
   return { entries: folder.entries, name }
 }
 
+const changed = (node: FileNode): void => { node.changes = (node.changes ?? 0) + 1 }
+
 /** Puts `bytes` at `position` of a held file, growing it; a file that would grow past what is kept is let go of. */
 function patch (held: Held, node: FileNode, position: number, bytes: Uint8Array): void {
   const size = Math.max(node.size, position + bytes.length)
+  changed(node)
   if (node.data !== undefined && size <= held.limits.fileBytes) {
     if (size > node.data.length) {
       const room = new Uint8Array(Math.min(Math.max(size, node.data.length * 2), held.limits.fileBytes))
@@ -131,6 +140,7 @@ function patch (held: Held, node: FileNode, position: number, bytes: Uint8Array)
 
 function resize (held: Held, node: FileNode, length: number): void {
   if (length > node.size) { patch(held, node, node.size, new Uint8Array(length - node.size)); return }
+  changed(node)
   node.size = length
   node.mtimeMs = Date.now()
 }
@@ -151,6 +161,7 @@ function fileAt (held: Held, relative: string): FileNode | undefined {
 function replace (held: Held, relative: string, bytes: Uint8Array): void {
   const node = fileAt(held, relative)
   if (node === undefined) return
+  changed(node)
   node.data = bytes.length <= held.limits.fileBytes ? bytes.slice() : undefined
   node.size = bytes.length
   node.mtimeMs = Date.now()
@@ -160,7 +171,9 @@ function replace (held: Held, relative: string, bytes: Uint8Array): void {
 /** A change that did not happen leaves what is held of the file unknown. */
 function forget (held: Held, relative: string): void {
   const node = nodeAt(held, relative)
-  if (typeof node !== 'string' && node.kind === 'file') release(node)
+  if (typeof node === 'string' || node.kind !== 'file') return
+  changed(node)
+  release(node)
 }
 
 // ---- The order of changes
@@ -187,6 +200,9 @@ function tellFailure (held: Held, relative: string): void {
 }
 
 async function changing<T> (held: Held, relative: string, change: () => Promise<T>): Promise<T> {
+  // What a descriptor changes after this must be carried out after it.
+  const node = nodeAt(held, relative)
+  if (typeof node !== 'string' && node.kind === 'file') held.queued.delete(node)
   return await inOrder(held, async () => {
     tellFailure(held, relative)
     try {
@@ -215,7 +231,10 @@ function heldFile (held: Held, handle: FileHandle, relative: string): FileHandle
     write: async (opts) => {
       const at = node()
       if (at !== undefined) patch(held, at, opts.position, opts.data)
-      return await changing(held, relative, async () => await handle.write(opts))
+      const wrote = await changing(held, relative, async () => await handle.write(opts))
+      // What the file did not take must not stay held as though it had.
+      if (wrote < opts.data.length) forget(held, relative)
+      return wrote
     },
     readable: (opts) => handle.readable(opts),
     writable: (opts) => {
@@ -251,7 +270,7 @@ function heldFolder (held: Held, handle: DirectoryHandle): DirectoryHandle {
     get id () { return handle.id },
     get closed () { return handle.closed },
     close: async () => { await afterWrites(held, async () => { await handle.close() }) },
-    readdir: (async (path?: string) => await afterWrites(held, async () => await handle.readdir(path))) as DirectoryHandle['readdir'],
+    readdir: (async (path?: string) => await afterWrites(held, async () => (await handle.readdir(path)).filter((name) => !isMarker(name)))) as unknown as DirectoryHandle['readdir'],
     stat: async (path) => await afterWrites(held, async () => await handle.stat(path)),
     readFile: async (path) => await afterWrites(held, async () => await handle.readFile(path)),
     writeFile: async (path, data) => {
@@ -276,6 +295,10 @@ function heldFolder (held: Held, handle: DirectoryHandle): DirectoryHandle {
       await undoing(() => { for (const undo of made.reverse()) undo() }, async () => { await handle.mkdir(path, opts) })
     },
     rm: async (path, opts) => { await undoing(without(path), async () => { await handle.rm(path, opts) }) },
+    rmdir: async (path) => {
+      const undo = without(path)
+      await undoing(() => { undo(); unlist(held, path) }, async () => { await removeEmpty(handle, path) })
+    },
     rename: async (from, to) => {
       const source = placeOf(held, from)
       const node = source?.entries.get(source.name)
@@ -287,7 +310,11 @@ function heldFolder (held: Held, handle: DirectoryHandle): DirectoryHandle {
         if (target !== undefined && node !== undefined) target.entries.delete(target.name)
         restoreFrom()
         restoreTo()
-      }, async () => { await handle.rename(from, to) })
+      }, async () => {
+        // A file whose write failed is not whole: moved over another, it would take the place of the good one.
+        tellFailure(held, from)
+        await handle.rename(from, to)
+      })
     },
     open: async (path, flags) => {
       const file = await afterWrites(held, async () => await handle.open(path, flags))
@@ -297,7 +324,34 @@ function heldFolder (held: Held, handle: DirectoryHandle): DirectoryHandle {
       }
       return heldFile(held, file, path)
     }
-  } satisfies Omit<DirectoryHandle, 'rmdir' | 'watch'> as DirectoryHandle
+  } satisfies Omit<DirectoryHandle, 'watch'> as DirectoryHandle
+}
+
+/** A folder whose removal was refused holds what is not held here: it is listed again when asked. */
+function unlist (held: Held, relative: string): void {
+  const node = nodeAt(held, relative)
+  if (typeof node !== 'string' && node.kind === 'folder' && node.entries?.size === 0) node.entries = undefined
+}
+
+/**
+ * Removes a folder only while it is empty, in one step where the pick has `rmdir`. Where it has not, the folder is
+ * listed just before it goes: what was held of it may be old.
+ */
+async function removeEmpty (handle: DirectoryHandle, path: string): Promise<void> {
+  // A marker left behind would hold the folder.
+  await sweepMarkers()
+  const { rmdir } = handle as { rmdir?: (path: string) => Promise<void> }
+  if (typeof rmdir === 'function') {
+    try {
+      await rmdir.call(handle, path)
+      return
+    } catch (error) {
+      // A Worker's handle answers every name, and says here that the page's pick has none of this one.
+      if (!/^the pick has no method/.test(String((error as { message?: unknown }).message))) throw error
+    }
+  }
+  if ((await handle.readdir(path)).length > 0) throw pickError('ENOTEMPTY', 'rmdir', path)
+  await handle.rm(path, { recursive: true })
 }
 
 // ---- Holding a pick
@@ -337,7 +391,7 @@ const failedLook = (error: unknown): Node => {
 
 /** The names of a folder, each not looked at yet; a folder with more than `room` of them stays unlisted. */
 async function listNames (node: FolderNode, list: () => Promise<readonly string[]>, room: number, waiting: Patience): Promise<readonly string[]> {
-  const names = await patiently(waiting, list)
+  const names = (await patiently(waiting, list)).filter((name) => !isMarker(name))
   if (names.length > room) { node.tooLarge = true; return [] }
   node.entries = new Map(names.map((name) => [name, { kind: 'unknown' }]))
   return names
@@ -415,9 +469,11 @@ async function fetch (held: Held, relative: string): Promise<void> {
     node = next
   }
   if (node.kind !== 'file' || node.data !== undefined || node.size > held.limits.fileBytes) return
-  const data = await patiently(waiting, async () => await held.source.read(relative))
-  // A write made while it was read is newer than what was read.
-  if (node.data !== undefined || data.length > held.limits.fileBytes) return
+  const seen = node.changes
+  // In turn with the writes, so one asked for before this read is on the disk when it is made.
+  const data = await patiently(waiting, async () => await inOrder(held, async () => await held.source.read(relative)))
+  // A change made while it was read is newer than what was read.
+  if (node.data !== undefined || node.changes !== seen || data.length > held.limits.fileBytes) return
   node.data = data
   node.size = data.length
   account(node, held.limits.totalBytes)
@@ -440,12 +496,13 @@ function registerHeldFile (handle: FileHandle, name: string, node: Node, report:
     report,
     put: async (_relative, bytes) => {
       await handle.truncate(0)
-      for (let at = 0; at < bytes.length; at += CHUNK) await handle.write({ position: at, data: bytes.subarray(at, at + CHUNK) })
+      await writeWhole(handle, 0, bytes)
       await handle.sync()
     },
     tail: Promise.resolve(),
     failed: new Map(),
-    queued: new Set(),
+    queued: new Map(),
+    apply: async (_relative, changes) => { await applyChanges(handle, changes) },
     source: {
       stat: async () => await handle.stat(),
       list: async () => [kept],
@@ -493,7 +550,12 @@ export async function holdPickedDirectory (handle: DirectoryHandle, report: Repo
     put: async (relative, bytes) => { await handle.writeFile(relative, bytes) },
     tail: Promise.resolve(),
     failed: new Map(),
-    queued: new Set(),
+    queued: new Map(),
+    apply: async (relative, changes) => {
+      // An append alone makes the file again if another program took it away, as Node's does.
+      const file = await handle.open(relative, changes.every((change) => change.kind === 'append') ? 'a' : 'r+')
+      try { await applyChanges(file, changes) } finally { await file.close() }
+    },
     source: {
       stat: async (relative) => await handle.stat(relative),
       list: async (relative) => await handle.readdir(relative === '' ? undefined : relative),
@@ -503,6 +565,7 @@ export async function holdPickedDirectory (handle: DirectoryHandle, report: Repo
   }
   const wrapped = heldFolder(held, handle)
   picks.set(wrapped, held)
+  bareHandles.set(wrapped, handle)
   return registerPickedDirectory(wrapped)
 }
 
@@ -628,6 +691,19 @@ export function readdirPickedSync (path: string): string[] | undefined {
   return [...node.entries.keys()].sort()
 }
 
+/** Makes a write in its turn. One that fails is known as failed before the change after it runs, and is reported. */
+function behind (held: Held, relative: string, path: string, write: () => Promise<void>, letGo: () => void): void {
+  void inOrder(held, async () => {
+    try {
+      await write()
+    } catch (error) {
+      held.failed.set(relative, error)
+      letGo()
+      held.report(`a write to the picked file ${path} failed`, error)
+    }
+  })
+}
+
 /**
  * Makes `bytes` the whole content of a picked file, or of a file in a picked folder, and answers `true`; `false` for
  * a path that is no picked one. Memory has it at once and the pick's handle after the writes before it. A write that
@@ -646,38 +722,27 @@ export function writePickedSync (path: string, bytes: Uint8Array): boolean {
   const copy = bytes.slice()
   replace(held, relative, copy)
   // A change made after this one must be written after it.
-  held.queued.delete(relative)
-  void inOrder(held, async () => { await held.put(relative, copy) }).catch((error: unknown) => {
-    held.failed.set(relative, error)
-    forget(held, relative)
-    held.report(`a write to the picked file ${path} failed`, error)
-  })
+  const over = nodeAt(held, relative)
+  if (typeof over !== 'string' && over.kind === 'file') held.queued.delete(over)
+  behind(held, relative, path, async () => { await held.put(relative, copy) }, () => { forget(held, relative) })
   return true
 }
 
-/** A write made behind failed: the next write of the file throws it, and the program is told. */
-function failedBehind (held: Held, relative: string, path: string): (error: unknown) => void {
-  return (error) => {
-    held.failed.set(relative, error)
-    forget(held, relative)
-    held.report(`a write to the picked file ${path} failed`, error)
-  }
-}
-
-/** Writes what is held of `relative` after the changes before it: changes made before its turn come share the one write. */
-function writeBehind (held: Held, relative: string, path: string): void {
-  if (held.queued.has(relative)) return
-  held.queued.add(relative)
-  const queued = nodeAt(held, relative)
-  if (typeof queued !== 'string' && queued.kind === 'file') queued.pinned = true
-  void inOrder(held, async () => {
-    held.queued.delete(relative)
-    const node = nodeAt(held, relative)
-    if (typeof node === 'string' || node.kind !== 'file' || node.data === undefined) return
-    const bytes = node.data.slice(0, node.size)
+/**
+ * Carries `change` to the file `node`, after the changes asked for before it: those made before its turn come share
+ * the one. They are bound to the file and to the name it has now, so a rename asked for later finds it written.
+ */
+function writeBehind (held: Held, relative: string, path: string, node: FileNode, change: Change): void {
+  const waiting = held.queued.get(node)
+  if (waiting !== undefined) { addChange(waiting, change); return }
+  const changes = [change]
+  held.queued.set(node, changes)
+  node.pinned = true
+  behind(held, relative, path, async () => {
+    if (held.queued.get(node) === changes) held.queued.delete(node)
     node.pinned = false
-    await held.put(relative, bytes)
-  }).catch(failedBehind(held, relative, path))
+    await held.apply(relative, changes)
+  }, () => { release(node) })
 }
 
 /** A file held open: the synchronous twin's handle (orivon.fs's), over memory. */
@@ -708,6 +773,7 @@ export function openPickedSync (path: string, flags: string): PickedOpenFile | u
   if (exists && found.kind === 'folder' && writes) throw pickError('EISDIR', 'open', path)
   if (!exists && flags.startsWith('r')) throw pickError('ENOENT', 'open', path)
   if (!exists || flags.startsWith('w')) writePickedSync(path, new Uint8Array(0))
+  const appends = flags.startsWith('a')
 
   const file = (syscall: string): FileNode & { data: Uint8Array } => bytesOf(target, path, syscall, instead)
   /** The file to change, `size` bytes long at least once changed. */
@@ -726,14 +792,18 @@ export function openPickedSync (path: string, flags: string): PickedOpenFile | u
       return node.data.slice(Math.min(position, node.size), Math.min(position + length, node.size))
     },
     write: ({ position, data }) => {
-      patch(held, changed('write', position + data.length), position, data)
-      writeBehind(held, relative, path)
+      // An append goes to the end, wherever it was told to go, as Node's does on Linux.
+      const at = appends ? file('write').size : position
+      const node = changed('write', at + data.length)
+      patch(held, node, at, data)
+      writeBehind(held, relative, path, node, appends ? appendOf(data) : writeAt(at, data))
       return data.length
     },
     stat: () => statPickedSync(path) as FileStat,
     truncate: (length) => {
-      resize(held, changed('ftruncate', length), length)
-      writeBehind(held, relative, path)
+      const node = changed('ftruncate', length)
+      resize(held, node, length)
+      writeBehind(held, relative, path, node, { kind: 'truncate', length })
     },
     sync: () => { tellFailure(held, relative) },
     close: () => {}
@@ -772,11 +842,102 @@ export function rmPickedSync (path: string, recursive: boolean): boolean {
   return true
 }
 
+/** Removes an empty picked folder: the pick itself decides it is still empty when its turn comes. */
+export function rmdirPickedSync (path: string): boolean {
+  const target = targetOf(path, 'rmdir', 'fs.promises.rmdir')
+  if (target === undefined) return false
+  const node = known(target, path, 'rmdir', 'fs.promises.rmdir')
+  if (target.relative === '') throw pickError('EACCES', 'rmdir', path, 'a picked folder itself cannot be removed')
+  if (node.kind !== 'folder') throw pickError('ENOTDIR', 'rmdir', path)
+  if (node.entries === undefined || node.entries.size > 0) throw pickError('ENOTEMPTY', 'rmdir', path)
+  changeNames(target, path, async (handle) => { await handle.rmdir(target.relative) })
+  return true
+}
+
+// ---- Two picks of one place (picked-places.ts)
+
+const folderSpot = (target: Target, dir: string): Spot | undefined =>
+  target.picked.entry.kind === 'directory' ? { id: target.picked.entry.id, folder: target.picked.entry.handle, dir } : undefined
+
+const parentOf = (relative: string): string => relative.split('/').slice(0, -1).join('/')
+
+const nameOf = (relative: string): string => relative.split('/').pop() as string
+
+/**
+ * A synchronous call cannot find out whether two picks are one place. Where `from` and `to` look like one file (a
+ * name and a size that agree) and nothing is known, it is found out behind and the call is `EAGAIN`.
+ */
+export function settlePlacesSync (from: string, to: string, syscall: string, instead: string): void {
+  const source = targetOf(from, syscall, instead)
+  const target = targetOf(to, syscall, instead)
+  if (source === undefined || target === undefined || source.held === target.held) return
+  if (nameOf(source.relative) !== nameOf(target.relative)) return
+  const a = folderSpot(source, parentOf(source.relative))
+  const b = folderSpot(target, parentOf(target.relative))
+  if (a === undefined || b === undefined || knownSameness(a, b) !== undefined) return
+  const one = nodeAt(source.held, source.relative)
+  const two = nodeAt(target.held, target.relative)
+  if (typeof one === 'string' || typeof two === 'string' || one.kind !== 'file' || two.kind !== 'file' || one.size !== two.size) return
+  void sameFolder(a, b).catch(() => {})
+  const why = `whether these two picked folders are one place is being found out: try again in a later task, or use ${instead}`
+  throw Object.assign(pickError('EAGAIN', syscall, from, why), { dest: to })
+}
+
+/**
+ * A rename made through one pick is shown in the others the app named it by: called before the rename, it answers
+ * what to call once it is made, with the id of the pick that made it.
+ */
+export function movedBetween (from: string, to: string): (through: string) => void {
+  const [source, target] = [resolvePickedPath(from), resolvePickedPath(to)]
+  if (source?.status !== 'pick' || target?.status !== 'pick') return () => {}
+  const [a, b] = [picks.get(source.entry.handle), picks.get(target.entry.handle)]
+  const node = a === undefined ? undefined : nodeAt(a, source.relative)
+  const moved: Node = typeof node === 'object' && node.kind === 'file'
+    ? fileNode(node, node.data?.slice(0, node.size))
+    : { kind: 'unknown' }
+  return (through) => {
+    if (a !== undefined && source.entry.id !== through) placeOf(a, source.relative)?.entries.delete(nameOf(source.relative))
+    if (b === undefined || target.entry.id === through) return
+    const place = placeOf(b, target.relative)
+    place?.entries.set(place.name, moved)
+    if (place !== undefined && moved.kind === 'file' && moved.data !== undefined) account(moved, b.limits.totalBytes)
+  }
+}
+
+/** The id of the pick `path` is in. */
+export const pickId = (path: string): string => (resolvePickedPath(path) as Extract<PickedResolution, { status: 'pick' }>).entry.id
+
+/** The two paths as one pick names both, where the two picks are one place; else `undefined`. */
+export function throughOnePick (from: string, to: string): { from: string, to: string } | undefined {
+  const [source, target] = [resolvePickedPath(from), resolvePickedPath(to)]
+  if (source?.status !== 'pick' || target?.status !== 'pick' || source.entry.id === target.entry.id) return undefined
+  if (source.entry.kind !== 'directory' || target.entry.kind !== 'directory') return undefined
+  if (source.relative === '' || target.relative === '') return undefined
+  const [a, b] = [onePlace(from), onePlace(to)]
+  for (const id of [source.entry.id, target.entry.id, outermost(source.entry.id)]) {
+    const [one, two] = [pathIn(id, a), pathIn(id, b)]
+    if (one !== undefined && two !== undefined && resolvePickedPath(one)?.status === 'pick') return { from: one, to: two }
+  }
+  return undefined
+}
+
 /** Moves a name inside one picked folder; `false` where neither path is picked. */
 export function renamePickedSync (from: string, to: string): boolean {
   const source = targetOf(from, 'rename', 'fs.promises.rename')
   const target = targetOf(to, 'rename', 'fs.promises.rename')
   if (source === undefined && target === undefined) return false
+  if (source !== undefined && target !== undefined && source.held !== target.held) {
+    const one = throughOnePick(from, to)
+    if (one !== undefined) {
+      // A file renamed onto itself stays as it is, as Linux has it.
+      if (one.from === one.to) { known(source, from, 'rename', 'fs.promises.rename'); return true }
+      const shown = movedBetween(from, to)
+      renamePickedSync(one.from, one.to)
+      shown(pickId(one.from))
+      return true
+    }
+    settlePlacesSync(from, to, 'rename', 'fs.promises.rename')
+  }
   if (source === undefined || target === undefined || source.held !== target.held) {
     throw Object.assign(new Error(`EXDEV: cross-device link not permitted, rename '${from}' -> '${to}'`), { code: 'EXDEV', errno: -18, syscall: 'rename', path: from, dest: to })
   }

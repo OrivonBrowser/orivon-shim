@@ -3,6 +3,8 @@
 
 import esbuild from 'esbuild'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { movesAtFirstThread } from '../arena/marked.js'
+import type { ModuleInfo } from '../module-info.js'
 import { compileRunnable, runnable } from '../kernel/programs/prepare.js'
 import { isRunnable } from '../kernel/programs/runnable.js'
 import { fixture, type FixtureBuild } from './support/fixture.js'
@@ -76,6 +78,25 @@ describe('a program published already rewritten', () => {
       expect(before.code).toBe(0)
       expect(await run(runnable(program), name, mode)).toEqual(before)
     }, 60_000)
+
+  it('is given the arena ahead only where it would take it at its first thread', () => {
+    const info = (exports: string[], imports: string[]): ModuleInfo => ({ exports: exports.map((name) => ({ name })), imports: imports.map((name) => ({ name })) }) as unknown as ModuleInfo
+    expect(movesAtFirstThread(info(['__orivon_shared_later'], ['thread-spawn']))).toBe(true)
+    // One that shares and never starts a thread takes it when it first shares, and until then pays nothing for it.
+    expect(movesAtFirstThread(info(['__orivon_shared_later'], ['fd_write']))).toBe(false)
+    expect(movesAtFirstThread(info(['_start'], ['thread_spawn_v2']))).toBe(false)
+  })
+
+  it('takes the arena when it first shares, rewritten again from the published bytes', async () => {
+    // Without the export that asks for the arena ahead, the program is published without it.
+    const program = Buffer.from(fixture('linux-shared', 'asyncify'))
+    const marker = program.indexOf('__orivon_shared')
+    expect(marker).toBeGreaterThan(0)
+    program.write('__orivon_sharex', marker)
+    const before = await run(program, 'linux-shared', 'mapped')
+    expect(before.code).toBe(0)
+    expect(await run(runnable(program), 'linux-shared', 'mapped')).toEqual(before)
+  }, 90_000)
 
   it('is given the memory of its family and checks of address 0, where a start asks for them', async () => {
     const ready = runnable(fixture('sleep-accept-growth'))

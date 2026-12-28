@@ -123,7 +123,12 @@ export class Multicast {
     const left = this.joined.filter((one) => one.group === group && one.source === source)
     if (left.some((one) => one.card === undefined || one.card === found.card)) return
     const card = left.length === 0 ? undefined : found.card
-    this.whenBound(syscall, async (handle) => { await handle.leaveGroup?.(group, optionsOf(card, source)) }, () => {})
+    // A leave that names no card is every card to the browser, so the cards still held are joined again after it.
+    const held = card === undefined ? [...new Set(left.map((one) => one.card))] : []
+    this.whenBound(syscall, async (handle) => {
+      await handle.leaveGroup?.(group, optionsOf(card, source))
+      for (const other of held) await handle.joinGroup?.(group, optionsOf(other, source))
+    }, () => {})
   }
 
   useInterface (address: string): void {

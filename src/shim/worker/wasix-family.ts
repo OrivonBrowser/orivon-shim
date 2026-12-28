@@ -35,7 +35,7 @@ function siteFiles (origin: string): (path: string) => Promise<Uint8Array | unde
   }
 }
 
-export type FamilyStart = Pick<SpawnStart, 'env' | 'preopens' | 'pipes' | 'ipc' | 'terminal' | 'programs' | 'resources' | 'pid' | 'ppid' | 'detached'>
+export type FamilyStart = Pick<SpawnStart, 'env' | 'preopens' | 'pipes' | 'ipc' | 'terminal' | 'programs' | 'resources' | 'pid' | 'ppid' | 'detached' | 'sockets' | 'devices'>
 
 export interface FamilyFrom {
   readonly fs: StoreFs
@@ -48,7 +48,7 @@ export interface FamilyFrom {
 export class Family {
   readonly #parent: ParentChannel
   readonly #start: FamilyStart
-  readonly #queued = new InputQueue()
+  readonly #queued: InputQueue
   readonly #acks = new OutputAcks()
   readonly #descriptors: ChildDescriptors
   #kernel: RunningKernel | undefined
@@ -57,6 +57,7 @@ export class Family {
   constructor (start: FamilyStart, parent: ParentChannel) {
     this.#start = start
     this.#parent = parent
+    this.#queued = new InputQueue((bytes) => { parent.post({ type: 'stdin-ack', bytes }) })
     this.#descriptors = new ChildDescriptors(parent, start.pipes ?? [], start.ipc)
     parent.onMessage((message) => {
       if (message.type === 'stdin') this.#queued.push(message.data)
@@ -98,9 +99,15 @@ export class Family {
     return this.#kernel = createKernel({
       fs,
       net,
+      ...(start.sockets === undefined ? {} : { sockets: start.sockets }),
+      ...(start.devices === undefined ? {} : { devices: start.devices }),
       createWorker: createGuestWorker,
       fetchFile: siteFiles(origin),
-      packagedFile: async (file) => await siteFiles(origin)(`${start.programs ?? PROGRAMS_FOLDER}${file}.gz`),
+      // `.gz` is the name in the package's own folder, which a developer may copy to the site by hand.
+      packagedFile: async (file) => {
+        const at = `${start.programs ?? PROGRAMS_FOLDER}${file}`
+        return await siteFiles(origin)(`${at}.gzip`) ?? await siteFiles(origin)(`${at}.gz`)
+      },
       input: input ?? this.#queued,
       output: this.#sink('stdout'),
       errors: this.#sink('stderr'),

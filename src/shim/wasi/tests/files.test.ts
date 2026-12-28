@@ -191,6 +191,15 @@ describe('opening', () => {
     expect((await open('raced', CREAT | EXCL)).errno).toBe(Errno.EXIST)
   })
 
+  it('empties a file that appeared after the stat when O_TRUNC was asked for', async () => {
+    await create('raced', 'old bytes')
+    const notFound = Object.assign(new Error('gone'), { name: 'OrivonError', code: 'notFound' })
+    vi.spyOn(h.disk.orivon.fs, 'stat').mockRejectedValueOnce(notFound)
+    const { errno, fd } = await open('raced', CREAT | TRUNC)
+    expect(errno).toBe(Errno.SUCCESS)
+    expect(await read(fd)).toEqual({ errno: Errno.SUCCESS, text: '' })
+  })
+
   it('a descriptor that is not a directory cannot anchor a path, and an unknown one is BADF', async () => {
     const fd = await create('f')
     const len = h.put(PATH, 'x')
@@ -237,6 +246,24 @@ describe('describing, removing and renaming', () => {
     expect(await pathCall('path_remove_directory', '.')).toBe(Errno.INVAL)
     expect(await pathCall('path_unlink_file', '.')).toBe(Errno.ISDIR)
     expect(await pathCall('path_create_directory', '.')).toBe(Errno.EXIST)
+  })
+
+  it('a descriptor\'s own directory is not removed, renamed or replaced, however it is named', async () => {
+    await pathCall('path_create_directory', 'd')
+    await pathCall('path_create_directory', 'd/sub')
+    const dir = await open('d', DIRECTORY, READ)
+    expect(dir.errno).toBe(Errno.SUCCESS)
+    const at = async (name: string, path: string): Promise<number> => await h.call(name, dir.fd, PATH, h.put(PATH, path))
+    for (const path of ['.', 'sub/..', './']) {
+      expect(await at('path_remove_directory', path)).toBe(Errno.INVAL)
+      expect(await at('path_create_directory', path)).toBe(Errno.EXIST)
+      expect(await h.call('path_rename', dir.fd, PATH, h.put(PATH, path), ROOT_FD, PATH + 16, h.put(PATH + 16, 'e'))).toBe(Errno.ACCES)
+      expect(await h.call('path_rename', ROOT_FD, PATH + 16, h.put(PATH + 16, 'd'), dir.fd, PATH, h.put(PATH, path))).toBe(Errno.ACCES)
+    }
+    expect(await h.disk.existsOnDisk('d/sub')).toBe(true)
+    await h.disk.orivon.fs.rm('d', { recursive: true })
+    expect(await h.call('path_symlink', PATH + 16, h.put(PATH + 16, '..'), dir.fd, PATH, h.put(PATH, '.'))).toBe(Errno.EXIST)
+    expect(await h.disk.existsOnDisk('d')).toBe(false)
   })
 
   it('path_readlink is INVAL for an existing name, since orivon.fs has no links', async () => {

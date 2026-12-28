@@ -122,7 +122,7 @@ describe('small writes one after the other', () => {
     await dribble(file, 'gh')
     expect(vfs.late.holdsBack('path_filestat_get', [], () => undefined)).toBe(true)
     await vfs.late.flush()
-    expect((await vfs.stat('/', '/a', true)).size).toBe(8n)
+    expect((await vfs.stat('/', '/a', true, undefined)).size).toBe(8n)
   })
 
   it('tell a refusal at the next call that can, once', async () => {

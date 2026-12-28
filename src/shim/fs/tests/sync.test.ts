@@ -205,7 +205,8 @@ describe('rmdirSync, over the synchronous twin', () => {
     })
     const fs = await import('../fs.js')
     expect(() => fs.rmdirSync('full-dir')).toThrow(expect.objectContaining({ code: 'ENOTEMPTY' }))
-    expect(calls.map((c) => c.member)).toEqual(['stat', 'readdir'])
+    // The second listing is the look for a lock refresh's file (touch.ts), which would not count.
+    expect(calls.map((c) => c.member)).toEqual(['stat', 'readdir', 'readdir'])
   })
 
   it('is ENOTDIR for a file, never calling readdir', async () => {

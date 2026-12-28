@@ -1,7 +1,7 @@
 // Linux moves a file onto one that is open, and a folder with open files in it. Windows refuses both, so there the open file
 // is moved out of the way and removed once its name is taken, and the folder's files are given back and opened again by
 // their new names. Between the two moves of the first the name leads nowhere, which another program can see. Shared by
-// `fs.rename` (open-moves.ts) and the WASI hosts (../wasix/kernel/vfs/names.ts).
+// `fs.rename` and `fs.renameSync` (open-moves.ts) and the WASI hosts (../wasix/kernel/vfs/names.ts).
 
 import { LIMIT_RETRY_DELAYS_MS, retryLimited } from '../limit-retry.js'
 
@@ -34,6 +34,8 @@ export function turns (): InTurn {
 /** The queue of this realm's `fs`. */
 export const inTurn: InTurn = turns()
 
+const asideOf = (path: string): string => `${path}.replaced-${crypto.randomUUID()}`
+
 /** `from` to `to`; a failure `refused` says the system gave for an open file is got around where one is held, and passed on otherwise. */
 export async function renameOverOpen (names: OpenNames, from: string, to: string, refused: (error: unknown) => boolean): Promise<void> {
   const rename = async (source: string, target: string): Promise<void> => { await retryLimited(async () => { await names.rename(source, target) }) }
@@ -42,7 +44,7 @@ export async function renameOverOpen (names: OpenNames, from: string, to: string
   } catch (error) {
     if (!refused(error)) throw error
     if (names.holds(to)) {
-      const aside = `${to}.replaced-${crypto.randomUUID()}`
+      const aside = asideOf(to)
       await rename(to, aside)
       try {
         await rename(from, to)
@@ -70,4 +72,35 @@ async function putBack (names: OpenNames, aside: string, to: string): Promise<vo
       return
     } catch {}
   }
+}
+
+export interface OpenNamesSync {
+  readonly rename: (from: string, to: string) => void
+  readonly rm: (path: string) => void
+  /** Whether anything is at `path`; throws where that cannot be told. */
+  readonly exists: (path: string) => boolean
+  readonly holds: (path: string) => boolean
+}
+
+/**
+ * `renameOverOpen` for a caller that cannot wait. An open file in the way is moved aside; the open files of a folder cannot
+ * be given back, so the refusal of a folder that holds one stands.
+ */
+export function renameOverOpenSync (names: OpenNamesSync, from: string, to: string, refused: (error: unknown) => boolean): void {
+  try {
+    names.rename(from, to)
+    return
+  } catch (error) {
+    if (!refused(error) || !names.holds(to)) throw error
+  }
+  const aside = asideOf(to)
+  names.rename(to, aside)
+  try {
+    names.rename(from, to)
+  } catch (again) {
+    // Never over what is there by now: the file stays whole under the name it was moved to.
+    try { if (!names.exists(to)) names.rename(aside, to) } catch {}
+    throw again
+  }
+  try { names.rm(aside) } catch {}
 }

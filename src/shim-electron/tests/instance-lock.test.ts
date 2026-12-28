@@ -66,6 +66,60 @@ describe('the single instance lock', () => {
     expect(second.requestSingleInstanceLock()).toBe(true)
   })
 
+  it('asking again after a release is refused while another tab holds it, and granted when it is free', async () => {
+    const tabOf = origin()
+    const first = await start(tabOf())
+    first.requestSingleInstanceLock()
+    first.releaseSingleInstanceLock()
+    expect(first.requestSingleInstanceLock()).toBe(true)
+    first.releaseSingleInstanceLock()
+    await wait(20)
+    const second = await start(tabOf())
+    const heard = vi.fn()
+    second.on('second-instance', heard)
+    expect(second.requestSingleInstanceLock()).toBe(true)
+    await wait(20)
+    expect(first.requestSingleInstanceLock()).toBe(false)
+    expect(first.hasSingleInstanceLock()).toBe(false)
+    await wait(20)
+    expect(heard).toHaveBeenCalledTimes(1)
+    second.releaseSingleInstanceLock()
+    await wait(20)
+    expect(first.requestSingleInstanceLock()).toBe(true)
+  })
+
+  it.each([0, 60, 120, 400])('keeps the lock another tab gave back, however often it asked before, %i ms after its last refusal', async (after) => {
+    const tabOf = origin()
+    const first = await start(tabOf())
+    for (let turn = 0; turn < 3; turn++) {
+      expect(first.requestSingleInstanceLock()).toBe(true)
+      first.releaseSingleInstanceLock()
+    }
+    const second = await start(tabOf())
+    expect(second.requestSingleInstanceLock()).toBe(true)
+    await wait(20)
+    expect(first.requestSingleInstanceLock()).toBe(false)
+    second.releaseSingleInstanceLock()
+    await wait(after)
+    await wait(20)
+    for (let turn = 0; turn < 4; turn++) {
+      expect(first.requestSingleInstanceLock()).toBe(true)
+      await wait(60)
+    }
+  })
+
+  it('a refused tab that releases and asks again is still refused', async () => {
+    const tabOf = origin()
+    const first = await start(tabOf())
+    first.requestSingleInstanceLock()
+    const second = await start(tabOf())
+    expect(second.requestSingleInstanceLock()).toBe(false)
+    second.releaseSingleInstanceLock()
+    expect(second.requestSingleInstanceLock()).toBe(false)
+    await wait(500)
+    expect(second.hasSingleInstanceLock()).toBe(false)
+  })
+
   it('a tab that never asks is told nothing, and one that asks it to take over is obeyed', async () => {
     const tabOf = origin()
     const first = createInstanceLock(tabOf() as RealmGlobal)

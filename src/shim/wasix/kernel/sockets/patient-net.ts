@@ -7,7 +7,7 @@ import { retryLimited, retryLimitedListen } from '../../../limit-retry.js'
 import type { SocketNet } from '../../../wasi-p2/addresses.js'
 
 const AGAIN: Readonly<Record<string, typeof retryLimited>> = {
-  udpBind: retryLimitedListen, listen: retryLimitedListen, connect: retryLimited, lookup: retryLimited, localAddresses: retryLimited
+  udpBind: retryLimitedListen, listen: retryLimitedListen, connect: retryLimitedListen, lookup: retryLimited, localAddresses: retryLimited
 }
 
 export function patientNet (net: SocketNet): SocketNet {

@@ -15,6 +15,8 @@ import type { SocketNet } from '../../wasi-p2/addresses.js'
 import type { KernelChannel } from '../channel.js'
 import type { Entry, GuestWorker, PlacedLibrary } from '../messages.js'
 import type { ModuleInfo } from '../module-info.js'
+import type { PageDevice } from './input/protocol.js'
+import type { PageSocket } from './sockets/page-protocol.js'
 import type { SignalInfo } from './signal-state.js'
 import type { Machine } from './vfs/made/machine.js'
 
@@ -286,6 +288,10 @@ export interface KernelOptions {
   readonly fs: StoreFs
   /** Undefined where the site has no network: every socket call then fails as with no network interface. */
   readonly net: SocketNet | undefined
+  /** Unix socket paths the page serves (sockets/page-server.ts). */
+  readonly sockets?: readonly PageSocket[] | undefined
+  /** Input devices the page serves (input/page-device.ts). */
+  readonly devices?: readonly PageDevice[] | undefined
   readonly createWorker: () => GuestWorker
   /** The bytes of stack a program's calls can use here, told as RLIMIT_STACK; where not given, what a page's engine holds. */
   readonly stackLimit?: bigint

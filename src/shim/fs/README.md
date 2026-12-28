@@ -9,7 +9,8 @@ implicit file position (`cursor.ts` holds it), which `orivon.fs` deliberately la
 [`../encoding.ts`](../encoding.ts), [`../unimplemented.ts`](../unimplemented.ts),
 [`../virtual-root.ts`](../virtual-root.ts) (`paths.ts`'s confinement), [`../uncaught.ts`](../uncaught.ts),
 [`../../shim-electron/picked-paths.ts`](../../shim-electron/picked-paths.ts) (the table of stand-in paths:
-`paths.ts`, `picked.ts`, `notices.ts`), and
+`paths.ts`, `picked.ts`, `notices.ts`), [`picked-places.ts`](../../shim-electron/picked-places.ts) and
+[`picked-sync.ts`](../../shim-electron/picked-sync.ts) (two picks of one place, and what the synchronous calls read), and
 [`../worker/sync-channel.ts`](../worker/sync-channel.ts)'s `SYNCHRONOUS` symbol
 (`sync-orivon.ts`, the one thing every `*Sync` export needs from `worker/` -- the reverse never
 happens, `worker/` does not import `fs/`).
@@ -38,17 +39,30 @@ what the person picked and returns a stand-in path (`shim-electron/picked-paths.
 turns an `fs` call on such a path into a call on the pick's `FileHandle` or `DirectoryHandle`. `core.ts` and `handle.ts` ask it first,
 and a path outside the namespace takes the app-root route untouched. The table is read from `shim-electron/` because the dialog
 that fills it lives there and that package may not import this one. A folder pick maps one to one onto `DirectoryHandle`
-(its root is answered locally for `stat`, `readdir` and `mkdir -p`, refused for removal and rename). A file pick has no folder to
-grow: its stand-in folder holds only that file, so `stat`, `readdir` and `mkdir -p` of it answer, any other name is `ENOENT` to read
-and `EACCES` to create, and nothing in it can be removed or renamed. A rename between two picks, or between a pick and
-the app's files, is `EXDEV`. An `fs.open` of a picked file shares the pick's one handle: closing it flushes (`sync`) when it was
-opened to write and leaves the pick open, so the next call works; `'w'` empties the file first and `'wx'` is `EEXIST`. `readFile` reads in
+(its root is answered locally for `stat`, `readdir` and `mkdir -p`, refused for removal and rename). A file pick's stand-in
+folder takes other files and renames as `picked-file.ts` says: they live in the page's memory, a rename onto the picked
+name saves through the handle, and the person's file cannot be removed (`EACCES`). It holds no subfolders, and the
+synchronous calls see the picked file alone. A rename between two picks, or between a pick and
+the app's files, is `EXDEV`, but for two picked folders that are one place on the disk (a folder picked twice, or a
+folder and one inside it): there it is a rename inside it. The browser gives no identity of a picked entry, so
+`shim-electron/picked-places.ts` finds it out before a `rename`, or a `copyFile` or `cp` onto what is there: a file
+with a name nobody can guess (`.orivon-probe-` and 32 hex digits, never listed to the app) is made in the folder to be
+written, looked for through the other and removed. Once found, the two paths are one file: a copy onto itself answers
+as Node's does and `stat` gives one `ino`. A pick that cannot be written, and a picked file, are not found out. A
+synchronous call cannot wait for the look: where two files of one name and size leave it open, it is `EAGAIN` while the
+look runs behind. Not yet: before any write between two picks, `stat` gives each path its own `ino`, so a library that
+compares them first and then removes the destination (`fs-extra`'s `overwrite`) is not warned. An `fs.open` of a picked file shares the pick's one handle: closing it flushes (`sync`) when it was
+opened to write and leaves the pick open, so the next call works; `'w'` empties the file first and `'wx'` is `EEXIST`. The flags hold for the
+shared handle: an append goes in at the end as it is by then, one append at a time, and a descriptor opened only to read
+refuses a write (`EBADF`), as one opened only to write refuses a read. `readFile` reads in
 megabyte chunks and `writeFile` writes in them, over the handle's positional calls. The synchronous family has no wire to a
 pick and needs none: `sync-target.ts` sends it to what the dialog read ahead (`shim-electron/picked-sync.ts`, whose limits that
 package's README gives), through the same shape as the synchronous twin, so `core-sync.ts`, `copy-sync.ts` and the descriptor
 calls of `handle.ts` work on a pick on the page and in a Worker alike. A write changes memory at once and is carried out behind;
 `existsSync`, `stat` and `readdir` see it, and so does a later asynchronous call, which waits for it. A descriptor of `openSync`
-on a pick writes what is held, and the changes made before the write's turn comes share one write. The dialog reads contents ahead
+on a pick carries out behind only the bytes it changed (an append at the file's end by then), so what another program wrote
+to the rest of the file stays; the changes made before the write's turn comes share it, and they are bound to the file, so a
+rename asked for afterwards finds them written. `rmdirSync` takes a folder only while the pick still finds it empty. The dialog reads contents ahead
 for a program that names a call that reads, and every name and stat for one that names only a call that looks (`statSync`,
 `existsSync`, `readdirSync`; `bundler/sync-agent.ts`). What is there and not held is
 `EAGAIN` and is read behind; a file over the limit or a folder too large to list is `ENOSYS` naming the asynchronous call. `chmodSync`, `chownSync`, `linkSync`, `statfsSync`
@@ -83,6 +97,7 @@ listing of thousands of entries would starve the app's own calls. A turn in the 
 refused for good, or when the ask has run past 25 ms (the limiter refuses before anything runs, so one still running was
 let in: a large read is one) and the line goes on to the next call. When a call has been refused through every pause
 the limiter is stuck, and the calls refused before it ask once more and fail rather than each waiting out its own pauses.
+A `limit` no wait ends (the storage quota, a full disk, a size no call may pass) is thrown at once.
 What `guarded` runs must not call `guarded`: the inner call would wait in the line for the turn that waits for it, and
 `guarded` throws when it is called as the outer one starts.
 
@@ -104,8 +119,8 @@ as a missing file.
 walk built on them cost one call a folder, the root included ('.'), on the app's own files and on a picked folder. Only what
 a kind cannot tell is asked with a `stat`: an entry that is neither file nor folder, a name the link table holds (a link is
 an empty file on the disk), and a file whose record says a local server made its socket entry there. The link store is
-looked at once a listing, for a link another realm made. `rmdir` is one call too, except over links the shim keeps or on a
-site with hard links, where the folder is looked at and cleared as before. Each member is asked of the browser once: a page
+looked at once a listing, for a link another realm made. `rmdir` is one call too; over links the shim keeps, or on a site
+with hard links, the folder is looked at and cleared first and then still removed with `rmdir`. Each member is asked of the browser once: a page
 reads a missing one as `undefined`, a Worker's call fails `orivon has no method`, and a listing without the option answers
 names, and the paragraph below is what happens then.
 A listing that says kinds says no sizes: where the program names a synchronous call that needs the large-file helper and
@@ -249,7 +264,8 @@ there changes, only the shim's `fs` sees a link, and a WASI program and the disk
   file's `path` says whose it is. The empty file keeps the parent's listing, a `rename` and a removal working through `orivon.fs`
   untouched. A path is a link while both exist: `lstat`, `readlink` and a listing check the file, and an entry whose file is missing or no
   longer empty is dropped (its file removed) with the next change. A listing of the root leaves the shim's own folders out
-  (`shim-folders.ts`).
+  (`shim-folders.ts`), and no path of the program's reaches into one, lexically or through a link: it is `ENOENT`, as for a WASI
+  program.
 - *Each realm* (the page, a Worker) lists the folder once, at its first path call, reads each entry and keeps the links in memory; a missing
   folder is no links and costs that one call, and a call on the root alone, or on a path outside the app's files, asks nothing. A realm
   with no link resolves a path with no broker call of its own. The links are changed one change at a time, and a realm learns of a link
@@ -344,7 +360,7 @@ memory and so keeps the date in the record. A record holds the `atime`, the `mti
 reported once it was written: the first stat that meets another size or `mtimeMs` forgets the times, so a later write
 gives back the disk's, as in Node. `rename` moves the records, those inside a folder too, and `rm`, `unlink` and `rmdir`
 drop them. Without `utimes` a time within 2 s of now still moves a folder's time on the disk ([`touch.ts`](touch.ts)), so a
-lock folder refreshed with `utimes` is seen to move by another program. A time is cut to whole microseconds as libuv cuts
+lock folder refreshed with `utimes` is seen to move by another program. That makes a file in the folder for a moment; `rmdir` of a folder holding nothing but such files removes them with it. A time is cut to whole microseconds as libuv cuts
 it; `NaN` leaves it as it is; a magnitude from 2^63 seconds is `EINVAL`. A picked path and the folders above the app's files keep their times in this realm only.
 A record file another realm has not yet been told of (a thread blocked in a synchronous call) is read the next time the store is read.
 
@@ -542,6 +558,13 @@ and descriptors 1 and 2 are `process.stdout` and `process.stderr` (closing them 
 `contentMode: 'buffer'` loses its first chunk and then stops with a `TypeError`, and `periodicFlush` flushes with a null callback,
 which throws on every beat; both are the version's own, and the tests run Node's class beside this one to hold them equal.
 
+**A relative path is normalised as an absolute one is** (`./a`, `d/../a` and `a` are `a`; a trailing slash stays), so one file
+has one inode, one open file and one name for watchers, however the program spells it.
+
+**A path that ends in `/` names a folder.** The browser drops the slash before it opens anything, so `confine` and `confineSync`
+look at what is there first and answer `ENOTDIR` for a file, as Linux does: one more `stat` for such a path, and none for any
+other. A write to one is `ENOTDIR` too, where Linux says `EISDIR`, and a new file named so is made without the slash.
+
 **A relative path is read from the working directory `process.chdir` set** (`paths.ts`'s `againstWorkingDirectory`), made absolute
 and confined as any other path, so `..` after a `chdir('sub')` can never leave the app's files. The directory is `process.cwd()`
 when that names a folder below the root; at the root, or outside it (a `process` that is not the shim's, as under Node's own test
@@ -571,13 +594,14 @@ can be `ENAMETOOLONG` where Linux takes it.
 program, and nothing here changes that: the second name opens the first file. `git` finds it out by itself at `init` and `clone`
 (`core.ignorecase`), as it does on those systems.
 
-**Windows will not move what is open**, so `fs.rename` there gets past it ([`rename-over-open.ts`](rename-over-open.ts), which the
-WASI hosts share; [`open-moves.ts`](open-moves.ts)): an open file in the way is moved aside, its name taken, and then removed,
-and the open files of a renamed folder are closed and opened again by their new names, their calls waiting meanwhile. This
-covers files this realm opened with `fs.open` or `fs.promises.open`, in the app's files or a picked folder. A file another
-Worker, page or program holds open, one opened by `openSync` alone, and `renameSync` still fail there, with the browser's
-`code` `denied` and no errno. Renames take turns. Where the system refuses even to put a file moved aside back under its
-name, it stays whole beside it as `<name>.replaced-<id>`.
+**Windows will not move what is open**, so `fs.rename` there gets past it ([`rename-over-open.ts`](rename-over-open.ts),
+which the WASI hosts share; [`open-moves.ts`](open-moves.ts)): an open file in the way is moved aside, its name taken, and
+then removed, and the open files of a renamed folder are closed and opened again by their new names, their calls waiting
+meanwhile. This covers files this realm opened with `fs.open` or `fs.promises.open`, in the app's files or a picked folder.
+`renameSync` moves a file in the way aside too, `openSync`'s included, in the app's files. A file another Worker, page or
+program holds open, one opened by `openSync` alone in the way of `fs.rename`, and `renameSync` of a folder with an open file
+in it still fail there, with the browser's `code` `denied` and no errno. The renames of `fs.rename` take turns. Where the
+system refuses even to put a file moved aside back under its name, it stays whole beside it as `<name>.replaced-<id>`.
 
 ## Large files on the page
 
@@ -594,6 +618,9 @@ page cannot wait. Three routes get past it, all while the page does not return t
   child (`op` `run`) is the one that needs more than that: the helper loads it from `orivon-shim-sync-run.js` beside
   itself ([`../child-process/`](../child-process/)), and counts in the reply file while it runs.
 - **A posted write**, before the helper is up: `orivon.fs.writeFile` of a temporary name, seen by `stat`, then renamed.
+  The browser sends only a few large file calls of a page at once and holds the rest until the page runs again. A posted
+  write that never shows while others are unanswered is therefore taken as not sent, not as refused: it fails
+  `ERR_ORIVON_FS_SYNC_UNSUPPORTED`, the next ones of the turn fail at once, and what lands later is removed.
 
 The helper is forked at the first call that could need it and ends on `pagehide`; one that has ended is replaced at the
 next call that needs one, and what waits for one that cannot start goes on without it, after 15 s at the latest. A page whose program names no

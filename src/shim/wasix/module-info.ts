@@ -98,12 +98,17 @@ export function infoOfThread (sent: ThreadInfo): ModuleInfo {
 
 /**
  * What a thread of the program needs of it, which is copied to its Worker each time one starts: without libraries no function is
- * looked for by its name, and a large program has tens of thousands.
+ * looked for by its name but by `dlsym`, and a large program has tens of thousands.
  */
 export function infoForThread (info: ModuleInfo): ThreadInfo {
   if (info.dynamic !== undefined) return info
   let small = forThreads.get(info)
-  if (small === undefined) forThreads.set(info, small = { ...info, types: packed(info.types), functions: [], exports: info.exports.filter((entry) => entry.kind === 'global') })
+  if (small === undefined) {
+    // guest/local/static-symbols.ts
+    const named = info.imports.some((entry) => entry.kind === 'function' && entry.name === 'dlsym')
+    const exports = info.exports.filter((entry) => entry.kind === 'global' || (named && entry.kind === 'function'))
+    forThreads.set(info, small = { ...info, types: packed(info.types), functions: [], exports })
+  }
   return small
 }
 

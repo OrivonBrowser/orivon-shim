@@ -8,6 +8,7 @@ import { Buffer } from 'buffer'
 import { combineHeaders, type ParsedResponseHead } from './parser.js'
 import { HTTPParser } from '../llhttp/http-parser.js'
 import { IncomingMessage } from './message.js'
+import { markStreamSite } from '../other-site.js'
 import { connResetError, toNodeError } from '../node-errors.js'
 import { fromEventLoop } from '../uncaught.js'
 import type { AsyncResource } from '../polyfills/async-resource.js'
@@ -67,7 +68,14 @@ function pairsOf (raw: readonly string[]): Array<[string, string]> {
 /** 100 and 102 to 199: a final response follows. */
 const informational = (status: number): boolean => status >= 100 && status < 200 && status !== 101
 
-export function attachSocket (request: ClientRequest, socket: PooledSocket): void {
+/** The request's response parser; throws where the engine cannot start, before the request touches the socket. */
+export function responseParser (request: ClientRequest): HTTPParser {
+  const parser = new HTTPParser()
+  parser.initialize(RESPONSE, {}, request.maxHeaderSize ?? 0, request.insecureHTTPParser === true ? LENIENT_ALL : 0)
+  return parser
+}
+
+export function attachSocket (request: ClientRequest, socket: PooledSocket, started: HTTPParser): void {
   const context = request._state.context
   const bind = <F extends (...args: never[]) => void> (run: F): F => context.bind(run) as unknown as F
   let hadError = false
@@ -210,6 +218,7 @@ export function attachSocket (request: ClientRequest, socket: PooledSocket): voi
     response.joinDuplicateHeaders = request.joinDuplicateHeaders
     response._setHead(head)
     response.req = request
+    markStreamSite(response, `${request.protocol}//${String(request.getHeader('host') ?? request.host)}${request.path}`, request.host)
     // What follows is this message's, also when nobody will read it: the first response has had its end.
     current = response
     // A second response: the server answered twice.
@@ -270,8 +279,7 @@ export function attachSocket (request: ClientRequest, socket: PooledSocket): voi
     request.emit('close')
   }
 
-  parser = new HTTPParser()
-  parser.initialize(RESPONSE, {}, request.maxHeaderSize ?? 0, request.insecureHTTPParser === true ? LENIENT_ALL : 0)
+  parser = started
   const hooks = parser as unknown as Record<number, (...args: never[]) => unknown>
   // The numbered callbacks of Node's parser: early headers and trailers, the head, the body, the end.
   hooks[HTTPParser.kOnHeaders] = (headers: string[]): void => { pending.push(...headers) }

@@ -140,7 +140,7 @@ function teller (call: Call, place: Place, stat: FullFilestat): () => void {
 export async function pathSubject (call: Call, base: string, path: string, follow: boolean): Promise<Subject> {
   const vfs = vfsFor(call.kernel)
   const stat = await vfs.stat(base, path, follow, call)
-  const { place } = await vfs.resolve(base, path, follow)
+  const { place } = await vfs.resolve(base, path, follow, call)
   const fifo = vfs.fifos.at(place)
   if (fifo !== undefined) return fifoSubject(fifo)
   if (place.kind === 'descriptor') return await fdSubject(call, place.fd)

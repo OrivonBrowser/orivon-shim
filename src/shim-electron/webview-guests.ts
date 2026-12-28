@@ -20,20 +20,18 @@ import { FRAME_MARK } from './hidden-frame.js'
 import type { RealmGlobal } from './seams.js'
 import { proxyRefusal } from './proxy-page.js'
 import { watchShown } from './proxy-shown.js'
-import { MOVES, openShownPage, sayProxyFailed } from './shown-page.js'
+import { MOVES, openShownPage, sayProxyFailed, shimWebviews } from './shown-page.js'
 import { otherSite } from './tab-page.js'
 import type { WebContents } from './web-contents.js'
 import { clipPath, inTab, meet, pageScale, type TagBox } from './webview-box.js'
 import { TAG_EVENTS, TAG_SAID } from './webview-events.js'
-import { TAG_METHODS, installTags, reflecting, type TagGuest, type TagParams, type Tags, type View } from './webview-tag.js'
+import { RELAY_MARK, TAG_METHODS, installTags, reflecting, type TagGuest, type TagParams, type Tags, type View } from './webview-tag.js'
 import { arrivedAddress, electronEvent, type PageSeat } from './window-load.js'
 import type { Area } from './window-stack.js'
 
 /** The attribute of the element that holds a guest, its value the id of its `webContents`. */
 export const GUEST_MARK = 'data-orivon-electron-guest'
 /** What the attributes of the shim's own elements in the tab begin with. */
-const OWN_MARKS = 'data-orivon-electron-'
-const RELAY_MARK = `${OWN_MARKS}relay`
 
 export type Preferences = Readonly<Record<string, unknown>>
 
@@ -161,7 +159,11 @@ export function createGuests (deps: GuestDeps): Guests {
     if (typeof params.preload === 'string' && params.preload !== '') params.preload = appAddress(host, realm, params.preload)
     const preferences = guestPreferences(params, hosts.get(host) ?? {})
     const asked = electronEvent()
-    try { host.emit('will-attach-webview', asked, preferences, params) } catch (error) { deps.report(error) }
+    // A handler that throws has not said yes.
+    try { host.emit('will-attach-webview', asked, preferences, params) } catch (error) {
+      deps.report(error)
+      return undefined
+    }
     if (asked.defaultPrevented) return undefined
     // The browser would load another site around the session's proxy. Refused before anything is made: the browser's own element must not be written to.
     const address = String(params.src ?? '')
@@ -319,8 +321,6 @@ export function createGuests (deps: GuestDeps): Guests {
     let starting = false
     let stopped = false
     const srcOf = (tag: Element): string => { try { return new URL(tag.getAttribute('src') ?? '', document.baseURI).href } catch { return tag.getAttribute('src') ?? '' } }
-    /** Whether the shim made `tag`, to show a page in. */
-    const ours = (tag: Element): boolean => Array.from(tag.attributes).some(({ name }) => name.startsWith(OWN_MARKS))
     /** Puts `tag` in its place anew, changed by `change` while it is out: the browser reads its attributes as it goes in. */
     const again = (tag: HTMLElement, change: () => void): void => {
       const { parentNode, nextSibling } = tag
@@ -342,7 +342,7 @@ export function createGuests (deps: GuestDeps): Guests {
         setAttribute: (name: string, value: string) => {
           if (mine(name)) { quiet.set(tag, String(value)); return }
           // One the shim makes to show a page in is not the page's: the browser forgets as it leaves the document that it was to show nothing.
-          if (quiet.has(tag) && !tag.isConnected && String(name).startsWith(OWN_MARKS)) {
+          if (quiet.has(tag) && !tag.isConnected && shimWebviews.has(tag)) {
             document.documentElement.appendChild(tag)
             tag.remove()
             wake(tag)
@@ -364,7 +364,7 @@ export function createGuests (deps: GuestDeps): Guests {
       if (partition !== null) tag.setAttribute('partition', partition)
     }
     const native = (tag: HTMLElement): boolean => {
-      if (ours(tag)) return true
+      if (shimWebviews.has(tag)) return true
       if (back.delete(tag) || live.has(tag) || asked.has(tag)) return !taken.has(tag)
       if (!tag.isConnected || !tag.hasAttribute('src')) return true
       const src = srcOf(tag)
@@ -380,7 +380,9 @@ export function createGuests (deps: GuestDeps): Guests {
         const value = tag.getAttribute(name) ?? ''
         return [name, value === '' ? true : value]
       })), src }
-      const guest = attach(host, realm, tag, params, () => {})
+      let guest: TagGuest | undefined
+      // What cannot be judged is refused: the browser's own element has begun a guest it would otherwise keep.
+      try { guest = attach(host, realm, tag, params, () => {}) } catch (error) { deps.report(error) }
       if (guest === undefined) {
         quieten(tag, true)
         return true

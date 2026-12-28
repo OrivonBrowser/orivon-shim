@@ -29,6 +29,12 @@ const FLAG_NAMES: ReadonlySet<string> = new Set([
   'a', 'ax', 'xa', 'as', 'sa', 'a+', 'ax+', 'xa+', 'as+', 'sa+'
 ])
 
+/** The spellings orivon.fs does not take, as the one it does; `true` for those written with `s`, which syncs after each write. */
+const SPELLINGS: ReadonlyMap<string, readonly [string, boolean]> = new Map([
+  ['sr', ['rs', false]], ['sr+', ['rs+', false]], ['xw', ['wx', false]], ['xw+', ['wx+', false]], ['xa', ['ax', false]],
+  ['xa+', ['ax+', false]], ['as', ['a', true]], ['sa', ['a', true]], ['as+', ['a+', true]], ['sa+', ['a+', true]]
+])
+
 /** An open's flags as the shim carries them: the string orivon.fs takes, and what the handle does beside it. */
 export interface OpenRequest {
   readonly flags: string
@@ -44,7 +50,8 @@ export function openRequest (flags: string | number | null | undefined): OpenReq
   if (flags === null || flags === undefined) return { flags: 'r', synchronous: false, directory: false }
   if (typeof flags === 'string') {
     if (!FLAG_NAMES.has(flags)) throw invalidValue('flags', flags)
-    return { flags, synchronous: false, directory: false }
+    const [taken, synchronous] = SPELLINGS.get(flags) ?? [flags, false]
+    return { flags: taken, synchronous, directory: false }
   }
   if (typeof flags !== 'number') throw invalidValue('flags', flags)
   if (!Number.isInteger(flags) || flags < 0) refuse('flags must be a non-negative integer')

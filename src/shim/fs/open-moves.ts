@@ -2,7 +2,7 @@
 // given back and opened again under another name, its calls waiting in between, so a rename of its folder can go through.
 
 import type { FileHandle } from '../../contracts/handles.js'
-import { inTurn, renameOverOpen } from './rename-over-open.js'
+import { inTurn, renameOverOpen, renameOverOpenSync, type OpenNamesSync } from './rename-over-open.js'
 import { openFiles, type OpenFile } from './open-files.js'
 import { keyOf, under } from './store-keys.js'
 
@@ -143,4 +143,10 @@ export async function renameWithOpenFiles (from: string, to: string, files: File
       }
     }
   })
+}
+
+/** `renameWithOpenFiles` for `renameSync`: any file open here at `to`, `openSync`'s too, is got past; a folder's are not. */
+export function renameWithOpenFilesSync (from: string, to: string, files: Omit<OpenNamesSync, 'holds'>): void {
+  const holds = (path: string): boolean => [...openFiles.values()].some((file) => file.detached !== true && bytesAt(file) === keyOf(path))
+  renameOverOpenSync({ ...files, holds }, from, to, refusedForOpen)
 }

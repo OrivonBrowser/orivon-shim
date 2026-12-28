@@ -114,6 +114,6 @@ export function createDebugger (deps: DebuggerDeps): Debugging {
       release()
       made?.emit('detach', { defaultPrevented: false, preventDefault: () => {} }, 'target closed')
     },
-    newDocument: page.newDocument
+    newDocument: () => { network.newDocument(); page.newDocument() }
   }
 }

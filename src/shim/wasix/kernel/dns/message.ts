@@ -4,6 +4,8 @@ export const RCODE = { FORMERR: 1, SERVFAIL: 2, NOTIMP: 4, REFUSED: 5 } as const
 
 const HEADER = 12
 const OPT = 41
+/** The most a message can be: over TCP its length goes in two bytes. */
+export const MOST_MESSAGE = 0xffff
 /** What a datagram holds for a client that says nothing of a larger buffer. */
 const PLAIN_UDP = 512
 /** The buffer this server says it takes, as the resolvers that run today do. */
@@ -92,7 +94,7 @@ export function replyFrom (query: Query, answer: Uint8Array): Uint8Array {
   const end = answer.length < HEADER ? undefined : questionsEnd(answer)
   if (end === undefined) return emptyReply(query, RCODE.SERVFAIL)
   const records = word(answer, 6) + word(answer, 8) + word(answer, 10)
-  const add = query.edns && findOpt(answer, end, records) === undefined
+  const add = query.edns && answer.length + 11 <= MOST_MESSAGE && findOpt(answer, end, records) === undefined
   const out = new Uint8Array(answer.length + (add ? 11 : 0))
   out.set(answer)
   out[0] = query.id >> 8

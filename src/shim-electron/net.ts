@@ -41,6 +41,8 @@ export interface NetRealm {
 export interface MainNetwork {
   /** The session's emulated network conditions, read at each request. */
   readonly emulation?: () => Conditions | undefined
+  /** The session itself, which a request an app's handler passes on to the web leaves with. */
+  readonly session?: () => unknown
   /** The session's `cookies`, read at each request. */
   readonly cookies: () => unknown
   readonly node: () => NodeLayer | undefined
@@ -94,15 +96,16 @@ export function createSessionFetch (realm: NetRealm, api: string, main?: MainNet
     const table = main?.schemes?.()
     const init = rest[0] as (RequestInit & { bypassCustomProtocolHandlers?: boolean }) | undefined
     if (url !== undefined && init?.bypassCustomProtocolHandlers !== true && table?.handles(url) === true) {
-      return await table.serve(new Request(typeof input === 'object' && input !== null && 'url' in input ? input as Request : url.href, init))
+      return await table.serve(new Request(typeof input === 'object' && input !== null && 'url' in input ? input as Request : url.href, init), undefined, undefined, { session: main?.session?.() })
     }
     // A file is read from the app's files. The site is asked for one of its own only where there is no `fs`, or for a
     // range: it answers with a redirect to a scheme its policy lets no `fetch` follow once the app holds `fs`.
     const ranged = new Headers(init?.headers).has('range')
+    const path = url?.protocol === 'file:' ? pathOfFileUrl(url) : undefined
     if (url?.protocol === 'file:' && (rewriteAppFileUrl(url.href) === url.href || (main?.fs?.() !== undefined && !ranged))) {
       const method = init?.method ?? (input as { method?: string } | null)?.method ?? 'GET'
       if (method.toUpperCase() !== 'GET') throw new TypeError('net::ERR_UNKNOWN_URL_SCHEME')
-      return await fileResponse({ page: async (path) => await realm.fetch!(path) as Response, fs: main?.fs ?? (() => undefined) }, pathOfFileUrl(url))
+      return await fileResponse({ page: async (path) => await realm.fetch!(path) as Response, fs: main?.fs ?? (() => undefined) }, path as string)
     }
     return await send(input, ...rest)
   }

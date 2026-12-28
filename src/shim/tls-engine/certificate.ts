@@ -2,12 +2,14 @@
 // lay one out.
 
 import { Buffer } from 'buffer'
+import { Undecided, infoAccessText, subjectAltNameText, translateInfoAccess } from '../polyfills/crypto-x509-names.js'
 
 interface RawCertificate {
   ca: boolean
   subject: Array<[string, string]>
   issuer: Array<[string, string]>
-  infoAccess?: string
+  altNames?: string
+  accessDescriptions?: string
   raw: string
   pubkey?: string
   [field: string]: unknown
@@ -26,21 +28,26 @@ function nameObject (entries: ReadonlyArray<[string, string]>): Record<string, s
   return out
 }
 
-/** `OCSP - URI:http://...` lines as Node's `infoAccess` object. */
-function accessObject (text: string): Record<string, string[]> {
-  const out = Object.create(null) as Record<string, string[]>
-  for (const line of text.split('\n')) {
-    const at = line.indexOf(':')
-    if (at < 0) continue
-    const key = line.slice(0, at)
-    ;(out[key] ??= []).push(line.slice(at + 1))
+/** Node's `subjectaltname` text. Names this build cannot read print as one empty DNS name, which matches no host. */
+function altNames (value: Buffer): string {
+  try { return subjectAltNameText(value) ?? 'DNS:' } catch (error) {
+    if (error instanceof Undecided) return 'DNS:'
+    throw error
   }
-  return out
+}
+
+function accessObject (value: Buffer): Record<string, string[]> | undefined {
+  try { return translateInfoAccess(infoAccessText(value)) } catch (error) {
+    if (error instanceof Undecided) return undefined
+    throw error
+  }
 }
 
 function one (found: RawCertificate): PeerCertificateObject {
-  const out: Record<string, unknown> = { ...found, subject: nameObject(found.subject), issuer: nameObject(found.issuer), raw: Buffer.from(found.raw, 'hex') }
-  if (found.infoAccess !== undefined) out.infoAccess = accessObject(found.infoAccess)
+  const { altNames: names, accessDescriptions, ...rest } = found
+  const out: Record<string, unknown> = { ...rest, subject: nameObject(found.subject), issuer: nameObject(found.issuer), raw: Buffer.from(found.raw, 'hex') }
+  if (names !== undefined) out.subjectaltname = altNames(Buffer.from(names, 'hex'))
+  if (accessDescriptions !== undefined) out.infoAccess = accessObject(Buffer.from(accessDescriptions, 'hex'))
   if (found.pubkey !== undefined) out.pubkey = Buffer.from(found.pubkey, 'hex')
   return out as PeerCertificateObject
 }

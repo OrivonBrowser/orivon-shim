@@ -113,7 +113,7 @@ describe('readdir of the root', () => {
     const fs = await realm(false)
     expect(await fs.promises.readdir('.')).toEqual([])
     await fs.promises.stat('old.txt')
-    await fs.promises.stat('.orivon-shim-sync')
+    await expect(fs.promises.stat('.orivon-shim-sync')).rejects.toMatchObject({ code: 'ENOENT' })
     await fs.promises.symlink('old.txt', 'alias')
     expect(await fs.promises.readdir('.')).toEqual(['alias', 'old.txt'])
   })

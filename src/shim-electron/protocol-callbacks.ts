@@ -2,14 +2,16 @@
 // `protocol.handle`: the old handler is called with the request and a callback, and what it gives the callback, by
 // the call's kind, is the response.
 
+import { streamSiteOf } from '../shim/other-site.js'
+import { markOtherSite } from './answer-source.js'
 import { fileResponse, typeOfPath, type FileDeps } from './file-response.js'
 
 export type CallbackKind = 'File' | 'Buffer' | 'String' | 'Http' | 'Stream'
 export const CALLBACK_KINDS: readonly CallbackKind[] = ['File', 'Buffer', 'String', 'Http', 'Stream']
 
 export interface CallbackDeps extends FileDeps {
-  /** A request of the address the app's `registerHttpProtocol` callback names, sent without the handlers. */
-  readonly http: (url: string, init: RequestInit) => Promise<Response>
+  /** A request of the address the app's `registerHttpProtocol` callback names, sent without the handlers in `session`, or the default one. */
+  readonly http: (url: string, init: RequestInit, session?: unknown) => Promise<Response>
   /** The bytes of an upload as `request.uploadData` gives them. */
   readonly bytes: (data: Uint8Array) => unknown
 }
@@ -86,7 +88,11 @@ async function answerOf (kind: CallbackKind, given: unknown, request: Request, d
     case 'Stream': {
       const stream = isObject(given) && options.data !== undefined ? options.data : given
       if (!isObject(stream)) return respond(null, options, 'text/html')
-      return respond(streamBody(stream), isObject(given) && options.data !== undefined ? options : {}, 'text/html')
+      const answer = respond(streamBody(stream), isObject(given) && options.data !== undefined ? options : {}, 'text/html')
+      // A server's answer given back as the stream it came in is still that server's.
+      const site = streamSiteOf(stream)
+      if (site !== undefined) markOtherSite(answer, site)
+      return answer
     }
     case 'Http': {
       const { url, method, referrer, uploadData } = options
@@ -94,10 +100,16 @@ async function answerOf (kind: CallbackKind, given: unknown, request: Request, d
       const headers = new Headers(request.headers)
       if (typeof referrer === 'string' && referrer !== '') headers.set('referer', referrer)
       const upload = isObject(uploadData) ? uploadData.data : undefined
-      return await deps.http(url, { method: typeof method === 'string' ? method : request.method, headers, ...(typeof upload === 'string' ? { body: upload } : {}) })
+      // As in Electron: the session the answer names, `null` for one with no cookie, and else the one that asked.
+      const { session } = options
+      const credentials = session === null ? 'omit' : request.credentials
+      return await deps.http(url, { method: typeof method === 'string' ? method : request.method, headers, credentials, ...(typeof upload === 'string' ? { body: upload } : {}) }, session ?? ASKED_IN.get(request))
     }
   }
 }
+
+/** The session each request a handler is given was asked in (`protocol.ts`). */
+export const ASKED_IN = new WeakMap<Request, unknown>()
 
 /** The request as an old handler reads it. */
 async function detailsOf (request: Request, deps: CallbackDeps): Promise<Record<string, unknown>> {

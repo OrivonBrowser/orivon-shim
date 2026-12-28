@@ -8,6 +8,7 @@ import { connectViaRealSocket } from '../../tests/support/real-tcp-connect.js'
 import { listenViaRealSocket } from '../../tests/support/real-tcp-listen.js'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import * as certs from './fixtures/certs.js'
+import { NAMES_CA, NAMES_CERT, NAMES_KEY, PEM_INSIDE_CERT } from './fixtures/comma-names.js'
 import { HOST_IS_LINUX } from '../../tests/support/linux-errno.js'
 
 type Shim = typeof import('../../net/tls.js')
@@ -71,6 +72,35 @@ async function shimConnect (options: Record<string, unknown>, onSocket: (socket:
 }
 
 describe('a client on the engine against a Node server', () => {
+  it('reads the peer\'s certificate from the bytes it sent, not from PEM text one of them holds', async () => {
+    const { port } = await nodeServer({ key: NAMES_KEY, cert: PEM_INSIDE_CERT })
+    let ours: unknown[] = []
+    await shimConnect({ port, ca: NAMES_CA }, (socket) => {
+      socket.on('secureConnect', () => { ours = [socket.getPeerX509Certificate().subject, socket.getPeerX509Certificate().fingerprint256, socket.getPeerCertificate().fingerprint256] })
+    })
+    expect(ours).toEqual(['CN=localhost', ours[2], ours[2]])
+  })
+
+  // A name that holds a comma is one name, whatever it reads like: Node quotes it, and so must the identity check.
+  it.each(['victim.example', 'mail.victim.example'])('never takes %s from inside another name, and prints the names as Node does', async (servername) => {
+    const { port } = await nodeServer({ key: NAMES_KEY, cert: NAMES_CERT })
+    const node = await new Promise<{ code: string | undefined, names: unknown[] }>((resolve) => {
+      const socket = nodeTls.connect({ port, host: '127.0.0.1', servername, ca: NAMES_CA, checkServerIdentity: () => undefined }, () => {
+        const cert = socket.getPeerCertificate()
+        const code = (nodeTls.checkServerIdentity(servername, cert) as (Error & { code?: string }) | undefined)?.code
+        socket.destroy()
+        resolve({ code, names: [cert.subjectaltname, { ...cert.infoAccess }] })
+      })
+    })
+    const refused = await shimConnect({ port, servername, ca: NAMES_CA })
+    expect([node.code, refused.error?.code]).toEqual(['ERR_TLS_CERT_ALTNAME_INVALID', 'ERR_TLS_CERT_ALTNAME_INVALID'])
+    const accepted = await shimConnect({ port, servername: 'localhost', ca: NAMES_CA })
+    expect(accepted.authorized).toBe(true)
+    let ours: unknown[] = []
+    await shimConnect({ port, servername: 'localhost', ca: NAMES_CA }, (socket) => { socket.on('secureConnect', () => { const cert = socket.getPeerCertificate(); ours = [cert.subjectaltname, { ...cert.infoAccess }] }) })
+    expect(ours).toEqual(node.names)
+  })
+
   it.each([['TLSv1.3', {}], ['TLSv1.2', { maxVersion: 'TLSv1.2' as const }]])('does a %s handshake and carries data', async (version, extra) => {
     const { port } = await nodeServer(extra)
     const seen = await shimConnect({ port, servername: 'localhost' })

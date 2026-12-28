@@ -81,7 +81,8 @@ describe.skipIf(!hasJspi)('runSpawn', () => {
     parent.send({ type: 'stdin', data: new TextEncoder().encode('world') })
     parent.send({ type: 'stdin-end' })
     await running
-    expect(parent.posts[0]).toEqual({ type: 'started' })
+    expect(parent.posts.slice(0, 2)).toEqual([{ type: 'stdin-ack', bytes: 0 }, { type: 'started' }])
+    expect(parent.posts.reduce((read, post) => post.type === 'stdin-ack' ? read + post.bytes : read, 0)).toBe(11)
     expect(output(parent, 'stdout')).toBe('hello world')
     expect(parent.posts.at(-1)).toEqual({ type: 'exit', code: 0, signal: null })
   })
@@ -250,6 +251,38 @@ describe('runFork', () => {
     expect(returned).toEqual([false, undefined, false, false])
   })
 
+  it('tells the parent which signals the program listens for, with its IPC channel or without one', async () => {
+    for (const leave of [(proc: Record<string, unknown>) => { proc.connected = undefined; proc.send = undefined }, (proc: Record<string, unknown>) => { (proc.disconnect as () => void)() }]) {
+      const scope = fakeScope()
+      const parent = fakeParent()
+      const heard: string[] = []
+      await runFork(forkStart(await orivonPort()), parent, scope, async () => {
+        const proc = scope.process as unknown as Record<string, unknown> & { on: (event: string, listener: (signal: string) => void) => void }
+        leave(proc)
+        proc.on('SIGTERM', (signal) => { heard.push(signal) })
+      })
+      expect(parent.posts).toContainEqual({ type: 'ipc-shim', message: { cmd: 'NODE_ORIVON_SIGNALS', signal: 'SIGTERM', listening: true } })
+      parent.send({ type: 'ipc-shim', message: { cmd: 'NODE_ORIVON_SIGNAL', signal: 'SIGTERM' } })
+      expect(heard).toEqual(['SIGTERM'])
+      await server?.dispose()
+      await disk?.cleanup()
+    }
+  })
+
+  it('ends a child that ran out of work with the exit code its \'exit\' listeners left, as Node does', async () => {
+    for (const [left, code] of [[3, 3], [256, 0], [-1, 255]]) {
+      const scope = fakeScope()
+      const parent = fakeParent()
+      await runFork(forkStart(await orivonPort()), parent, scope, async () => {
+        const proc = scope.process as unknown as { exitCode: number, on: (event: string, listener: () => void) => void }
+        proc.on('exit', () => { proc.exitCode = left as number })
+      })
+      await vi.waitFor(() => { expect(parent.posts).toContainEqual({ type: 'exit', code, signal: null }) })
+      await server?.dispose()
+      await disk?.cleanup()
+    }
+  })
+
   it('sends console output to the parent as stdout and stderr, and keeps the Worker\'s own console', async () => {
     const scope = fakeScope()
     const own: string[] = []
@@ -366,6 +399,18 @@ describe('runFork', () => {
     release()
     await running
     expect(parent.posts).toContainEqual({ type: 'ipc', message: { got: 'early' } })
+  })
+
+  it('delivers a signal to a program that is still at a top-level await, as Node does', async () => {
+    const scope = fakeScope()
+    const parent = fakeParent()
+    const running = runFork(forkStart(await orivonPort()), parent, scope, async () => {
+      const proc = scope.process as unknown as { once: (event: string, listener: () => void) => void }
+      await new Promise<void>((resolve) => { proc.once('SIGTERM', resolve) })
+    })
+    parent.send({ type: 'ipc-shim', message: { cmd: 'NODE_ORIVON_SIGNAL', signal: 'SIGTERM' } })
+    await running
+    expect(parent.posts.at(-1)).not.toMatchObject({ type: 'failed' })
   })
 
   it('delivers a message to a module still loading once it listens, as a top-level await on the first message needs', async () => {

@@ -6,8 +6,9 @@ import { sessionOf } from '../dynamic/index.js'
 import { LinkError } from '../dynamic/linker.js'
 import { MAIN_HANDLE } from '../dynamic/log.js'
 import type { Guest, LocalFamily } from '../types.js'
+import { staticSymbol } from './static-symbols.js'
 
-const STATIC = 'The current instance is not a dynamically-linked instance'
+const STATIC = 'this program is linked statically: it loads no shared library'
 const encoder = new TextEncoder()
 
 /** The text `dlerror` reports, cut to the program's buffer and ended with a zero. */
@@ -24,12 +25,12 @@ function report (guest: Guest, message: string, buffer: number, length: number):
 export const librariesFunctions: LocalFamily = (guest) => ({
   dlopen: (path: number, pathLength: number, flags: number, errorBuffer: number, errorLength: number, libraryPath: number, libraryPathLength: number, handlePtr: number) => {
     const session = sessionOf(guest)
-    if (session === undefined) return report(guest, STATIC, errorBuffer, errorLength)
-    // A null name is the program itself.
+    // A null name is the program itself, which a static one is too.
     if (path === 0) {
       guest.memory.u32(handlePtr, MAIN_HANDLE)
       return E.SUCCESS
     }
+    if (session === undefined) return report(guest, STATIC, errorBuffer, errorLength)
     const opened = session.open(path, pathLength, libraryPath, libraryPathLength, flags)
     if ('message' in opened) return report(guest, opened.message, errorBuffer, errorLength)
     guest.memory.u32(handlePtr, opened.handle)
@@ -37,8 +38,14 @@ export const librariesFunctions: LocalFamily = (guest) => ({
   },
   dlsym: (handle: number, namePtr: number, nameLength: number, errorBuffer: number, errorLength: number, symbolPtr: number) => {
     const session = sessionOf(guest)
-    if (session === undefined) return report(guest, STATIC, errorBuffer, errorLength)
     const name = guest.memory.string(namePtr, nameLength)
+    if (session === undefined) {
+      // 0 is RTLD_DEFAULT.
+      const found = handle >>> 0 === 0 || handle >>> 0 === MAIN_HANDLE ? staticSymbol(guest, name) : undefined
+      if (found === undefined) return report(guest, `failed to resolve symbol: undefined symbol: ${name}`, errorBuffer, errorLength)
+      guest.memory.u32(symbolPtr, found)
+      return E.SUCCESS
+    }
     try {
       // RTLD_DEFAULT is 0: every module.
       if (session.linker.lookup(handle >>> 0, name) === undefined) return report(guest, `failed to resolve symbol: undefined symbol: ${name}`, errorBuffer, errorLength)

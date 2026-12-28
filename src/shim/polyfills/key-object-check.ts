@@ -17,6 +17,20 @@ export function isKeyObject (value: unknown): boolean {
 // Node's name for it, which a bundle would rename where `crypto`'s own `isKeyObject` is in it too.
 Object.defineProperty(isKeyObject, 'name', { value: 'isKeyObject', configurable: true })
 
+const READ_KEY = Symbol.for('orivon.crypto.key-object-of')
+
+type KeyReader = (key: CryptoKey) => object
+
+/** `crypto`'s `webcrypto` says how the material of its `CryptoKey`s is read, as a `KeyObject`. */
+export function registerKeyReader (read: KeyReader): void {
+  ;(globalThis as unknown as Record<symbol, KeyReader | undefined>)[READ_KEY] = read
+}
+
+/** The `KeyObject` of `key`, or `undefined` where no `crypto` that made it can read it. */
+export function keyObjectOf (key: CryptoKey): object | undefined {
+  try { return (globalThis as unknown as Record<symbol, KeyReader | undefined>)[READ_KEY]?.(key) } catch { return undefined }
+}
+
 const REVIVE_KEY = Symbol.for('orivon.crypto.revive-key')
 
 /** Makes the `KeyObject` over the bytes a key crossed a channel as (`../worker/key-transfer.ts`). */

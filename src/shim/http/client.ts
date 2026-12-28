@@ -20,7 +20,8 @@ import { abortError, codedError, connResetError } from '../node-errors.js'
 import { frameHere } from '../uncaught.js'
 import { inFrame, inThisFrame } from '../net/frames.js'
 import { invalidArgType, invalidOption, invalidProperty, outOfRangeError } from '../arg-errors.js'
-import { attachSocket, dumpResponse, nextTick, type ClientSocketState } from './client-socket.js'
+import { attachSocket, dumpResponse, nextTick, responseParser, type ClientSocketState } from './client-socket.js'
+import type { HTTPParser } from '../llhttp/http-parser.js'
 import type { Duplex } from 'stream'
 import { callable } from '../callable-class.js'
 
@@ -37,6 +38,8 @@ const INVALID_PATH = /[^!-ÿ]/
 /** Methods for which Node frames no body unless the caller does. */
 const NO_CHUNKING_BY_DEFAULT = new Set(['GET', 'HEAD', 'DELETE', 'OPTIONS', 'TRACE', 'CONNECT'])
 const MAX_TIMEOUT = 2147483647
+/** A head that says where the body ends. */
+const FRAMED = /\r\n(?:content-length|transfer-encoding):/i
 
 function validateInteger (value: unknown, name: string): void {
   if (typeof value !== 'number') throw invalidArgType(name, 'of type number', value)
@@ -80,7 +83,10 @@ function rewriteForProxiedHttp (request: ClientRequest, options: RequestOptions)
   if (!config || (options.protocol || (agent as Agent).protocol) !== 'http:' || !checkShouldUseProxy(config, options)) return
   if (config.auth) request.setHeader('proxy-authorization', config.auth)
   request.setHeader('proxy-connection', request.shouldKeepAlive ? 'keep-alive' : 'close')
-  const url = new URL(request.path, `http://${String(request.getHeader('host') || 'localhost')}`)
+  // Written after the host as text: a path that begins with `//`, or holds an address, stays a path of that host.
+  const host = String(options.host)
+  const authority = String(request.getHeader('host') || (host.includes(':') ? `[${host}]` : host))
+  const url = new URL(`http://${authority}${request.path.startsWith('/') ? '' : '/'}${request.path}`)
   if (options.port) url.port = String(options.port)
   request.path = url.href
 }
@@ -224,6 +230,7 @@ class HttpClientRequest extends OutgoingMessage {
     if (Array.isArray(headers)) {
       rewriteForProxiedHttp(this, options)
       this._storeHeader(`${this.method} ${this.path} HTTP/1.1\r\n`, headers as string[])
+      if (/\r\nexpect:/i.test(String(this._header))) this.flushHeaders()
       return
     }
     if (headers) for (const [name, value] of Object.entries(headers as Record<string, string>)) this.setHeader(name, value)
@@ -292,6 +299,23 @@ class HttpClientRequest extends OutgoingMessage {
     this.observed.sent(this.method, `${this.protocol}//${host}${this.path}`, pairs)
   }
 
+  /**
+   * A body its head does not delimit is read by the server as the next request on the connection, so it is framed
+   * whatever the method. A CONNECT's bytes are the tunnel's. A head already sent cannot be mended.
+   */
+  protected override frameBody (length: number | null): void {
+    const head = String(this._header)
+    if (this.chunkedEncoding || this.method === 'CONNECT' || FRAMED.test(head)) return
+    if (this._headerSent) throw codedError(Error, 'ERR_HTTP_BODY_NOT_ALLOWED', 'Adding content for this request method or response status is not allowed.')
+    if (length === null) this.chunkedEncoding = true
+    else this._contentLength = length
+    this._header = `${head.slice(0, -2)}${length === null ? 'Transfer-Encoding: chunked' : `Content-Length: ${String(length)}`}\r\n\r\n`
+  }
+
+  protected override emptyWriteSendsHead (): boolean {
+    return this.chunkedEncoding || this.method === 'CONNECT' || FRAMED.test(String(this._header))
+  }
+
   override _implicitHeader (): void {
     if (this._header !== null) throw headersSentError('write')
     this._storeHeader(`${this.method} ${this.path} HTTP/1.1\r\n`)
@@ -318,8 +342,17 @@ class HttpClientRequest extends OutgoingMessage {
 
   private socketAssigned (socket: PooledSocket | undefined, error: Error | undefined): void {
     if (!this.destroyed && !error && socket !== undefined) {
-      attachSocket(this, socket)
-      return
+      let parser: HTTPParser | undefined
+      try {
+        parser = responseParser(this)
+      } catch (cause) {
+        // A page whose policy refuses WebAssembly: the request fails by the engine's own name for it.
+        error = cause as Error
+      }
+      if (parser !== undefined) {
+        attachSocket(this, socket, parser)
+        return
+      }
     }
     this.destroyed = true
     const settle = (cause: Error | null | undefined): void => {

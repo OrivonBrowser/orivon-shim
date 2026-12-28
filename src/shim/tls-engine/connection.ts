@@ -2,6 +2,7 @@
 // what OpenSSL has to send goes back out, and the plaintext side is shaped as an `orivon.net` TcpSocket, so
 // `net.Socket` drives it as it drives any handle.
 
+import { kHandleRef } from '../net/handle-ref.js'
 import { Buffer } from 'buffer'
 import type { TcpSocket } from '../../contracts/handles.js'
 import { systemError } from '../node-errors.js'
@@ -37,6 +38,8 @@ export interface ConnectionEvents {
 export type VerifyMode = 0 | 1 | 2
 
 const HIGH_WATER_MARK = 64 * 1024
+/** The calls that run OpenSSL over a connection and report through `SSL_get_error`. */
+const SSL_RUNS: ReadonlySet<string> = new Set(['handshake', 'read', 'write', 'shutdown', 'renegotiate'])
 
 export class TlsConnection {
   readonly engine: TlsEngine
@@ -90,7 +93,14 @@ export class TlsConnection {
   hold (context: unknown): void { this.contexts.push(contextState(context)) }
 
   call (name: string, ...args: number[]): number {
-    return this.freed ? -1 : this.engine.call(name, this.handle, ...args)
+    if (this.freed) return -1
+    this.freshErrors(name)
+    return this.engine.call(name, this.handle, ...args)
+  }
+
+  /** OpenSSL answers for a connection by its one error queue, so what another left there is dropped before it runs. */
+  private freshErrors (name: string): void {
+    if (SSL_RUNS.has(name)) this.engine.clearErrors()
   }
 
   bytes (name: string, ...args: number[]): Buffer | undefined {
@@ -103,7 +113,9 @@ export class TlsConnection {
 
   /** `bytes` copied into the module for one call that takes `(connection, pointer, length)`. */
   give (name: string, bytes: Uint8Array): number {
-    return this.freed ? -1 : this.engine.withBytes(bytes, (pointer, length) => this.engine.call(name, this.handle, pointer, length))
+    if (this.freed) return -1
+    this.freshErrors(name)
+    return this.engine.withBytes(bytes, (pointer, length) => this.engine.call(name, this.handle, pointer, length))
   }
 
   get isHandshaken (): boolean { return this.handshaken }
@@ -354,6 +366,7 @@ export class TlsConnection {
       }),
       closed: this.closed,
       close: async () => { await this.close() },
+      [kHandleRef]: (held: boolean) => { this.transport.hold(held) },
       // Nothing more is sent after it, a close_notify included.
       ...(this.transport.reset === undefined ? {} : { reset: async () => { this.shutdownSent = true; await this.transport.reset?.() } }),
       setNoDelay: this.transport.setNoDelay,

@@ -7,13 +7,14 @@ import type { PathError } from '../wasi/fds.js'
 import type { SocketNet } from '../wasi-p2/addresses.js'
 import { shareBytes } from '../wasix/shared-bytes.js'
 import { LEAST_BYTES } from '../wasix/shared-reads.js'
-import { servedFilesFs } from './served-files-fs.js'
+import { LaterFiles } from './later-files.js'
+import { servedFilesFs, type Later } from './served-files-fs.js'
 import type { StoreFs } from '../fs/link-store.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { E } from '../wasix/errno.js'
 import { placedFunctions } from '../wasix/casts-table.js'
 import { asksForPreemption } from '../wasix/preempt-checks.js'
-import { programOf } from '../wasix/kernel/programs/index.js'
+import { keepProgram, programOf } from '../wasix/kernel/programs/index.js'
 import { digestOf, prepareProgram } from '../wasix/kernel/programs/prepare.js'
 import { isRunnable } from '../wasix/kernel/programs/runnable.js'
 import { readModuleInfo } from '../wasix/module-info.js'
@@ -141,6 +142,14 @@ async function filesOf ({ files, filesAhead }: SpawnStart, ahead: Ahead | undefi
   return filesAhead === true ? [...files ?? [], ...await ahead?.files() ?? []] : files
 }
 
+/** What is fetched as it is opened, the ones the list names fetched before. */
+function laterOf ({ later, packs = [], ahead, env }: SpawnStart): Later | undefined {
+  if (later === undefined) return undefined
+  const fetched = new LaterFiles({ log: env['ORIVON_FILES_LOG'] === '1' })
+  if (ahead !== undefined) void fetched.ahead([...later, ...packs], ahead)
+  return { files: later, fetched }
+}
+
 /** Runs the program, then lingers: the caller closes this Worker as soon as this returns. */
 export async function runThreaded (start: SpawnStart, program: Threaded, parent: ParentChannel, wasm: typeof WebAssembly, ahead?: Ahead): Promise<void> {
   await run(start, program, parent, wasm, ahead)
@@ -166,7 +175,9 @@ async function run (start: SpawnStart, program: Threaded, parent: ParentChannel,
 
   const own = orivon.fs as StoreFs
   const disk = picks?.fs(own) ?? own
-  const held = await ahead?.take(start, { orivon, fs: disk, input, folder }, kept)
+  // Made once: it begins to fetch.
+  const later = laterOf(start)
+  const held = await ahead?.take(start, { orivon, fs: disk, input, folder, later }, kept)
   if (held !== undefined) {
     kept.settled()
     const { made } = await (ahead as Ahead).ready()
@@ -181,12 +192,13 @@ async function run (start: SpawnStart, program: Threaded, parent: ParentChannel,
   let made: Ready['made'] | undefined
   try {
     const files = await filesOf(start, ahead)
-    const kernel = family.open({ fs: files === undefined ? disk : servedFilesFs(disk, files, folder), net: orivon.net as unknown as SocketNet | undefined, input }, wasm)
+    const kernel = family.open({ fs: files === undefined && later === undefined ? disk : servedFilesFs(disk, files ?? [], folder, later), net: orivon.net as unknown as SocketNet | undefined, input }, wasm)
     stamp('its kernel is made')
     // Prepared here and not by the page, whose thread the rewrite and the digest would hold.
     const ready = await readied(program, wasm, start.returnPrepared === true, asksForPreemption(Object.entries(start.env).map(([name, value]) => `${name}=${value}`), start.terminal !== undefined), ahead)
     made = ready.made
     const loaded = await programOf(kernel, program.path, ready.bytes, program.prepared ?? made)
+    keepProgram(kernel, program.path, ready.bytes)
     stamp('compiled')
     await family.run(loaded, start.args)
   } catch (error) {

@@ -51,6 +51,21 @@ async function run (command: string, args: readonly string[] = [], options: Spaw
   return { out, code, ...(error === undefined ? {} : { error }) }
 }
 
+describe('a shell the site may serve', () => {
+  it('is asked for again after a request that got no answer', async () => {
+    const answered = globalThis.fetch
+    let asked = 0
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (new URL(url).pathname === '/bin/dash' && ++asked === 1) throw new TypeError('the network changed')
+      return await answered(url)
+    })
+    await run('dash', ['-c', 'echo one'])
+    const after = asked
+    await run('dash', ['-c', 'echo two'])
+    expect(asked).toBeGreaterThan(after)
+  })
+})
+
 describe('a system program by its path', () => {
   // The stand-in disk is the host's.
   it.skipIf(process.platform === 'win32')('runs as spawn and exec find it', async () => {
@@ -89,6 +104,12 @@ describe('a script started by its path', () => {
     expect(await run('hello', ['path'], { env: { PATH: `${VIRTUAL_ROOT}/tools:/bin` } })).toEqual({ out: 'hello path\n', code: 0 })
     expect((await run('tools/strict.sh')).out).toBe(`${VIRTUAL_ROOT}/tools/strict.sh\n`)
     expect(await new Promise((done) => exec('./tools/hello exec', (_error, out) => done(String(out))))).toBe('hello exec\n')
+  })
+
+  it('never looks a bare name up in the working folder of a child given no PATH', async () => {
+    await promises.writeFile('lurking', '#!/bin/sh\necho ran\n')
+    expect(await run('lurking', [], { env: {} })).toMatchObject({ out: '', error: 'ENOENT' })
+    expect((await run('lurking', [], { env: { PATH: '' } })).out).toBe('ran\n')
   })
 
   it('runs a script the site serves', async () => {

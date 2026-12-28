@@ -10,6 +10,7 @@ import { Agent } from '../agent.js'
 import { createFakeTcpSocket, type FakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
 import { httpLifecycleSuite } from '../../tests/support/http-lifecycle-suite.js'
 import { PageBuffer } from '../../tests/support/page-buffer.js'
+import { forgetLlhttpEngine, refuseSynchronousStart } from '../../llhttp/engine.js'
 
 const enc = new TextEncoder()
 const dec = new TextDecoder()
@@ -221,5 +222,60 @@ describe('request objects reach the caller the Node way', () => {
     fake.push(enc.encode('HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc'))
     await new Promise<void>((resolve) => req.once('close', () => resolve()))
     await vi.waitFor(() => expect(fake.closed()).toBe(true))
+  })
+})
+
+describe('the head of a request', () => {
+  it.each([
+    ['pairs', [['Host', 'example.com'], ['Expect', '100-continue'], ['Content-Length', '3']]],
+    ['a flat list', ['Host', 'example.com', 'Expect', '100-continue', 'Content-Length', '3']]
+  ])('goes at once for Expect: 100-continue when the headers are %s', async (_form, headers) => {
+    const { fake, http } = over()
+    const req = http.request({ host: 'example.com', method: 'PUT', path: '/big', headers: headers as never })
+    await vi.waitFor(() => expect(written(fake)).toContain('Expect: 100-continue'))
+    req.on('error', () => {})
+    req.destroy()
+    req.on('error', () => {})
+    req.destroy()
+  })
+
+  it('is not sent by an empty write while the body has no framing, so a body can still follow', async () => {
+    const { fake, http } = over()
+    const req = http.request({ host: 'example.com', method: 'GET', path: '/' })
+    req.write('')
+    req.end('abc')
+    await vi.waitFor(() => expect(written(fake)).toContain('Content-Length: 3\r\n\r\nabc'))
+    req.on('error', () => {})
+    req.destroy()
+  })
+
+  it('goes with an empty write when the body is chunked', async () => {
+    const { fake, http } = over()
+    const req = http.request({ host: 'example.com', method: 'POST', path: '/' })
+    req.write('')
+    await vi.waitFor(() => expect(written(fake)).toContain('Transfer-Encoding: chunked\r\n\r\n'))
+    req.on('error', () => {})
+    req.destroy()
+  })
+})
+
+describe('a host that refuses to start the HTTP parser', () => {
+  it('fails the request by name, closes it and destroys its socket', async () => {
+    const { fake, calls, http } = over()
+    forgetLlhttpEngine()
+    refuseSynchronousStart(true)
+    try {
+      const events: string[] = []
+      const req = http.request({ host: 'example.com', path: '/' })
+      req.on('error', (error: Error & { code?: string }) => events.push(`error ${String(error.message.includes('WebAssembly'))}`))
+      req.on('close', () => events.push('close'))
+      req.end()
+      await vi.waitFor(() => expect(events).toEqual(['error true', 'close']))
+      expect(req.destroyed).toBe(true)
+      // A socket given up before its dial opens nothing; a handle that was opened is closed.
+      await vi.waitFor(() => expect(calls.length === 0 || fake.closed()).toBe(true))
+    } finally {
+      forgetLlhttpEngine()
+    }
   })
 })

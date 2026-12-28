@@ -94,3 +94,16 @@ export function infoAccessText (value: Uint8Array): string | undefined {
     throw error
   }
 }
+
+/** The `infoAccess` of a legacy object: Node's `translatePeerCertificate` turns the text into lists by method. */
+export function translateInfoAccess (text: string | undefined): Record<string, string[]> | undefined {
+  if (text === undefined) return undefined
+  const out: Record<string, string[]> = Object.create(null) as Record<string, string[]>
+  text.replace(/([^\n:]*):([^\n]*)(?:\n|$)/g, (_all, key: string, value: string) => {
+    const entry = value.charCodeAt(0) === 0x22 ? JSON.parse(value) as string : value
+    if (key in out) out[key]!.push(entry)
+    else out[key] = [entry]
+    return ''
+  })
+  return out
+}

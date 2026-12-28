@@ -64,7 +64,8 @@ export async function fileResponse (deps: FileDeps, path: string, type = typeOfP
   return answer
 }
 
-/** The path a `file:` address names, its escapes read. */
+/** The path a `file:` address names, its escapes read. As in Chromium, one with an encoded `/` or NUL names none. */
 export function pathOfFileUrl (url: URL): string {
+  if (/%(2f|00)/i.test(url.pathname)) throw missing()
   try { return decodeURIComponent(url.pathname) } catch { return url.pathname }
 }

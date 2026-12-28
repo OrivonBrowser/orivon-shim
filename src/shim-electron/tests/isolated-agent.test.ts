@@ -2,6 +2,7 @@
 // forms, and where its links take a window or a view. The document here is the test DOM's, which runs no attribute, as a
 // browser under the site's policy does not.
 
+import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { renameLocation } from '../isolated-location.js'
 import { RUNTIME_GLOBAL } from '../seams.js'
@@ -22,13 +23,13 @@ interface Shown {
 }
 
 /** An app whose window, or a view of it, shows `body` as a `data:` page; every `http` address is one its handler makes. */
-async function show (body: string, where: 'window' | 'view' = 'window', options: object = {}): Promise<Shown> {
+async function show (body: string, where: 'window' | 'view' = 'window', options: object = {}, webPreferences: object = {}): Promise<Shown> {
   const code = `(() => {
     const { app, BrowserWindow, WebContentsView, protocol } = ${RUNTIME_GLOBAL}.runtime.require('electron')
     app.whenReady().then(async () => {
       protocol.handle('http', async (request) => answerOf(request.method + ' ' + request.url + ' ' + await request.text()))
-      const win = new BrowserWindow()
-      const held = where === 'view' ? new WebContentsView() : win
+      const win = new BrowserWindow(where === 'view' ? {} : { webPreferences })
+      const held = where === 'view' ? new WebContentsView({ webPreferences }) : win
       if (where === 'view') win.contentView.addChildView(held)
       const contents = window.contents = held.webContents
       for (const name of ['did-start-loading', 'did-navigate', 'did-navigate-in-page', 'will-navigate', 'dom-ready']) contents.on(name, (event, url) => log(typeof url === 'string' ? name + ' ' + url.slice(0, 60) : name))
@@ -43,8 +44,9 @@ async function show (body: string, where: 'window' | 'view' = 'window', options:
     Object.assign(held.view, {
       where,
       options,
+      webPreferences,
       first: `data:text/html,${encodeURIComponent(body)}`,
-      answerOf: (text: string) => { site.log.push(`handler ${text}`); return new Response(`<title>${text.slice(0, 20)}</title>`, { headers: { 'content-type': 'text/html' } }) }
+      answerOf: (text: string) => { site.log.push(`handler ${text}`); if (text.includes('/moved.js ')) return new Response(null, { status: 302, headers: { location: 'http://else.test/a.js' } }); if (text.includes('.js ')) return new Response('window.ran = (window.ran || []).concat(location.pathname || 1)', { headers: { 'content-type': 'text/javascript' } }); return new Response(`<title>${text.slice(0, 20)}</title>`, { headers: { 'content-type': 'text/html' } }) }
     })
     frames = openIsolatedFrames(held, opened)
   })
@@ -53,6 +55,28 @@ async function show (body: string, where: 'window' | 'view' = 'window', options:
   return { log: site.log, frames: made, contents: (tab.view as unknown as { contents: Contents }).contents, page: () => made.opened.at(-1) as HeldPage }
 }
 const later = async (): Promise<void> => { await new Promise<void>((resolve) => { setTimeout(resolve, 40) }) }
+
+describe('a script of an isolated page with an `integrity`', () => {
+  it('runs only where the bytes the address answered meet it', async () => {
+    const good = createHash('sha384').update('window.ran = (window.ran || []).concat(location.pathname || 1)').digest('base64')
+    const { contents } = await show(`<script>document.addEventListener("error", () => { window.refused = true }, true)</script><script src="http://made.test/a.js" integrity="sha384-${good}"></script><script src="http://made.test/b.js" integrity="sha384-${'A'.repeat(64)}"></script>`)
+    expect(await contents.executeJavaScript('[window.ran.length, window.refused === true]')).toEqual([1, true])
+  })
+})
+
+describe('the policy of an isolated page', () => {
+  it('lets run what a browser would: the script its nonce names, and neither another inline one nor an attribute', async () => {
+    const { contents } = await show(`<meta http-equiv="Content-Security-Policy" content="script-src 'nonce-n1' 'unsafe-eval' http://made.test"><script nonce="n1">window.ran = ['named']</script><script>window.ran.push('injected')</script><button onclick="window.ran.push('attribute')">x</button>`)
+    expect(await contents.executeJavaScript('document.querySelector("button").click(), window.ran')).toEqual(['named'])
+  })
+})
+
+describe('a script address that redirects', () => {
+  it('runs only where the policy takes the address it led to', async () => {
+    const { contents } = await show(`<meta http-equiv="Content-Security-Policy" content="script-src http://made.test 'unsafe-eval'"><script src="http://made.test/moved.js"></script><script src="http://made.test/own.js"></script>`)
+    expect(await contents.executeJavaScript('window.ran.length')).toBe(1)
+  })
+})
 
 describe('an `on...` attribute of an isolated page', () => {
   it('runs as the browser runs it: event, the names of its element and of what its scripts define', async () => {
@@ -165,5 +189,12 @@ describe('an isolated page of a view', () => {
     await expect(contents.executeJavaScript('1')).rejects.toThrow()
     await contents.loadURL('data:text/html,<title>again</title>')
     expect(contents.getTitle()).toBe('again')
+  })
+})
+
+describe('a window made with `javascript: false`', () => {
+  it('runs none of a page\'s scripts or attributes, and still what main asks', async () => {
+    const { contents } = await show('<script>window.ran = 1</script><button onclick="window.ran = 2">x</button>', 'view', {}, { javascript: false })
+    expect(await contents.executeJavaScript('document.querySelector("button").click(), typeof window.ran')).toBe('undefined')
   })
 })

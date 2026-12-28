@@ -7,6 +7,7 @@ import type * as nodeNet from 'node:net'
 import { connectViaRealSocket } from '../../tests/support/real-tcp-connect.js'
 import { listenViaRealSocket } from '../../tests/support/real-tcp-listen.js'
 import type { Orivon } from '../../../contracts/capability-api.js'
+import { kHandleRef } from '../../net/handle-ref.js'
 import * as certs from './fixtures/certs.js'
 
 type Tls = typeof nodeTls
@@ -111,22 +112,66 @@ describe('a TLSSocket\'s members beside Node\'s', () => {
     expect((ours[1] as unknown[])[1]).toBe('other.example')
   })
 
-  it('setKeyCert from ALPNCallback changes the certificate of that connection', async () => {
+  // Under TLS 1.2 the certificate is chosen before ALPNCallback runs, under TLS 1.3 after it.
+  const RSA = { key: certs.OTHER_KEY, cert: certs.OTHER_CERT }
+  const EC = { key: certs.EC_KEY, cert: certs.EC_CERT }
+  it.each([
+    ['TLSv1.3', 'another', PAIR, RSA], ['TLSv1.2', 'another', PAIR, RSA],
+    ['TLSv1.3', 'an EC', EC, EC], ['TLSv1.2', 'an EC', EC, EC],
+    ['TLSv1.3', 'an EC in place of an RSA', PAIR, EC], ['TLSv1.2', 'an EC in place of an RSA', PAIR, EC]
+  ] as const)('setKeyCert from ALPNCallback under %s gives that connection %s certificate as Node does', async (version, _name, first, next) => {
     const [node, ours] = await both(async (tls) => {
       const server = tls.createServer({
-        ...PAIR,
+        ...first,
         ALPNCallback (this: any, { protocols }: { protocols: string[] }) {
-          this.setKeyCert({ key: certs.OTHER_KEY, cert: certs.OTHER_CERT })
+          this.setKeyCert(next)
           return protocols[0]
         }
-      } as never, (socket) => { socket.end() })
+      } as never, (socket) => { socket.on('error', () => {}); socket.end() })
+      server.on('tlsClientError', () => {})
       const port = await listen(server)
-      return await new Promise((resolve) => {
-        const client = tls.connect({ ...ENGINE, port, host: '127.0.0.1', servername: 'localhost', rejectUnauthorized: false, ALPNProtocols: ['a'] }, () => { resolve(client.getPeerCertificate().subject.CN) })
-        client.on('error', (error: NodeJS.ErrnoException) => { resolve(error.code) })
-      })
+      const seen: unknown[] = []
+      for (let visit = 0; visit < 2; visit++) {
+        seen.push(await new Promise((resolve) => {
+          const client = tls.connect({ ...ENGINE, maxVersion: version, port, host: '127.0.0.1', servername: 'localhost', rejectUnauthorized: false, ALPNProtocols: ['a'] }, () => { resolve(client.getPeerCertificate().fingerprint256) })
+          client.on('error', (error: NodeJS.ErrnoException) => { resolve(error.code) })
+        }))
+      }
+      return seen
     })
     expect(ours).toEqual(node)
+  })
+})
+
+describe('unref() of a socket on the shim\'s own TLS', () => {
+  it('releases the connection under it, one the shim dialled or a stream it was given', async () => {
+    const port = await listen(nodeTls.createServer(PAIR, (socket) => { socket.on('error', () => {}) }))
+    const held: boolean[] = []
+    const dial = connectViaRealSocket()
+    ;(globalThis as unknown as { orivon: { net: { connect: unknown } } }).orivon.net.connect = async (options: Parameters<typeof dial>[0]) =>
+      Object.assign(await dial(options), { [kHandleRef]: (value: boolean) => { held.push(value) } })
+    const secured = async (socket: nodeTls.TLSSocket): Promise<void> => { await new Promise((resolve, reject) => { socket.once('secureConnect', resolve); socket.once('error', reject) }) }
+
+    const dialled = shim.connect({ port, host: '127.0.0.1', rejectUnauthorized: false, ...ENGINE })
+    await secured(dialled)
+    held.length = 0
+    dialled.unref()
+    dialled.ref()
+    expect(held).toEqual([false, true])
+    dialled.destroy()
+
+    const under = (await import('../../net/net.js')).connect(port, '127.0.0.1')
+    const released: string[] = []
+    const real = { ref: under.ref.bind(under), unref: under.unref.bind(under) }
+    under.ref = () => { released.push('ref'); return real.ref() }
+    under.unref = () => { released.push('unref'); return real.unref() }
+    const wrapped = shim.connect({ socket: under as never, rejectUnauthorized: false, ...ENGINE })
+    await secured(wrapped)
+    expect(released).toEqual([])
+    wrapped.unref()
+    wrapped.ref()
+    expect(released).toEqual(['unref', 'ref'])
+    wrapped.destroy()
   })
 })
 

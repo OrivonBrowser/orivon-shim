@@ -7,6 +7,8 @@
 import { dirname, isAbsolute, join, parse } from 'path/posix'
 import { doMkdir, doReaddir, doReadlink, doStat, doSymlink, doUnlink, doUtimes } from './core.js'
 import { doCopyFile } from './copy.js'
+import { isPicked } from './sync-target.js'
+import { learnCopyPlaces, sameFile } from './picked.js'
 import { validatedPath } from './copy-arguments.js'
 import {
   cpError, dirToNonDirError, existsError, guestResolve, intoSelfError, isSrcSubdir, linkTarget, nonDirToDirError, samePathError, validateCpOptions,
@@ -45,7 +47,10 @@ async function checkPaths (src: string, dest: string, opts: ResolvedCpOptions): 
   const srcStat = await doStat(src, syscall)
   const destStat = await statOrMissing(dest, syscall)
   if (destStat !== undefined) {
-    if (areIdentical(srcStat, destStat)) throw samePathError(dest)
+    const picked = isPicked(src) && isPicked(dest)
+    if (picked && srcStat.isDirectory() === destStat.isDirectory()) await learnCopyPlaces(src, dest, srcStat.isDirectory())
+    // What was just found of two picks is not in the stats taken before it.
+    if (areIdentical(srcStat, destStat) || (picked && sameFile(src, dest))) throw samePathError(dest)
     if (srcStat.isDirectory() && !destStat.isDirectory()) throw dirToNonDirError(src, dest)
     if (!srcStat.isDirectory() && destStat.isDirectory()) throw nonDirToDirError(src, dest)
   }
@@ -72,8 +77,31 @@ async function checkParentPaths (src: string, srcStat: NodeStats, dest: string):
   }
 }
 
+/** The list of picks is above a picked folder: it is there, and nothing can stat it. */
+async function hasNoParent (dest: string): Promise<boolean> {
+  try {
+    return await statOrMissing(dirname(dest), 'stat') === undefined
+  } catch (error) {
+    if ((error as { code?: string }).code === 'EACCES' && isPicked(dest)) return false
+    throw error
+  }
+}
+
+/**
+ * The names under a picked folder, read before anything is written. Two picks may be of one folder, or of a folder and
+ * one inside it, and nothing tells: a copy read as it goes would then copy what it had just written, without end.
+ */
+async function listTree (src: string, opts: ResolvedCpOptions, listed: Map<string, string[]>): Promise<void> {
+  const names = await doReaddir(src, undefined, 'opendir') as string[]
+  listed.set(src, names)
+  for (const name of names) {
+    const from = join(src, name)
+    if (await isFolder(from)) await listTree(from, opts, listed)
+  }
+}
+
 async function checkParentDir (destStat: NodeStats | undefined, src: string, dest: string, opts: ResolvedCpOptions): Promise<void> {
-  if (await statOrMissing(dirname(dest), 'stat') === undefined) await doMkdir(dirname(dest), { recursive: true })
+  if (await hasNoParent(dest)) await doMkdir(dirname(dest), { recursive: true })
   await getStatsForCopy(destStat, src, dest, opts)
 }
 
@@ -88,8 +116,8 @@ async function getStatsForCopy (destStat: NodeStats | undefined, src: string, de
 /** A file: copied to a destination that is not there, or, where there is one, over it after it is removed (`force`), left alone, or an error (`errorOnExist`). */
 async function onFile (destStat: NodeStats | undefined, src: string, dest: string, opts: ResolvedCpOptions): Promise<void> {
   if (destStat !== undefined) {
-    if (opts.force) await doUnlink(dest)
-    else if (opts.errorOnExist) throw existsError(dest)
+    // A picked file is written over where it is: its pick removes no file of its own, and it may be the source.
+    if (opts.force) { if (!isPicked(dest)) await doUnlink(dest) } else if (opts.errorOnExist) throw existsError(dest)
     else return
   }
   await doCopyFile(src, dest, opts.mode)
@@ -102,7 +130,7 @@ async function onFile (destStat: NodeStats | undefined, src: string, dest: strin
 
 async function onDir (destStat: NodeStats | undefined, src: string, dest: string, opts: ResolvedCpOptions): Promise<void> {
   if (destStat === undefined) await doMkdir(dest, undefined)
-  for (const name of await doReaddir(src, undefined, 'opendir') as string[]) {
+  for (const name of opts.listed?.get(src) ?? await doReaddir(src, undefined, 'opendir') as string[]) {
     const [from, to] = [join(src, name), join(dest, name)]
     const checked = await checkPaths(from, to, opts)
     if (!checked.skipped) await getStatsForCopy(checked.destStat, from, to, opts)
@@ -157,5 +185,11 @@ export async function doCp (src: PathLike, dest: PathLike, options?: CpOptions |
   const checked = await checkPaths(from, to, opts)
   if (checked.skipped) return
   await checkParentPaths(from, checked.srcStat as NodeStats, to)
-  await checkParentDir(checked.destStat, from, to, opts)
+  let copying: ResolvedCpOptions = opts
+  if (opts.recursive && isPicked(from) && isPicked(to) && (checked.srcStat as NodeStats).isDirectory()) {
+    const listed = new Map<string, string[]>()
+    await listTree(from, opts, listed)
+    copying = { ...opts, listed }
+  }
+  await checkParentDir(checked.destStat, from, to, copying)
 }
