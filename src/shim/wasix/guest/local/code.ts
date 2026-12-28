@@ -165,7 +165,7 @@ export const codeFunctions: LocalFamily = (guest: Guest) => {
     const { arena } = guest.run
     // A program that shares memory with others reaches it at the addresses of the arena, and so may the code it makes.
     const own = arena === undefined || !reachesMemory(bytes) ? bytes : addArena(bytes)
-    const followed = followMemoryGrowth(own) as Uint8Array<ArrayBuffer>
+    const followed = followMemoryGrowth(own, guest.run.info.sizePage) as Uint8Array<ArrayBuffer>
     const module = new guest.wasm.Module(followed)
     // The engine has a copy of its own. `bytes` is read once more below.
     if (followed !== bytes) giveBack(followed)

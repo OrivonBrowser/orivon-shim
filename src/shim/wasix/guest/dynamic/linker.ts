@@ -6,6 +6,7 @@
 import { NULL_PAGE } from '../asyncify.js'
 import { armCasts } from '../casts.js'
 import { ARENA_IMPORT } from '../../arena/layout.js'
+import { dataOf, growMemory, STACK_SIZE } from '../../memory-size.js'
 import type { FunctionType, ImportInfo, ModuleInfo } from '../../module-info.js'
 import { isInvoke } from '../exceptions.js'
 import type { Link } from '../link.js'
@@ -15,8 +16,6 @@ import { ModuleSymbols, sameType, Symbol as Flags } from './module-symbols.js'
 import { HEADER_NAMES } from './header-names.js'
 
 const PAGE = 65536
-/** The stack of a program that loads libraries, which the host places after its data: what Wasmer gives it. */
-export const STACK_SIZE = 8 * 1024 * 1024
 
 export class LinkError extends Error {}
 
@@ -137,8 +136,9 @@ export class Linker {
     // also starts the data past the slots a table can hold, so that the address of a function and of data differ.
     this.#stackLow = NULL_PAGE
     this.#stackHigh = STACK_SIZE
-    this.#memoryBase = align(STACK_SIZE, Math.max(2 ** dynamic.memoryAlignment, PAGE))
-    this.#heapBase = align(this.#memoryBase + dynamic.memorySize, 16)
+    const { memoryBase, heapBase } = dataOf(dynamic)
+    this.#memoryBase = memoryBase
+    this.#heapBase = heapBase
 
     const table = info.imports.find((entry) => entry.kind === 'table')
     const limits = table?.kind === 'table' ? table.limits : { minimum: 0, maximum: undefined }
@@ -221,7 +221,7 @@ export class Linker {
   #place (info: ModuleInfo): Placement {
     const dynamic = info.dynamic as NonNullable<ModuleInfo['dynamic']>
     let memoryBase = 0
-    if (dynamic.memorySize > 0) memoryBase = this.#memory.grow(Math.ceil(dynamic.memorySize / PAGE)) * PAGE
+    if (dynamic.memorySize > 0) memoryBase = growMemory(this.#memory, Math.ceil(dynamic.memorySize / PAGE), this.#main.symbols.info.sizePage) * PAGE
     return { memoryBase, tableBase: this.#placeSlots(dynamic.tableSize, 2 ** dynamic.tableAlignment) }
   }
 

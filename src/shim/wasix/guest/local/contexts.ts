@@ -4,6 +4,7 @@
 
 import { beginRewind, beginUnwind, endUnwind, stackRoom, State, type LinkedStack, type StackRoom } from '../asyncify.js'
 import { direct } from '../direct.js'
+import { growMemory } from '../../memory-size.js'
 import { reentrant, stackState, switcher, unwinding } from '../reentry.js'
 import { LeftStack } from './preempt.js'
 import type { Guest, ImportFunction, LocalFamily } from '../types.js'
@@ -237,7 +238,8 @@ export class Contexts {
     if (reused !== undefined) return reused
     const size = this.allocated < LARGE_STACKS ? LARGE_STACK : SMALL_STACK
     try {
-      const low = this.guest.run.memory.grow(size / PAGE) * PAGE
+      const { memory, info } = this.guest.run
+      const low = growMemory(memory, size / PAGE, info.sizePage) * PAGE
       this.allocated++
       return { low, high: low + size }
     } catch {

@@ -280,10 +280,17 @@ export function importedFunctions (bytes: Uint8Array, found: Section | undefined
   for (let index = 0; index < count; index++) {
     reader.skipName()
     reader.skipName()
-    const kind = reader.byte()
-    if (kind === 0) { functions++; reader.unsigned() } else if (kind === 1) { reader.value(); reader.limits() } else if (kind === 2) reader.limits()
-    else if (kind === 3) { reader.value(); reader.byte() } else if (kind === 4) { reader.byte(); reader.unsigned() } else throw new Unknown()
+    if (importKind(reader) === 0) functions++
   }
   return functions
+}
+
+/** Reads past what an import is, and tells its kind. */
+export function importKind (reader: Reader): number {
+  const kind = reader.byte()
+  if (kind === 0) reader.unsigned()
+  else if (kind === 1) { reader.value(); reader.limits() } else if (kind === 2) reader.limits()
+  else if (kind === 3) { reader.value(); reader.byte() } else if (kind === 4) { reader.byte(); reader.unsigned() } else throw new Unknown()
+  return kind
 }
 
