@@ -32,7 +32,7 @@ describe('the memory of programs that have ended', () => {
     const result = await runProgram(program, { guestSource, files: { 'thread-side.wasm': program }, args: ['thread-side', 'children', '24'], deepStack: false })
     clearInterval(watch)
     expect(result.stdout).toBe('done\n')
-    // Twenty-four children of 100 MB held at once would be 2400 more. A system may take its time to count one as gone.
-    expect(most - before).toBeLessThan(1200)
+    // Twenty-four children of 100 MB held at once would be 2400 more. A system may take its time to count one as gone; Linux takes none.
+    expect(most - before).toBeLessThan(process.platform === 'linux' ? 500 : 1200)
   })
 })

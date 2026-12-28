@@ -1,22 +1,27 @@
 // What makes an isolate collect (kernel/reclaim.ts says why), used by the kernel and by a guest.
 
 /**
- * An engine begins a collection once buffers took 64 MB since the last one, and works at it the harder the more they took. On Windows
- * 65 and 130 MB gave no memory of ended programs back, 260 at times, and 520 every time (`tests/ended-memory.test.ts`).
+ * An engine begins a collection once buffers took 64 MB since the last one, and works at it the harder the more they took. With
+ * 1 GiB, 24 ended programs of 100 MB came to 130 MB at their highest on Linux; with 520 MB, to 650 and up to 1,250. The second
+ * is for a computer that has not that much to give at the moment: on Windows 65 and 130 MB gave nothing back, and 520 did every
+ * time (`tests/ended-memory.test.ts`).
  */
-const ENOUGH = 520 * 1024 * 1024
+const ENOUGH = [1024 * 1024 * 1024, 520 * 1024 * 1024]
 
 /** With the option and the method the compiler's library of this package does not know yet. */
 const Resizable = ArrayBuffer as unknown as new (length: number, options: { maxByteLength: number }) => ArrayBuffer & { transfer?: (length: number) => ArrayBuffer }
 
 /** The engine collects in steps, between other tasks: where nothing goes on any more, it may stop halfway. */
 export function collectSoon (): void {
-  try {
-    // Its pages are never touched, so they cost address space and no memory. One that may be resized has pages of its own from
-    // the system: an ordinary one comes from malloc, which on macOS hands a block of before out again and fills it with zeros.
-    // Given back at once: Windows counts all of it as used for as long as it is held, for each isolate that does this.
-    new Resizable(ENOUGH, { maxByteLength: ENOUGH }).transfer?.(0)
-  } catch {}
+  for (const length of ENOUGH) {
+    try {
+      // Its pages are never touched, so they cost address space and no memory. One that may be resized has pages of its own from
+      // the system: an ordinary one comes from malloc, which on macOS hands a block of before out again and fills it with zeros.
+      // Given back at once: Windows counts all of it as used for as long as it is held, for each isolate that does this.
+      new Resizable(length, { maxByteLength: length }).transfer?.(0)
+      return
+    } catch {}
+  }
 }
 
 /** More than any computer has, and the most a page may name: a longer one is refused there before anything is tried. */

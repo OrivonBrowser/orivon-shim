@@ -16,6 +16,7 @@ import type { Call, OpenFile } from '../kernel/types.js'
 import { vfsFor } from '../kernel/vfs/index.js'
 import { poll } from '../kernel/waiting/poll.js'
 import { errnoOf, type ErrnoName } from '../kernel/vfs/errno.js'
+import type { RegularFile } from '../kernel/vfs/file.js'
 import { makeDirectory, makeSymlink, removeDirectory, renamePath, unlinkFile } from '../kernel/vfs/names.js'
 import { openPath } from '../kernel/vfs/open.js'
 import { Vfs } from '../kernel/vfs/vfs.js'
@@ -211,13 +212,13 @@ describe('appending', () => {
 
 describe('a write at a place in a file that is open to append', () => {
   /** `/log` open to read and append, `abcdef` in it, its handle one that appends. */
-  async function appending (): Promise<World & { file: Awaited<ReturnType<typeof open>> }> {
+  async function appending (): Promise<World & { file: RegularFile }> {
     const one = await world()
-    const file = await open(one.vfs, '/log', CREAT, READ | WRITE, Fdflags.APPEND)
+    const file = await open(one.vfs, '/log', CREAT, READ | WRITE, Fdflags.APPEND) as RegularFile
     await file.write(noCall, bytes('abcdef'))
     return { ...one, file }
   }
-  const all = async (file: Awaited<ReturnType<typeof open>>): Promise<string> => new TextDecoder().decode(await file.readAt(0, 10_000))
+  const all = async (file: RegularFile): Promise<string> => new TextDecoder().decode(await file.readAt(0, 10_000))
 
   it('goes there once the file is deleted', async () => {
     const { vfs, file } = await appending()
