@@ -137,7 +137,6 @@ function growHelper (page: number): Uint8Array {
     1, 3, I32,
     ...get(pages), MEMORY_GROW, 0, ...set(before),
     0x02, VOID,
-    ...get(pages), 0x45, 0x0d, 0,
     ...get(before), ...number(-1), 0x46, 0x0d, 0,
     ...get(before), ...get(pages), 0x6a, ...set(now),
     0x03, VOID,
