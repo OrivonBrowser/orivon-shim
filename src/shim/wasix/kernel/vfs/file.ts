@@ -53,7 +53,7 @@ interface Ahead {
 }
 
 /** The handle a file is read through: the pool's (handles.ts), which can also be made to write only at the end. */
-export type OpenHandle = Pick<FileHandle, 'read' | 'write' | 'stat' | 'truncate' | 'sync' | 'close'> & Partial<Pick<PooledHandle, 'appending' | 'givenBack'>>
+export type OpenHandle = Pick<FileHandle, 'read' | 'write' | 'stat' | 'truncate' | 'sync' | 'close'> & Partial<Pick<PooledHandle, 'writeAs' | 'givenBack'>>
 
 /** A stat as it was answered, for as long as its stamp holds. */
 export interface Seen {
@@ -160,7 +160,6 @@ export class RegularFile extends Positioned {
       try {
         // Without the one before it, this one would be a later moment's.
         if (node.refused !== undefined) return
-        await this.#handle.appending?.(false)
         const written = await this.#sendAll(at, joined)
         if (written < joined.length) fail('EIO')
       } catch (error) {
@@ -179,10 +178,7 @@ export class RegularFile extends Positioned {
     if (this.node.refused !== undefined) await this.#refusal()
     if (!append && this.#waits(offset, data) && this.#later(this.#late as LateWrites, offset, data)) return { written: data.length, end: offset + data.length }
     if (this.#late?.pending === true) await this.#late.flush()
-    if (!append) {
-      await this.#handle.appending?.(false)
-      return await this.#put(offset, data)
-    }
+    if (!append) return await this.#put(offset, data)
     const result = this.node.turn.then(async () => await this.#append(data))
     this.node.turn = result.catch(() => {})
     return await result
@@ -190,42 +186,55 @@ export class RegularFile extends Positioned {
 
   /** Through a handle of the store's own append mode, so that no other writer's bytes are written over. */
   async #append (data: Uint8Array): Promise<{ written: number, end: number }> {
+    const appended = appendsWhereTold()
+      ? await appendingAlone(this.node.key ?? '', async () => await this.#put((await this.current()).size, data, true))
+      : await this.#put(0, data, true)
     // A file whose name is gone has no other writer to meet: its end is asked for.
-    if (!await ask(async () => await this.#handle.appending?.(true) ?? false)) return await this.#put((await this.current()).size, data)
-    const { written } = appendsWhereTold()
-      ? await appendingAlone(this.node.key ?? '', async () => await this.#put((await this.current()).size, data))
-      : await this.#put(0, data)
-    return { written, end: (await this.current()).size }
+    if (appended === undefined) return await this.#put((await this.current()).size, data)
+    return { written: appended.written, end: (await this.current()).size }
   }
 
-  async #put (offset: number, data: Uint8Array): Promise<{ written: number, end: number }> {
+  async #put (offset: number, data: Uint8Array): Promise<{ written: number, end: number }>
+  /** At the end of the file, through a handle that appends. Undefined, with nothing written, where there is none to be had. */
+  async #put (offset: number, data: Uint8Array, append: true): Promise<{ written: number, end: number } | undefined>
+  async #put (offset: number, data: Uint8Array, append = false): Promise<{ written: number, end: number } | undefined> {
     if (offset + data.length > Number.MAX_SAFE_INTEGER) fail('EFBIG')
     const { writes } = this.node
     while (writes.held !== undefined) await writes.held
     writes.begin()
-    let written: number
+    let written: number | undefined
     try {
-      written = await this.#send(offset, data)
+      written = await this.#send(offset, data, append)
     } finally {
       writes.end()
     }
+    if (written === undefined) return undefined
     if (written === 0) fail('EIO')
     if ((this.flags & (SYNC_FDFLAGS | Fdflags.DSYNC)) !== 0) await this.sync()
     return { written, end: offset + written }
   }
 
-  async #send (offset: number, data: Uint8Array): Promise<number> {
+  async #send (offset: number, data: Uint8Array): Promise<number>
+  async #send (offset: number, data: Uint8Array, append: boolean): Promise<number | undefined>
+  async #send (offset: number, data: Uint8Array, append = false): Promise<number | undefined> {
     this.node.changes++
-    const written = await this.#sendAll(offset, data)
+    const written = await this.#sendAll(offset, data, append)
     // Again, for a read that was on its way while this wrote.
     this.node.changes++
     return written
   }
 
-  async #sendAll (offset: number, data: Uint8Array): Promise<number> {
+  async #sendAll (offset: number, data: Uint8Array): Promise<number>
+  async #sendAll (offset: number, data: Uint8Array, append: boolean): Promise<number | undefined>
+  async #sendAll (offset: number, data: Uint8Array, append = false): Promise<number | undefined> {
+    const handle = this.#handle
+    if (append && handle.writeAs === undefined) return undefined
     let written = 0
     while (written < data.length) {
-      const wrote = await ask(async () => await this.#handle.write({ position: offset + written, data: data.subarray(written) }))
+      const piece = { position: offset + written, data: data.subarray(written) }
+      const wrote = await ask(async () => (handle.writeAs === undefined ? await handle.write(piece) : await handle.writeAs(append, piece)))
+      // Its name went between two pieces: the rest goes where the first ended up, by the caller's next call.
+      if (wrote === undefined) return written === 0 ? undefined : written
       if (wrote <= 0) break
       written += wrote
     }
@@ -254,7 +263,6 @@ export class RegularFile extends Positioned {
         free ??= await node.writes.hold()
       }
       free ??= await node.writes.hold()
-      await this.#handle.appending?.(false)
       const last = new Uint8Array(1)
       if (await this.#send(end - 1, last) === 0) fail('EIO')
       if ((this.flags & (SYNC_FDFLAGS | Fdflags.DSYNC)) !== 0) await this.sync()

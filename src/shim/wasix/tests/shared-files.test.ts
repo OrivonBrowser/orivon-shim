@@ -209,6 +209,66 @@ describe('appending', () => {
   })
 })
 
+describe('a write at a place in a file that is open to append', () => {
+  /** `/log` open to read and append, `abcdef` in it, its handle one that appends. */
+  async function appending (): Promise<World & { file: Awaited<ReturnType<typeof open>> }> {
+    const one = await world()
+    const file = await open(one.vfs, '/log', CREAT, READ | WRITE, Fdflags.APPEND)
+    await file.write(noCall, bytes('abcdef'))
+    return { ...one, file }
+  }
+  const all = async (file: Awaited<ReturnType<typeof open>>): Promise<string> => new TextDecoder().decode(await file.readAt(0, 10_000))
+
+  it('goes there once the file is deleted', async () => {
+    const { vfs, file } = await appending()
+    await unlinkFile(vfs, '/', 'log')
+    await file.overwrite(1, bytes('XY'))
+    expect(await all(file)).toBe('aXYdef')
+    await file.write(noCall, bytes('g'))
+    expect(await all(file)).toBe('aXYdefg')
+    await done(file)
+  })
+
+  it('goes there once another file is renamed over it', async () => {
+    const { vfs, root, file } = await appending()
+    await put(vfs, '/other', 'the other')
+    await renamePath(vfs, '/', 'other', '/', 'log')
+    await file.overwrite(1, bytes('XY'))
+    expect(await all(file)).toBe('aXYdef')
+    await done(file)
+    expect(await readFile(join(root, 'log'), 'utf8')).toBe('the other')
+  })
+
+  it('goes there when the file is deleted while something is appended', async () => {
+    for (let round = 0; round < 20; round++) {
+      const { vfs, file } = await appending()
+      await file.overwrite(0, bytes('a'))
+      await Promise.all([file.write(noCall, bytes('g')), unlinkFile(vfs, '/', 'log')])
+      await file.overwrite(1, bytes('XY'))
+      expect(await all(file)).toBe('aXYdefg')
+      await done(file)
+    }
+  })
+
+  it('goes there while others append, and nothing appended is lost', async () => {
+    const { file } = await appending()
+    await Promise.all(Array.from({ length: 100 }, async (_, n) => {
+      if (n % 2 === 0) await file.write(noCall, bytes('z'))
+      else await file.writeBack(1, bytes('XY'), bytes('bc'))
+    }))
+    expect(await all(file)).toBe(`aXYdef${'z'.repeat(50)}`)
+    await done(file)
+  })
+
+  it('is refused, never put at the end, once the site itself has another file there', async () => {
+    const { root, file } = await appending()
+    await rm(join(root, 'log'))
+    await expect(file.overwrite(1, bytes('XY'))).rejects.toMatchObject(refusal('ESTALE'))
+    expect(await all(file)).toBe('abcdef')
+    await done(file)
+  })
+})
+
 describe('more open files than the browser gives handles', () => {
   it('reads and writes 300 of them in turn, holding no more than the browser allows', async () => {
     const { vfs, held } = await world()

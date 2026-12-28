@@ -25,6 +25,8 @@ export class Handles {
   #opening = 0
   #tick = 0
   readonly #all = new Set<PooledHandle>()
+  /** The names files are losing now, and how many calls take each away. */
+  readonly #leaving = new Map<string, number>()
   #waiting: Array<() => void> = []
 
   /** `most` is learned from the first refusal where none is given. */
@@ -125,11 +127,23 @@ export class Handles {
     return inside.length > 0
   }
 
-  /** The file at `key` is about to lose its name: whatever has it open holds it from here on. */
-  async pin (key: string): Promise<void> {
+  /**
+   * The file at `key` is about to lose its name: whatever has it open holds it from here on, and writes where it is told, since a
+   * handle is turned by opening the name again. Call the answer once the name is gone, or stays after all.
+   */
+  async pin (key: string): Promise<() => void> {
+    this.#leaving.set(key, (this.#leaving.get(key) ?? 0) + 1)
     const open = [...this.#all].filter((handle) => handle.node?.key === key)
     for (const handle of open) await handle.pin()
+    return () => {
+      const others = (this.#leaving.get(key) ?? 1) - 1
+      if (others > 0) this.#leaving.set(key, others)
+      else this.#leaving.delete(key)
+    }
   }
+
+  /** Whether the file at `key` is losing that name at this moment. */
+  leaves (key: string | undefined): boolean { return key !== undefined && this.#leaving.has(key) }
 }
 
 export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' | 'truncate' | 'sync' | 'close'> {
@@ -237,6 +251,8 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
   }
 
   async pin (): Promise<void> {
+    while (this.#changing !== undefined) await this.#changing.catch(() => {})
+    await this.appending(false).catch(() => {})
     this.#pinned = true
     // One another writer has already replaced is lost either way.
     await this.#use(async () => {}).catch(() => {})
@@ -248,6 +264,7 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
    */
   async appending (append: boolean): Promise<boolean> {
     if (append === this.#append) return true
+    if (append && this.owner.leaves(this.node?.key)) return false
     await this.#use(async () => {})
     // Another writer may be turning it at this moment: one change at a time, and nothing to do where it did the same.
     while (this.#changing !== undefined) await this.#changing.catch(() => {})
@@ -256,12 +273,23 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
       while (this.#busy > 0) await this.owner.settled()
       const key = this.node?.key
       const old = this.#real
-      if (key === undefined || old === undefined) return
-      const mine = await retryLimited(async () => await old.stat())
-      const there = await retryLimited(async () => await this.owner.fs.stat(key)).catch(() => undefined)
-      // Other writers only add to it, so a shorter one is another file.
-      if (there === undefined || !there.isFile || there.size < mine.size) return
-      this.#real = await retryLimited(async () => await this.owner.fs.open(key, this.#flags(append)))
+      if (key === undefined || old === undefined || (append && this.owner.leaves(key))) return
+      for (;;) {
+        const changes = this.node?.changes
+        const mine = await retryLimited(async () => await old.stat())
+        const there = await retryLimited(async () => await this.owner.fs.stat(key)).catch(() => undefined)
+        if (there === undefined || !there.isFile) return
+        if (there.size >= mine.size) break
+        // Other writers only add to it, so a shorter one is another file, unless the family cut it between the two looks.
+        if (this.node?.changes === changes) return
+      }
+      const turned = await retryLimited(async () => await this.owner.fs.open(key, this.#flags(append))).catch((error: unknown) => {
+        // It went since it was looked at.
+        if (isErrno(error, 'ENOENT')) return undefined
+        throw error
+      })
+      if (turned === undefined) return
+      this.#real = turned
       this.#append = append
       await old.close()
     })
@@ -274,6 +302,21 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
 
   async write (opts: { position: number, data: Uint8Array }): Promise<number> {
     return await this.#use(async (real) => await real.write(opts))
+  }
+
+  /**
+   * Writes at the end of the file, or where it is told, with the handle held to that way of writing until the bytes are out:
+   * an appending one puts them at the end whatever the position. Undefined where the handle cannot be made to append.
+   */
+  async writeAs (append: boolean, opts: { position: number, data: Uint8Array }): Promise<number | undefined> {
+    for (;;) {
+      const written = await this.#use(async (real) => (this.#append === append ? await real.write(opts) : undefined))
+      if (written !== undefined) return written
+      if (await this.appending(append)) continue
+      if (append) return undefined
+      // Its name leads to another file now. The end of this one is no place for these bytes.
+      fail('ESTALE')
+    }
   }
 
   async stat (): Promise<FileStat> {
