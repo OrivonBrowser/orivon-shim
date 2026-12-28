@@ -14,6 +14,7 @@ import { isPickedPath } from '../picked/place.js'
 import { fail, isErrno } from './errno.js'
 import { ask } from './host.js'
 import type { Node, Nodes } from './nodes.js'
+import { onWindows } from './system.js'
 
 /** Whether a refusal is the broker's budget of calls, and not its bound on open handles. */
 const isBusy = (error: unknown): boolean => String((error as { message?: unknown }).message).includes('too frequently')
@@ -324,11 +325,33 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
   }
 
   async truncate (length: number): Promise<void> {
+    // Windows sets no length through a handle that may only add to the file, which on Linux is one like any other.
+    while (this.#append && onWindows() && await this.appending(false)) { /* An append may have turned it back. */ }
     await this.#use(async (real) => { await real.truncate(length) })
   }
 
   async sync (): Promise<void> {
-    await this.#use(async (real) => { await real.sync() })
+    if (!this.#writable && onWindows()) await this.#syncByName()
+    else await this.#use(async (real) => { await real.sync() })
+  }
+
+  /** `fsync` of a file open to read, which Windows refuses: it goes through a handle that may write, for as long as it takes. */
+  async #syncByName (): Promise<void> {
+    const key = this.node?.key
+    if (key === undefined) return
+    let real: FileHandle
+    try {
+      real = await retryLimited(async () => await this.owner.fs.open(key, 'r+'))
+    } catch (error) {
+      // Where nobody here may write the file, nothing of theirs is on its way to it.
+      if (isLimit(error)) throw error
+      return
+    }
+    try {
+      await real.sync()
+    } finally {
+      await real.close()
+    }
   }
 
   async close (): Promise<void> {
