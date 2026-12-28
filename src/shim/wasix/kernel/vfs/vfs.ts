@@ -5,7 +5,7 @@ import type { FileStat } from '../../../../contracts/handles.js'
 import { rootStat } from '../../../fs/root.js'
 import { diskNames } from '../../../fs/disk-names.js'
 import { namedFs } from '../../../fs/named-fs.js'
-import type { StoreFs } from '../../../fs/link-store.js'
+import type { SharedFiles, StoreFs } from '../../../fs/link-store.js'
 import type { WasiFs } from '../../../wasi/context.js'
 import { inodeFor } from '../../../wasi/fds.js'
 import { msToNs } from '../../../wasi/time.js'
@@ -26,6 +26,7 @@ import { FileEvents } from '../events/file-events.js'
 import { IN } from '../events/masks.js'
 import { Handles } from './handles.js'
 import { ask, statIfPresent } from './host.js'
+import { LateWrites } from './late-writes.js'
 import { withLinuxNames } from './linux-names.js'
 import { fileAt, linkAt, linkCount, Links, linksOver, loadLinks, symbolicNames } from './links.js'
 import { findMade, hasFallback, madeEntries, madeStatOf, procLinkTarget } from './made/index.js'
@@ -100,6 +101,7 @@ export class Vfs {
   readonly fs: WasiFs
   readonly nodes = new Nodes(fileAt)
   readonly fresh = new Freshness()
+  readonly late = new LateWrites()
   readonly events = new FileEvents()
   readonly handles: Handles
   readonly links: Links
@@ -122,6 +124,8 @@ export class Vfs {
   readonly removeFolder: (key: string) => Promise<boolean>
   readonly #entries: Remembered['entries']
 
+  /** The site's own files that lie in shared memory (shared-reads.ts). */
+  readonly sharedFiles: () => SharedFiles | undefined
   /** Ends the family's part in what is remembered of the site's files. */
   readonly release: () => void
   /** Has the next look at `key` asked of the store. */
@@ -136,6 +140,11 @@ export class Vfs {
     this.removeFolder = site.removeFolder
     this.#entries = site.entries
     this.release = site.release
+    this.sharedFiles = () => {
+      const shared = site.shared?.()
+      // A host whose files are still to come answers every call later (worker/wasix-held.ts).
+      return shared instanceof Promise ? undefined : shared
+    }
     this.forget = site.forget
     this.absent = site.absent
     this.knownFolder = site.knownFolder

@@ -15,6 +15,7 @@ import type { FromWorker, ServedFile, ToWorker, WireError } from '../worker/prot
 import { sameEnv } from '../worker/same-env.js'
 import { familyResources } from '../wasix/kernel/family-resources.js'
 import { digestOf, type Prepared } from '../wasix/kernel/programs/prepare.js'
+import { shareBytes } from '../wasix/shared-bytes.js'
 import type { ChildProcess } from './child.js'
 import { programUrls, spawnError } from './program.js'
 import { threadedProgram } from './program-threaded.js'
@@ -28,6 +29,11 @@ export interface InPageOption {
   readonly sha256: string
   /** Files of the site the program sees among the app's, read-only, each checked before it runs. */
   readonly files?: readonly InPageFile[]
+  /**
+   * For the page's first start of this program: the Worker reads the program and the files itself, compiling the program as
+   * it comes, and the page holds no copy. Meant for a program started once, with large files.
+   */
+  readonly ahead?: boolean
 }
 
 const HEX = /^[0-9a-f]{64}$/
@@ -59,13 +65,15 @@ function fileOption (value: unknown, at: number): InPageFile {
 export function inPageOption (value: unknown): InPageOption | undefined {
   if (value === undefined || value === null) return undefined
   if (typeof value !== 'object' || Array.isArray(value)) throw invalidOption('inPage', 'of type object', value)
-  const { sha256, files } = value as Record<string, unknown>
+  const { sha256, files, ahead } = value as Record<string, unknown>
+  if (ahead !== undefined && typeof ahead !== 'boolean') throw invalidOption('inPage.ahead', 'of type boolean', ahead)
   if (typeof sha256 !== 'string' || !HEX.test(sha256)) throw invalidOption('inPage.sha256', 'a SHA-256 in hex, lower case', sha256)
-  if (files === undefined) return { sha256 }
+  const asked = ahead === true ? { sha256, ahead } : { sha256 }
+  if (files === undefined) return asked
   if (!Array.isArray(files)) throw invalidOption('inPage.files', 'an instance of Array', files)
   const checked = files.map(fileOption)
   if (new Set(checked.map((file) => file.path)).size !== checked.length) throw invalidOption('inPage.files', 'a list with no path twice', files)
-  return { sha256, files: checked }
+  return { ...asked, files: checked }
 }
 
 /** A refusal of the start: Node's error of a program that cannot start, the reason after it, and Orivon's code where Orivon refused. */
@@ -78,7 +86,7 @@ const startError = (request: ProgramRequest, cause: unknown): Error => {
   return Object.assign(spawnError('ENOENT', request.command, request.args, why), typeof orivonCode === 'string' ? { orivonCode } : {})
 }
 
-// ---- The site's files, each read once for the page
+// ---- The site's files, each read once for the page and held once, in memory its programs' Workers share
 
 /** What the page has of a program: its bytes, and what the first Worker to compile it sent back. */
 interface Kept { bytes?: Promise<Uint8Array> | undefined, prepared?: Prepared | undefined }
@@ -114,7 +122,7 @@ function once (kept: Map<string, Promise<Uint8Array>>, key: string, work: () => 
 async function programBytes (url: string, sha256: string, command: string): Promise<Uint8Array> {
   const bytes = await checked(url, sha256, command)
   if (!WASM_MAGIC.every((byte, at) => bytes[at] === byte) || threadedProgram(url, bytes) === undefined) throw new Refusal(`${command} ${NOT_WASIX}`)
-  return bytes
+  return shareBytes(bytes)
 }
 
 // ---- The Worker the boot started
@@ -197,7 +205,7 @@ export function startInPage (child: ChildProcess, inPage: InPageOption, request:
   } else void start(child, inPage, request)
 }
 
-async function start (child: ChildProcess, { sha256, files = [] }: InPageOption, request: ProgramRequest): Promise<void> {
+async function start (child: ChildProcess, { sha256, files = [], ahead = false }: InPageOption, request: ProgramRequest): Promise<void> {
   const { command, args, cwd } = request
   if (typeof SharedArrayBuffer === 'undefined' || (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated === false) {
     child.fail(startError(request, new Refusal(NOT_ISOLATED, 'unavailable')))
@@ -227,10 +235,14 @@ async function start (child: ChildProcess, { sha256, files = [] }: InPageOption,
   }
 
   /** What a Worker of this page's own is handed; one the boot started has read it itself. */
-  const read = async (): Promise<[Uint8Array, ServedFile[]]> => await Promise.all([
-    kept.bytes ??= programBytes(url, sha256, command).catch((error: unknown) => { kept.bytes = undefined; throw error }),
-    Promise.all(served.map(async (file): Promise<ServedFile> => ({ path: file.inside, bytes: await once(fileBytes, `${file.url}\n${file.sha256}`, async () => await checked(new URL(file.url, origin).href, file.sha256, file.path)) })))
-  ])
+  const read = async (): Promise<[Uint8Array, ServedFile[]]> => {
+    const program = kept.bytes ??= programBytes(url, sha256, command).catch((error: unknown) => { kept.bytes = undefined; throw error })
+    // A file that is the program itself (a `bin/java` that programs start again) is the program's bytes.
+    const bytesOf = async (file: InPageFile): Promise<Uint8Array> => file.sha256 === sha256
+      ? await program
+      : await once(fileBytes, `${file.url}\n${file.sha256}`, async () => shareBytes(await checked(new URL(file.url, origin).href, file.sha256, file.path)))
+    return await Promise.all([program, Promise.all(served.map(async (file): Promise<ServedFile> => ({ path: file.inside, bytes: await bytesOf(file) })))])
+  }
 
   let used = false
   await launchChild(
@@ -241,8 +253,10 @@ async function start (child: ChildProcess, { sha256, files = [] }: InPageOption,
       try {
         // Without it the page has no program to hand over, and says so before a Worker is made.
         const orivon = getOrivon()
-        const [ahead, resources] = await Promise.all([early === undefined ? read() : undefined, familyResources(orivon)])
-        let own = ahead
+        // Only where nothing of the program is held yet: a later start has its module, and would compile it anew.
+        const byWorker = early === undefined && ahead && kept.bytes === undefined && kept.prepared === undefined
+        const [first, resources] = await Promise.all([early === undefined && !byWorker ? read() : undefined, familyResources(orivon)])
+        let own = first
         // The app's source tree is virtual, so its folder is made before the program stands in it. A site with no grant
         // of its files starts all the same, and its file calls say so.
         if (cwd.startsWith(`${VIRTUAL_ROOT}/`)) await orivon.fs.mkdir(cwd.slice(VIRTUAL_ROOT.length + 1), { recursive: true }).catch(() => {})
@@ -255,6 +269,8 @@ async function start (child: ChildProcess, { sha256, files = [] }: InPageOption,
         const taken = own === undefined
         if (kernel === undefined) await loadChildRuntime(true)
         kernel ??= createChildWorker(`child_process ${command}`, true)
+        // The Worker's address is a blob:, so it takes no path of the site.
+        if (byWorker) kernel.postMessage({ type: 'prepare', url, files: served.map((file) => ({ url: new URL(file.url, origin).href, sha256: file.sha256, path: file.inside })) })
         const { prepared } = kept
         const [bytes, files] = own ?? [undefined, []]
         const program = bytes === undefined

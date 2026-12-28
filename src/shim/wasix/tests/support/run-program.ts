@@ -35,15 +35,20 @@ export function enableEngineFeatures (): void {
   setFlagsFromString('--experimental-wasm-exnref')
 }
 
-/** What a guest's script expects of a Web Worker, over Node's. */
+/**
+ * What a guest's script expects of a Web Worker, over Node's. A line it prints is written at once, as a browser's is:
+ * Node's own console hands a Worker's lines over one at a time as its events run, and a program at work runs none.
+ */
 const DRESSED = `const { parentPort } = require('node:worker_threads')
+const { warn } = console
+console.warn = (line) => { try { require('node:fs').writeSync(2, line + '\\n') } catch { warn(line) } }
 globalThis.self = { postMessage: (m) => parentPort.postMessage(m), set onmessage (f) { parentPort.on('message', (data) => f({ data })) } }
 `
 
 export function guestFile (source: string): string {
   const folder = join(tmpdir(), 'orivon-wasix-guest')
   mkdirSync(folder, { recursive: true })
-  const file = join(folder, `${createHash('sha256').update(source).digest('hex').slice(0, 16)}.cjs`)
+  const file = join(folder, `${createHash('sha256').update(DRESSED).update(source).digest('hex').slice(0, 16)}.cjs`)
   if (existsSync(file)) return file
   // Renamed into place: another process starting a Worker from it never reads half of it.
   const writing = `${file}.${process.pid}`
@@ -58,7 +63,11 @@ export function guestFile (source: string): string {
   return file
 }
 
-const ENGINE_STACK_MB = 64
+/**
+ * The engine's stack for a thread's calls, in MiB. Windows takes the whole of it from the computer for each thread as it starts, so
+ * a program with a hundred threads needs a hundred times this there; elsewhere only what is used counts.
+ */
+export const ENGINE_STACK_MB = 8
 
 export class NodeGuestWorker implements GuestWorker {
   onmessage: ((event: { readonly data: FromGuest }) => void) | null = null
@@ -67,9 +76,9 @@ export class NodeGuestWorker implements GuestWorker {
   /** False once it has been terminated or has left by itself. */
   alive = true
 
-  constructor (file: string, deepStack = true) {
-    // The engine's stack for calls, far above Node's 4 MiB: the program's 8 MiB of frames end before it does.
-    this.#worker = new Worker(file, deepStack ? { resourceLimits: { stackSizeMb: ENGINE_STACK_MB } } : {})
+  constructor (file: string, deepStack = true, stackMb = ENGINE_STACK_MB) {
+    // No environment: the script reads none, and copying a long one takes this thread some milliseconds for each Worker.
+    this.#worker = new Worker(file, { env: {}, ...(deepStack ? { resourceLimits: { stackSizeMb: stackMb } } : {}) })
     this.#worker.on('exit', () => { this.alive = false })
     this.#worker.on('message', (data: FromGuest) => { this.onmessage?.({ data }) })
     this.#worker.on('error', (error) => { this.onerror?.({ message: String(error.stack ?? error) }) })
@@ -99,6 +108,8 @@ function realNet (): SocketNet {
 export interface RunOptions {
   /** False where the Worker must give memory back as one without limits of its own does: the deep engine stack delays it. */
   readonly deepStack?: boolean
+  /** The engine's stack of each thread in MiB, ENGINE_STACK_MB without it: a program that recurses deeper asks for more. */
+  readonly engineStackMb?: number
   /** The script of a guest's Worker, as guest-bundle.mjs builds it. */
   readonly guestSource: string
   /** argv, `argv[0]` included. */
@@ -201,7 +212,7 @@ export async function runProgram (bytes: Uint8Array, options: RunOptions): Promi
     fs,
     net: options.net === false ? undefined : options.socketNet ?? (options.members === true ? memberNet() : realNet()),
     createWorker: () => {
-      const worker = new NodeGuestWorker(guest, options.deepStack)
+      const worker = new NodeGuestWorker(guest, options.deepStack, options.engineStackMb)
       options.onWorker?.(worker)
       return worker
     },

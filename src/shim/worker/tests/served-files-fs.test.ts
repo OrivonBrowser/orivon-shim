@@ -24,6 +24,33 @@ describe('a listing that asks for kinds', () => {
   })
 })
 
+describe('a folder that only the shipped files make', () => {
+  const missing = async (): Promise<never> => { throw Object.assign(new Error('ENOENT'), { code: 'notFound', platformCode: 'ENOENT' }) }
+
+  it('opens for reading and says it is a folder, and is never written to or made a file', async () => {
+    const open = vi.fn(missing)
+    const fs = over({ open, stat: missing })
+    expect(await (await fs.open('app', 'r')).stat()).toMatchObject({ isDirectory: true, isFile: false })
+    for (const flags of ['r+', 'w', 'a'] as const) await expect(fs.open('app', flags)).rejects.toMatchObject({ platformCode: 'EISDIR' })
+    await expect(fs.open('app', 'wx+')).rejects.toMatchObject({ code: 'exists' })
+    expect(open).toHaveBeenCalledTimes(1)
+    await expect(fs.open('other', 'r')).rejects.toMatchObject({ code: 'notFound' })
+  })
+
+  it('is the app\'s own where the app has made it', async () => {
+    const handle = { stat: async () => ({ isDirectory: true, isFile: false, size: 4096, mtimeMs: 7 }) }
+    expect(await over({ open: async () => handle }).open('app', 'r')).toBe(handle)
+  })
+})
+
+describe('the time of a shipped file and of its folder', () => {
+  it('is one, and the same at every start', async () => {
+    const fs = over({ stat: async () => { throw Object.assign(new Error('ENOENT'), { code: 'notFound' }) } })
+    expect((await fs.stat('app/main.js.data')).mtimeMs).toBe(Date.UTC(1980, 0, 1))
+    expect((await fs.stat('app')).mtimeMs).toBe(Date.UTC(1980, 0, 1))
+  })
+})
+
 describe('rmdir', () => {
   it('goes to the browser, but never for a shipped file, and is missing where the browser has none', async () => {
     const rmdir = vi.fn(async () => {})

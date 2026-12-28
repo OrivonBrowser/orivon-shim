@@ -6,12 +6,14 @@
 import type { FileStat } from '../../../../contracts/handles.js'
 import { change, type Order } from '../../../fs/link-changes.js'
 import { type StoreFs, useLinkFs } from '../../../fs/link-store.js'
-import { fileAt, forgetPlain, linkAt, linkCount, loadTable, relookLink, sameFile, symbolicNames } from '../../../fs/links.js'
+import { fileAt, forgetPlain, isShared, linkAt, linkCount, loadTable, relookLink, sameFile, symbolicNames } from '../../../fs/links.js'
 import { linkThrough } from '../../../fs/named-fs.js'
 import type { WasiFs } from '../../../wasi/context.js'
 import { fail } from './errno.js'
 import type { Freshness, Stamp } from './fresh.js'
+import { LIMITS } from '../limits.js'
 import { statIfPresent } from './host.js'
+import { changesHeard } from './seen.js'
 
 export { fileAt, linkAt, linkCount, sameFile, symbolicNames }
 
@@ -29,8 +31,13 @@ export async function loadLinks (): Promise<void> {
  * a link it follows is looked at again, and a file it took for a plain one may turn out to be a link another program made.
  */
 export class Links {
-  /** When the empty files taken for plain ones were last forgotten. */
-  #read: Stamp | undefined
+  /**
+   * The empty files the store was asked about and holds no link for, by the time of their last change. A link's entry is
+   * there before its empty file is (fs/link-changes.ts), so the file that was seen then never becomes one: where a link
+   * takes its place, that is another file, with another time, and the realm that put it there says so.
+   */
+  readonly #plain = new Map<string, number>()
+  #heard = 0
   /** When each link was last looked at. */
   readonly #seen = new Map<string, Stamp>()
 
@@ -43,11 +50,18 @@ export class Links {
       await this.#relook(key, stat)
       return linkAt(key)
     }
-    if (this.#read === undefined || !this.fresh.holds(this.#read, 0)) {
-      this.#read = this.fresh.stamp(0)
-      forgetPlain()
+    // Where names share bytes a name's own file is empty for a moment, and the store is asked each time.
+    if (this.#heard !== changesHeard()) {
+      this.#heard = changesHeard()
+      this.#plain.clear()
     }
-    return await linkThrough(key, stat)
+    if (!isShared() && this.#plain.get(key) === stat.mtimeMs) return undefined
+    forgetPlain()
+    const target = await linkThrough(key, stat)
+    if (this.#plain.size >= LIMITS.seenPaths) this.#plain.clear()
+    // 0 is what an open that emptied the file says for a time it does not know.
+    if (target === undefined && stat.mtimeMs !== 0) this.#plain.set(key, stat.mtimeMs)
+    return target
   }
 
   /** Looks again at the links at `keys` that were not looked at lately; true when one is not what it was. */

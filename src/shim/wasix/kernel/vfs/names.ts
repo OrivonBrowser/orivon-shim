@@ -15,6 +15,7 @@ import { renameOverOpen, turns } from '../../../fs/rename-over-open.js'
 import { MAX_PATH } from './walk.js'
 import { HIDDEN_PREFIX, type Found, type Vfs } from './vfs.js'
 import { isPickedPath, isPickRoot, pickOf } from '../picked/place.js'
+import { servedAt } from '../../../fs/link-store.js'
 import { bytesOfText } from '../../../fs/name-bytes.js'
 
 /** A new name, told to whoever watches its folder. */
@@ -384,6 +385,8 @@ export async function makeHardLink (vfs: Vfs, fromBase: string, from: string, fo
     const stat = await statIfPresent(vfs.fs, key) ?? fail('ENOENT')
     if (follow && await vfs.links.targetOf(key, stat) !== undefined) return await makeHardLink(vfs, fromBase, from, follow, toBase, to)
     if (stat.isDirectory) fail('EPERM')
+    // As between two disks: a name in the app's files would be of the app's own file there, which is another.
+    if (servedAt(key)) fail('EXDEV')
     return await vfs.at(toBase, to, false, async (target) => {
       if (target.place.kind === 'memory') fail('EXDEV')
       // Nothing can be made under /proc, which Linux says of the name; the devices' folder is another file system.

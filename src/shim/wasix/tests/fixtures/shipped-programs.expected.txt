@@ -1,0 +1,8 @@
+tool: stat 0, mode 100755, access 0
+started with 2: child
+spawn: ok, status 3
+script: stat 0, mode 100755, access 0
+started with 4: child script child
+spawn: ok, status 3
+data: stat 0, mode 100644, access -1
+spawn: Permission denied, status 0

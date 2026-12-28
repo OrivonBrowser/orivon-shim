@@ -2,15 +2,15 @@
 // again after a stack was unwound, and tells the kernel when it returns.
 
 import { castHint } from '../call-casts.js'
-import type { Entry, FromGuest } from '../messages.js'
-import type { RunMessage } from '../messages.js'
+import type { Entry, FromGuest, Run, RunMessage } from '../messages.js'
+import { infoOfThread } from '../module-info.js'
 import { armCasts } from './casts.js'
 import { crashed } from './crash.js'
 import { instantiateDynamic } from './dynamic/index.js'
 import { invokesOf, uncaught } from './exceptions.js'
 import { createGuest } from './guest.js'
 import { createLink, importObject } from './link.js'
-import { closureRecordOf, makesClosures } from './local/closure-record.js'
+import { closureRecordOf, growsTable } from './local/closure-record.js'
 import { tableOf } from './local/functions.js'
 import { armPreemption, LeftStack } from './local/preempt.js'
 import type { Guest } from './types.js'
@@ -30,7 +30,7 @@ function entryCall (guest: Guest, entry: Entry): { readonly fn: EntryFunction, r
 }
 
 /** True when the program switches between stacks, which needs its entry entered through `WebAssembly.promising`. */
-function usesContexts (run: RunMessage): boolean {
+function usesContexts (run: Run): boolean {
   return run.info.imports.some((entry) => entry.kind === 'function' && entry.name.startsWith('context_'))
 }
 
@@ -45,17 +45,19 @@ const ownFault = (guest: Guest, error: unknown): boolean =>
 
 async function runToEnd (guest: Guest): Promise<void> {
   const { run, wasm } = guest
-  stamp(`thread ${String(run.tid)} has a Worker`)
+  // A program's first thread alone: a stage costs a thread more than most of what it marks.
+  const staged = run.entry.kind !== 'thread'
+  if (staged) stamp(`thread ${String(run.tid)} has a Worker`)
   const invokes = invokesOf(guest)
   guest.onPlaced = invokes.bind
   const link = createLink(guest, invokes)
   guest.instance = run.info.dynamic === undefined
     ? new wasm.Instance(run.module, importObject(guest, link))
     : await instantiateDynamic(guest, link)
-  if (run.info.dynamic === undefined && makesClosures(guest)) closureRecordOf(guest).start()
+  if (run.info.dynamic === undefined && growsTable(guest)) closureRecordOf(guest).start(run.record)
   invokes.bind()
   if (run.info.dynamic === undefined) armCasts(wasm, run.module, guest.instance, tableOf(guest))
-  stamp(`thread ${String(run.tid)} starts`)
+  if (staged) stamp(`thread ${String(run.tid)} starts`)
   const elsewhere = run.entry.kind === 'rewind' ? guest.onRewind?.(run.entry) : undefined
 
   const { fn, args } = entryCall(guest, run.entry)
@@ -95,11 +97,12 @@ async function runToEnd (guest: Guest): Promise<void> {
 /** Read again after a handler ran, which may have ended the program. */
 const hasLeft = (guest: Guest | undefined): boolean => guest?.left === true
 
-export async function runGuest (run: RunMessage, post: (message: FromGuest) => void, wasm: typeof WebAssembly): Promise<void> {
+export async function runGuest (message: RunMessage, post: (message: FromGuest) => void, wasm: typeof WebAssembly): Promise<void> {
   let trap: { message: string, stack: string, signal?: number } | undefined
   let guest: Guest | undefined
   try {
     // Inside: a guest that cannot be made (no memory) still has to say so, or its thread never ends.
+    const run: Run = { ...message, info: infoOfThread(message.info) }
     guest = createGuest(run, run.ringByMessage === true ? () => { post({ type: 'call' }) } : () => {}, wasm)
     await runToEnd(guest)
   } catch (error) {
@@ -110,9 +113,9 @@ export async function runGuest (run: RunMessage, post: (message: FromGuest) => v
       trap = { message: String(failure?.message ?? thrown), stack: String(failure?.stack ?? '') }
       // A trap before the program was entered (a library's constructor) has had no handler's turn yet.
       if (crash === undefined && guest !== undefined && ownFault(guest, error)) crash = new Crash(error, crashed(guest, error) ?? SIGSEGV)
-      if (crash !== undefined) {
+      if (crash !== undefined && guest !== undefined) {
         trap.signal = crash.signal
-        trap.stack += castHint(trap.message, run.info)
+        trap.stack += castHint(trap.message, guest.run.info)
       }
       // The handler ended the program: that end stands.
       if (hasLeft(guest)) trap = undefined

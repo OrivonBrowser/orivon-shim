@@ -156,6 +156,7 @@ export const ioCalls: CallFamily = {
     const next = { base: BigInt.asUintN(64, base), inheriting: BigInt.asUintN(64, inheriting) }
     if ((next.base & ~now.base) !== 0n || (next.inheriting & ~now.inheriting) !== 0n) throw fail(E.NOTCAPABLE)
     descriptor.rights = next
+    call.fds.reads?.put(fd, undefined)
     return E.SUCCESS
   },
   fd_prestat_get: (call, fd: number, statPtr: number) => {

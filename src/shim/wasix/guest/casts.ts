@@ -21,10 +21,10 @@ export function armCasts (wasm: typeof WebAssembly, module: WebAssembly.Module, 
   }
   const hook = instance.exports[CASTS_HOOK] as WebAssembly.Table | undefined
   if (hook === undefined) return
-  const [section] = wasm.Module.customSections(module, CASTS_LINES)
-  const { types, pairs } = JSON.parse(new TextDecoder().decode(section)) as { types: FunctionType[], pairs: number[] }
-  if (pairs.length === 0) return
+  // Read when the first call is converted: a large program's list takes a thread longer than the rest of its start.
+  let lines: { readonly types: FunctionType[], readonly pairs: number[] } | undefined
   const say = (at: number): void => {
+    const { types, pairs } = lines ??= JSON.parse(new TextDecoder().decode(wasm.Module.customSections(module, CASTS_LINES)[0]))
     const line = castLine(types[pairs[2 * at] as number] as FunctionType, types[pairs[2 * at + 1] as number] as FunctionType)
     if (told.has(line)) return
     told.add(line)

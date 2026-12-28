@@ -3,6 +3,7 @@
 // It holds no authority: a file, a socket or a program reaches the world through the orivon.* calls and the site's own
 // files its options hand it, and a process number or a signal reaches only a process of the same family.
 
+import type { SharedReads } from '../shared-reads.js'
 import type { Resources } from './limits.js'
 import type { Copies } from './shared/copies.js'
 import type { Followed } from './shared/followed.js'
@@ -119,6 +120,8 @@ export interface DescriptorTable {
   copy (): DescriptorTable
   /** Told of each descriptor taken out of the table, with the table, and handed on to the table's copies. */
   onClosed?: ((table: DescriptorTable, file: OpenFile) => void) | undefined
+  /** What the program's threads read by themselves; not handed on to copies of the table (shared-reads.ts). */
+  reads?: SharedReads | undefined
   /** RLIMIT_NOFILE's soft value: the first number that may not be opened. */
   limit: number
   /** Closes every descriptor for good: what is added afterwards is released and fails with `Gone`. */

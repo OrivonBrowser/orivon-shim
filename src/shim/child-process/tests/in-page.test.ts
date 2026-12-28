@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { Duplex } from 'node:stream'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type ChildProcess, execFileSync, spawn, spawnSync } from '../index.js'
-import { DATA, data, extra, fetched, inPage, live, openPage, PROGRAM, removeSite, root, served, setUpSite, sha256, spawns } from './support/program-site.js'
+import { DATA, data, extra, fetched, inPage, live, openPage, PROGRAM, program, removeSite, root, served, setUpSite, sha256, spawns } from './support/program-site.js'
 
 vi.mock('../../worker/launch.js', async (original) => ({
   ...await original<typeof import('../../worker/launch.js')>(),
@@ -89,6 +89,32 @@ describe('a program spawned in the page', () => {
     } finally {
       served.set('/files/extra', extra)
     }
+  })
+
+  it('leaves the reading to the Worker where asked, the first time, and checks the files all the same', async () => {
+    // A page that holds nothing of the program yet: the tests before this one have filled this one.
+    vi.resetModules()
+    let { spawn: fresh } = await import('../index.js')
+    const start1 = async (): Promise<string[]> => {
+      const child = fresh(PROGRAM, [DATA, 'info'], { argv0: 'tool', env: {}, stdio: [...PIPED], inPage: { ...inPage(), ahead: true } }) as unknown as ChildProcess
+      const out = collect(child.stdout)
+      child.stderr?.resume()
+      expect(await closed(child)).toEqual([0, null])
+      return out().toString().split('\n')
+    }
+    const lines = await start1()
+    expect(lines).toContain('file the file')
+    expect(spawns.at(-1)).toMatchObject({ filesAhead: true, files: [] })
+    expect(spawns.at(-1)?.program).not.toHaveProperty('bytes')
+    // The page holds the module now, so a later start is as any other.
+    expect(await start1()).toEqual(lines)
+    expect(spawns.at(-1)?.filesAhead).toBeUndefined()
+
+    vi.resetModules()
+    ;({ spawn: fresh } = await import('../index.js'))
+    const files = [{ path: DATA, url: '/files/extra', sha256: sha256(data) }]
+    const { error } = await refused(fresh(PROGRAM, [DATA], { stdio: [...PIPED], inPage: { sha256: sha256(program), ahead: true, files } }) as unknown as ChildProcess)
+    expect(error.message).toContain('its SHA-256 differs')
   })
 
   it('numbers the child, whose parent is the page', async () => {

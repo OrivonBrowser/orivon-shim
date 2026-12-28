@@ -15,6 +15,11 @@ export class ClosureRecord {
   readonly #guest: Guest
   #applied = 0
   #busy = false
+  /**
+   * Slots of the record that this thread's table has yet to get. An engine takes some 20 bytes for each in every thread, and a
+   * program that makes code reserves tens of thousands which most of its threads never use.
+   */
+  #owed = 0
 
   constructor (guest: Guest) {
     this.#guest = guest
@@ -32,10 +37,27 @@ export class ClosureRecord {
     } finally { this.#busy = false }
   }
 
-  /** What a thread that starts, or a copy of the program, has not seen. */
-  start (): void {
+  /** What a thread that starts, or a copy of the program, has not seen: it came with the start, and what is newer has a flag up. */
+  start (entries: readonly LinkEntry[]): void {
     this.#busy = true
-    try { this.#catchUp() } finally { this.#busy = false }
+    try { this.#apply(entries) } finally { this.#busy = false }
+    this.attend()
+  }
+
+  #apply (entries: readonly LinkEntry[]): void {
+    for (const entry of entries) {
+      if (entry.op === 'slots') this.#owed += entry.count
+      else if (entry.op === 'closure') {
+        this.reach(entry.slot + 1)
+        this.#guest.onClosure?.(entry.slot, {
+          backing: entry.backing,
+          environment: entry.environment,
+          parameters: entry.parameters.map((code) => VALUE_TYPES[code] as ScalarKind),
+          results: entry.results.map((code) => VALUE_TYPES[code] as ScalarKind)
+        })
+      } else if (entry.op === 'free') this.#guest.onClosureFree?.(entry.slot)
+      this.#applied++
+    }
   }
 
   #catchUp (): void {
@@ -46,20 +68,22 @@ export class ClosureRecord {
       if (errno !== 0) return
       const entries = JSON.parse(decoder.decode(data)) as LinkEntry[]
       if (entries.length === 0) break
-      for (const entry of entries) {
-        if (entry.op === 'slots') tableOf(this.#guest)?.grow(entry.count)
-        else if (entry.op === 'closure') {
-          this.#guest.onClosure?.(entry.slot, {
-            backing: entry.backing,
-            environment: entry.environment,
-            parameters: entry.parameters.map((code) => VALUE_TYPES[code] as ScalarKind),
-            results: entry.results.map((code) => VALUE_TYPES[code] as ScalarKind)
-          })
-        } else if (entry.op === 'free') this.#guest.onClosureFree?.(entry.slot)
-        this.#applied++
-      }
+      this.#apply(entries)
     }
     this.#guest.call('$dl_applied', this.#applied)
+  }
+
+  /** How long the table is by the record, whatever of it this thread has. */
+  get length (): number { return (tableOf(this.#guest)?.length ?? 0) + this.#owed }
+
+  /** Gives this thread's table its slots below `length`, as far as the record has them. True where it got any. */
+  reach (length: number): boolean {
+    const table = tableOf(this.#guest)
+    const missing = Math.min(this.#owed, length - (table?.length ?? 0))
+    if (table === undefined || missing <= 0) return false
+    table.grow(missing)
+    this.#owed -= missing
+    return true
   }
 
   /** `count` new slots at the end of every thread's table; undefined when the table cannot grow. */
@@ -67,6 +91,8 @@ export class ClosureRecord {
     return this.#locked(() => {
       let base: number | undefined
       try {
+        // Its own table shows whether an engine gives as many.
+        this.reach(Infinity)
         base = tableOf(this.#guest)?.grow(count)
       } catch (error) {
         if (!(error instanceof RangeError)) throw error
@@ -103,13 +129,13 @@ export class ClosureRecord {
 
 const records = new WeakMap<Guest, ClosureRecord>()
 
-/** The record of a statically linked program that makes closures. */
+/** The record of a statically linked program whose table grows as it runs. */
 export function closureRecordOf (guest: Guest): ClosureRecord {
   let record = records.get(guest)
   if (record === undefined) records.set(guest, record = new ClosureRecord(guest))
   return record
 }
 
-/** Whether the program's imports say it makes closures. */
-export const makesClosures = (guest: Guest): boolean =>
-  guest.run.info.imports.some((entry) => entry.name === 'closure_allocate')
+/** Whether the program's imports say its table grows as it runs: for closures, or for code it makes (code.ts). */
+export const growsTable = (guest: Guest): boolean =>
+  guest.run.info.imports.some((entry) => entry.name === 'closure_allocate' || entry.name === 'code_slots')

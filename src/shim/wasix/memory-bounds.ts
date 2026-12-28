@@ -9,7 +9,7 @@
 // used of it, so that half a gigabyte reserved, given back and reserved again would else be half a gigabyte.
 
 import { Reader } from './module-info.js'
-import { type Access, type Bulk, BULK, constant, extended, FUNC_TYPE, HEADER_BYTES, importedFunctions, instruction, joined, leb, type MemoryInstruction, PREFIX, ATOMIC_FENCE, SECTION, type Section, sections, typeCount, blockType } from './wasm-code.js'
+import { type Access, type Bulk, BULK, constant, extended, FUNC_TYPE, HEADER_BYTES, importedFunctions, instruction, joined, leb, pastPlain, type MemoryInstruction, PREFIX, ATOMIC_FENCE, SECTION, type Section, sections, typeCount, blockType } from './wasm-code.js'
 
 /** A fill below this is done as it is: looking first costs a small one more than it can save. */
 const ZEROS_FROM = 1 << 20
@@ -121,6 +121,8 @@ function rewrite (bytes: Uint8Array): Uint8Array {
   const functions = find(SECTION.FUNCTION)
   const code = find(SECTION.CODE)
   if (types === undefined || functions === undefined || code === undefined) return bytes
+  // A module that code makes while it runs is small and mostly has none: nothing more of it is read.
+  if (!mayReach(bytes, code.body, code.end)) return bytes
 
   const firstType = typeCount(bytes, types)
   const reader = new Reader(bytes, code.body, code.end)
@@ -135,6 +137,7 @@ function rewrite (bytes: Uint8Array): Uint8Array {
     const size = reader.unsigned()
     const start = reader.at
     const end = start + size
+    if (end > code.end) return bytes
     if (!mayReach(bytes, start, end)) {
       reader.at = end
       bodies.push(bytes.subarray(sizeAt, end))
@@ -145,8 +148,9 @@ function rewrite (bytes: Uint8Array): Uint8Array {
     for (let local = 0; local < locals; local++) { body.unsigned(); blockType(body) }
     const parts: Array<Uint8Array | number[]> = []
     let copied = start
-    while (body.at < end) {
-      const at = body.at
+    for (;;) {
+      const at = body.at = pastPlain(bytes, body.at, end)
+      if (at >= end) break
       const shape = shapeOf(instruction(body))
       if (shape === undefined) continue
       const instructionBytes = bytes.subarray(at, body.at)

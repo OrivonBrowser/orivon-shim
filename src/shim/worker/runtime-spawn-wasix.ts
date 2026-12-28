@@ -5,10 +5,14 @@ import type { Orivon } from '../../contracts/capability-api.js'
 import { setOrivon } from '../orivon-global.js'
 import type { PathError } from '../wasi/fds.js'
 import type { SocketNet } from '../wasi-p2/addresses.js'
+import { shareBytes } from '../wasix/shared-bytes.js'
+import { LEAST_BYTES } from '../wasix/shared-reads.js'
 import { servedFilesFs } from './served-files-fs.js'
 import type { StoreFs } from '../fs/link-store.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { E } from '../wasix/errno.js'
+import { placedFunctions } from '../wasix/casts-table.js'
+import { asksForPreemption } from '../wasix/preempt-checks.js'
 import { programOf } from '../wasix/kernel/programs/index.js'
 import { digestOf, prepareProgram } from '../wasix/kernel/programs/prepare.js'
 import { isRunnable } from '../wasix/kernel/programs/runnable.js'
@@ -28,7 +32,7 @@ import { stamp } from '../wasix/stamp.js'
 const LINGER_MS = 100
 
 const NOT_ISOLATED = 'a program with threads shares memory between them, which needs the site to be cross-origin isolated: declare "crossOriginIsolated": true in the app\'s manifest'
-const ANOTHER_FILE = 'it is not the file that was asked for: its SHA-256 differs'
+const ANOTHER_FILE = 'is not the file asked for: its SHA-256 differs'
 
 async function read (url: string): Promise<Uint8Array> {
   const response = await fetch(url)
@@ -55,15 +59,23 @@ async function madeOf (bytes: Uint8Array, streamed: Promise<WebAssembly.Module |
   const key = await digestOf(bytes)
   const module = await streamed
   // As it was published, so the calls of another type it was published with, if any: adding them now would be a second compilation.
-  return module === undefined ? await prepareProgram(bytes) : { key, module, info: readModuleInfo(bytes), casts: true }
+  if (module === undefined) return await prepareProgram(bytes)
+  const info = readModuleInfo(bytes)
+  return { key, module, info: { ...info, table: placedFunctions(bytes, info) }, casts: true, checksLoops: false }
 }
 
 async function readFile ({ url, sha256, path }: AheadFile): Promise<ServedFile> {
   const bytes = await read(url)
-  if (await digestOf(bytes) !== sha256) throw new Error(`${path}: ${ANOTHER_FILE}`)
-  return { path, bytes }
+  if (await digestOf(bytes) !== sha256) throw new Error(`${path} ${ANOTHER_FILE}`)
+  // The program's threads read a larger one by themselves.
+  return { path, bytes: bytes.length < LEAST_BYTES || typeof SharedArrayBuffer === 'undefined' ? bytes : shareBytes(bytes) }
 }
-const readFiles = async (files: readonly AheadFile[]): Promise<readonly ServedFile[]> => await Promise.all(files.map(readFile))
+/** A file that is the program itself (a `/bin/sh` of the site's own, say) is the program's bytes, held once. */
+const readFiles = async (files: readonly AheadFile[], url: string, program: Promise<Ready | undefined>): Promise<readonly ServedFile[]> =>
+  await Promise.all(files.map(async (file) => {
+    const ready = file.url === url ? await program : undefined
+    return ready?.made.key === file.sha256 ? { path: file.path, bytes: ready.bytes } : await readFile(file)
+  }))
 
 /** What a `prepare` before the start named: read, made ready and started since then, and read again by the start where that failed. */
 export class Ahead {
@@ -80,7 +92,7 @@ export class Ahead {
     this.#url = url
     this.#files = files
     this.#first = readAhead(url).catch(() => undefined)
-    this.#firstFiles = readFiles(files).catch(() => undefined)
+    this.#firstFiles = readFiles(files, url, this.#first).catch(() => undefined)
     this.#start = held
     this.#held = held === undefined ? Promise.resolve(undefined) : this.#hold(held, wasm).catch((error: unknown) => {
       stamp(`not held: ${String((error as Error | undefined)?.message ?? error)}`)
@@ -98,7 +110,7 @@ export class Ahead {
   }
 
   async ready (): Promise<Ready> { return await this.#first ?? await readAhead(this.#url) }
-  async files (): Promise<readonly ServedFile[]> { return await this.#firstFiles ?? await readFiles(this.#files) }
+  async files (): Promise<readonly ServedFile[]> { return await this.#firstFiles ?? await readFiles(this.#files, this.#url, this.#first) }
 
   /** The program that was started ahead, gone on as `start` says. Undefined where `start` asks for something else, which waits for nothing of it then, or where it did not get as far. */
   async take (start: SpawnStart, page: Page, parent: ParentChannel): Promise<Held | undefined> {
@@ -116,11 +128,11 @@ export class Ahead {
 type Threaded = Extract<SpawnProgram, { kind: 'threaded' }>
 
 /** The program's bytes, and it ready to run where that is still to do for a kernel after this one too. */
-async function readied ({ bytes, key, prepared }: Threaded, wasm: typeof WebAssembly, keeps: boolean, ahead: Ahead | undefined): Promise<{ readonly bytes: Uint8Array, readonly made?: Ready['made'] }> {
-  if (bytes !== undefined) return { bytes, ...(keeps && prepared === undefined ? { made: await prepareProgram(bytes, wasm) } : {}) }
+async function readied ({ bytes, key, prepared }: Threaded, wasm: typeof WebAssembly, keeps: boolean, preempt: boolean | undefined, ahead: Ahead | undefined): Promise<{ readonly bytes: Uint8Array, readonly made?: Ready['made'] }> {
+  if (bytes !== undefined) return { bytes, ...(keeps && prepared === undefined ? { made: await prepareProgram(bytes, wasm, preempt) } : {}) }
   const ready = await ahead?.ready()
   // Nothing has run yet of bytes that are not the ones that were asked for.
-  if (ready === undefined || ready.made.key !== key) throw new Error(ANOTHER_FILE)
+  if (ready === undefined || ready.made.key !== key) throw new Error(`it ${ANOTHER_FILE}`)
   return ready
 }
 
@@ -172,7 +184,7 @@ async function run (start: SpawnStart, program: Threaded, parent: ParentChannel,
     const kernel = family.open({ fs: files === undefined ? disk : servedFilesFs(disk, files, folder), net: orivon.net as unknown as SocketNet | undefined, input }, wasm)
     stamp('its kernel is made')
     // Prepared here and not by the page, whose thread the rewrite and the digest would hold.
-    const ready = await readied(program, wasm, start.returnPrepared === true, ahead)
+    const ready = await readied(program, wasm, start.returnPrepared === true, asksForPreemption(Object.entries(start.env).map(([name, value]) => `${name}=${value}`), start.terminal !== undefined), ahead)
     made = ready.made
     const loaded = await programOf(kernel, program.path, ready.bytes, program.prepared ?? made)
     stamp('compiled')

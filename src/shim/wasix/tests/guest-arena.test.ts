@@ -10,7 +10,7 @@ import { clocksFunctions } from '../guest/local/clocks.js'
 import { futexFunctions } from '../guest/local/futex.js'
 import { Snapshots } from '../guest/snapshots.js'
 import { Budget, stringArray } from '../kernel/programs/arguments.js'
-import type { RunMessage } from '../messages.js'
+import type { Run } from '../messages.js'
 
 const AT = ARENA + 0x100
 
@@ -24,7 +24,7 @@ function memories (): { memory: WebAssembly.Memory, arena: WebAssembly.Memory } 
 function guestOf (): { guest: ReturnType<typeof createGuest>, arena: WebAssembly.Memory } {
   const { memory, arena } = memories()
   const run = { channel: createChannel(), memory, arena, clockOffsets: new SharedArrayBuffer(32), startedAt: 0 }
-  return { guest: createGuest(run as unknown as RunMessage, () => {}, WebAssembly), arena }
+  return { guest: createGuest(run as unknown as Run, () => {}, WebAssembly), arena }
 }
 
 type Local = (...args: Array<number | bigint>) => number

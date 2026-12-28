@@ -25,9 +25,11 @@ const served = new Map(readdirSync(join(root, 'src/shim/wasix/programs')).map((n
 const files = readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
   .map((entry) => join(entry.parentPath, entry.name).slice(folder.length).replace(/^\//, ''))
 for (const file of files) served.set(`files/${file}`, join(folder, file))
+/** WebAssembly may be compiled and script text may not: a site's own policy has no less. The Workers here are blobs. */
+const POLICY = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:"
 const server = createServer((request, response) => {
   const path = decodeURIComponent((request.url ?? '/').slice(1))
-  const headers = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' }
+  const headers = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Content-Security-Policy': POLICY }
   if (path === '') { response.writeHead(200, { ...headers, 'Content-Type': 'text/html' }); response.end('<script src="/page.js"></script>') }
   else if (path === 'page.js') { response.writeHead(200, { ...headers, 'Content-Type': 'text/javascript' }); response.end(built.outputFiles[0].text) }
   else if (served.has(path)) { response.writeHead(200, headers); response.end(readFileSync(served.get(path))) }

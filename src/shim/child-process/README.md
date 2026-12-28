@@ -138,16 +138,23 @@ at the call.
 
 ## A program of the site's own, in the page
 
-`spawn(path, args, { inPage: { sha256, files } })`, which Node does not have, runs a WASIX program the site serves in the
+`spawn(path, args, { inPage: { sha256, files, ahead } })`, which Node does not have, runs a WASIX program the site serves in the
 page and ends it with the page (`in-page.ts`); without it a child runs in the app's child host until the app's last page
 closes. The child is an ordinary `ChildProcess`, on the Worker of a WASIX program's kernel. The program and its `files`
 are fetched from the site's own origin and checked against their SHA-256 before anything runs; `files` are read-only at
-their paths under `/orivon/app`, and only those of the start itself. The page reads the program once, and the first
+their paths under `/orivon/app`, those that are WebAssembly programs or `#!` scripts executable (0755), and only those of the start itself. What the app has at such a path itself, a link included, is not seen while the program runs and stays as it is; a shipped
+file gets no second name (`link` is `EXDEV`), and a folder that holds one is not renamed (`EACCES`). The page reads the program once, and the first
 start's Worker compiles it and hands the result back for the next, so this thread neither compiles nor rewrites it. A start
 the boot made early (`BootConfig.early`) is taken by the first `spawn` that says the same hash, command, `argv0`, known
 arguments, `env`, `cwd`, pipes and files. A refused start is `'error'` (`ENOENT`, the reason after Node's words,
 `orivonCode` where Orivon refused), then `'close'`; a forked child, a worker, `shell` and the synchronous calls refuse the
 option by name.
+
+`inPage.ahead: true` is for a program started once with large files (a language runtime and its library). Where the page
+holds nothing of the program yet, the Worker is sent a `prepare`: it reads the program and the files itself, compiles the
+program as it comes, which lets the engine keep the compiled code of an earlier visit, checks each hash and hands none of
+it to the page, so no copy is made and no time is spent reading before the Worker runs. A program that is no WASIX one is
+then refused in the Worker's words.
 
 ## A handle sent with a message
 

@@ -51,8 +51,60 @@ export interface ModuleInfo {
   /** Every global, imported ones first. */
   readonly globals: ReadonlyArray<{ readonly value: ValueKind, readonly mutable: boolean }>
   readonly dynamic: DynamicLinking | undefined
+  /**
+   * What the module's own segments put in its table, two numbers for each slot: the function's index and its type's, or -1 twice
+   * for a slot they leave empty (casts-table.ts). Undefined for a program that loads libraries, whose table others fill too.
+   */
+  readonly table?: Int32Array | undefined
+  /** One of `types` without making the others: how a thread, which is sent them as bytes, looks at a few. */
+  readonly typeAt?: (index: number) => FunctionType | undefined
   /** Set where the module was compiled without calls of another type, as it was asked (call-casts.ts castHint). */
   readonly castsRefused?: boolean
+}
+
+/** A `ModuleInfo` on its way to a thread, its types as bytes where they are many: few threads ever look at one. */
+export interface ThreadInfo extends Omit<ModuleInfo, 'types'> {
+  readonly types: readonly FunctionType[] | Uint32Array
+}
+
+const KINDS: readonly ValueKind[] = ['i32', 'i64', 'f32', 'f64', 'v128', 'ref']
+const forThreads = new WeakMap<ModuleInfo, ThreadInfo>()
+
+/** How many types there are and where each begins; there, how many parameters, their kinds, how many results, theirs. */
+function packed (types: readonly FunctionType[]): Uint32Array {
+  const words = [types.length, ...types.map(() => 0)]
+  types.forEach(({ parameters, results }, index) => {
+    words[index + 1] = words.length
+    for (const kinds of [parameters, results]) words.push(kinds.length, ...kinds.map((kind) => KINDS.indexOf(kind)))
+  })
+  return Uint32Array.from(words)
+}
+
+function typeFrom (words: Uint32Array, index: number): FunctionType | undefined {
+  if (index < 0 || index >= (words[0] as number)) return undefined
+  const kinds = (at: number): ValueKind[] => Array.from(words.subarray(at + 1, at + 1 + (words[at] as number)), (kind) => KINDS[kind] as ValueKind)
+  const at = words[index + 1] as number
+  return { parameters: kinds(at), results: kinds(at + 1 + (words[at] as number)) }
+}
+
+/** The program as the thread's Worker reads it, from what `infoForThread` made. */
+export function infoOfThread (sent: ThreadInfo): ModuleInfo {
+  const { types } = sent
+  if (!(types instanceof Uint32Array)) return sent as ModuleInfo
+  let read: FunctionType[] | undefined
+  const info = { ...sent, typeAt: (index: number) => typeFrom(types, index) } as unknown as ModuleInfo
+  return Object.defineProperty(info, 'types', { enumerable: true, get: () => read ??= Array.from({ length: types[0] as number }, (_, index) => typeFrom(types, index) as FunctionType) })
+}
+
+/**
+ * What a thread of the program needs of it, which is copied to its Worker each time one starts: without libraries no function is
+ * looked for by its name, and a large program has tens of thousands.
+ */
+export function infoForThread (info: ModuleInfo): ThreadInfo {
+  if (info.dynamic !== undefined) return info
+  let small = forThreads.get(info)
+  if (small === undefined) forThreads.set(info, small = { ...info, types: packed(info.types), functions: [], exports: info.exports.filter((entry) => entry.kind === 'global') })
+  return small
 }
 
 export class MalformedModule extends Error {}
@@ -66,6 +118,8 @@ const HEADER = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]
 export const MOST_ITEMS = 1_000_000
 /** The most parameters or results of one function type, as engines have it. */
 const MOST_VALUES = 1000
+const SHORT_NAME = 16
+const decoder = new TextDecoder()
 /** The most bytes a 64-bit number takes. */
 const LEB_BYTES = 10
 
@@ -102,11 +156,24 @@ export class Reader {
   }
 
   name (): string {
+    const from = this.skipName()
+    // Most names are a few letters, which are read faster than a decoder is called.
+    if (this.at - from <= SHORT_NAME) {
+      let text = ''
+      let at = from
+      for (; at < this.at && (this.bytes[at] as number) < 0x80; at++) text += String.fromCharCode(this.bytes[at] as number)
+      if (at === this.at) return text
+    }
+    return decoder.decode(this.bytes.slice(from, this.at))
+  }
+
+  /** Reads past a name, and answers where its text begins. */
+  skipName (): number {
     const length = this.unsigned()
     const from = this.at
     this.at += length
     if (this.at > this.end) throw new MalformedModule('a name runs past the end of its section')
-    return new TextDecoder().decode(this.bytes.slice(from, this.at))
+    return from
   }
 
   list<T> (read: () => T, most: number = MOST_ITEMS): T[] {

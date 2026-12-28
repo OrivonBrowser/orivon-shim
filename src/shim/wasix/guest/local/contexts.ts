@@ -358,7 +358,10 @@ export const contextsFunctions: LocalFamily = (guest) => {
 
   const { Suspending } = guest.wasm as unknown as { Suspending?: new (fn: (...args: never[]) => unknown) => object }
   let change: Function = () => Errno.NOTSUP
-  if (Suspending !== undefined) {
+  // Made for the program that asks for it: it is a module compiled for each thread.
+  const { info } = guest.run
+  const asked = info.dynamic !== undefined || info.imports.some((entry) => entry.name === 'context_switch')
+  if (asked && Suspending !== undefined) {
     change = guardedImport(guest.wasm, ['i64'], reentrant(guest, ask as ImportFunction), new Suspending(wait))
     direct.add(change)
   }

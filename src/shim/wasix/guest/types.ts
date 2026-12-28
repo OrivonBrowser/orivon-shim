@@ -6,7 +6,7 @@ import type { CpuTimes } from '../cpu-time.js'
 import type { GuestMemory } from '../../wasi/memory.js'
 import type { AnyCallName, GuestOnlyName } from '../abi.js'
 import type { GuestChannel } from '../channel.js'
-import type { Entry, RunMessage } from '../messages.js'
+import type { Entry, Run } from '../messages.js'
 import type { ScalarKind } from './wasm-writer.js'
 
 export type ImportFunction = (...args: never[]) => unknown
@@ -22,7 +22,7 @@ export interface ClosureDescription {
 }
 
 export interface Guest {
-  readonly run: RunMessage
+  readonly run: Run
   readonly channel: GuestChannel
   /** The program's processor time (cpu-time.ts); this thread's row is `run.cpuSlot`. */
   readonly cpu: CpuTimes

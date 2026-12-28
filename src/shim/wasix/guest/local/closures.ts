@@ -7,7 +7,7 @@ import { forgetCasts } from '../casts.js'
 import type { ClosureDescription, Guest, LocalFamily } from '../types.js'
 import { closureModule, instantiateClosure, signatureKey, type Signature } from '../trampoline.js'
 import type { ScalarKind } from '../wasm-writer.js'
-import { closureRecordOf, makesClosures } from './closure-record.js'
+import { closureRecordOf, growsTable } from './closure-record.js'
 import { closureSlotsOf } from './closure-slots.js'
 import { dynamicCallFunctions } from './dynamic-call.js'
 import { Errno } from './errnos.js'
@@ -24,6 +24,7 @@ export function applyClosure (guest: Guest, slot: number, description: ClosureDe
   const table = tableOf(guest)
   const pointer = stackPointerOf(guest)
   if (table === undefined || pointer === undefined) return Errno.NOTSUP
+  if (guest.run.info.dynamic === undefined) closureRecordOf(guest).reach(slot + 1)
   if (slot >= table.length) return Errno.INVAL
   const type: Signature = { parameters: description.parameters, results: description.results }
   const link = linkOf(guest, table)
@@ -44,7 +45,7 @@ export const closuresFunctions: LocalFamily = (guest) => {
   const exported = (name: string): boolean => guest.instance.exports[name] !== undefined
   const linked = (): boolean => dynamic || (exported('__indirect_function_table') && exported('__stack_pointer'))
   // A program with libraries has its own session for the threads to agree through (dynamic/index.ts).
-  if (!dynamic && makesClosures(guest)) {
+  if (!dynamic && growsTable(guest)) {
     guest.onLibraries = () => { closureRecordOf(guest).attend() }
     guest.publishClosure = (...args) => closureRecordOf(guest).publish('$dl_closure', ...args)
     guest.publishClosureFree = (slot) => closureRecordOf(guest).publish('$dl_closure_free', slot)
@@ -80,7 +81,7 @@ export const closuresFunctions: LocalFamily = (guest) => {
       return Errno.SUCCESS
     }
     // Another thread's, or no closure's at all: its owner is told, and a number past the table is nobody's.
-    if (slot >>> 0 >= (tableOf(guest)?.length ?? 0)) return Errno.SUCCESS
+    if (slot >>> 0 >= (dynamic ? tableOf(guest)?.length ?? 0 : closureRecordOf(guest).length)) return Errno.SUCCESS
     return guest.publishClosureFree?.(slot >>> 0) ?? Errno.SUCCESS
   }
 

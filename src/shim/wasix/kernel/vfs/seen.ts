@@ -18,7 +18,16 @@ export const LINK_LIFE_MS = MAX_AGE_MS
 
 /** Rises when something from outside the family reaches a program: all that was seen before it is old. */
 let outside = 0
-export function heardOutside (): void { outside++ }
+/** Rises with it, and where the store shows that somebody else changes the site's files. */
+let told = 0
+export function heardOutside (): void { outside++; told++ }
+export function news (): void { told++ }
+export const newsSoFar = (): number => told
+
+/** Rises when another realm says that it changed the site's files or links. */
+let elsewhere = 0
+export function heardChange (): void { elsewhere++; told++ }
+export const changesHeard = (): number => elsewhere
 
 interface Looked { readonly key: string, readonly at: number, readonly heard: number }
 interface Stat extends Looked { readonly stat: FileStat | null }
@@ -83,7 +92,7 @@ export class Seen {
   /** The store answered. An answer unlike an older one is a change from outside, which makes all else old too. */
   answered (key: string, stat: FileStat | null): void {
     const before = this.#stats.get(fold(key))
-    if (before !== undefined && before.key === key && changed(before.stat, stat)) this.forgetAll()
+    if (before !== undefined && before.key === key && changed(before.stat, stat)) { this.forgetAll(); news() }
     this.#room(this.#stats)
     this.#stats.set(fold(key), { ...this.#looked(key), stat: stat === null ? null : { ...stat } })
     this.#noteFolder(key, stat?.isDirectory === true)
@@ -119,6 +128,8 @@ export class Seen {
 
   listed (key: string, names: readonly string[], kinds?: ReadonlyMap<string, DirectoryEntry>): void {
     this.#room(this.#lists)
+    const before = this.#lists.get(fold(key))
+    if (before !== undefined && (before.names.size !== names.length || names.some((name) => !before.names.has(name)))) news()
     this.#lists.set(fold(key), { ...this.#looked(key), names: new Set(names), kinds: new Map(kinds) })
   }
 

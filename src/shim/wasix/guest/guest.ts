@@ -5,12 +5,12 @@ import type { AnyCallName } from '../abi.js'
 import { ARENA } from '../arena/layout.js'
 import { Flag, GuestChannel } from '../channel.js'
 import { CpuTimes } from '../cpu-time.js'
-import type { RunMessage } from '../messages.js'
+import type { Run } from '../messages.js'
 import { deliverSignals } from './reentry.js'
 import { trapFunction } from './trap.js'
 import type { Guest } from './types.js'
 
-export function createGuest (run: RunMessage, ring: () => void, wasm: typeof WebAssembly): Guest {
+export function createGuest (run: Run, ring: () => void, wasm: typeof WebAssembly): Guest {
   const channel = new GuestChannel(run.channel, ring)
   const memory = new GuestMemory()
   memory.bind(run.memory)

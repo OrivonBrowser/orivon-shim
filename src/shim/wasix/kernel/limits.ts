@@ -18,8 +18,12 @@ export const LIMITS = {
   fifos: 4096,
   /** Paths, and folders, whose look is remembered at once (vfs/seen.ts). */
   seenPaths: 8192,
-  /** Guest Workers kept waiting for the next thread. */
+  /** Guest Workers kept waiting for the next thread, once one has left them. */
   idleWorkers: 8,
+  /** The same for a while after that many threads ran at once: a program that had them mostly has them again. */
+  idleWorkersAfterMany: 64,
+  /** The most made before a thread asks for one, for a program that has many threads (workers.ts). */
+  workersAhead: 4,
   /** The most bytes one read or one write moves; a program that asks for more is answered short. */
   transferBytes: 1 << 24,
   /** The most buffers one read or write may name (IOV_MAX). */

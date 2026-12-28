@@ -19,6 +19,8 @@ the preview1 host (`../wasi/`). It translates; it holds no authority.
 | `programs/` | The files a site gets when a program asks for what it does not ship: dash, toybox and DejaVu Sans, compressed, with their licences and `commands.json` (which names they answer to). `NOTICE` says which versions they are, where their source is and what differs from it |
 | `errno.ts`, `signal-names.ts` | The errno numbers, and the signal names `child_process` reports |
 | `ipc-descriptor.ts` | The number of a program's stream to who runs it, below |
+| `shared-reads.ts` | Which descriptors are files of the site a thread reads by itself, and where each is read next |
+| `shared-bytes.ts` | The bytes of a site's file held once for a page and its programs' Workers, and a buffer given back before an engine collects |
 | `collect.ts` | The allocation that makes an isolate collect, which the kernel and a guest both use |
 | `kernel/browser-members.ts` | The one place a member only a newer browser has is asked for |
 | `kernel/` | The kernel of one program and every program it starts: processes, threads, descriptors, waiting, signals. `calls/` answers the calls by area, `events/` holds inotify, timers, signalfd, `SIGIO` and leases |
@@ -35,6 +37,7 @@ the preview1 host (`../wasi/`). It translates; it holds no authority.
 |---|---|
 | `orivon_32v1.syscall(number: i32, a .. f: i64) -> i64` | What a program asks of Linux that WASIX has no function for, by Linux's asm-generic number. Answers 0 or more, or minus an errno as `errno.h` numbers it; an unknown number is `-ENOSYS`, told once for each program |
 | `orivon_32v1.intl(op: i32, handle: i32, in: i32, in_length: i32, out: i32, out_length: i32) -> i32` | The `Intl` of the engine that runs the program, for one that brings a JavaScript engine without its own. Answered in the thread that asks (`guest/local/intl.ts`, which says how a text and an error come back); what can be asked is a fixed list of numbers (`intl-services.ts`), never a name. It also gives the local time of a `Date`: the C library here knows no time zone |
+| `orivon_32v1.code_slots(count: i32) -> i32`, `code_fill(first: i32, count: i32, function: i32) -> i32`, `code_install(bytes: i32, length: i32, imports: i32, import_count: i32, slots: i32, slot_count: i32) -> i32` | WebAssembly a program writes while it runs, below |
 
 A program that imports a function this host lacks still starts, and ends if it calls it. So it asks the number 1000000 first, Orivon's own and not
 Linux's: the sum of the bits of what the host has (`kernel/calls/linux-own.ts`). This table is the one place where a bit is given out, and
@@ -45,7 +48,7 @@ Linux's: the sum of the bits of what the host has (`kernel/calls/linux-own.ts`).
 | 1 | `intl` |
 | 2 | `preempt` |
 | 4 | `dl_modules`, `dl_address`, `dl_next` |
-| 8 | Taken, and never answered by this host |
+| 8 | `code_slots`, `code_fill`, `code_install` |
 | 16 | Taken, and never answered by this host |
 | 32 | The calls 10025 to 10029: it follows the files a program maps in its own memory |
 
@@ -81,6 +84,48 @@ Linux's: the sum of the bits of what the host has (`kernel/calls/linux-own.ts`).
 | 95, 154 to 157, 260, 434, 424 `waitid`, `setpgid`, `getpgid`, `getsid`, `setsid`, `wait4`, pidfds | `kernel/jobs/`: sessions and groups as POSIX has them, stopping (no call is answered until SIGCONT), and reports of stops and continues |
 | 92 to 293, `prctl`, limits, priorities, scheduling, resource use | Kept per process and read back; `RLIMIT_NOFILE`, `RLIMIT_FSIZE` and `RLIMIT_CPU` act. What changes the machine answers as for an ordinary user |
 | 10001 to 10006 | The C library's own: stop by a default action, which job signals are ignored, handled or blocked, thread names, and `posix_spawn` attributes |
+
+## Code a program makes
+
+A program that compiles as it goes (a JIT) writes the bytes of a module in its memory and puts the module's functions in its own
+function table (`guest/local/code.ts`). An answer below zero is minus an errno, and code that is refused is named in one console line.
+
+- `code_slots` adds slots to the table, at the same numbers in every thread, present and later. It goes through the record closures
+  and libraries go through, so it waits until every other running thread has made them too. A program reserves what it needs once.
+  It is linked with `--growable-table`; without, the answer is ENOTSUP.
+- `code_fill` puts one function of the program in many slots, and `code_install` compiles a module and puts its exports `"0"`,
+  `"1"`, ... in the slots it is told. **Both act on the calling thread's table alone**, and ask the kernel nothing: a slot holds
+  nothing in a thread until that thread fills it, and what a program fills it with is how it learns that this thread has yet to install.
+  A thread's table gets reserved slots when `code_fill` or `code_install` names them: an engine takes some 20 bytes for each slot in
+  every thread, and most threads of such a program use none. A module that writes to slots by itself (an element segment,
+  `table.fill`) has the last of them named first, by a `code_fill`; else it is instantiated twice where the table is still short.
+  A forked child, and an asyncify build whose first shared mapping starts it again, has the slots and none of what was in them.
+- The module imports from `"e"` alone: `"m"` the memory, `"t"` the table, and `"0"`, `"1"`, ... what the thread's table holds at the
+  slots listed. A refused module changes no slot.
+
+What holds for made code, each by `tests/code-install.test.ts`:
+
+| | |
+|---|---|
+| A call into it, and from it into the program | WebAssembly calls WebAssembly, with no JavaScript between: a context may switch below it, be it, or be made in it, a `longjmp` in the exceptions builds passes through it, and it may be a signal handler |
+| A signal | A handler may install. No signal is taken inside `code_fill` or `code_install`. A loop in made code is not given the checks of `preempt-checks.ts`: it takes a signal where it calls the program |
+| Calls through a pointer of another type | The program's calls of made code convert as its other calls do, and a slot that is given a function of another type is looked at again. A `call_indirect` in made code is run as written: rewriting it would cost each small module a cache of its own, and what writes the code knows the callee's type |
+| Memory another thread grew; memory shared with other programs | Followed and reached, as in the program itself |
+| A start function | Runs, below a JavaScript frame: a context switch in it answers ENOTSUP |
+| `fork` and `setjmp` in the builds with asyncify | Not below made code, whose frames asyncify cannot save |
+
+A page compiles it wherever it compiles the program: under a `script-src` with `'wasm-unsafe-eval'`, in the thread's Worker, where no size is refused.
+
+One install, on a 4-core server, the middle of 5,000 (of 500 for the large), with six imports:
+
+| The module | Node 24 | Chromium 159 |
+|---|---|---|
+| 216 bytes | 0.03 ms | 0.06 ms |
+| 205 bytes with an atomic, which is rewritten | 0.07 ms | 0.07 ms |
+| 20 KB | 0.12 ms | 0.14 ms |
+| 20 KB with an atomic | 0.21 ms | 0.22 ms |
+
+An engine compiles a function when it is first called (0.01 ms, 0.1 ms for 20 KB). Many functions in one module cost less than a module for each.
 
 ## Files the host makes up
 
@@ -186,6 +231,12 @@ other way) or a `node:` module outside `tests/`.
   its number and arguments in the thread's channel, adds to a word there that the kernel waits on with
   `Atomics.waitAsync` (where there is none, it posts a message too), and blocks in `Atomics.wait`. The kernel reads the arguments, works, writes the program's memory, and stores the errno.
   It never blocks, so many calls are open at once.
+- **Starting a thread** instantiates the program in its Worker, so what a thread is sent and asks is kept small: its types go as
+  bytes, its functions and exports by name only to a program that loads libraries (`infoForThread` in `module-info.ts`), and what
+  the table holds is read from the module once (`casts-table.ts`), not tried in each thread. What other threads did to the table
+  comes with the start. One Worker waits ready, up to four where many threads run, and up to 64 whose threads have ended wait
+  some seconds for the next (`kernel/workers.ts`); 20 s after the last start one alone is kept. A program starts its threads faster the fewer functions it exports: an
+  engine makes an object for each, in every thread (`-Wl,--no-export-dynamic`).
 - **A program with a memory of its own** (an ordinary `wasm32-wasip1` build a shell starts) is rewritten as it is
   compiled, so that it imports that memory, shared (`kernel/programs/own-memory.ts`). The older `wasi_unstable`
   snapshot is translated to preview 1 in the guest (`guest/local/unstable.ts`).
@@ -219,6 +270,14 @@ other way) or a `node:` module outside `tests/`.
 - **Memory cleared again.** A `memory.fill` of 1 MiB or more with zeros writes only the pages that hold something else
   (`memory-bounds.ts`): a program that reserves half a gigabyte twice, which its C library clears the second time, takes none of the
   computer's memory for it on Linux (Windows and macOS take a page that is only read as well). Clearing zeros takes no longer than writing them, and clearing what was used a little longer.
+- **What a thread's own JavaScript leaves** (its instance's making, code it installed) stays until its engine collects, which it does as
+  it allocates and so not while the thread waits. Nothing here asks for it: an ordinary collection gives next to nothing back of a thread, the
+  engine's last resort (`collectNow` in `collect.ts`) drops the code not yet optimised of the whole process with it, and buffers large enough for
+  one in between are counted as used on Windows, by every thread at once. In Node a smaller young generation for each Worker
+  (`resourceLimits.maxYoungGenerationSizeMb`) saves a megabyte or more of each, and costs a program with many threads some 5% more
+  processor time to start, so it is not set.
+- **The site's files** that `spawn`'s `inPage` names are held once, in shared memory, for the page and every program it starts, and the
+  program's own bytes with them.
 - **The starting folders** are at 3, 4 and 5 when a program begins. A C library that asks `fd_prestat_get` for
   `HIDDEN_FOLDERS` first has them moved there, out of the program's sight, and 3 is its first file's number; `exec` and
   `posix_spawn` put them back for the next program. Where they stay, the number stays the folder's for paths when the
@@ -232,7 +291,7 @@ other way) or a `node:` module outside `tests/`.
   and the loading of a call's arguments are small modules the guest writes (`guest/trampoline.ts`), so no
   JavaScript frame stands between them and the program. A closure slot freed by a thread that did not reserve it
   goes back to the one that did, through the record of libraries. From a signal handler a switch answers ENOTSUP.
-- **An ended program's memory** is given back by dropping a large ordinary buffer in the kernel and in each guest
+- **An ended program's memory** is given back by making a large ordinary buffer, given back at once, in the kernel and in each guest
   that ran it (`kernel/reclaim.ts`), at once for a large memory and after four small ones: shared memory brings on no
   collection of its own, and a page holds only some hundred, however small. A program that
   sleeps keeps its Worker from collecting, so from 48 memories on, running and ended ones together, a Worker drops what it
@@ -281,13 +340,28 @@ other way) or a `node:` module outside `tests/`.
   out of reach.
 - **A regular file** read on from where the last read ended is asked for 64 KiB at once, and its stat is kept
   (`kernel/vfs/fresh.ts`): both until the kernel writes the file, until anything from outside reaches the family (a
-  message, a path looked up, a signal), or for 20 ms. Writes go to the store before the call answers.
+  message, a path looked up, a signal), or for 20 ms. The first 16 KiB of a file opened to be read are asked for with the
+  open, and good for its first read for 500 ms, unless something came from outside, a lock was taken or a name was made or
+  taken away, which is how programs that write one file take turns. A file that was only read is closed behind the program (what removes or renames a file waits for that).
+- **A file the site ships** of 32 KiB or more, opened to be read by the first program (one that cannot fork), is read without
+  the kernel: its bytes lie in shared memory, every thread is started with them, and `read`, `pread` and `lseek` copy and
+  move by themselves (`shared-reads.ts`, `guest/local/reads.ts`). A block the kernel writes says which descriptors
+  these are and holds each open file's position. Nobody watching such a file (inotify) hears of those reads.
+- **A write goes to the store before the call answers**, but for small ones that follow each other within 50 ms (1 KiB at
+  most each, on a file that is not mapped, appended to or opened to be synced; `kernel/vfs/late-writes.ts`): the first
+  goes as any other, and those after it are answered at once and go together, 5 ms later at most. They reach the store in
+  the order the family wrote them, a run after the other, and every call that anybody else could notice (a message, a file
+  made, moved, synced or closed, the program's end) waits until they are there. So a tab that is closed leaves the files as
+  a program killed a moment earlier would have on Linux, never a later write without an earlier one, and nobody was told of
+  a write that is not there. One the store refuses is written to the console, and is the error of the next call that writes,
+  cuts, syncs or closes the file; those answered after it never reach the store.
 - **A call that names a path** costs one of the site's calls, so what was seen is remembered for up to 500 ms
   (`kernel/vfs/seen.ts`, `remember.ts`): what is at a path, the names in a folder, and that nothing is there. It follows
   every change the family makes and every change told by the shim, and is forgotten when anything from outside reaches
   the family (input, a socket, a wait on the clock). A change made by someone who tells nobody (a file manager, a page
   that writes with `orivon.fs` itself and sends no message) is seen within that time. An empty file, which may be a
   link, is kept 20 ms only.
+  The store of links is asked once for each empty file, by its time.
 - **Open files** of the site hold one of the browser's handles each. The kernel opens until the browser refuses
   (`limit`: 100,000 handles, or 64 or 1,024 in an older one), then gives back the one idle longest and opens its file
   again by its path when next used (`kernel/vfs/handles.ts`). A file removed or replaced while open keeps its handle;
@@ -338,6 +412,7 @@ other way) or a `node:` module outside `tests/`.
 - **The terminal** a site asks for (`spawn(..., { terminal })`) edits lines and echoes as a Unix one does
   (`kernel/terminal.ts`).
 - **Run it in plain Node**: `node scripts/wasix-run.mjs program.wasm` (`ORIVON_WASIX_TRACE=1` prints each call, `ORIVON_WASIX_COUNT=1` says how many of each there were).
+  `--fd3` gives the program the two-way stream at descriptor 3 that a site's `stdio[3] = 'pipe'` does: it is descriptor 3 of the script.
 - **Publish it rewritten**: `node scripts/wasix-runnable.mjs program.wasm` does this host's rewriting (`kernel/programs/prepare.ts`)
   once, calls of another type included, and marks the module, which a start then compiles as it is. A program of 16 MB starts 0.15 to 0.45 s sooner.
   A program run with `inPage` is compiled while it arrives, so one marked before that rewriting was part of it runs without it.
@@ -356,6 +431,7 @@ In headless Chromium 152 (Electron 44), as numbers to judge a design change agai
 | A context switch | 0.2 us |
 | A first guest Worker; eight at once | 12 ms; 25 ms |
 | A thread created and joined | 0.6 ms (Wasmer 7.6.0: 0.5 ms) |
+| A thread that stays, one of a hundred started together | Chromium 5 to 9 ms, Node 11 to 15 ms on 4 cores, most of it the Worker itself |
 | `posix_spawn` and `waitpid` | 1.5 ms (Wasmer: 1.5 to 1.8 ms) |
 | `fork`, `_exit` and `waitpid` | 2 to 3 ms, 32 ms with 64 MiB of memory (Wasmer: 3 and 26 ms) |
 | Ending a thread that only computes | up to 2 s, during which it still uses a core |

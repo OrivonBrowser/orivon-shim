@@ -35,7 +35,16 @@ export interface LinkEntry {
 }
 
 /** What the store asks of orivon.fs, its lock and the root's index included. A host that names an fs of its own has all of it. */
-export type StoreFs = Pick<Orivon['fs'], 'open' | 'stat' | 'readdir' | 'readFile' | 'writeFile' | 'mkdir' | 'rm' | 'rename'>
+export type StoreFs = Pick<Orivon['fs'], 'open' | 'stat' | 'readdir' | 'readFile' | 'writeFile' | 'mkdir' | 'rm' | 'rename'> & Partial<Serves>
+
+/** An fs that has files of the site's beside the app's own (worker/served-files-fs.ts): what it has at a path, which is never a link and never moved, whatever the store says of the app's file there. */
+export interface Serves {
+  readonly serves: (path: string) => 'file' | 'folder' | undefined
+  /** Its files whose bytes lie in shared memory and may be read there (wasix/shared-reads.ts), and the place of each in the list by its path. */
+  readonly shared?: () => SharedFiles | undefined
+}
+
+export interface SharedFiles { readonly files: readonly Uint8Array[], readonly places: ReadonlyMap<string, number> }
 
 /** The orivon.fs a host names for the shim's own files, where the realm has no `orivon` of its own (a program's Worker). */
 let named: StoreFs | undefined
@@ -43,6 +52,9 @@ let named: StoreFs | undefined
 export function useLinkFs (fs: StoreFs): void {
   named = fs
 }
+
+/** Whether the host's fs serves a file at `path`, which no link of the app's own takes the place of. */
+export const servedAt = (path: string): boolean => named?.serves?.(path) === 'file'
 
 /** Whether there is a store to ask: none for a host given a fs and nothing else, whose files have no links and no records. */
 export const hasStore = (): boolean => named !== undefined || hasOrivon()
