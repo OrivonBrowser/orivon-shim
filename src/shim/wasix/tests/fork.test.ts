@@ -29,7 +29,8 @@ describe('setjmp and longjmp in the asyncify build', () => {
   })
 
   it('restores one checkpoint 10,000 times without growing memory', async () => {
-    expect(await run('loop')).toBe('rounds 10000 total 10000 pages 130\n')
+    // One page is the host's (memory-size.ts).
+    expect(await run('loop')).toBe('rounds 10000 total 10000 pages 131\n')
   })
 
   it('keeps a copy of a jmp_buf good while 20,000 others come and go', async () => {
@@ -77,7 +78,7 @@ describe.skipIf(needs('proc_join'))('fork', () => {
   })
 
   it('forks 200 times one after another without growing memory', async () => {
-    expect(await run('fork-many')).toBe('ok 200 pages 130\n')
+    expect(await run('fork-many')).toBe('ok 200 pages 131\n')
   })
 
   it('keeps a setjmp taken before the fork good on both sides', async () => {

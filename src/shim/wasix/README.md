@@ -12,7 +12,8 @@ the preview1 host (`../wasi/`). It translates; it holds no authority.
 | `wasm-code.ts` | A module's code read instruction by instruction, and the pieces to write it again: what the two rewriters share |
 | `arena/` | The memory a family of programs shares: where it lies, and a module rewritten to reach it |
 | `kernel/shared/` | Which parts of it each process has mapped: anonymous memory, files, System V segments, robust locks |
-| `memory-bounds.ts` | A module rewritten so that a thread's atomic and bulk memory instructions see what another thread grew |
+| `memory-bounds.ts` | A module rewritten so that a thread sees what another thread grew |
+| `memory-size.ts` | The word that holds the size of a program's memory for its threads, and the page it lies in |
 | `call-casts.ts`, `casts-stubs.ts`, `casts-table.ts`, `casts-choice.ts` | A module rewritten so that a call through a pointer of another type runs as on Linux, unless its first program is started with `ORIVON_CALL_CASTS=0` |
 | `arena/null-checks.ts` | A module rewritten, when its first program is started with `ORIVON_NULL_CHECKS=1`, so that a read or write below address 1024 is SIGSEGV; its handler may leave by `siglongjmp`, which a handler of an engine trap can only in a build with fork |
 | `preempt-checks.ts`, `preempt-marked.ts`, `counted-loops.ts` | A module rewritten, when it arms a timer, or its first program is started in a terminal or with `ORIVON_PREEMPT=1`, so that a thread that only computes takes its signals at the head of its loops |
@@ -263,10 +264,13 @@ other way) or a `node:` module outside `tests/`.
   does for `msync` and before it gives the page to something else, and does not say which: from then on what is stored there
   reaches the file at the next `msync` or `munmap` alone, as for both mappings once the program maps the same file a second time.
 - **Memory another thread grew.** An engine tells a thread of a shared memory's new size only when it next gets to it,
-  so for a moment its atomic and bulk instructions, and the length of `memory.buffer` in JavaScript, are out of date
-  while plain loads and stores work. Every module is compiled with each such instruction turned into a call that brings
-  the size up to date first (`memory-bounds.ts`), and `GuestMemory` does the same before it says a pointer is bad.
-  `memory.size` is left as it is, so it can answer the size from before.
+  so for a moment its atomic and bulk instructions, on ARM its plain stores too, and the length of `memory.buffer` in
+  JavaScript are out of date. Every module is compiled with each atomic and bulk instruction turned into a call that brings
+  the size up to date (`memory-bounds.ts`): before it where its own address is past the size the thread knows, and after an
+  atomic one that may have read what another thread wrote, a pointer into the new part among it. For that whoever grows the
+  memory writes its size to a word (`memory-size.ts`) in a page of the host's behind the program's first ones: `memory.size`
+  does not tell of that page until the memory grows, and is one more from then on. `GuestMemory` brings the size up to date
+  before it says a pointer is bad.
 - **Memory cleared again.** A `memory.fill` of 1 MiB or more with zeros writes only the pages that hold something else
   (`memory-bounds.ts`): a program that reserves half a gigabyte twice, which its C library clears the second time, takes none of the
   computer's memory for it on Linux (Windows and macOS take a page that is only read as well). Clearing zeros takes no longer than writing them, and clearing what was used a little longer.
