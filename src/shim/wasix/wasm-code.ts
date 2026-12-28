@@ -97,8 +97,8 @@ function memarg (reader: Reader): Memarg {
 }
 
 export function blockType (reader: Reader): void {
-  const first = reader.bytes[reader.at] as number
-  reader.at++
+  // Never past the end, where a list that says it is longer than its bytes would be read for ever.
+  const first = reader.byte()
   // A heap type follows a reference; anything with the top bit set is the start of a type's index.
   if (first === 0x63 || first === 0x64) reader.unsigned()
   else if ((first & 0x80) !== 0) { reader.at--; reader.unsigned() }
@@ -155,6 +155,23 @@ function vector (reader: Reader): Access | undefined {
   if (code === 12 || code === 13) reader.at += 16
   else if (code >= 21 && code <= 34) reader.at += 1
   return undefined
+}
+
+/**
+ * Where the first instruction from `at` on is that is not a plain one: a constant, arithmetic, a local or a global, a
+ * call or branch, a plain load or store. Those are most of a program's, and `instruction` takes ten times as long.
+ */
+export function pastPlain (bytes: Uint8Array, at: number, end: number): number {
+  while (at < end) {
+    const op = bytes[at] as number
+    let numbers = 1
+    if ((op >= 0x45 && op <= 0xc4) || op === 0x0b || op === 0x05 || op === 0x1a || op === 0x1b) numbers = 0
+    else if (op >= 0x28 && op <= 0x3e) numbers = ((bytes[at + 1] as number) & 0x40) === 0 ? 2 : 3
+    else if (!((op >= 0x20 && op <= 0x24) || op === 0x41 || op === 0x42 || op === 0x0c || op === 0x0d || op === 0x10)) return at
+    at++
+    for (; numbers > 0; numbers--) while (((bytes[at++] as number) & 0x80) !== 0) continue
+  }
+  return at
 }
 
 /** Reads past one instruction, and tells the one that touches a memory. */
@@ -261,8 +278,8 @@ export function importedFunctions (bytes: Uint8Array, found: Section | undefined
   const count = reader.unsigned()
   let functions = 0
   for (let index = 0; index < count; index++) {
-    reader.name()
-    reader.name()
+    reader.skipName()
+    reader.skipName()
     const kind = reader.byte()
     if (kind === 0) { functions++; reader.unsigned() } else if (kind === 1) { reader.value(); reader.limits() } else if (kind === 2) reader.limits()
     else if (kind === 3) { reader.value(); reader.byte() } else if (kind === 4) { reader.byte(); reader.unsigned() } else throw new Unknown()

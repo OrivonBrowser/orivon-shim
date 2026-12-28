@@ -1,7 +1,8 @@
 // What the kernel's Worker and a guest's Worker post to each other. Everything a running program asks for goes over its
 // channel (channel.ts); messages start a guest, ring the kernel, and say how a guest ended.
 
-import type { ModuleInfo } from './module-info.js'
+import type { LinkEntry } from './guest/dynamic/log.js'
+import type { ModuleInfo, ThreadInfo } from './module-info.js'
 
 /** Where a guest begins. */
 export type Entry =
@@ -32,7 +33,7 @@ export interface PlacedLibrary {
 export interface RunMessage {
   readonly type: 'run'
   readonly module: WebAssembly.Module
-  readonly info: ModuleInfo
+  readonly info: ThreadInfo
   readonly memory: WebAssembly.Memory
   /** The family's arena, for a program that has it (arena/layout.ts). */
   readonly arena?: WebAssembly.Memory | undefined
@@ -41,13 +42,23 @@ export interface RunMessage {
   readonly tid: number
   readonly entry: Entry
   readonly libraries: readonly PlacedLibrary[]
+  /** What the other threads of a program without libraries did to its function table before this one began (guest/dynamic/log.ts). */
+  readonly record: readonly LinkEntry[]
   /** Four i64, one for each clock id: what `clock_time_set` added to that clock, shared by the threads of the process. */
   readonly clockOffsets: SharedArrayBuffer
   /** The program's table of processor time (cpu-time.ts), and this thread's row in it. */
   readonly cpuTimes: SharedArrayBuffer
   readonly cpuSlot: number
+  /** What this program's threads read by themselves (shared-reads.ts): the block that says which descriptors, and the bytes of the files. */
+  readonly reads?: SharedArrayBuffer | undefined
+  readonly files?: readonly Uint8Array[] | undefined
   /** Set where the kernel has no `Atomics.waitAsync`: each call is then told with a message too. */
   readonly ringByMessage?: boolean
+}
+
+/** A start as the thread's own parts read it. */
+export interface Run extends Omit<RunMessage, 'info'> {
+  readonly info: ModuleInfo
 }
 
 export type ToGuest =

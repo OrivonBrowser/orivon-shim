@@ -14,6 +14,7 @@ import type { Freshness, Stamp } from './fresh.js'
 import type { PooledHandle } from './handles.js'
 import { ask } from './host.js'
 import { linkCount } from './links.js'
+import { type LateWrites, SMALL } from './late-writes.js'
 import { inOrder, toldResized, toldWritten } from './mapped.js'
 import { type Node, timesOf } from './nodes.js'
 import { Positioned } from './positioned.js'
@@ -31,6 +32,17 @@ export function fileStatOf (node: Node | undefined, ino: bigint, stat: FileStat,
  * (two files read in turn), only what is wanted is asked for, until a read is left in peace again.
  */
 export const READ_AHEAD = 1 << 16
+/** Two small writes further apart than this are not one stream: the second goes to the store as it is. */
+const SMALL_APART_MS = 50
+
+/** What an open file is read ahead by before its first read: most small files whole. */
+export const FIRST_READ = 1 << 14
+
+/** The first bytes of a file, asked for as it was opened; undefined where they could not be read, which the read itself then says. */
+export interface First {
+  readonly data: Promise<Uint8Array | undefined>
+  readonly stamp: Stamp
+}
 
 interface Ahead {
   readonly start: number
@@ -41,7 +53,7 @@ interface Ahead {
 }
 
 /** The handle a file is read through: the pool's (handles.ts), which can also be made to write only at the end. */
-export type OpenHandle = Pick<FileHandle, 'read' | 'write' | 'stat' | 'truncate' | 'sync' | 'close'> & Partial<Pick<PooledHandle, 'appending'>>
+export type OpenHandle = Pick<FileHandle, 'read' | 'write' | 'stat' | 'truncate' | 'sync' | 'close'> & Partial<Pick<PooledHandle, 'writeAs' | 'givenBack'>>
 
 /** A stat as it was answered, for as long as its stamp holds. */
 export interface Seen {
@@ -63,19 +75,39 @@ export class RegularFile extends Positioned {
   /** The stamp of the last read of the store. */
   #last: Stamp | undefined
 
-  constructor (handle: OpenHandle, node: Node, flags: number, rightsBase: bigint, fresh: Freshness, seen?: Seen) {
+  /** The writes of the family that wait to go together (late-writes.ts). */
+  readonly #late: LateWrites | undefined
+  #first: First | undefined
+  /** When the last write came, where it was a small one: the next may wait for others. */
+  #small = -Infinity
+
+  constructor (handle: OpenHandle, node: Node, flags: number, rightsBase: bigint, fresh: Freshness, seen?: Seen, late?: LateWrites, first?: First) {
     super(flags, rightsBase)
     this.#handle = handle
     this.node = node
     this.#fresh = fresh
     this.#seen = seen
+    this.#late = late
+    this.#first = first
   }
 
   protected async fetch (offset: number, max: number): Promise<Uint8Array> {
+    if (this.#late?.pending === true) await this.#late.flush()
     const held = this.#heldFrom(offset, max)
     if (held !== undefined) {
       this.#next = offset + held.length
       return held
+    }
+    const first = this.#first
+    this.#first = undefined
+    // Given back, the handle may meet another file at the path.
+    if (first !== undefined && offset === 0 && this.#handle.givenBack !== true) {
+      const data = await first.data
+      if (data !== undefined && (data.length >= max || data.length < FIRST_READ) && first.stamp.changes === this.node.changes && this.#fresh.holdsFirst(first.stamp)) {
+        this.#ahead = { start: 0, data, ended: data.length < FIRST_READ, stamp: this.#last = this.#fresh.stamp(this.node.changes) }
+        this.#next = Math.min(max, data.length)
+        return data.subarray(0, max)
+      }
     }
     const undisturbed = this.#last === undefined || this.#fresh.unbroken(this.#last, this.node.changes)
     const length = offset === this.#next && undisturbed && max < READ_AHEAD ? READ_AHEAD : max
@@ -100,11 +132,53 @@ export class RegularFile extends Positioned {
     return ahead.data.subarray(skip, skip + max)
   }
 
+  /** Whether a write may be answered now and go to the store with those after it: one of several small ones, on a file nothing else is particular about. */
+  #waits (offset: number, data: Uint8Array): boolean {
+    const now = performance.now()
+    const again = now - this.#small < SMALL_APART_MS
+    this.#small = data.length <= SMALL ? now : -Infinity
+    const { node, flags } = this
+    if (this.#late === undefined || data.length > SMALL || (flags & (SYNC_FDFLAGS | Fdflags.DSYNC)) !== 0) return false
+    if (node.mapped !== undefined || node.copies !== undefined || node.writes.held !== undefined || node.refused !== undefined) return false
+    return (again || this.#late.continues(this, offset)) && offset + data.length <= Number.MAX_SAFE_INTEGER
+  }
+
+  /** The error of a write that was answered before it failed. Those answered after it are dropped first: none of them is to be found without it. */
+  async #refusal (): Promise<void> {
+    if (this.node.refused === undefined) return
+    await this.#late?.flush()
+    const { refused } = this.node
+    // Told by another call meanwhile.
+    if (refused === undefined) return
+    delete this.node.refused
+    throw refused
+  }
+
+  #later (late: LateWrites, offset: number, data: Uint8Array): boolean {
+    const { node } = this
+    if (!late.take(this, offset, data, async (at, joined) => {
+      try {
+        // Without the one before it, this one would be a later moment's.
+        if (node.refused !== undefined) return
+        const written = await this.#sendAll(at, joined)
+        if (written < joined.length) fail('EIO')
+      } catch (error) {
+        node.refused = error
+        console.error('orivon WASIX host: bytes a program wrote to a file could not be stored', error)
+      } finally {
+        node.changes++
+        node.writes.end()
+      }
+    }, () => { node.writes.begin() })) return false
+    node.changes++
+    return true
+  }
+
   protected async store (offset: number, data: Uint8Array, append: boolean): Promise<{ written: number, end: number }> {
-    if (!append) {
-      await this.#handle.appending?.(false)
-      return await this.#put(offset, data)
-    }
+    if (this.node.refused !== undefined) await this.#refusal()
+    if (!append && this.#waits(offset, data) && this.#later(this.#late as LateWrites, offset, data)) return { written: data.length, end: offset + data.length }
+    if (this.#late?.pending === true) await this.#late.flush()
+    if (!append) return await this.#put(offset, data)
     const result = this.node.turn.then(async () => await this.#append(data))
     this.node.turn = result.catch(() => {})
     return await result
@@ -112,40 +186,58 @@ export class RegularFile extends Positioned {
 
   /** Through a handle of the store's own append mode, so that no other writer's bytes are written over. */
   async #append (data: Uint8Array): Promise<{ written: number, end: number }> {
+    const appended = appendsWhereTold()
+      ? await appendingAlone(this.node.key ?? '', async () => await this.#put((await this.current()).size, data, true))
+      : await this.#put(0, data, true)
     // A file whose name is gone has no other writer to meet: its end is asked for.
-    if (!await ask(async () => await this.#handle.appending?.(true) ?? false)) return await this.#put((await this.current()).size, data)
-    const { written } = appendsWhereTold()
-      ? await appendingAlone(this.node.key ?? '', async () => await this.#put((await this.current()).size, data))
-      : await this.#put(0, data)
-    return { written, end: (await this.current()).size }
+    if (appended === undefined) return await this.#put((await this.current()).size, data)
+    return { written: appended.written, end: (await this.current()).size }
   }
 
-  async #put (offset: number, data: Uint8Array): Promise<{ written: number, end: number }> {
+  async #put (offset: number, data: Uint8Array): Promise<{ written: number, end: number }>
+  /** At the end of the file, through a handle that appends. Undefined, with nothing written, where there is none to be had. */
+  async #put (offset: number, data: Uint8Array, append: true): Promise<{ written: number, end: number } | undefined>
+  async #put (offset: number, data: Uint8Array, append = false): Promise<{ written: number, end: number } | undefined> {
     if (offset + data.length > Number.MAX_SAFE_INTEGER) fail('EFBIG')
     const { writes } = this.node
     while (writes.held !== undefined) await writes.held
     writes.begin()
-    let written: number
+    let written: number | undefined
     try {
-      written = await this.#send(offset, data)
+      written = await this.#send(offset, data, append)
     } finally {
       writes.end()
     }
+    if (written === undefined) return undefined
     if (written === 0) fail('EIO')
     if ((this.flags & (SYNC_FDFLAGS | Fdflags.DSYNC)) !== 0) await this.sync()
     return { written, end: offset + written }
   }
 
-  async #send (offset: number, data: Uint8Array): Promise<number> {
+  async #send (offset: number, data: Uint8Array): Promise<number>
+  async #send (offset: number, data: Uint8Array, append: boolean): Promise<number | undefined>
+  async #send (offset: number, data: Uint8Array, append = false): Promise<number | undefined> {
     this.node.changes++
+    const written = await this.#sendAll(offset, data, append)
+    // Again, for a read that was on its way while this wrote.
+    this.node.changes++
+    return written
+  }
+
+  async #sendAll (offset: number, data: Uint8Array): Promise<number>
+  async #sendAll (offset: number, data: Uint8Array, append: boolean): Promise<number | undefined>
+  async #sendAll (offset: number, data: Uint8Array, append = false): Promise<number | undefined> {
+    const handle = this.#handle
+    if (append && handle.writeAs === undefined) return undefined
     let written = 0
     while (written < data.length) {
-      const wrote = await ask(async () => await this.#handle.write({ position: offset + written, data: data.subarray(written) }))
+      const piece = { position: offset + written, data: data.subarray(written) }
+      const wrote = await ask(async () => (handle.writeAs === undefined ? await handle.write(piece) : await handle.writeAs(append, piece)))
+      // Its name went between two pieces: the rest goes where the first ended up, by the caller's next call.
+      if (wrote === undefined) return written === 0 ? undefined : written
       if (wrote <= 0) break
       written += wrote
     }
-    // Again, for a read that was on its way while this wrote.
-    this.node.changes++
     return written
   }
 
@@ -171,7 +263,6 @@ export class RegularFile extends Positioned {
         free ??= await node.writes.hold()
       }
       free ??= await node.writes.hold()
-      await this.#handle.appending?.(false)
       const last = new Uint8Array(1)
       if (await this.#send(end - 1, last) === 0) fail('EIO')
       if ((this.flags & (SYNC_FDFLAGS | Fdflags.DSYNC)) !== 0) await this.sync()
@@ -183,8 +274,10 @@ export class RegularFile extends Positioned {
   }
 
   async #hostStat (): Promise<FileStat> {
+    if (this.#late?.pending === true) await this.#late.flush()
     const seen = this.#seen
-    if (seen !== undefined && this.#fresh.holds(seen.stamp, this.node.changes)) return seen.stat
+    const { changes } = this.node
+    if (seen !== undefined && this.#fresh.holds(seen.stamp, changes)) return seen.stat
     const left = this.#fresh.stamp(this.node.changes)
     const stat = await this.current()
     this.#seen = { stat, stamp: this.#fresh.arrived(left) }
@@ -204,6 +297,8 @@ export class RegularFile extends Positioned {
   }
 
   async setSize (length: number): Promise<void> {
+    if (this.#late?.pending === true) await this.#late.flush()
+    await this.#refusal()
     await this.calling(inOrder(this.node, async () => {
       this.node.changes++
       await ask(async () => { await this.#handle.truncate(length) })
@@ -214,11 +309,16 @@ export class RegularFile extends Positioned {
   }
 
   async sync (): Promise<void> {
+    if (this.#late?.pending === true) await this.#late.flush()
     await this.calling(ask(async () => { await this.#handle.sync() }))
+    await this.#refusal()
   }
 
   async release (): Promise<void> {
+    this.leaveShared()
+    if (this.#late?.pending === true) await this.#late.flush()
     await this.#handle.close()
+    await this.#refusal()
   }
 
   /** The host's own stat, as the file is now. */

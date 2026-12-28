@@ -14,7 +14,7 @@ import { VIRTUAL_ROOT } from '../../virtual-root.js'
 import { fixture } from '../../wasix/tests/support/fixture.js'
 import { offerPageFs } from '../../worker/page-wait.js'
 import { type ChildProcess, spawn } from '../index.js'
-import { inPage, openPage, removeSite, root, served, setUpSite, spawns } from './support/program-site.js'
+import { inPage, openPage, removeSite, root, served, setUpSite, sha256, spawns } from './support/program-site.js'
 
 vi.mock('../../worker/launch.js', async (original) => ({
   ...await original<typeof import('../../worker/launch.js')>(),
@@ -34,6 +34,7 @@ beforeAll(async () => {
   writeFileSync(join(root, LINK_DIR, recordNameFor('kept')), encodeRecord('kept', { mode: 0o700 }))
   served.set('/files.wasm', fixture('files'))
   served.set('/linux-events.wasm', fixture('linux-events'))
+  served.set('/shipped-programs.wasm', fixture('shipped-programs'))
 }, 60_000)
 beforeEach(async () => { await openPage() })
 afterAll(() => {
@@ -61,6 +62,22 @@ describe('the files of a program in the page', () => {
     const [out, err] = await Promise.all([text(child.stdout), text(child.stderr)])
     expect(err).toBe('')
     expect(out).toBe(expected(name))
+    expect(await closed).toEqual([0, null])
+  }, 60_000)
+})
+
+describe('the programs among the files of a start', () => {
+  it('are executable, as a package has them, and a file that is none is not', async () => {
+    const program = served.get('/shipped-programs.wasm') as Uint8Array
+    const at = (name: string): string => `${VIRTUAL_ROOT}/tools/${name}`
+    const files = Object.entries({ tool: program, script: new TextEncoder().encode(`#!${at('tool')} child\nnothing of this is read\n`), data: new TextEncoder().encode('data') })
+      .map(([name, bytes]) => { served.set(`/tools/${name}`, bytes); return { path: at(name), url: `/tools/${name}`, sha256: sha256(bytes) } })
+    const child = spawn('/shipped-programs.wasm', [at('tool'), at('script'), at('data')], { argv0: 'shipped-programs', env: {}, inPage: inPage(files, program) })
+    const closed = once(child, 'close')
+    const [out, err] = await Promise.all([text(child.stdout), text(child.stderr)])
+    expect(err).toBe('')
+    // What the source prints on Linux beside a program and a script of mode 0755, and a file of 0644.
+    expect(out).toBe(readFileSync(fileURLToPath(new URL('../../wasix/tests/fixtures/shipped-programs.expected.txt', import.meta.url)), 'utf8'))
     expect(await closed).toEqual([0, null])
   }, 60_000)
 })

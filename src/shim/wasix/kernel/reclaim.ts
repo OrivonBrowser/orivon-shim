@@ -1,7 +1,7 @@
 // Gives an ended program's memory back. The kernel and each guest that ran it are left holding it as garbage, and nothing
 // makes either collect: shared memory does not count towards the engine's limits, and a page may hold only some hundred
-// of them, however small, before the next one cannot be had. An ordinary ArrayBuffer does count, so each side makes and
-// drops one, and the collection that causes takes the memories too.
+// of them, however small, before the next one cannot be had. An ordinary ArrayBuffer does count, so each side makes one and gives it back,
+// and the collection that begins for it takes the memories too.
 
 import { collectNow, collectSoon } from '../collect.js'
 import type { GuestWorker } from '../messages.js'

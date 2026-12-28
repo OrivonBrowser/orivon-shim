@@ -17,7 +17,7 @@ import { dataIdOf, dataKeyOf, hardNames, keyOf, under } from './store-keys.js'
 import type { FileStat } from '../../contracts/handles.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { fsError } from './errors.js'
-import { isEntryName, listStore, listStoreSync, readEntry, readEntrySync, type LinkEntry } from './link-store.js'
+import { isEntryName, listStore, listStoreSync, readEntry, readEntrySync, servedAt, type LinkEntry } from './link-store.js'
 import { linkOfChange, LOCK_NAME, lockIsThere, stateNow, stateNowSync, type Change, type State } from './link-lock.js'
 import { renameOpenFiles } from './open-files.js'
 import { trySyncFs, type SyncOrivonFs } from './sync-orivon.js'
@@ -341,22 +341,25 @@ export function refreshSync (given?: SyncOrivonFs): void {
 
 // ---- What the tables say ----------------------------------------------------------------------------------------------
 
+/** The entry at `key`, but for one that a file the site serves stands over. */
+const leading = (key: string): Entry | undefined => servedAt(key) ? undefined : entries.get(key)
+
 /** The target of the symbolic link at `key`: a hard link's name is a file, not a link. */
 export function linkAt (key: string): string | undefined {
-  const link = entries.get(key)
+  const link = leading(key)
   return link === undefined || (link.hard !== undefined && link.soft !== true) ? undefined : link.target
 }
 
 /** The path the bytes of the file at `key` are under, by which its times are kept and its names counted: the hidden file of a hard link's name, `key` itself for any other. */
 export function fileAt (key: string): string {
-  const link = entries.get(key)
+  const link = leading(key)
   return link?.hard === undefined || link.soft === true ? key : dataKeyOf(link.hard)
 }
 
 /** Whether `one` and `other` are two names of one file, or of one symbolic link. */
 export function sameFile (one: string, other: string): boolean {
-  const id = entries.get(one)?.hard
-  return id !== undefined && one !== other && id === entries.get(other)?.hard
+  const id = leading(one)?.hard
+  return id !== undefined && one !== other && id === leading(other)?.hard
 }
 
 hardNames.of = (identity) => {
@@ -372,7 +375,7 @@ export function linkCount (identity: string): number {
 
 /** What tells the symbolic link at `key` from others, and how many names it has: `link` of one gives it another. */
 export function symbolicNames (key: string): { readonly identity: string, readonly names: number } {
-  const link = entries.get(key)
+  const link = leading(key)
   if (link?.soft !== true || link.hard === undefined) return { identity: key, names: 1 }
   return { identity: dataKeyOf(link.hard), names: Math.max(namesOf(link.hard).length, 1) }
 }
@@ -409,6 +412,7 @@ const settled = (key: string): boolean => !isShared() && (entries.has(key) || se
  * `listing` takes an entry this realm holds as it is: a folder's listing says a kind for each name, and asks nothing for those.
  */
 export async function linkTargetOf (key: string, stat: FileStat, listing = false): Promise<string | undefined> {
+  if (servedAt(key)) return undefined
   if (!isEmptyFile(stat)) {
     bury(key)
     return undefined

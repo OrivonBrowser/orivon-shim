@@ -11,6 +11,8 @@ import type { Descriptor, DescriptorTable, OpenFile, Preopen } from './types.js'
 import { Gone } from './call.js'
 import { E, fail } from './errno.js'
 import { LIMITS } from './limits.js'
+import { Positioned } from './vfs/positioned.js'
+import type { SharedReads } from '../shared-reads.js'
 
 /** The number a library asks for to have the folders out of sight, and the first of theirs then. */
 export const HIDDEN_FOLDERS = 0x7fff0000
@@ -111,6 +113,7 @@ export class Descriptors implements DescriptorTable {
   readonly #preopens = new Map<number, Preopen>()
   onClosed: DescriptorTable['onClosed'] = undefined
   limit: number = LIMITS.descriptors
+  reads: SharedReads | undefined
 
   get preopens (): ReadonlyMap<number, Preopen> {
     return this.#preopens
@@ -200,11 +203,13 @@ export class Descriptors implements DescriptorTable {
     // It says close-on-exec, so that a program looking for numbers it would hand a child finds none it did not open;
     // across exec it is put back all the same.
     this.#entries.set(fd, preopen?.file === file ? { file, closeOnExec: true, preopenName: preopen.name } : { file, closeOnExec })
+    this.reads?.put(fd, file instanceof Positioned ? file.sharedIn(this.reads) : undefined)
   }
 
   /** Frees `fd`, or gives it back to the folder the program started with there. */
   #vacate (fd: number): void {
     this.#entries.delete(fd)
+    this.reads?.put(fd, undefined)
     const preopen = this.#preopens.get(fd)
     if (preopen !== undefined) this.#put(fd, preopen.file, false)
   }
@@ -225,6 +230,7 @@ export class Descriptors implements DescriptorTable {
     const { preopenName: _, ...moved } = entry
     this.#vacate(from)
     this.#entries.set(to, moved)
+    this.reads?.put(to, moved.file instanceof Positioned ? moved.file.sharedIn(this.reads) : undefined)
     if (old !== undefined) await this.#gone(old)
   }
 

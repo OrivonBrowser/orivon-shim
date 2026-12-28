@@ -1,6 +1,7 @@
 // The page of scripts/wasix-tab.mjs: the kernel on the page's own thread, each program in a Web Worker, over files in memory.
 import { useLinkFs } from '../../src/shim/fs/link-store.js'
 import { refresh } from '../../src/shim/fs/links.js'
+import { asksForCasts } from '../../src/shim/wasix/call-casts.js'
 import { InputQueue } from '../../src/shim/wasix/kernel/input.js'
 import { createKernel } from '../../src/shim/wasix/kernel/kernel.js'
 import { programOf } from '../../src/shim/wasix/kernel/programs/index.js'
@@ -36,6 +37,8 @@ async function run (what: Run): Promise<{ output: string, status: unknown }> {
     output: say,
     errors: say,
     pid: 1,
+    // As a spawn asks for it.
+    casts: asksForCasts(what.env),
     wasm: WebAssembly
   } as unknown as KernelOptions)
   const bytes = await memoryFs.readFile(what.program)

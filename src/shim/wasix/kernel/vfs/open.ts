@@ -5,7 +5,10 @@ import { openControlling, openMaster, openSlave } from '../pty/registry.js'
 import type { FileStat } from '../../../../contracts/handles.js'
 import { inodeFor } from '../../../wasi/fds.js'
 import { Oflags } from '../../../wasi/preview1/flags.js'
+import { diskName } from '../../../fs/disk-names.js'
+import { servedAt } from '../../../fs/link-store.js'
 import { IN } from '../events/masks.js'
+import { isPickedPath } from '../picked/place.js'
 import { allows, MAY } from '../meta/access.js'
 import { takeMode } from '../meta/create.js'
 import { needWrite } from '../meta/permission.js'
@@ -16,7 +19,7 @@ import { DIRECTORY_RIGHTS } from './directory.js'
 import { fail, isErrno } from './errno.js'
 import { Filetypes } from './filestat.js'
 import { openFifo } from './fifo.js'
-import { BytesFile, RegularFile, type Seen } from './file.js'
+import { BytesFile, type First, FIRST_READ, RegularFile, type Seen } from './file.js'
 import { linkAt } from './links.js'
 import { findMade, hasFallback, openMade } from './made/index.js'
 import { noteOpenedAt } from './made/opened.js'
@@ -271,6 +274,7 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
   }
 
   let seen: Seen | undefined
+  let first: First | undefined
   try {
     // `w` emptied what may be a link another program made, which changes nothing there: its target is what was asked for.
     if (creat && trunc && !exclusive && follow && (!nothingThere || linkAt(key) !== undefined) && await vfs.links.targetOf(key, EMPTIED) !== undefined) {
@@ -279,7 +283,12 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
     }
     if (existed) {
       const left = vfs.fresh.stamp(vfs.nodes.find(key)?.changes ?? 0)
-      const stat = await ask(async () => await handle.stat())
+      const asked = ask(async () => await handle.stat())
+      // Who opens a file to read it reads it next: its first bytes are asked for with what it is. What the site serves is at hand anyway.
+      if (read && !write && !servedAt(key) && !isPickedPath(key)) {
+        first = { data: ask(async () => await handle.read({ position: 0, length: FIRST_READ })).catch(() => undefined), stamp: left }
+      }
+      const stat = await asked
       if (stat.isDirectory) {
         await handle.close()
         return await directory()
@@ -312,7 +321,9 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
   }
   // What opening found is news to the other open files.
   if (seen === undefined) vfs.fresh.heard()
-  return new RegularFile(handle, vfs.nodes.of(key), fdflags, rights, vfs.fresh, seen)
+  const file = new RegularFile(handle, vfs.nodes.of(key), fdflags, rights, vfs.fresh, seen, vfs.late, first)
+  if (!write) file.sharedFile = vfs.sharedFiles()?.places.get(diskName(key))
+  return file
 }
 
 /** `/dev/tty`: the controlling terminal. Without one every open is ENXIO, and the program takes its way without one. */

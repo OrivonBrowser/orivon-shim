@@ -7,7 +7,7 @@
 import type { FileHandle, FileStat } from '../../contracts/handles.js'
 import type { Orivon } from '../../contracts/capability-api.js'
 import { fileAt, isEmptyFile, isHidden, isShared, keyOf, linkTargetOf, linkTargetOfSync, loadTable, loadTableSync, refresh, refreshSync, tableVersion, wasNameSince } from './links.js'
-import { hasStore } from './link-store.js'
+import { hasStore, type Serves } from './link-store.js'
 import { isAbandoned, againFlags, removeOne, removeOneSync, removeTree, removeTreeSync, renameOne, renameOneSync, ROUNDS } from './names.js'
 import { doubtState } from './notices.js'
 import { flushDueRecords, flushRecordsSync, loadRecords, loadRecordsToMove } from './records.js'
@@ -15,7 +15,7 @@ import { dropTimes, dropTimesUnder, moveTimes } from './times.js'
 import { trySyncFs, type SyncFileHandleWire, type SyncOrivonFs } from './sync-orivon.js'
 
 type NamedCalls = 'open' | 'stat' | 'readdir' | 'mkdir' | 'rm' | 'rename'
-export type NamedFs = Pick<Orivon['fs'], NamedCalls>
+export type NamedFs = Pick<Orivon['fs'], NamedCalls> & Partial<Serves>
 export type NamedSyncFs = Required<Pick<SyncOrivonFs, NamedCalls>>
 
 const API = 'wasi.WASI'
@@ -134,6 +134,7 @@ function atNameSync<T> (path: string, run: (at: string, again: boolean) => T, is
 
 /** `fs`, the app's own orivon.fs, with the names of hard links followed. */
 export function namedFs (fs: NamedFs): NamedFs {
+  const served = (path: string): boolean => ['file', 'folder'].includes(fs.serves?.(path) as string)
   return {
     open: async (path, flags) => await atName<FileHandle>(path, async (at, again) => await fs.open(at, again ? againFlags(flags) : flags),
       async (handle) => (await handle.stat()).size === 0,
@@ -145,7 +146,8 @@ export function namedFs (fs: NamedFs): NamedFs {
     readdir: (async (path: string) => await fs.readdir(path)) as NamedFs['readdir'],
     mkdir: async (path, options) => { await fs.mkdir(path, options) },
     rm: async (path, options) => {
-      if (!hasStore()) return await fs.rm(path, options)
+      // The store is changed by a realm that sees the app's own files alone: what the site serves is refused before it is asked.
+      if (!hasStore() || served(path)) return await fs.rm(path, options)
       await loadTable()
       const call = { syscall: 'unlink', path }
       const plainly = async (): Promise<void> => { await fs.rm(path, options) }
@@ -159,7 +161,7 @@ export function namedFs (fs: NamedFs): NamedFs {
       await flushDueRecords().catch(() => {})
     },
     rename: async (from, to) => {
-      if (!hasStore()) return await fs.rename(from, to)
+      if (!hasStore() || served(from) || served(to)) return await fs.rename(from, to)
       await loadTable()
       await loadRecordsToMove(keyOf(from), async () => (await fs.stat(from)).isDirectory)
       if (!await renameOne(from, to, { syscall: 'rename', path: from, dest: to }, async () => { await fs.rename(from, to) })) return

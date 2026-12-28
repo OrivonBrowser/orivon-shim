@@ -78,6 +78,13 @@ describe('an IPv4 address on an IPv6 socket', () => {
     expect(said).toContain(address === '192.0.2.7' ? 'connect ECONNREFUSED' : 'connect EACCES')
   })
 
+  // Other ways to carry an IPv4 address in an IPv6 one. They are IPv6 addresses to Linux, so the browser is given each as it is, to judge.
+  it.each([['::127.0.0.1', '0:0:0:0:0:0:7f00:1'], ['::ffff:0:10.0.0.1', '0:0:0:0:ffff:0:a00:1'], ['64:ff9b::10.0.0.1', '64:ff9b:0:0:0:0:a00:1'], ['2002:7f00:1::', '2002:7f00:1:0:0:0:0:0']])('leaves %s as it is written', async (address, text) => {
+    const { net, asked } = browser()
+    await run(['outside', address, '80'], { socketNet: net })
+    expect(asked).toEqual([`tcp ${text} 80`])
+  })
+
   it('is asked of the browser by the name it was resolved from', async () => {
     const { net, asked } = browser()
     const family = new FamilyNet(net)

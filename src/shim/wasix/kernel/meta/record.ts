@@ -13,6 +13,10 @@ import { isPickedPath } from '../picked/place.js'
 import type { FullFilestat } from '../vfs/filestat.js'
 
 export type { FileRecord }
+
+/** A stat of a store that says the mode its file came with, which a mode set since stands for. */
+export interface StatWithMode extends FileStat { readonly mode?: number }
+
 export { hasRecords }
 
 const identity = (key: string): string => keyOf(fileAt(key))
@@ -55,13 +59,14 @@ export async function keepSiteTimes (key: string, stat: FileStat, atimeNs: bigin
 }
 
 /** The fields of a stat the record answers, for a file the host describes as `stat`. */
-export async function recordedFields (key: string, stat: FileStat): Promise<Partial<FullFilestat>> {
+export async function recordedFields (key: string, stat: StatWithMode): Promise<Partial<FullFilestat>> {
+  const came = stat.mode === undefined ? {} : { mode: stat.mode }
   const record = await recordFor(key)
-  if (record === undefined) return {}
+  if (record === undefined) return came
   const times = keptTimes(identity(key), stat)
-  if (times === undefined) return {}
+  if (times === undefined) return came
   return {
-    ...(record.mode === undefined ? {} : { mode: record.mode }),
+    ...(record.mode === undefined ? came : { mode: record.mode }),
     atimNs: times.atimeNs ?? msToNs(times.atimeMs),
     mtimNs: times.mtimeNs ?? msToNs(times.mtimeMs),
     ctimNs: msToNs(times.ctimeMs),

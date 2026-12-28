@@ -10,12 +10,15 @@ import { NullPointer } from '../../wasi/memory.js'
 import { createWarnOnce } from '../../warn-once.js'
 import { canWaitAsync, createChannel, Flag, KernelChannel, type PendingCall } from '../channel.js'
 import type { Entry, FromGuest } from '../messages.js'
+import { infoForThread } from '../module-info.js'
 import { WASIX } from '../abi.js'
 import { Gone, waitFor } from './call.js'
 import { callTable } from './calls/index.js'
+import { recordFor } from './calls/libraries.js'
 import { Departures } from './departures.js'
 import { Descriptors } from './descriptors.js'
 import { ARENA } from '../arena/layout.js'
+import { SharedReads } from '../shared-reads.js'
 import { wakeFutex } from './shared/futex.js'
 import { arenaFor } from './shared/arena.js'
 import { mappingsFor } from './shared/mappings.js'
@@ -177,6 +180,8 @@ class FamilyKernel implements RunningKernel {
       throw error
     }
     const process = new KernelProcess(this.#nextId++, start, memory)
+    // A program that can fork may have a child on one of its threads, with descriptors of its own.
+    if (start.parent === undefined && !start.program.info.imports.some(({ name }) => name === 'proc_fork')) process.fds.reads = new SharedReads(undefined, true)
     if (start.parent === undefined) process.attributes.limits[RLIMIT.NPROC] = { soft: BigInt(this.#resources.programs), hard: BigInt(Math.max(Number(NPROC_CEILING), this.#resources.programs)) }
     const { stackLimit } = this.options
     if (stackLimit !== undefined && !(start.parent instanceof KernelProcess)) process.attributes.limits[RLIMIT.STACK] = { soft: stackLimit, hard: UNLIMITED }
@@ -222,7 +227,7 @@ class FamilyKernel implements RunningKernel {
     let worker: ReturnType<WorkerPool['take']>
     try {
       buffer = createChannel()
-      worker = this.#pool.take((message) => { this.#hear(thread, message) }, (message) => { this.#crashed(thread, message, '') })
+      worker = this.#pool.take((message) => { this.#hear(thread, message) }, (message) => { this.#crashed(thread, message, '') }, entry.kind === 'thread')
     } catch {
       // No memory or no Worker for another thread.
       throw fail(E.AGAIN)
@@ -241,7 +246,7 @@ class FamilyKernel implements RunningKernel {
     worker.postMessage({
       type: 'run',
       module: process.program.module,
-      info: process.program.info,
+      info: infoForThread(process.program.info),
       memory: process.rawMemory,
       arena,
       channel: buffer,
@@ -249,9 +254,11 @@ class FamilyKernel implements RunningKernel {
       tid,
       entry,
       libraries: process.libraries,
+      record: process.program.info.dynamic === undefined ? recordFor(process, thread) : [],
       clockOffsets: (process as KernelProcess).clockOffsets,
       cpuTimes: (process as KernelProcess).cpuTable,
       cpuSlot: thread.cpuSlot,
+      ...(process.fds.reads === undefined ? {} : { reads: process.fds.reads.buffer, files: vfsOf(this)?.sharedFiles()?.files }),
       ...(this.#waits ? {} : { ringByMessage: true })
     })
     // Once the caller has given the thread its signals: the Worker may have written its first call already, and serving
@@ -364,7 +371,12 @@ class FamilyKernel implements RunningKernel {
       else settle(this.#errnoOf(error))
     }
     try {
-      const result = answerer(this.#callOf(thread), ...pending.args as never[])
+      const late = vfsOf(this)?.late
+      const run = (): ReturnType<CallFunction> => answerer(this.#callOf(thread), ...pending.args as never[])
+      // What the family wrote is in the store before anyone could learn that it went on (vfs/late-writes.ts).
+      const result = late?.pending === true && late.holdsBack(pending.name, pending.args, (fd) => (thread.borrowed ?? thread.process).fds.get(fd)?.file.kind)
+        ? late.flush().then(async () => { if (thread.ended) throw new Gone(); return await run() })
+        : run()
       if (result instanceof Promise) result.then(settle, failed)
       else settle(result)
     } catch (error) {

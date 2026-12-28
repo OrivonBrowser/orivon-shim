@@ -153,7 +153,7 @@ function family () {
   const shares = {
     module,
     path: '/program',
-    info: { imports: [{ kind: 'memory', module: 'env', name: 'memory', limits: { shared: true, minimum: 1, maximum: 1 } }, ...program.info.imports] }
+    info: { types: [], exports: [], imports: [{ kind: 'memory', module: 'env', name: 'memory', limits: { shared: true, minimum: 1, maximum: 1 } }, ...program.info.imports] }
   } as unknown as Program
   const start = (parent?: Process): Process => kernel.startProcess({ program: shares, args: [], env: [], cwd: '/', fds: new Descriptors(), parent })
   /** The Worker of `process`'s thread says it has left. */

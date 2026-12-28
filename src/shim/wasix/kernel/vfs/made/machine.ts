@@ -35,13 +35,18 @@ export function machineOf (kernel: Kernel): Machine {
   }
 }
 
-/** Seconds this computer is taken to have run: since this Worker began, and never 0. */
+/**
+ * The moment the computer is taken to have started, in ms since the epoch: a second before this Worker, and one number
+ * for its life. A program keys a process by its pid and its start time from that moment, so it must not move.
+ */
+const BOOTED = performance.timeOrigin - 1000
+
+/** Seconds this computer is taken to have run: never 0. */
 export function uptimeSeconds (): number {
-  return Math.max(1, performance.now() / 1000)
+  return (performance.timeOrigin + performance.now() - BOOTED) / 1000
 }
 
-/** The moment it was taken to start, in ms since the epoch. */
-export const bootTime = (): number => Date.now() - uptimeSeconds() * 1000
+export const bootTime = (): number => BOOTED
 
 export function memoryUsed (kernel: Kernel): number {
   let used = 0

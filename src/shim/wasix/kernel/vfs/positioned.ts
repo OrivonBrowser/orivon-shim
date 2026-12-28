@@ -7,6 +7,7 @@ import { IN } from '../events/masks.js'
 import type { Call, OpenFile, Readiness } from '../types.js'
 import { fail } from './errno.js'
 import type { FullFilestat } from './filestat.js'
+import { positionOf, type SharedReads } from '../../shared-reads.js'
 import { afterStores, storesOf, toldWritten, type Mappable, type Mapped, type StoredCopies } from './mapped.js'
 
 export const Right = { FD_READ: 2n, FD_SEEK: 4n, FD_TELL: 32n, FD_WRITE: 64n } as const
@@ -25,9 +26,13 @@ export abstract class Positioned implements OpenFile {
   abstract readonly filetype: number
   flags: number
   readonly rights: { readonly base: bigint, readonly inheriting: bigint }
-  protected position = 0
+  #position = 0
+  /** Where the position is kept for a file the program's threads read by themselves (shared-reads.ts). */
+  #shared: { readonly reads: SharedReads, readonly slot: number } | undefined
   /** What a mapping of the file hangs on, for a file that can be mapped shared. */
   declare readonly node?: Mappable
+  /** Its number among the site's files that lie in shared memory. */
+  sharedFile?: number | undefined
   /** Told what is read and written (inotify), once the file system has seen the file opened. */
   onUse?: ((mask: number) => void) | undefined
   #turn: Promise<unknown> = Promise.resolve()
@@ -38,6 +43,44 @@ export abstract class Positioned implements OpenFile {
   constructor (flags: number, rightsBase: bigint) {
     this.flags = flags
     this.rights = { base: rightsBase, inheriting: 0n }
+  }
+
+  protected get position (): number { return this.#shared === undefined ? this.#position : positionOf(this.#shared.reads.now(this.#shared.slot)) }
+  protected set position (at: number) {
+    if (this.#shared === undefined) this.#position = at
+    else if (at > 0xffffffff) fail('EINVAL')
+    else {
+      const { reads, slot } = this.#shared
+      while (!reads.move(slot, reads.now(slot), at)) { /* A thread read meanwhile. */ }
+    }
+  }
+
+  /** Moves from `from` on by `by`; false where a thread has moved the file since it was at `from`. */
+  #advance (from: number, by: number): boolean {
+    if (this.#shared === undefined) { this.#position = from + by; return true }
+    const { reads, slot } = this.#shared
+    const now = reads.now(slot)
+    return positionOf(now) === from && reads.move(slot, now, from + by)
+  }
+
+  /** The place of this open file in `reads`, where the program's threads may read it by themselves; undefined for any other. */
+  sharedIn (reads: SharedReads): number | undefined {
+    if (this.#shared !== undefined) return this.#shared.reads === reads ? this.#shared.slot : undefined
+    const file = this.sharedFile
+    if (file === undefined || !this.readable || this.writable) return undefined
+    const slot = reads.open(file)
+    if (slot === undefined) return undefined
+    reads.move(slot, reads.now(slot), this.#position)
+    this.#shared = { reads, slot }
+    return slot
+  }
+
+  /** The file is released: its place is another's. */
+  protected leaveShared (): void {
+    if (this.#shared === undefined) return
+    this.#position = this.position
+    this.#shared.reads.close(this.#shared.slot)
+    this.#shared = undefined
   }
 
   get readable (): boolean { return (this.rights.base & Right.FD_READ) !== 0n }
@@ -87,9 +130,11 @@ export abstract class Positioned implements OpenFile {
 
   async read (_call: Call | undefined, max: number): Promise<Uint8Array> {
     return await this.inTurn(async () => {
-      const data = await this.readAt(this.position, max)
-      this.position += data.length
-      return data
+      for (;;) {
+        const from = this.position
+        const data = await this.readAt(from, max)
+        if (this.#advance(from, data.length)) return data
+      }
     })
   }
 
@@ -215,7 +260,7 @@ export abstract class Positioned implements OpenFile {
       const next = BigInt(from) + offset
       if (next < 0n || next > BigInt(Number.MAX_SAFE_INTEGER)) fail('EINVAL')
       this.position = Number(next)
-      return this.position
+      return Number(next)
     })
   }
 }

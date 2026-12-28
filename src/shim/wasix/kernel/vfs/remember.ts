@@ -11,7 +11,7 @@ import { LINK_DIR } from '../../../fs/store-keys.js'
 import type { StoreFs } from '../../../fs/link-store.js'
 import { CREATE_IN_PLACE } from '../../../fs/flags.js'
 import { Overtaken } from './overtaken.js'
-import { parentKey, Seen } from './seen.js'
+import { heardChange, parentKey, Seen } from './seen.js'
 
 /** A refusal shaped as the broker's, for what is answered without asking it. */
 function refusal (platformCode: 'ENOENT' | 'EEXIST', call: string, path: string): Error {
@@ -45,6 +45,9 @@ export interface Remembered extends StoreFs {
   readonly release: () => void
 }
 
+/** Files on their way to be closed at once. */
+const MOST_LEAVING = 32
+
 const shared = new WeakMap<StoreFs, { readonly fs: Remembered, holders: number }>()
 
 /** One memory for each orivon.fs of a realm, which the families on it share. */
@@ -67,6 +70,7 @@ function over (fs: StoreFs, raw: StoreFs, forgotten: () => void, last: () => boo
   // What another realm, or the page, changed through the shim: that path, its folder and what is inside are asked again.
   const stopHearing = subscribe((path, _kind, others, family) => {
     if (family === true) return
+    heardChange()
     overtaken.happened([path, ...others ?? []])
     for (const each of [path, ...others ?? []]) {
       seen.forgetTree(each)
@@ -74,17 +78,23 @@ function over (fs: StoreFs, raw: StoreFs, forgotten: () => void, last: () => boo
     }
   })
   const open = new Set<Tracked>()
+  /**
+   * Files that were only read, on their way to be closed: whoever closed them does not wait, and what removes or renames a
+   * file does, since a system may refuse that of an open one.
+   */
+  const leaving = new Set<Promise<void>>()
+  const left = async (): Promise<void> => { while (leaving.size > 0) await Promise.all(leaving) }
   /** The open files whose names may be another's now: what they answer is no longer told of their paths. */
   const unnamed = (which: (key: string) => boolean): void => {
     for (const handle of open) if (handle.key !== undefined && which(handle.key)) handle.stale = true
   }
   // A realm that changed the links says so: the state read before is old.
   // A read of the state on its way when this is heard may answer with the one before.
-  const stateChanged = (): void => { overtaken.happened([LINK_STATE]); seen.forgetTree(LINK_STATE) }
+  const stateChanged = (): void => { heardChange(); overtaken.happened([LINK_STATE]); seen.forgetTree(LINK_STATE) }
   onStore((change) => { if (change.kind === 'links') stateChanged() })
   onStateDoubted(stateChanged)
   // A link or a rename of one that another realm made for this one may have changed any path.
-  onMadeElsewhere(() => { overtaken.everything(); seen.forgetAll(); unnamed(() => true) })
+  onMadeElsewhere(() => { heardChange(); overtaken.everything(); seen.forgetAll(); unnamed(() => true) })
 
   const look = async <T>(key: string, run: () => Promise<T>, keep: (answer: T) => void, missing?: () => void): Promise<T> => {
     const left = overtaken.look(key)
@@ -127,7 +137,7 @@ function over (fs: StoreFs, raw: StoreFs, forgotten: () => void, last: () => boo
     }
   }
 
-  const tracked = (real: FileHandle, key: string, written: boolean): FileHandle => {
+  const tracked = (real: FileHandle, key: string, written: boolean, onlyRead = false): FileHandle => {
     const at: Tracked = { key, stale: false }
     open.add(at)
     let since = seen.date()
@@ -158,18 +168,33 @@ function over (fs: StoreFs, raw: StoreFs, forgotten: () => void, last: () => boo
         // What was written is looked at while the handle is there to ask, which costs nothing.
         if (dirty && at.key !== undefined && !at.stale && !looked && !inStore(at.key)) await stat().catch(() => {})
         open.delete(at)
-        await real.close()
+        if (!onlyRead || leaving.size >= MOST_LEAVING) { await real.close(); return }
+        const gone = real.close().catch(() => {}).finally(() => { leaving.delete(gone) })
+        leaving.add(gone)
       }
     })
   }
 
+  const opened = async (path: string, flags: string): Promise<FileHandle> => {
+    try {
+      return await fs.open(path, flags)
+    } catch (error) {
+      // The browser may count a file that is on its way out as open.
+      if (leaving.size === 0 || (error as { code?: unknown } | null)?.code !== 'limit') throw error
+      await left()
+      return await fs.open(path, flags)
+    }
+  }
+
+  const lookAt = async (path: string): Promise<FileStat> => await look(path, async () => await fs.stat(path), (answer) => { if (!inStore(path)) seen.answered(path, answer) },
+    () => { if (!inStore(path)) seen.answered(path, null) })
+
   return {
     async stat (path) {
-      const known = inStore(path) ? undefined : seen.stat(path)
+      if (inStore(path)) return await lookAt(path)
+      const known = seen.stat(path)
       if (known === null) throw refusal('ENOENT', 'stat', path)
-      if (known !== undefined) return known
-      return await look(path, async () => await fs.stat(path), (answer) => { if (!inStore(path)) seen.answered(path, answer) },
-        () => { if (!inStore(path)) seen.answered(path, null) })
+      return known ?? await lookAt(path)
     },
     // The names alone, whatever is asked: `entries` is the one with kinds.
     readdir: (async (path: string) => {
@@ -188,6 +213,7 @@ function over (fs: StoreFs, raw: StoreFs, forgotten: () => void, last: () => boo
         () => { seen.answered(path, null) })
     },
     async removeFolder (path) {
+      await left()
       const end = overtaken.change([path])
       seen.written(path)
       try {
@@ -222,6 +248,7 @@ function over (fs: StoreFs, raw: StoreFs, forgotten: () => void, last: () => boo
     },
     async rm (path, options) {
       if (!inStore(path) && seen.stat(path) === null) throw refusal('ENOENT', 'rm', path)
+      await left()
       await change([path], async () => { await fs.rm(path, options) }, () => {
         if (options?.recursive === true) seen.forgetTree(path)
         seen.gone(path)
@@ -229,6 +256,7 @@ function over (fs: StoreFs, raw: StoreFs, forgotten: () => void, last: () => boo
       })
     },
     async rename (from, to) {
+      await left()
       await change([from, to], async () => { await fs.rename(from, to) }, () => {
         if (from === to) return
         seen.forgetTree(from)
@@ -244,15 +272,17 @@ function over (fs: StoreFs, raw: StoreFs, forgotten: () => void, last: () => boo
       if (known === null && !creates) throw refusal('ENOENT', 'open', path)
       if (known !== undefined && known !== null && flags.includes('x')) throw refusal('EEXIST', 'open', path)
       if (!creates) {
-        const real = await look(path, async () => await fs.open(path, flags), () => {}, () => { if (!inStore(path)) seen.answered(path, null) })
-        return tracked(real, path, false)
+        const real = await look(path, async () => await opened(path, flags), () => {}, () => { if (!inStore(path)) seen.answered(path, null) })
+        return tracked(real, path, false, flags === 'r')
       }
-      const real = await change([path], async () => await fs.open(path, flags), () => { seen.made(path) })
+      const real = await change([path], async () => await opened(path, flags), () => { seen.made(path) })
       return tracked(real, path, flags.startsWith('w'))
     },
     absent: (path) => seen.stat(path) === null,
     forget (path) { seen.forgetTree(path) },
     knownFolder: (path) => seen.isFolder(path),
+    serves: (path) => raw.serves?.(path),
+    shared: () => raw.shared?.(),
     release () {
       if (!last()) return
       stopHearing()

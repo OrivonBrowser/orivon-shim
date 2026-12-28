@@ -28,7 +28,7 @@ describe('the bits a program asks the host for', () => {
   })
 
   it('are all in the table, which says of the others that this host never answers them', () => {
-    expect(never.map(({ bit }) => bit)).toEqual([8, 16])
+    expect(never.map(({ bit }) => bit)).toEqual([16])
     expect(rows.filter((row) => !never.includes(row)).map(({ bit }) => bit)).toEqual(Object.values(OWN_BITS))
   })
 

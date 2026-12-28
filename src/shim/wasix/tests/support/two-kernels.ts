@@ -13,7 +13,8 @@ async function realm () {
   const [names, open, vfs, create] = await Promise.all([
     import('../../kernel/vfs/names.js'), import('../../kernel/vfs/open.js'), import('../../kernel/vfs/vfs.js'), import('../../kernel/meta/create.js')
   ])
-  return { ...names, ...open, ...vfs, ...create }
+  const { servedFilesFs } = await import('../../../worker/served-files-fs.js')
+  return { ...names, ...open, ...vfs, ...create, servedFilesFs }
 }
 export type Kernel = Awaited<ReturnType<typeof realm>>
 
@@ -22,8 +23,8 @@ export type Before = (call: string) => Promise<void> | void
 
 export interface Site {
   readonly disk: RealDiskFs
-  /** A kernel of its own. */
-  readonly family: (before?: Before, after?: Before) => Promise<Vfs>
+  /** A kernel of its own. With `shipped`, the files the site serves the program, by their paths. */
+  readonly family: (before?: Before, after?: Before, shipped?: Readonly<Record<string, string>>) => Promise<Vfs>
   readonly of: (vfs: Vfs) => Kernel
   readonly end: () => Promise<void>
 }
@@ -50,9 +51,11 @@ export async function site (): Promise<Site> {
   })
   return {
     disk,
-    family: async (before = () => {}, after = () => {}) => {
+    family: async (before = () => {}, after = () => {}, shipped) => {
       const mine = await realm()
-      const vfs = new mine.Vfs(store(before, after))
+      const fs = store(before, after)
+      const files = Object.entries(shipped ?? {}).map(([path, text]) => ({ path, bytes: new TextEncoder().encode(text) }))
+      const vfs = new mine.Vfs(shipped === undefined ? fs : mine.servedFilesFs(fs, files, '.'))
       realms.set(vfs, mine)
       return vfs
     },

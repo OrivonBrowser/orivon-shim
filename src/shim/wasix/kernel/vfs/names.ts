@@ -15,6 +15,7 @@ import { renameOverOpen, turns } from '../../../fs/rename-over-open.js'
 import { MAX_PATH } from './walk.js'
 import { HIDDEN_PREFIX, type Found, type Vfs } from './vfs.js'
 import { isPickedPath, isPickRoot, pickOf } from '../picked/place.js'
+import { servedAt } from '../../../fs/link-store.js'
 import { bytesOfText } from '../../../fs/name-bytes.js'
 
 /** A new name, told to whoever watches its folder. */
@@ -140,9 +141,13 @@ async function removable (vfs: Vfs, folder: string, name: string): Promise<boole
 async function removeUnnamed (vfs: Vfs, folder: string, names: readonly string[]): Promise<void> {
   for (const name of names) {
     const key = `${folder}/${name}`
-    await vfs.handles.pin(key)
-    await ask(async () => { await vfs.fs.rm(key) }).catch((error: unknown) => { if (!isErrno(error, 'ENOENT')) throw error })
-    vfs.nodes.drop(key)
+    const gone = await vfs.handles.pin(key)
+    try {
+      await ask(async () => { await vfs.fs.rm(key) }).catch((error: unknown) => { if (!isErrno(error, 'ENOENT')) throw error })
+      vfs.nodes.drop(key)
+    } finally {
+      gone()
+    }
   }
 }
 
@@ -203,19 +208,21 @@ export async function unlinkFile (vfs: Vfs, base: string, path: string): Promise
       const stat = await statIfPresent(vfs.fs, key) ?? fail('ENOENT')
       fail(stat.isDirectory ? 'EISDIR' : 'ENOTDIR')
     }
-    await vfs.handles.pin(key)
-    // An open file keeps what the store knew of it.
-    const open = vfs.nodes.find(key)
-    const record = open === undefined ? undefined : await recordFor(key)
-    if (open !== undefined && record !== undefined) open.kept = record
+    const gone = await vfs.handles.pin(key)
     try {
+      // An open file keeps what the store knew of it.
+      const open = vfs.nodes.find(key)
+      const record = open === undefined ? undefined : await recordFor(key)
+      if (open !== undefined && record !== undefined) open.kept = record
       await ask(async () => { await vfs.fs.rm(key) })
+      vfs.nodes.drop(key)
     } catch (error) {
       if (isErrno(error, 'ENOENT') || isErrno(error, 'ENOTDIR')) throw error
       if ((await statIfPresent(vfs.fs, key))?.isDirectory === true) fail('EISDIR')
       throw error
+    } finally {
+      gone()
     }
-    vfs.nodes.drop(key)
     await vfs.rootNames.gone(key)
     vfs.events.removed(eventPath(found.place) as string, false)
   })
@@ -284,18 +291,22 @@ export async function renamePath (vfs: Vfs, fromBase: string, from: string, toBa
       const watched = vfs.events.watching
       const isDirectory = watched && (await statIfPresent(vfs.fs, fromKey))?.isDirectory === true
       const replaced = watched && await statIfPresent(vfs.fs, toKey) !== undefined
-      await vfs.handles.pin(toKey)
+      const gone = await vfs.handles.pin(toKey)
       try {
-        await intoExpected(vfs, target.path, async () => { await move(vfs, fromKey, toKey) })
-      } catch (error) {
-        throw await renameError(vfs, fromKey, toKey, error)
+        try {
+          await intoExpected(vfs, target.path, async () => { await move(vfs, fromKey, toKey) })
+        } catch (error) {
+          throw await renameError(vfs, fromKey, toKey, error)
+        }
+        // Two names of one file: both stay, as rename(2) leaves them.
+        if (sameFile(fromKey, toKey)) return
+        vfs.fifos.remove(target.place)
+        // The record of a file with several names is under none of them.
+        if (fileAt(toKey) === toKey) vfs.nodes.move(fromKey, toKey)
+        else vfs.nodes.drop(toKey)
+      } finally {
+        gone()
       }
-      // Two names of one file: both stay, as rename(2) leaves them.
-      if (sameFile(fromKey, toKey)) return
-      vfs.fifos.remove(target.place)
-      // The record of a file with several names is under none of them.
-      if (fileAt(toKey) === toKey) vfs.nodes.move(fromKey, toKey)
-      else vfs.nodes.drop(toKey)
       vfs.movedFolder(source.path, target.path)
       await vfs.rootNames.gone(fromKey)
       await vfs.rootNames.made(toKey)
@@ -384,6 +395,8 @@ export async function makeHardLink (vfs: Vfs, fromBase: string, from: string, fo
     const stat = await statIfPresent(vfs.fs, key) ?? fail('ENOENT')
     if (follow && await vfs.links.targetOf(key, stat) !== undefined) return await makeHardLink(vfs, fromBase, from, follow, toBase, to)
     if (stat.isDirectory) fail('EPERM')
+    // As between two disks: a name in the app's files would be of the app's own file there, which is another.
+    if (servedAt(key)) fail('EXDEV')
     return await vfs.at(toBase, to, false, async (target) => {
       if (target.place.kind === 'memory') fail('EXDEV')
       // Nothing can be made under /proc, which Linux says of the name; the devices' folder is another file system.

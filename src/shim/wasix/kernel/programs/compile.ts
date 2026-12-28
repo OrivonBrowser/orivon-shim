@@ -4,6 +4,7 @@ import { PathError } from '../../../wasi/fds.js'
 import { MalformedModule } from '../../module-info.js'
 import { E } from '../errno.js'
 import { LIMITS } from '../limits.js'
+import { withOwnBytes } from '../../shared-bytes.js'
 import { Recent } from './lru.js'
 import { type Compiled, compileRunnable, digestOf, type Prepared } from './prepare.js'
 
@@ -42,7 +43,7 @@ export class Compiler {
   async compile (bytes: Uint8Array, shares = false): Promise<Compiled> {
     let key = this.#known.get(bytes)
     if (key === undefined) {
-      key = await digestOf(bytes)
+      key = await withOwnBytes(bytes, digestOf)
       this.#known.set(bytes, key)
     }
     const kept = shares ? `${key} shares` : key
@@ -56,16 +57,16 @@ export class Compiler {
   }
 
   /** Takes what was prepared for `bytes`, so that asking for them compiles nothing. */
-  adopt (bytes: Uint8Array, { key, module, info, casts }: Prepared): void {
+  adopt (bytes: Uint8Array, { key, module, info, casts, checksLoops }: Prepared): void {
     // What was prepared elsewhere was rewritten for casts and the timers it arms: a family asking otherwise compiles its own.
-    if (casts !== this.#casts || this.#checks || this.#preempt !== undefined) return
+    if (casts !== this.#casts || this.#checks || (this.#preempt !== undefined && this.#preempt !== checksLoops)) return
     this.#known.set(bytes, key)
-    this.#kept.set(key, Promise.resolve({ module, info }), bytes.length)
+    this.#kept.set(key, Promise.resolve({ module, info, checksLoops }), bytes.length)
   }
 
   async #compileNew (bytes: Uint8Array, shares: boolean): Promise<Compiled> {
     try {
-      return await compileRunnable(bytes, this.#wasm, shares, this.#casts, this.#checks, this.#preempt)
+      return await withOwnBytes(bytes, async (own) => await compileRunnable(own, this.#wasm, shares, this.#casts, this.#checks, this.#preempt))
     } catch (error) {
       if (error instanceof MalformedModule || error instanceof this.#wasm.CompileError) throw notAProgram(error.message)
       throw error

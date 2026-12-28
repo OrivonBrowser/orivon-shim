@@ -11,6 +11,8 @@ export const OWN_BITS = {
   preempt: 2,
   /** `dl_modules`, `dl_address` and `dl_next`: guest/local/modules.ts */
   libraries: 4,
+  /** `code_slots`, `code_fill` and `code_install`: guest/local/code.ts */
+  code: 8,
   /** The calls 10025 to 10029: the host follows the files a program maps in its own memory (shared/followed.ts). */
   mappedFiles: 32
 } as const

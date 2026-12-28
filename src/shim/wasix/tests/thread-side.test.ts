@@ -59,7 +59,7 @@ describe('a thread\'s own side of the host', () => {
     const posted: FromGuest[] = []
     const failing = { ...WebAssembly, Module: class { constructor () { throw new RangeError('out of memory') } } }
     const channel = createChannel()
-    await runGuest({ channel, memory: new WebAssembly.Memory({ initial: 1 }) } as unknown as RunMessage, (message) => { posted.push(message) }, failing as unknown as typeof WebAssembly)
+    await runGuest({ channel, info: { types: [], imports: [] }, memory: new WebAssembly.Memory({ initial: 1 }) } as unknown as RunMessage, (message) => { posted.push(message) }, failing as unknown as typeof WebAssembly)
     expect(posted).toEqual([{ type: 'idle', trap: expect.objectContaining({ message: 'out of memory' }) }])
   })
 })

@@ -82,6 +82,16 @@ export function forkLibraries (parent: Process, child: Process): void {
   })
 }
 
+/**
+ * What a thread that starts now has to repeat, sent with its start: it takes all of it before it runs anything of the program,
+ * so it counts as done from here on. For a program without libraries, whose record is table slots and closures alone.
+ */
+export function recordFor (process: Process, thread: Thread): readonly LinkEntry[] {
+  const { log, applied } = stateOf(process)
+  applied.set(thread, log.length)
+  return log
+}
+
 /** The same program compiled again (with the arena): its record stands, and its libraries are compiled again too. */
 export function rebuiltLibraries (process: Process, program: Program): void {
   const state = states.get(process)

@@ -35,6 +35,8 @@ export interface Node extends Mappable {
   /** Appends to one file are done in turn, whichever open file they come through. */
   turn: Promise<unknown>
   readonly writes: Writes
+  /** A write answered before the store took it, which then refused it: the next call that can say so does. */
+  refused?: unknown
   /** Made with no name (anonymous.ts): it counts no link. */
   unnamed?: boolean
   /** The open files of this record. */

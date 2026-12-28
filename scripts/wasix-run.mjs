@@ -1,14 +1,20 @@
 #!/usr/bin/env node
 // Runs a WASIX program on this host in plain Node:
-//   node scripts/wasix-run.mjs [--dir <folder>] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] [--host-process] [--argv0 <name>] [--path <p>] <program.wasm> [args]
+//   node scripts/wasix-run.mjs [--dir <folder>] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] [--fd3] [--host-process] [--argv0 <name>] [--path <p>] [--engine-stack <MiB>] <program.wasm> [args]
 // The folder is the program's `/` (a new empty one without --dir). ORIVON_WASIX_TRACE=1 prints each call with its
 // arguments and what it answered on stderr; ORIVON_WASIX_COUNT=1 says at the end how many of each there were, as `calls: {..}`.
 // ORIVON_WASIX_STALL=<seconds> writes what every thread waits for there once nothing has moved for that long, and at each
 // SIGUSR2.
+// --fd3 passes this process's own descriptor 3 on, a two-way stream as `spawn` with `stdio[3] = 'overlapped'` makes one: the
+// program has a stream there too, as one a site starts with 'pipe'. The two are the same but on Windows, where one made with
+// 'pipe' waits for a read before it writes, and where closing one way closes the other.
+// --engine-stack is the engine's stack for the calls of each thread, 8 MiB without it: a program that recurses deeper than that
+// and dies of "call stack" needs more. Windows takes all of it from the computer for each thread.
 // It ends its programs when it is told to end (SIGTERM, SIGINT, SIGHUP) or the process that started it goes, so nothing
 // is left behind holding a port. Windows tells neither.
 
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, fstatSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -24,7 +30,7 @@ const harness = join(root, 'src/shim/wasix/tests/support/run-program.ts')
 process.env.ORIVON_WASIX_PACKAGED = join(root, 'src/shim/wasix/programs')
 
 function usage () {
-  process.stderr.write('usage: wasix-run.mjs [--dir <folder>] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] [--members] [--host-process] [--argv0 <name>] [--path <p>] <program.wasm> [args]\n')
+  process.stderr.write('usage: wasix-run.mjs [--dir <folder>] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] [--fd3] [--members] [--host-process] [--argv0 <name>] [--path <p>] [--engine-stack <MiB>] <program.wasm> [args]\n')
   process.exit(64)
 }
 
@@ -35,6 +41,7 @@ for (; at < argv.length && argv[at].startsWith('--'); at++) {
   const flag = argv[at]
   if (flag === '--') { at++; break }
   if (flag === '--members') { options.members = true; continue }
+  if (flag === '--fd3') { options.ipc = true; continue }
   if (flag === '--host-process') { options.hostProcess = true; continue }
   if (flag === '--tty') { options.terminal = { columns: process.stdout.columns ?? 80, rows: process.stdout.rows ?? 24 }; continue }
   const value = argv[++at]
@@ -45,6 +52,7 @@ for (; at < argv.length && argv[at].startsWith('--'); at++) {
   else if (flag === '--serve') options.serve = value
   else if (flag === '--argv0') options.argv0 = value
   else if (flag === '--path') options.path = value
+  else if (flag === '--engine-stack' && /^[1-9]\d{0,3}$/.test(value)) options.engineStackMb = Number(value)
   else usage()
 }
 const file = argv[at]
@@ -107,19 +115,63 @@ function standardInput (InputQueue) {
   return queue
 }
 
+/** Descriptor 3 of this process. Asked before anything else opens one, since the number may then be Node's own. */
+function descriptorThree () {
+  try {
+    const about = fstatSync(3)
+    // Windows says nothing of a pipe but that it is there.
+    if (about.isSocket() || (process.platform === 'win32' && !about.isFile())) return new Socket({ fd: 3, readable: true, writable: true, allowHalfOpen: true })
+  } catch {}
+  process.stderr.write('wasix-run: --fd3 needs a two-way stream at descriptor 3 of this process, as spawn(..., { stdio: [0, 1, 2, \'overlapped\'] }) gives one\n')
+  process.exit(64)
+}
+
+/** Joins `outer` to the program's stream, each way only as fast as the other end takes it. Resolves once all the program wrote is out. */
+async function joinStream (outer, program) {
+  outer.on('data', (chunk) => {
+    outer.pause()
+    program.write(new Uint8Array(chunk)).then(() => { outer.resume() }, () => { outer.resume() })
+  })
+  outer.on('end', () => { program.end() })
+  let gone = false
+  const lost = new Promise((resolve) => {
+    outer.on('error', () => {})
+    outer.on('close', () => { gone = true; program.cancel(); resolve() })
+  })
+  while (!gone) {
+    const part = await program.read(1 << 16)
+    if (part.length === 0) break
+    await Promise.race([lost, new Promise((resolve) => { outer.write(part, () => { resolve() }) })])
+  }
+  if (!gone) await Promise.race([lost, new Promise((resolve) => { outer.end(resolve) })])
+}
+
 const write = (stream) => (data) => new Promise((resolve) => { stream.write(data, () => resolve()) })
 // A reader that goes away must end the program, not crash the runner.
 process.stdout.on('error', () => process.exit(141))
 
 let kernel
 let toldToEnd
+const replaces = typeof process.execve === 'function' && process.platform !== 'win32'
+/**
+ * Leaves at once with `status`, where this Node can replace its process; returns where it cannot. Node joins its compiler threads before it ends, and the engine may still be optimising a large
+ * program that has already ended: many seconds of nothing on a busy computer. Replacing this process drops them.
+ */
+function replace (status) {
+  if (!replaces) return
+  process.removeAllListeners('warning')
+  // Node clears a flag on the three standard descriptors first, and throws where one was closed with stdin.
+  try { process.execve('/bin/sh', ['sh', '-c', `exit ${status & 255}`], {}) } catch {}
+}
 /** Ends every program, so that the run finishes as one whose program ended, and answers `status`. */
 function end (status) {
   if (toldToEnd !== undefined) return
   toldToEnd = status
   kernel?.close()
   // Output nobody takes must not keep this process.
-  setTimeout(() => process.exit(status), 2000).unref()
+  setTimeout(() => { replace(status); process.exit(status) }, 2000).unref()
+  // Nor may anything else, this thread at work included.
+  watcher.postMessage('ends')
 }
 // --host-process: the first program has this process's number, and what is signalled here is delivered to it, so that a test
 // harness that starts, signals and waits for a server does so as it does a native one.
@@ -139,18 +191,23 @@ if (options.hostProcess) {
 function watchParent () {
   const watcher = new Worker(`
     const { parentPort, workerData } = require('node:worker_threads')
+    const die = () => setTimeout(() => process.kill(process.pid, 'SIGKILL'), 5000)
+    parentPort.on('message', die)
     const looking = setInterval(() => {
       if (process.ppid === workerData) return
       clearInterval(looking)
       parentPort.postMessage('gone')
-      setTimeout(() => process.kill(process.pid, 'SIGKILL'), 5000)
+      die()
     }, 500)
   `, { eval: true, workerData: process.ppid })
   watcher.on('message', () => end(129))
   watcher.unref()
+  return watcher
 }
-watchParent()
+const watcher = watchParent()
 
+const three = options.ipc === true ? descriptorThree() : undefined
+let joined
 const counts = process.env.ORIVON_WASIX_COUNT === '1' ? {} : undefined
 const { module, guestSource } = await bundledHarness()
 // In a terminal the program's own line editing and Ctrl-C are what run, so this one passes each key as it is typed.
@@ -168,6 +225,7 @@ try {
     guestSource,
     onStart: (running) => {
       kernel = running
+      if (three !== undefined) joined = joinStream(three, running.ipc)
       if (toldToEnd !== undefined) kernel.close()
     },
     stdin: standardInput(module.InputQueue),
@@ -185,16 +243,11 @@ try {
 if (counts !== undefined) process.stderr.write(`calls: ${JSON.stringify(counts)}\n`)
 // The kernel reports the end without waiting for its output to be taken, and replacing this process below would drop it.
 await Promise.all([process.stdout, process.stderr].map((stream) => new Promise((resolve) => { stream.write('', () => resolve()) })))
+await joined
+three?.destroy()
 // Replacing this process needs the three standard descriptors, and destroying a stdin that is a file closes its one.
-const replaces = typeof process.execve === 'function' && process.platform !== 'win32'
 if (!replaces || process.stdin.isTTY) process.stdin.destroy()
 if (result !== undefined) process.exitCode = result.signal === null ? result.code : 128 + result.signal
 if (toldToEnd !== undefined) process.exitCode = toldToEnd
-// Node joins its compiler threads before it ends, and the engine may still be optimising a large program that has
-// already ended: seconds of nothing. Replacing this process drops them.
-if (replaces) {
-  process.removeAllListeners('warning')
-  // Node clears a flag on the three standard descriptors first, and throws where one was closed with stdin above:
-  // this process then ends by itself, with the same status.
-  try { process.execve('/bin/sh', ['sh', '-c', `exit ${(process.exitCode ?? 0) & 255}`], {}) } catch {}
-}
+// Where it returns, this process ends by itself with the same status.
+replace(process.exitCode ?? 0)

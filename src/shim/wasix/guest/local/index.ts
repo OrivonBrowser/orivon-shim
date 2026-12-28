@@ -7,15 +7,17 @@ import { futexFunctions } from './futex.js'
 import { stackFunctions } from './stack.js'
 import { contextsFunctions } from './contexts.js'
 import { closuresFunctions } from './closures.js'
+import { codeFunctions } from './code.js'
 import { librariesFunctions } from './libraries.js'
 import { modulesFunctions } from './modules.js'
 import { signalsFunctions } from './signals.js'
 import { intlFunctions } from './intl.js'
 import { preemptFunctions } from './preempt.js'
+import { readsOver } from './reads.js'
 
 const FAMILIES: readonly LocalFamily[] = [
   clocksFunctions, identityFunctions, futexFunctions, stackFunctions, contextsFunctions, closuresFunctions,
-  librariesFunctions, modulesFunctions, signalsFunctions, intlFunctions, preemptFunctions
+  librariesFunctions, modulesFunctions, signalsFunctions, intlFunctions, preemptFunctions, codeFunctions
 ]
 
 export function localFunctions (guest: Guest, families: readonly LocalFamily[] = FAMILIES): ReadonlyMap<string, ImportFunction | object> {
@@ -24,5 +26,6 @@ export function localFunctions (guest: Guest, families: readonly LocalFamily[] =
     if (table.has(name)) throw new Error(`two parts of a guest answer ${name}`)
     if (fn !== undefined) table.set(name, fn)
   }
+  readsOver(guest, table)
   return table
 }

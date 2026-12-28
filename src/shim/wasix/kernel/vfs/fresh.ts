@@ -4,8 +4,9 @@
 // is a moment old, for a program that goes by the clock alone. The kernel's own writes are counted on the file instead
 // (nodes.ts).
 
+import { Oflags } from '../../../wasi/preview1/flags.js'
 import type { Call } from '../types.js'
-import { heardOutside, MAX_AGE_MS } from './seen.js'
+import { heardOutside, LIFE_MS, MAX_AGE_MS, news, newsSoFar } from './seen.js'
 
 export { MAX_AGE_MS }
 
@@ -13,6 +14,8 @@ export interface Stamp {
   readonly heard: number
   readonly changes: number
   readonly at: number
+  /** What had come from outside the family by then (seen.ts). */
+  readonly news: number
 }
 
 export class Freshness {
@@ -23,7 +26,7 @@ export class Freshness {
 
   /** Taken as a request leaves: what is heard while it is on its way makes its answer old. */
   stamp (changes: number): Stamp {
-    return { heard: this.#heard, changes, at: performance.now() }
+    return { heard: this.#heard, changes, at: performance.now(), news: newsSoFar() }
   }
 
   /** The answer to the request that left at `left` is here: news to all that was read before it, and not to itself. */
@@ -39,7 +42,15 @@ export class Freshness {
   }
 
   holds (stamp: Stamp, changes: number): boolean {
-    return this.unbroken(stamp, changes) && performance.now() - stamp.at < MAX_AGE_MS
+    return this.unbroken(stamp, changes) && stamp.news === newsSoFar() && performance.now() - stamp.at < MAX_AGE_MS
+  }
+
+  /**
+   * The same for the first bytes of a file, asked for as it was opened (open.ts): what the store said of other files since
+   * does not make them old, but where that shows another writer at work.
+   */
+  holdsFirst (stamp: Stamp): boolean {
+    return stamp.news === newsSoFar() && performance.now() - stamp.at < LIFE_MS
   }
 }
 
@@ -64,28 +75,51 @@ const LOCAL: ReadonlySet<string> = new Set([
   'environ_get', 'environ_sizes_get', 'args_get', 'args_sizes_get', 'clock_time_get', 'clock_res_get', 'random_get',
   'proc_id', 'proc_parent', 'proc_exit', 'proc_exit2', 'proc_fork', 'proc_exec', 'proc_exec2', 'proc_exec3', 'proc_spawn',
   'proc_spawn2', 'proc_join', 'thread_id', 'thread_exit', 'callback_signal', 'proc_signals_get', 'proc_signals_sizes_get',
-  'proc_exec4', 'proc_spawn3', '$fork_copy', '$fork_borrow'
+  'proc_exec4', 'proc_spawn3', '$fork_copy', '$fork_borrow', 'thread-spawn', 'epoll_create', 'epoll_ctl', 'fd_event'
 ])
 
-/** The Linux numbers of the same (core/include/bits/syscall.h): attributes, names, metadata, ids and signal masks. */
+/**
+ * The Linux numbers of the same (core/include/bits/syscall.h): attributes, names, metadata, ids and signal masks; what a
+ * thread or a process set of itself; and a socket made, bound, named or sent on, which hears of nobody.
+ */
 const LOCAL_NUMBERS: ReadonlySet<number> = new Set([
   5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23, 24, 25, 32, 33, 34, 35, 36, 37, 38, 43, 44, 45, 46, 47, 48, 49, 50,
   52, 53, 54, 55, 56, 57, 62, 78, 79, 80, 81, 82, 83, 88, 134, 135, 160, 166, 172, 173, 174, 175, 176, 177, 178, 276, 291,
-  157, 260, 285, 436, 437, 439, 452, 10002, 10005, 10006, 10160
+  157, 260, 285, 436, 437, 439, 452, 118, 119, 120, 121, 122, 123, 167, 168, 179, 198, 199, 200, 201, 204, 206, 208, 211, 261, 1000000, 10180, 10002, 10005, 10006, 10160
 ])
+
+/** `fcntl` and `flock`. */
+const LOCKS: ReadonlySet<number> = new Set([25, 32])
+/** Changes of a name that one of several programs succeeds in: the others wait for it, as for a lock. */
+const TURNS: ReadonlySet<string> = new Set(['path_create_directory', 'path_link', 'path_symlink', 'path_rename', 'path_unlink_file'])
+
+/** How two programs that write one file take turns: by a lock, or by a name that one alone gets to make or take away. */
+function takesTurn (name: string, args: readonly unknown[], errno: number): boolean {
+  if (name === 'syscall') return LOCKS.has(Number(args[0]))
+  if (errno !== 0) return false
+  if (name === 'path_open' || name === 'path_open2') return (Number(args[4]) & Oflags.EXCL) !== 0
+  return TURNS.has(name)
+}
 
 /** Called as each call is answered. A read of a regular file is quiet; one of a pipe, a socket or the terminal is not. */
 export function answered (fresh: Freshness, call: Call, name: string, args: readonly unknown[], errno: number): void {
-  if (!keepsSeen(call, name, args)) heardOutside()
+  if (!keepsSeen(call, name, args, errno)) heardOutside()
+  else if (takesTurn(name, args, errno)) news()
   // An open that succeeds tells the others itself (open.ts), and keeps what it saw; one that fails is news too.
   if (QUIET.has(name) || (errno === 0 && (name === 'path_open' || name === 'path_open2'))) return
   if ((name === 'fd_read' || name === 'fd_pread') && call.fds.get(args[0] as number)?.file.kind === 'file') return
   fresh.heard()
 }
 
-function keepsSeen (call: Call, name: string, args: readonly unknown[]): boolean {
+function keepsSeen (call: Call, name: string, args: readonly unknown[], errno: number): boolean {
   if (LOCAL.has(name)) return true
-  if (name === 'syscall') return LOCAL_NUMBERS.has(Number(args[0]))
+  if (name === 'syscall') {
+    const number = Number(args[0])
+    // `ioctl` on a file of the site's, such as how much of it is left to read.
+    return LOCAL_NUMBERS.has(number) || (number === 29 && call.fds.get(Number(args[1]))?.file.kind === 'file')
+  }
+  // One that ran out with nothing to tell.
+  if (name === 'epoll_wait' && errno === 0) return call.memory.readU32(args[4] as number) === 0
   if (name !== 'fd_read' && name !== 'fd_pread') return false
   const kind = call.fds.get(args[0] as number)?.file.kind
   return kind === 'file' || kind === 'directory' || kind === 'pipe'
