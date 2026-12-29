@@ -534,11 +534,7 @@ export async function makeHardLink (vfs: Vfs, call: Call | undefined, fromBase: 
       if (refused !== undefined) throw refused.error
       // An open file keeps its record, and its number, while its bytes go to where both names lead.
       vfs.nodes.of(key)
-      await intoExpected(vfs, target.path, async () => { await createHardLink(key, toKey) }).catch(async (error: unknown) => {
-        // A site that may keep no files is told that there is none to link, as each look at one says.
-        if (isErrno(error, 'EACCES') && await statIfPresent(vfs.fs, key) === undefined) fail('ENOENT')
-        throw error
-      })
+      await intoExpected(vfs, target.path, async () => { await createHardLink(key, toKey) })
       await vfs.rootNames.made(toKey)
       vfs.events.linked(eventPath(source.place) as string)
       made(vfs, target.place, false)
