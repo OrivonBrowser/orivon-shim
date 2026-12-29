@@ -22,7 +22,13 @@ export const hasIPv6 = async ({ net }: FamilyNet): Promise<boolean> => net === u
 
 const loopbacks = (): LocalAddress[] => [{ address: loopbackAddress(4), prefix: 8 }, { address: loopbackAddress(6), prefix: 128 }]
 
-const isOnline = (): boolean => (globalThis as { navigator?: { onLine?: boolean } }).navigator?.onLine !== false
+/** Whether the browser says that the computer is on no network. */
+export const isOffline = (): boolean => (globalThis as { navigator?: { onLine?: boolean } }).navigator?.onLine === false
+
+/** Whether the site may ask for this computer's addresses, and there is none but the loopback's. */
+export async function tellsNoCard ({ net }: FamilyNet): Promise<boolean> {
+  return await ownAddresses(net).then((told) => told?.length === 0, () => false)
+}
 
 /**
  * Loopback, then what the page reports; loopback alone where the site may not ask. A browser that is asked and tells none hides them (a
@@ -34,7 +40,7 @@ export async function localAddresses (net: FamilyNet): Promise<LocalAddress[]> {
   let hidden = false
   try {
     const told = await ownAddresses(net.net)
-    hidden = told?.length === 0 && isOnline()
+    hidden = told?.length === 0 && !isOffline()
     reported = told ?? []
   } catch (error) {
     if (socketErrno(error) !== E.ACCES) failWith(socketErrno(error))

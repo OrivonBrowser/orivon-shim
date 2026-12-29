@@ -147,16 +147,17 @@ export interface UdpMember {
   /** Whether it joined a group: what no connected socket takes, each such socket hears. */
   readonly joined: () => boolean
   readonly heard: (data: Uint8Array, address: IpAddress, port: number) => void
-  readonly fault: (errno: number) => void
+  /** `to` is the destination that was refused, where the error is of one and not of the socket. */
+  readonly fault: (errno: number, to?: string) => void
   /** The socket behind it is now this one (`handOver`). */
   readonly moved: (to: UdpOutside) => void
 }
 
 /** How long the last datagram sent is given to leave before the handle is closed (../../../wasi-p2/release.ts). */
 const FENCE_MS = 250
-/** Destinations the site may not send to that are remembered, so a later send says so. */
+/** Destinations refused that are remembered, so a later send says so. */
 const MOST_REFUSED = 64
-/** How long one is remembered: the person may allow it at any time, and only a datagram sent again learns that. */
+/** How long one is remembered: the person may allow it, or the network come back, at any time, and only a datagram sent again learns that. */
 const REFUSED_MS = 1000
 /** How long a datagram this family sent to a group is known when it comes back: its sockets heard it inside already. */
 const ECHO_MS = 2000
@@ -174,8 +175,10 @@ export interface ToMany {
 
 export class UdpOutside {
   readonly writer: WritableStreamDefaultWriter<Datagram>
-  /** Destinations refused, each with the time it is forgotten. */
-  readonly #refused = new Map<string, number>()
+  /** Destinations refused, each with its errno and the time it is forgotten. */
+  readonly #refused = new Map<string, { readonly errno: number, readonly until: number }>()
+  /** Those who wait to hear of a refusal. */
+  readonly #hearing = new Set<() => void>()
   readonly #members: UdpMember[] = []
   /** How many of the members joined each group, which is joined on the socket once, and that join, which those who come while it is under way wait for. */
   readonly #joins = new Map<string, { count: number, readonly joined: Promise<void> }>()
@@ -189,14 +192,25 @@ export class UdpOutside {
   #changing: Promise<void> | undefined
   #receiving = false
 
-  /** Whether the site was refused this destination a moment ago. */
-  refuses (host: string, port: number): boolean {
-    const key = `${host}:${port}`
-    const until = this.#refused.get(key)
-    if (until === undefined) return false
-    if (Date.now() < until) return true
-    this.#refused.delete(key)
-    return false
+  /** The errno a datagram to this destination was refused with a moment ago; 0 where none was. */
+  refusal (to: string): number {
+    const refused = this.#refused.get(to)
+    if (refused === undefined) return 0
+    if (Date.now() < refused.until) return refused.errno
+    this.#refused.delete(to)
+    return 0
+  }
+
+  /** The same, waiting up to `ms` for the refusal of a datagram just handed over. */
+  async refusalWithin (to: string, ms: number): Promise<number> {
+    if (this.refusal(to) !== 0) return this.refusal(to)
+    await new Promise<void>((resolve) => {
+      const done = (): void => { clearTimeout(timer); this.#hearing.delete(look); resolve() }
+      const look = (): void => { if (this.refusal(to) !== 0) done() }
+      const timer = setTimeout(done, ms)
+      this.#hearing.add(look)
+    })
+    return this.refusal(to)
   }
 
   /** Whether a socket that asks for `place` shares this one. */
@@ -352,12 +366,15 @@ export class UdpOutside {
           for (const datagram of asked.resend) this.writer.write(datagram).catch((error: unknown) => { for (const each of [...this.#members]) each.fault(socketErrno(error)) })
           continue
         }
-        const errno = socketErrno(asked.report)
-        if (errno === E.ACCES) {
+        // A datagram that cannot leave has no route: Linux says ENETUNREACH of it, and the browser says no more than `unreachable`.
+        const errno = asked.report.code === 'unreachable' ? E.NETUNREACH as number : socketErrno(asked.report)
+        const to = `${asked.report.address}:${asked.report.port}`
+        if (errno === E.ACCES || errno === E.NETUNREACH) {
           if (this.#refused.size >= MOST_REFUSED) this.#refused.delete(this.#refused.keys().next().value as string)
-          this.#refused.set(`${asked.report.address}:${asked.report.port}`, Date.now() + REFUSED_MS)
+          this.#refused.set(to, { errno, until: Date.now() + REFUSED_MS })
         }
-        for (const each of [...this.#members]) each.fault(errno)
+        for (const each of [...this.#members]) each.fault(errno, to)
+        for (const look of [...this.#hearing]) look()
       }
     } catch {}
   }

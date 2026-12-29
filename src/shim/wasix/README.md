@@ -370,6 +370,7 @@ the kernel does what it did before. Their names are provisional.
 | What a program does | What it hears, and why |
 |---|---|
 | Sends urgent data: `send` with `MSG_OOB` | `EOPNOTSUPP`, and `recv` with it `EINVAL` as when none has come: `orivon.net` carries no urgent byte, and a connection inside the family is made the same way |
+| Sends a datagram where the site may not, or where no route goes | The send answers its length, since the browser says so only afterwards. The next send there within a second fails, `EACCES` or `ENETUNREACH`; so does any next call on a socket connected there, or on one that was never bound and sent nowhere else. A server hears of it by no other call. While the computer is on no network the send waits up to 200 ms for the browser's word and fails itself, and `connect` fails at once where the site may ask for the computer's addresses |
 | Sends a datagram to a port nobody listens on | Nothing: a connected socket gets no `ECONNREFUSED` and `MSG_ERRQUEUE` stays empty. `orivon.net` has no connected UDP socket, which is what would hear the refusal |
 
 ## Depends on, never imports

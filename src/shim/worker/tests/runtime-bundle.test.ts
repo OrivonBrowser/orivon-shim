@@ -174,7 +174,8 @@ it('runtime-wasix.generated.json is the current bundle of runtime-wasix.ts, hold
   // 3 kB convert what a library and a program declare otherwise of one function, and tell a refusal that lasts at once.
   // 1.5 kB give up a start before its program runs, and count what forked children start and what the renderer keeps of Workers.
   // 2 kB have what the site has just told a program looked at in its files and links, and ask a page's locks of the host that comes after a lost one.
-  expect(source.length).toBeLessThan(1_508_000)
+  // 1 kB tell a program which datagram was refused, and reset a peer that sends to a connection it closed.
+  expect(source.length).toBeLessThan(1_509_000)
 }, 300_000)
 
 it('runtime-wasix-window.generated.json is the current bundle of the window part, and holds none of the kernel it is put before', async () => {

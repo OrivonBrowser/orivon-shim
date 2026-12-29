@@ -164,10 +164,10 @@ describe('a multicast group', () => {
   })
 
   it.each([
-    ['limit', 0, undefined],
-    ['unreachable', E.HOSTUNREACH, undefined],
-    ['denied', E.ACCES, E.ACCES]
-  ])('refused one datagram for %s, takes the next unless the site may not send there', async (code, waiting, next) => {
+    ['limit', undefined],
+    ['unreachable', E.NETUNREACH],
+    ['denied', E.ACCES]
+  ])('refused one datagram for %s, a bound socket says so of the next one there and of nothing else', async (code, next) => {
     const { net, sent, refuse } = fake()
     const socket = await bound(new FamilyNet(net))
     const errno = async (): Promise<number | undefined> => {
@@ -178,7 +178,7 @@ describe('a multicast group', () => {
     await turn()
     refuse(code)
     await turn()
-    expect(socket.readiness().error).toBe(waiting)
+    expect(socket.readiness().error).toBe(0)
     expect(await errno()).toBe(next)
     await turn()
     expect(sent).toHaveLength(next === undefined ? 2 : 1)
