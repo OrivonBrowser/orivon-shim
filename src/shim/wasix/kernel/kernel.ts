@@ -259,7 +259,7 @@ class FamilyKernel implements RunningKernel {
       clockOffsets: (process as KernelProcess).clockOffsets,
       cpuTimes: (process as KernelProcess).cpuTable,
       cpuSlot: thread.cpuSlot,
-      ...(process.fds.reads === undefined ? {} : { reads: process.fds.reads.buffer, files: vfsOf(this)?.sharedFiles()?.files }),
+      ...(process.fds.reads === undefined ? {} : { reads: process.fds.reads.buffer, copies: process.fds.reads.copies, files: vfsOf(this)?.sharedFiles()?.files }),
       ...(this.#waits ? {} : { ringByMessage: true })
     })
     // Once the caller has given the thread its signals: the Worker may have written its first call already, and serving

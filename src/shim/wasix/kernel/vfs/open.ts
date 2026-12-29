@@ -28,6 +28,7 @@ import type { PooledHandle } from './handles.js'
 import { ask, statIfPresent } from './host.js'
 import { afterStores, inOrder, toldResized } from './mapped.js'
 import { intoExpected } from './names.js'
+import { changed } from './nodes.js'
 import { eventPath, DEVICE_LINKS } from './places.js'
 import { Positioned, Right } from './positioned.js'
 import { isSocketFile, mayBeSocket } from './socket-files.js'
@@ -312,14 +313,15 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
     // Not where another made the file between the look and the create.
     if (keepMode && !existed) await keepCreated(key, mode)
     handle.adopt(vfs.nodes.of(key))
-    if (trunc && !existed) vfs.nodes.of(key).changes++
+    if (!existed) vfs.nodes.made(vfs.nodes.fileAt(key))
+    if (trunc && !existed) changed(vfs.nodes.of(key))
     if (existed) {
       if (trunc) {
         await inOrder(vfs.nodes.find(key), async () => {
           await ask(async () => { await handle.truncate(0) })
           toldResized(vfs.nodes.find(key), 0)
         })
-        vfs.nodes.of(key).changes++
+        changed(vfs.nodes.of(key))
         seen = undefined
       }
       vfs.rootNames.meet(key)
@@ -330,6 +332,7 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
   }
   // What opening found is news to the other open files.
   if (seen === undefined) vfs.fresh.heard()
+  if (seen !== undefined) vfs.copies.opened(vfs.nodes.of(key), seen.stat)
   const file = new RegularFile(handle, vfs.nodes.of(key), fdflags, rights, vfs.fresh, seen, vfs.late, first)
   if (!write) file.sharedFile = vfs.sharedFiles()?.places.get(diskName(key))
   return file

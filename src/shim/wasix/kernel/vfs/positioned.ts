@@ -67,20 +67,31 @@ export abstract class Positioned implements OpenFile {
   sharedIn (reads: SharedReads): number | undefined {
     if (this.#shared !== undefined) return this.#shared.reads === reads ? this.#shared.slot : undefined
     const file = this.sharedFile
-    if (file === undefined || !this.readable || this.writable) return undefined
-    const slot = reads.open(file)
+    const copy = file === undefined && this.mayBeCopied && this.node?.copy?.reads === reads ? this.node.copy : undefined
+    if ((file === undefined && copy === undefined) || !this.readable || this.writable || this.#position > 0xffffffff) return undefined
+    const slot = copy === undefined ? reads.open(file as number) : reads.openCopy(copy.start, copy.length)
     if (slot === undefined) return undefined
     reads.move(slot, reads.now(slot), this.#position)
     this.#shared = { reads, slot }
+    copy?.users.add(this)
     return slot
   }
 
-  /** The file is released: its place is another's. */
-  protected leaveShared (): void {
+  /** Whether threads may read it from a copy (thread-copies.ts). */
+  get mayBeCopied (): boolean { return false }
+
+  /** Whether a thread read it from its copy since this was last asked. */
+  readByThreads (): boolean { return this.#shared !== undefined && this.#shared.reads.wasRead(this.#shared.slot) }
+
+  /** The threads read it by themselves no more: the file is released, or its copy is given up. */
+  leaveShared (): void {
     if (this.#shared === undefined) return
-    this.#position = this.position
-    this.#shared.reads.close(this.#shared.slot)
+    const { reads, slot } = this.#shared
     this.#shared = undefined
+    reads.forget(slot)
+    this.#position = reads.close(slot)
+    const copy = this.node?.copy
+    if (copy?.users.delete(this) === true && copy.users.size === 0) copy.giveUp()
   }
 
   get readable (): boolean { return (this.rights.base & Right.FD_READ) !== 0n }

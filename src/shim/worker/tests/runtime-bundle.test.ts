@@ -145,7 +145,8 @@ it('runtime-wasix.generated.json is the current bundle of runtime-wasix.ts, hold
   // 2 kB for a connection that leaves from another port and netlink dumps asked as AF_PACKET; and 11 kB that join small writes
   // and let threads read shipped files by themselves. A default route, a wide UDP socket beside a loopback one and a program served packed
   // alone are another few hundred bytes. 2 kB, here and in a guest's script, let a thread on ARM write to memory another has just grown.
-  expect(source.length).toBeLessThan(1_278_000)
+  // 8 kB keep copies of the files a program made, for its threads to read by themselves.
+  expect(source.length).toBeLessThan(1_286_000)
 }, 30_000)
 
 it('runtime-wasix-window.generated.json is the current bundle of the window part, and holds none of the kernel it is put before', async () => {

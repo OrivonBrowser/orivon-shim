@@ -20,7 +20,7 @@ the preview1 host (`../wasi/`). It translates; it holds no authority.
 | `programs/` | The files a site gets when a program asks for what it does not ship: dash, toybox and DejaVu Sans, compressed, with their licences and `commands.json` (which names they answer to). `NOTICE` says which versions they are, where their source is and what differs from it |
 | `errno.ts`, `signal-names.ts` | The errno numbers, and the signal names `child_process` reports |
 | `ipc-descriptor.ts` | The number of a program's stream to who runs it, below |
-| `shared-reads.ts` | Which descriptors are files of the site a thread reads by itself, and where each is read next |
+| `shared-reads.ts` | Which descriptors are files a thread reads by itself, the site's or copies of the program's own, and where each is read next |
 | `shared-bytes.ts` | The bytes of a site's file held once for a page and its programs' Workers, and a buffer given back before an engine collects |
 | `collect.ts` | The allocation that makes an isolate collect, which the kernel and a guest both use |
 | `kernel/input/` | The input devices the page serves, below |
@@ -423,6 +423,12 @@ other way) or a `node:` module outside `tests/`.
   the kernel: its bytes lie in shared memory, every thread is started with them, and `read`, `pread` and `lseek` copy and
   move by themselves (`shared-reads.ts`, `guest/local/reads.ts`). A block the kernel writes says which descriptors
   these are and holds each open file's position. Nobody watching such a file (inotify) hears of those reads.
+- **A file the program made** is read the same way once it was read three times through a descriptor that cannot write: the
+  kernel puts a copy of it, 8 MiB at most and 64 MiB for all, in memory the threads share (`kernel/vfs/thread-copies.ts`). The
+  copy is given up the moment the family writes, cuts or maps the file, another realm says it changed it, or something watches
+  for reads. A change made by someone who tells nobody is noticed within 500 ms, by a look at the file while the copy is
+  in use; the same change is seen at once by opening the file again. After either, or two writes while it was copied, the file is
+  read as any other. A browser whose shared memory does not grow has no copies.
 - **A write goes to the store before the call answers**, but for small ones that follow each other within 50 ms (1 KiB at
   most each, on a file that is not mapped, appended to or opened to be synced; `kernel/vfs/late-writes.ts`): the first
   goes as any other, and those after it are answered at once and go together, 5 ms later at most. They reach the store in

@@ -76,6 +76,7 @@ export class Copy implements StoredCopies {
     this.#writer = place.writer
     this.#holds = [holdFile(place.file)]
     if (place.writer !== undefined && place.writer !== place.file) this.#holds.push(holdFile(place.writer))
+    this.node.copy?.giveUp()
     this.node.copies = [...this.node.copies ?? [], this]
   }
 

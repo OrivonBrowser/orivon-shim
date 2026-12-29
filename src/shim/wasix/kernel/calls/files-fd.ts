@@ -182,6 +182,7 @@ export const fileDescriptorCalls: CallFamily = {
     const data = await file.readAt(offsetOf(offset), iovecs.reduce((sum, iov) => sum + iov.len, 0))
     call.memory.u32(nreadPtr, call.memory.scatter(iovecs, data))
     copies?.read(call.thread, fd, offsetOf(offset), iovecs, data)
+    if (file instanceof RegularFile) await vfsFor(call.kernel).copies.read(call.fds, file)
     return SUCCESS
   },
   async fd_pwrite (call: Call, fd: number, iovsPtr: number, iovsLen: number, offset: bigint, nwrittenPtr: number) {

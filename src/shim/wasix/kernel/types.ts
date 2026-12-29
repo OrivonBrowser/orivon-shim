@@ -124,6 +124,8 @@ export interface DescriptorTable {
   onClosed?: ((table: DescriptorTable, file: OpenFile) => void) | undefined
   /** What the program's threads read by themselves; not handed on to copies of the table (shared-reads.ts). */
   reads?: SharedReads | undefined
+  /** Has the program's threads read the open files of `node` by themselves, now that there is a copy of it (vfs/thread-copies.ts). */
+  shareAll (node: object): void
   /** RLIMIT_NOFILE's soft value: the first number that may not be opened. */
   limit: number
   /** Closes every descriptor for good: what is added afterwards is released and fails with `Gone`. */

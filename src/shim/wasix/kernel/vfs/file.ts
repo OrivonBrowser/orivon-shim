@@ -16,7 +16,7 @@ import { ask } from './host.js'
 import { linkCount } from './links.js'
 import { type LateWrites, SMALL } from './late-writes.js'
 import { inOrder, toldResized, toldWritten } from './mapped.js'
-import { type Node, timesOf } from './nodes.js'
+import { changed, type Node, timesOf } from './nodes.js'
 import { Positioned } from './positioned.js'
 import { appendingAlone, appendsWhereTold } from './system.js'
 
@@ -78,6 +78,8 @@ export class RegularFile extends Positioned {
   /** The writes of the family that wait to go together (late-writes.ts). */
   readonly #late: LateWrites | undefined
   #first: First | undefined
+  /** How many calls read it, for what is worth a copy its program's threads read (thread-copies.ts). */
+  asked = 0
   /** When the last write came, where it was a small one: the next may wait for others. */
   #small = -Infinity
 
@@ -89,6 +91,12 @@ export class RegularFile extends Positioned {
     this.#seen = seen
     this.#late = late
     this.#first = first
+  }
+
+  /** Whether what threads read by themselves would be what the kernel answers: nobody asked for the store's own copy, writes through this or maps the file. */
+  override get mayBeCopied (): boolean {
+    const { node } = this
+    return this.readable && !this.writable && (this.flags & SYNC_FDFLAGS) === 0 && this.#handle.givenBack !== true && node.mapped === undefined && node.copies === undefined
   }
 
   protected async fetch (offset: number, max: number): Promise<Uint8Array> {
@@ -166,11 +174,11 @@ export class RegularFile extends Positioned {
         node.refused = error
         console.error('orivon WASIX host: bytes a program wrote to a file could not be stored', error)
       } finally {
-        node.changes++
+        changed(node)
         node.writes.end()
       }
     }, () => { node.writes.begin() })) return false
-    node.changes++
+    changed(node)
     return true
   }
 
@@ -217,10 +225,10 @@ export class RegularFile extends Positioned {
   async #send (offset: number, data: Uint8Array): Promise<number>
   async #send (offset: number, data: Uint8Array, append: boolean): Promise<number | undefined>
   async #send (offset: number, data: Uint8Array, append = false): Promise<number | undefined> {
-    this.node.changes++
+    changed(this.node)
     const written = await this.#sendAll(offset, data, append)
     // Again, for a read that was on its way while this wrote.
-    this.node.changes++
+    changed(this.node)
     return written
   }
 
@@ -300,9 +308,9 @@ export class RegularFile extends Positioned {
     if (this.#late?.pending === true) await this.#late.flush()
     await this.#refusal()
     await this.calling(inOrder(this.node, async () => {
-      this.node.changes++
+      changed(this.node)
       await ask(async () => { await this.#handle.truncate(length) })
-      this.node.changes++
+      changed(this.node)
       toldResized(this.node, length)
     }))
     this.onUse?.(IN.MODIFY)

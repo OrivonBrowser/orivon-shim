@@ -1,9 +1,10 @@
-// Reads and seeks of the files the site ships, answered by the thread itself (shared-reads.ts). Whatever is not plainly one
-// of those, a bad pointer or an odd argument included, goes to the kernel, which knows how to refuse it.
+// Reads and seeks of the files the site ships, and of those the program made and the kernel keeps a copy of, answered by the
+// thread itself (shared-reads.ts). Whatever is not plainly one of those, a bad pointer or an odd argument included, goes to
+// the kernel, which knows how to refuse it.
 
 import { Errno } from '../../../wasi/errno.js'
 import type { Iovec } from '../../../wasi/memory.js'
-import { positionOf, SharedReads } from '../../shared-reads.js'
+import { COPY, positionOf, SharedReads } from '../../shared-reads.js'
 import type { Guest, ImportFunction } from '../types.js'
 
 const MOST_IOVECS = 1024
@@ -14,9 +15,11 @@ type Answer = (...args: Array<number | bigint>) => number
 
 /** Puts them in `table` before what is there, which has every call that is not theirs. */
 export function readsOver (guest: Guest, table: Map<string, ImportFunction | object>): void {
-  const { reads, files } = guest.run
-  if (reads === undefined || files === undefined) return
+  const { reads, files = [], copies } = guest.run
+  if (reads === undefined || (files.length === 0 && copies === undefined)) return
   const open = new SharedReads(reads)
+  // Without a length, so that it reaches as far as the memory has grown.
+  const copied = copies === undefined ? undefined : new Uint8Array(copies)
   const otherwise = (name: 'fd_read' | 'fd_pread' | 'fd_seek'): Answer => table.get(name) as Answer | undefined ?? ((...args) => guest.call(name, ...args))
   const [read, readAt, seek] = [otherwise('fd_read'), otherwise('fd_pread'), otherwise('fd_seek')]
   const { memory } = guest
@@ -39,23 +42,28 @@ export function readsOver (guest: Guest, table: Map<string, ImportFunction | obj
       throw error
     }
   }
-  const copy = (file: Uint8Array, from: number, iovecs: readonly Iovec[], length: number): void => {
+  /** The bytes of an open file: `length` of them from `start` on. */
+  interface Bytes { readonly bytes: Uint8Array, readonly start: number, readonly length: number }
+  const copy = ({ bytes, start }: Bytes, at: number, iovecs: readonly Iovec[], length: number): void => {
+    const from = start + at
     let done = 0
     for (const { ptr, len } of iovecs) {
       if (done === length) break
       const part = Math.min(len, length - done)
-      memory.bytes(ptr, part).set(file.subarray(from + done, from + done + part))
+      memory.bytes(ptr, part).set(bytes.subarray(from + done, from + done + part))
       done += part
     }
   }
   /** The file `fd` is, the place it has and where it is read next; undefined for the kernel's. */
-  const fileAt = (fd: number): { file: Uint8Array, slot: number, now: bigint } | undefined => {
+  const fileAt = (fd: number): { file: Bytes, slot: number, now: bigint } | undefined => {
     const slot = open.slotOf(fd)
     if (slot < 0) return undefined
     const now = open.now(slot)
-    const file = files[open.fileOf(slot)]
+    const number = open.fileOf(slot)
+    const shipped = files[number]
+    const file = shipped !== undefined ? { bytes: shipped, start: 0, length: shipped.length } : number === COPY && copied !== undefined ? { bytes: copied, ...open.copyAt(slot) } : undefined
     // Looked at again: closed meanwhile, the place may be another file's by now.
-    return file === undefined || open.slotOf(fd) !== slot ? undefined : { file, slot, now }
+    return file === undefined || open.slotOf(fd) !== slot || !open.held(slot, now) ? undefined : { file, slot, now }
   }
 
   const own = {
@@ -66,20 +74,23 @@ export function readsOver (guest: Guest, table: Map<string, ImportFunction | obj
         if (at === undefined || into === undefined) return read(fd, iovsPtr, count, readPtr)
         const from = positionOf(at.now)
         const length = Math.max(0, Math.min(into.total, at.file.length - from))
-        if (!open.move(at.slot, at.now, from + length)) continue
+        // The bytes first: the place of a copy given back meanwhile, which moves no more, may hold another's by now.
         copy(at.file, from, into.iovecs, length)
+        if (!open.move(at.slot, at.now, from + length)) continue
         memory.u32(readPtr >>> 0, length)
         guest.attend()
         return Errno.SUCCESS
       }
     },
     fd_pread: (fd: number, iovsPtr: number, count: number, offset: bigint, readPtr: number): number => {
-      const file = fileAt(fd)?.file
-      const into = file === undefined || offset < 0n ? undefined : buffers(iovsPtr >>> 0, count, readPtr >>> 0)
-      if (file === undefined || into === undefined) return readAt(fd, iovsPtr, count, offset, readPtr)
+      const at = fileAt(fd)
+      const into = at === undefined || offset < 0n ? undefined : buffers(iovsPtr >>> 0, count, readPtr >>> 0)
+      if (at === undefined || into === undefined) return readAt(fd, iovsPtr, count, offset, readPtr)
+      const { file } = at
       const from = offset > BigInt(file.length) ? file.length : Number(offset)
       const length = Math.min(into.total, file.length - from)
       copy(file, from, into.iovecs, length)
+      if (!open.held(at.slot, at.now)) return readAt(fd, iovsPtr, count, offset, readPtr)
       memory.u32(readPtr >>> 0, length)
       guest.attend()
       return Errno.SUCCESS

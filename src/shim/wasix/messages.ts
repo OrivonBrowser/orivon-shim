@@ -52,6 +52,8 @@ export interface RunMessage {
   /** What this program's threads read by themselves (shared-reads.ts): the block that says which descriptors, and the bytes of the files. */
   readonly reads?: SharedArrayBuffer | undefined
   readonly files?: readonly Uint8Array[] | undefined
+  /** The memory the kernel keeps copies of the program's own files in, which grows. */
+  readonly copies?: SharedArrayBuffer | undefined
   /** Set where the kernel has no `Atomics.waitAsync`: each call is then told with a message too. */
   readonly ringByMessage?: boolean
 }
