@@ -1,7 +1,7 @@
 // The file system over orivon.fs, without a program: what each ordinary step costs in calls, and the links another part
 // of the site made.
 
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
@@ -9,14 +9,17 @@ import { encodeEntry, LINK_DIR } from '../../fs/link-store.js'
 import { entryNameFor } from '../../fs/link-entry-name.js'
 import { rootMarksWritten } from '../../fs/root-index.js'
 import { Oflags } from '../../wasi/preview1/flags.js'
+import { E } from '../kernel/errno.js'
 import type { Call } from '../kernel/types.js'
-import { makeSymlink } from '../kernel/vfs/names.js'
+import { makeDirectory, makeHardLink, makeSymlink, removeDirectory, renamePath, unlinkFile } from '../kernel/vfs/names.js'
+import { Brought } from '../kernel/vfs/made/brought.js'
 import { openPath } from '../kernel/vfs/open.js'
 import { Vfs } from '../kernel/vfs/vfs.js'
 
 let disk: RealDiskFs | undefined
 
 afterEach(async () => {
+  vi.unstubAllGlobals()
   await disk?.cleanup()
   disk = undefined
   vi.resetModules()
@@ -61,23 +64,52 @@ describe('the calls a file costs', () => {
     await file.stat(noCall)
     expect(new TextDecoder().decode(await file.read(noCall, 100))).toBe('int main;')
     await file.release()
-    expect(calls).toEqual(['open', 'handle.stat', 'handle.read', 'handle.close'])
+    expect(calls).toEqual(['open', 'handle.read', 'handle.stat', 'handle.close'])
   })
 
-  it('learns in one that a file is not there, and creates one in one and its mark', async () => {
+  // Where the disk may take two names for one, the mark is claimed by an open before it is written (fs/cased-fs.ts).
+  it.each([['Linux', 'Linux x86_64', []], ['Windows', 'Win32', ['open']]] as const)('learns in one that a file is not there, and creates one in one and its mark, on %s', async (system, platform, claim) => {
+    vi.stubGlobal('navigator', { platform, locks: navigator.locks })
     const { vfs, calls, disk } = await counted()
     await mkdir(join(disk.root, 'include'))
-    await open(vfs, 'warm', Oflags.CREAT | Oflags.EXCL, 64n).then(async (file) => { await file.release() })
+    // Names of each system's own: a name is marked once.
+    await open(vfs, `warm-${system}`, Oflags.CREAT | Oflags.EXCL, 64n).then(async (file) => { await file.release() })
     // The first one in a folder may take a second on Windows, to tell a folder on the way from a file.
     await expect(open(vfs, 'include/other.h')).rejects.toThrow()
     calls.length = 0
     await expect(open(vfs, 'include/absent.h')).rejects.toThrow()
     expect(calls).toEqual(['open'])
     calls.length = 0
-    await (await open(vfs, 'sub.o', Oflags.CREAT | Oflags.TRUNC, 64n)).release()
-    // The second and third keep the name for a listing of the root, which orivon.fs does not give. The last looks for a
+    await (await open(vfs, `${system}.o`, Oflags.CREAT | Oflags.TRUNC, 64n)).release()
+    // The second and what follows it keep the name for a listing of the root, which orivon.fs does not give. The last looks for a
     // link another program made at the name that was just emptied.
-    expect(calls.filter((name) => !name.startsWith('handle.'))).toEqual(['open', 'mkdir', 'writeFile', 'readdir'])
+    expect(calls.filter((name) => !name.startsWith('handle.'))).toEqual(['open', 'mkdir', ...claim, 'writeFile', 'readdir'])
+  })
+})
+
+describe('a file the program brought below /usr', () => {
+  it('keeps its name and its place, also where the site\'s folder has the folders above it', async () => {
+    const { vfs, disk } = await counted()
+    const tool = '/usr/bin/tool'
+    vfs.brought = new Brought([{ path: tool, bytes: new Uint8Array([1]) }, { path: '/usr/bin/kit/data', bytes: new Uint8Array([2]) }])
+    await mkdir(join(disk.root, 'usr/bin'), { recursive: true })
+    await writeFile(join(disk.root, 'other'), 'another program')
+    await expect(renamePath(vfs, noCall, '/', '/orivon/app/other', '/', tool)).rejects.toMatchObject({ errno: E.ROFS })
+    await expect(renamePath(vfs, noCall, '/', tool, '/', '/orivon/app/mine')).rejects.toMatchObject({ errno: E.ROFS })
+    await expect(makeSymlink(vfs, noCall, '/orivon/app/other', '/', tool)).rejects.toMatchObject({ errno: E.EXIST })
+    await expect(makeHardLink(vfs, noCall, '/', '/orivon/app/other', false, '/', tool)).rejects.toMatchObject({ errno: E.EXIST })
+    await expect(makeHardLink(vfs, noCall, '/', tool, false, '/', '/orivon/app/mine')).rejects.toMatchObject({ errno: E.XDEV })
+    await expect(makeDirectory(vfs, noCall, '/', tool)).rejects.toMatchObject({ errno: E.EXIST })
+    await expect(removeDirectory(vfs, noCall, '/', '/usr/bin/kit')).rejects.toMatchObject({ errno: E.ROFS })
+    await expect(unlinkFile(vfs, noCall, '/', tool)).rejects.toMatchObject({ errno: E.ROFS })
+    expect(await readdir(join(disk.root, 'usr/bin'))).toEqual([])
+    // Beside them the folder is the site's own, as before.
+    await renamePath(vfs, noCall, '/', '/orivon/app/other', '/', '/usr/bin/other')
+    await makeDirectory(vfs, noCall, '/', '/usr/bin/kit')
+    await makeDirectory(vfs, noCall, '/', '/usr/bin/kit/own')
+    await expect(makeSymlink(vfs, noCall, '/orivon/app/other', '/', '/usr/bin/kit/data')).rejects.toMatchObject({ errno: E.EXIST })
+    expect(await readdir(join(disk.root, 'usr/bin'))).toEqual(['kit', 'other'])
+    expect(await readdir(join(disk.root, 'usr/bin/kit'))).toEqual(['own'])
   })
 })
 

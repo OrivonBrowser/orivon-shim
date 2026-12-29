@@ -590,9 +590,41 @@ are the only way the shim reaches `orivon.fs` with a program's path, the synchro
 what watchers hear are the program's names. A moved character takes three bytes of the disk's 255, so a very long name with one
 can be `ENAMETOOLONG` where Linux takes it.
 
-**Upper and lower case are the disk's.** Linux keeps `Name` and `name` as two files; the disks of Windows and macOS do not, for any
-program, and nothing here changes that: the second name opens the first file. `git` finds it out by itself at `init` and `clone`
-(`core.ignorecase`), as it does on those systems.
+**Names that differ by case only are two files** ([`cased-fs.ts`](cased-fs.ts), [`name-lists.ts`](name-lists.ts),
+[`case-names.ts`](case-names.ts)), though the disks of Windows and macOS take them for one, and macOS a letter written whole (U+00E9)
+and in parts (`e` and U+0301) too.
+
+- *On the disk* the first of them has its own name, whatever its case, so the page reads what a program wrote under the plain name. Only
+  one that would meet another there is kept apart: its capitals, and the bytes of what is not ASCII, at U+F000 plus their code, and
+  U+F000 at its end (`readme` beside `Readme` is `readme` and U+F000). No table says so: a listing reads it back. It stays under that name
+  when the other is removed. `meetingKey` takes more names together than any one disk does, which only keeps one apart for nothing.
+- *A name is there where its folder lists exactly it.* The disk cannot be asked by name, for it answers for the other file. So each
+  folder on the way is listed once and remembered: `readme` is `ENOENT` where only `Readme` is.
+- *When a list is old.* A name made, moved or removed is written down as changed in the memory of every other realm of the page before the
+  call that did it answers ([`name-clock.ts`](../worker/name-clock.ts)): shared memory, so a thread in synchronous code sees it at its next
+  call. A list made before that is old for that name and for the folder of that name, and good for every other, so programs that write in one large
+  folder do not have it listed at each file. The site's other tabs and its forked children are told on a channel, and what is remembered is
+  doubted when a child ends. What goes past the shim (the page's own `orivon.fs`, another program) shows where the disk's answer does not fit the
+  list, which is then read again; a list older than two seconds is used only while its folder has the date asked just before it was listed, and is
+  made again where none was. *Not covered:* where a program outside the site gives a file another case of its name, the old one still finds it until then.
+- *A folder that cannot be listed* for now, or that may not be, fails the call: the disk would answer for another's file. One with more names than
+  the browser lists in one blocking call (100,000) keeps its disk's rules in a page's synchronous calls.
+- *Making a file* is a call that fails where the disk has something it takes for the name (`wx`, `mkdir`), so nothing another program made a
+  moment ago is written over: `open` costs nothing more, a new `writeFile` two calls more. A `rename` onto a new name looks first, and those of
+  one page take turns by a web lock; a page's synchronous `writeFile`, whose channel opens no file, looks first too. Between that
+  look and the call another realm can still make the file. Where a folder on the way is not listed, the folder is asked for first: the disk might
+  lead into one of another case.
+- *By the system's name* and not by a test of the disk (`mayFoldNames`): a file made to find out could be left behind, and on a disk of
+  Windows or macOS that does tell cases apart the same rule gives the same answers. On Linux none of this runs, a folder there that
+  ignores case included.
+- *A picked folder* keeps its disk's rules, but a write or a rename that would change the file of another case is `EEXIST` and names it, and to
+  remove or move a file under another case of its name is `ENOENT` ([`picked-case.ts`](../../shim-electron/picked-case.ts)).
+- *Two files of one name*, a plain one that another program made beside the one kept apart: the plain one is shown, and a removal takes both.
+- *Limits:* a browser that does not list the site's root keeps the names in it as the disk does, and those of every folder below apart. A folder the site ships over one of another case that the
+  app has on the disk shows what is in both. A disk
+  of HFS+, which writes every letter in parts, lists a composed name as another. A name kept apart is longer, so one near 255 can be `ENAMETOOLONG`.
+
+`git` finds a disk that tells cases apart at `init` (`core.ignorecase` is false), as on Linux.
 
 **Windows will not move what is open**, so `fs.rename` there gets past it ([`rename-over-open.ts`](rename-over-open.ts),
 which the WASI hosts share; [`open-moves.ts`](open-moves.ts)): an open file in the way is moved aside, its name taken, and

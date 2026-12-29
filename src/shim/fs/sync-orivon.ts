@@ -133,7 +133,7 @@ function waiting (twin: SyncOrivonFs): SyncOrivonFs {
 /** The page's twin as the channel gives it, or `undefined` in a Worker and where there is none. */
 function pageChannel (): SyncOrivonFs | undefined {
   const twin = (getOrivon() as unknown as Record<symbol, { fs: SyncOrivonFs } | undefined>)[SYNCHRONOUS]?.fs
-  return twin === undefined || twin.open !== undefined ? undefined : waiting(diskNames(twin))
+  return twin === undefined || twin.open !== undefined ? undefined : waiting(diskNames(twin, { of: getOrivon(), blocking: true }))
 }
 
 /** The blocking side of a file the callback family opened on a page (page-files.ts), or `undefined` off a page. */
@@ -154,12 +154,14 @@ const pageTwins = new WeakMap<SyncOrivonFs, SyncOrivonFs>()
 
 /** `undefined` outside a Worker with shared memory -- never throws, for existsSync's own fallback to the page's whole-file-read route. */
 export function trySyncFs (): SyncOrivonFs | undefined {
-  const twin = (orivonIfAny() as unknown as Record<symbol, { fs: SyncOrivonFs } | undefined> | undefined)?.[SYNCHRONOUS]?.fs
+  const orivon = orivonIfAny()
+  const twin = (orivon as unknown as Record<symbol, { fs: SyncOrivonFs } | undefined> | undefined)?.[SYNCHRONOUS]?.fs
   if (twin === undefined) return undefined
   // A Worker's twin has `open`, and no cap to get past.
-  if (twin.open !== undefined) return diskNames(twin)
+  const whose = { of: orivon, blocking: true }
+  if (twin.open !== undefined) return diskNames(twin, whose)
   let page = pageTwins.get(twin)
-  if (page === undefined) pageTwins.set(twin, page = withLargeFiles(diskNames(twin)))
+  if (page === undefined) pageTwins.set(twin, page = withLargeFiles(diskNames(twin, whose)))
   return page
 }
 

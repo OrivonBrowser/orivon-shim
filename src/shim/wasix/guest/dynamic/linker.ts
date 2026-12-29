@@ -3,6 +3,7 @@
 // dynamic linking: `env`, `GOT.mem` and `GOT.func`), and answers `dlsym`. Every thread runs the same steps in the same
 // order (log.ts), so tables and addresses agree without sharing anything but the memory.
 
+import { ORIVON, PREVIEW1, THREADS, WASIX } from '../../abi.js'
 import { NULL_PAGE } from '../asyncify.js'
 import { armCasts } from '../casts.js'
 import { ARENA_IMPORT } from '../../arena/layout.js'
@@ -17,6 +18,8 @@ import { ModuleSymbols, sameType, Symbol as Flags } from './module-symbols.js'
 import { HEADER_NAMES } from './header-names.js'
 
 const PAGE = 65536
+/** The modules whose functions the host has. */
+const HOST: ReadonlySet<string> = new Set([PREVIEW1, WASIX, THREADS, ORIVON])
 
 export class LinkError extends Error {}
 
@@ -65,6 +68,7 @@ export interface PlacedModule {
 }
 
 interface Unresolved {
+  readonly handle: number
   readonly module: ModuleSymbols
   readonly kind: 'GOT.mem' | 'GOT.func'
   readonly name: string
@@ -80,7 +84,25 @@ export interface Linked {
   initialize (): void
 }
 
+/**
+ * A program linked statically that opens libraries: it is instantiated already, at the addresses it was linked for, and what a
+ * library may use of it is found by `named`.
+ */
+export interface StaticMain {
+  readonly instance: WebAssembly.Instance
+  readonly table: WebAssembly.Table
+  readonly stackPointer: WebAssembly.Global
+  /** The program's own tags, where it exports them. */
+  readonly tags: Readonly<Record<string, object | undefined>>
+  /** What the program gives libraries under that name: a function, or a global that holds where a datum lies. */
+  readonly named: (name: string) => unknown
+  /** The slot the program's own pointers to that function name. */
+  readonly slotOf: (fn: Function) => number | undefined
+  readonly typeOf: (fn: Function) => FunctionType | undefined
+}
+
 export interface LinkerOptions {
+  readonly main?: StaticMain | undefined
   readonly wasm: typeof WebAssembly
   readonly memory: WebAssembly.Memory
   /** The family's arena, where the program has it. */
@@ -110,6 +132,8 @@ export class Linker {
   resumed: ReadonlyMap<number, number> | undefined
   readonly #main: { readonly module: WebAssembly.Module, readonly symbols: ModuleSymbols }
   readonly #loaded = new Map<number, Loaded>()
+  /** The names of the libraries each one was linked with, from before it is among the loaded. */
+  readonly #needed = new Map<number, readonly string[]>()
   readonly #slots = new Map<Callable, number>()
   /** Fills the cell of each import that had no definition yet; true once it has. */
   #late: Array<() => boolean> = []
@@ -121,9 +145,11 @@ export class Linker {
   readonly #stackPointer: WebAssembly.Global
   readonly #tags: Readonly<Record<string, object>>
 
+  readonly #static: StaticMain | undefined
+  /** How many slots a program linked statically had as its first library came. */
+  readonly #staticSlots: number
+
   constructor (options: LinkerOptions, module: WebAssembly.Module, info: ModuleInfo) {
-    const dynamic = info.dynamic
-    if (dynamic === undefined) throw new LinkError('the program has no dylink.0 section')
     this.#wasm = options.wasm
     this.#memory = options.memory
     this.#arena = options.arena
@@ -132,6 +158,21 @@ export class Linker {
     this.#construct = options.construct
     this.#placed = options.placed
     this.#main = { module, symbols: new ModuleSymbols(info) }
+    const main = this.#static = options.main
+    this.#staticSlots = main === undefined ? 0 : main.table.length - 1
+    const Tag = (options.wasm as unknown as { Tag: new (type: { parameters: string[] }) => object }).Tag
+    const tag = (name: string): object => main?.tags[name] ?? new Tag({ parameters: ['i32'] })
+    this.#tags = { __cpp_exception: tag('__cpp_exception'), __c_longjmp: tag('__c_longjmp') }
+
+    if (main !== undefined) {
+      this.#stackLow = this.#stackHigh = this.#memoryBase = this.#heapBase = 0
+      this.table = main.table
+      this.#stackPointer = main.stackPointer
+      this.#loaded.set(MAIN_HANDLE, { handle: MAIN_HANDLE, path: '', symbols: this.#main.symbols, instance: main.instance, memoryBase: 0, tableBase: 1, tlsBase: undefined })
+      return
+    }
+    const dynamic = info.dynamic
+    if (dynamic === undefined) throw new LinkError('the program has no dylink.0 section')
 
     // The stack lies below the program's data, so that a recursion that goes too deep leaves the memory and traps. That
     // also starts the data past the slots a table can hold, so that the address of a function and of data differ.
@@ -149,8 +190,6 @@ export class Linker {
       ...(limits.maximum === undefined ? {} : { maximum: limits.maximum })
     })
     this.#stackPointer = new options.wasm.Global({ value: 'i32', mutable: true }, 0)
-    const Tag = (options.wasm as unknown as { Tag: new (type: { parameters: string[] }) => object }).Tag
-    this.#tags = { __cpp_exception: new Tag({ parameters: ['i32'] }), __c_longjmp: new Tag({ parameters: ['i32'] }) }
   }
 
   get stackPointer (): WebAssembly.Global { return this.#stackPointer }
@@ -177,7 +216,7 @@ export class Linker {
       memoryBase: from.memoryBase,
       memorySize: from.symbols.info.dynamic?.memorySize ?? 0,
       tableBase: from.tableBase,
-      tableSize: from.symbols.info.dynamic?.tableSize ?? 0,
+      tableSize: from.symbols.info.dynamic?.tableSize ?? this.#staticSlots,
       tlsBase: from.tlsBase ?? (from.handle === MAIN_HANDLE ? this.#tlsOf(from.instance) : undefined),
       exports: from.instance.exports,
       symbols: from.symbols
@@ -222,20 +261,37 @@ export class Linker {
   #place (info: ModuleInfo): Placement {
     const dynamic = info.dynamic as NonNullable<ModuleInfo['dynamic']>
     let memoryBase = 0
-    if (dynamic.memorySize > 0) memoryBase = growMemory(this.#memory, Math.ceil(dynamic.memorySize / PAGE), this.#main.symbols.info.sizePage) * PAGE
+    if (dynamic.memorySize > 0) {
+      try {
+        memoryBase = growMemory(this.#memory, Math.ceil(dynamic.memorySize / PAGE), this.#main.symbols.info.sizePage) * PAGE
+      } catch (error) {
+        throw error instanceof RangeError ? new LinkError('Cannot allocate memory') : error
+      }
+    }
     return { memoryBase, tableBase: this.#placeSlots(dynamic.tableSize, 2 ** dynamic.tableAlignment) }
+  }
+
+  /** So many more slots at the table's end. */
+  #more (count: number, fn: Callable | null = null): void {
+    try {
+      this.table.grow(count, fn as unknown as null)
+    } catch (error) {
+      if (!(error instanceof RangeError) || error.message.includes('call stack')) throw error
+      throw new LinkError('the function table of the program cannot grow: link it with --growable-table')
+    }
   }
 
   #placeSlots (count: number, alignment: number): number {
     if (count === 0) return 0
     const base = align(this.table.length, alignment)
-    this.table.grow(base + count - this.table.length)
+    this.#more(base + count - this.table.length)
     return base
   }
 
   /** Takes `count` table slots, the same in every thread that applies the same entries. */
   reserveSlots (count: number): number {
-    return this.#placeSlots(count, 1)
+    // As the engine refuses it: whoever asks for slots answers that in its own words.
+    return count === 0 ? 0 : this.table.grow(count)
   }
 
   /**
@@ -335,7 +391,7 @@ export class Linker {
   }
 
   #grow (length: number): void {
-    if (this.table.length < length) this.table.grow(length - this.table.length)
+    if (this.table.length < length) this.#more(length - this.table.length)
   }
 
   #tlsOf (instance: WebAssembly.Instance): number | undefined {
@@ -362,6 +418,7 @@ export class Linker {
 
   #instantiate (handle: number, module: WebAssembly.Module, symbols: ModuleSymbols, placement: Placement, unresolved: Unresolved[]): WebAssembly.Instance {
     if (handle !== MAIN_HANDLE) this.#checkSwitcher(module)
+    this.#needed.set(handle, symbols.info.dynamic?.needed ?? [])
     const imports = byName<Record<string, unknown>>()
     for (const entry of symbols.info.imports) {
       const from = imports[entry.module] ??= byName()
@@ -397,16 +454,20 @@ export class Linker {
       }
       // A call something may be caught round (guest/exceptions.ts): no module exports these.
       if (isInvoke(module, name)) return this.#link(module, name, symbols.typeOfImport(entry) as FunctionType)
-      return this.#function(entry, symbols)
+      return this.#function(handle, entry, symbols)
     }
-    if (module !== 'GOT.mem' && module !== 'GOT.func') return this.#link(module, name)
+    if (module !== 'GOT.mem' && module !== 'GOT.func') {
+      // A header may give a function a module of its own (Node-API's is "napi"): it is the program's all the same.
+      const own = entry.kind === 'function' && handle !== MAIN_HANDLE && !HOST.has(module) ? this.#seenBy(handle, name) : undefined
+      return own === undefined ? this.#link(module, name) : this.#function(handle, entry, symbols)
+    }
     if (entry.kind !== 'global') throw new LinkError(`the import ${module}.${name} is not a global`)
     const known: Record<string, number> = handle === MAIN_HANDLE ? { __stack_low: this.#stackLow, __stack_high: this.#stackHigh, __heap_base: this.#heapBase } : {}
     const global = this.#global(entry.value as 'i32', entry.mutable, Object.hasOwn(known, name) ? known[name] as number : 0)
     if (module === 'GOT.mem' && Object.hasOwn(known, name)) return global
     // A thread-local symbol's address depends on the storage this thread is about to allocate, so every
     // entry is filled in after the group of libraries is in place.
-    unresolved.push({ module: symbols, kind: module, name, global })
+    unresolved.push({ handle, module: symbols, kind: module, name, global })
     return global
   }
 
@@ -414,8 +475,30 @@ export class Linker {
   #find (name: string, only?: number): { readonly from: Loaded, readonly value: unknown } | undefined {
     // What LD_PRELOAD named answers before the program, whose C library it is there to replace.
     for (const from of only === undefined ? [...this.#preloads.flatMap((handle) => this.#loaded.get(handle) ?? []), ...this.#loaded.values()] : [this.#need(only)]) {
-      const value = (from.instance.exports as Record<string, unknown>)[name]
+      const value = from.handle === MAIN_HANDLE && this.#static !== undefined ? this.#static.named(name) : (from.instance.exports as Record<string, unknown>)[name]
       if (value !== undefined) return { from, value }
+    }
+    return undefined
+  }
+
+  /**
+   * What the import `name` of a library is answered with: as `#find`, but for what others opened without RTLD_GLOBAL. Two libraries
+   * may each have a function of one name, and each means its own.
+   */
+  #seenBy (handle: number, name: string): { readonly from: Loaded, readonly value: unknown } | undefined {
+    const found = this.#find(name)
+    if (found === undefined || !this.#local.has(found.from.handle)) return found
+    const own = new Set<number>()
+    const add = (handle: number): void => {
+      if (own.has(handle)) return
+      own.add(handle)
+      const needed = this.#needed.get(handle) ?? []
+      for (const other of this.#loaded.values()) if (needed.some((name) => sameLibrary(name, other.path))) add(other.handle)
+    }
+    add(handle)
+    for (const other of this.#loaded.keys()) {
+      const value = !this.#local.has(other) || own.has(other) ? this.#find(name, other) : undefined
+      if (value !== undefined) return value
     }
     return undefined
   }
@@ -426,12 +509,12 @@ export class Linker {
     return found
   }
 
-  #function (entry: ImportInfo, symbols: ModuleSymbols): Callable {
+  #function (handle: number, entry: ImportInfo, symbols: ModuleSymbols): Callable {
     const wanted = symbols.typeOfImport(entry) as FunctionType
     const lookup = (): Callable | undefined => {
-      const found = this.#find(entry.name)
+      const found = this.#seenBy(handle, entry.name)
       if (found === undefined) return undefined
-      const type = found.from.symbols.functionType(entry.name)
+      const type = found.from.handle === MAIN_HANDLE && typeof found.value === 'function' && this.#static !== undefined ? this.#static.typeOf(found.value) : found.from.symbols.functionType(entry.name)
       if (typeof found.value !== 'function' || type === undefined || !sameType(type, wanted)) {
         throw new LinkError(`the import env.${entry.name} has another type than the export that answers it`)
       }
@@ -459,12 +542,18 @@ export class Linker {
     }
   }
 
+  #slotOf (fn: Callable): number | undefined {
+    let index = this.#slots.get(fn)
+    if (index === undefined && (index = this.#static?.slotOf(fn)) !== undefined) this.#slots.set(fn, index)
+    return index
+  }
+
   /** The table slot of a function: one for each, in every module that takes its address. */
   #slot (fn: Callable): number {
-    let index = this.#slots.get(fn)
+    let index = this.#slotOf(fn)
     if (index === undefined) {
       index = this.table.length
-      this.table.grow(1, fn as unknown as null)
+      this.#more(1, fn)
       this.#slots.set(fn, index)
     }
     return index
@@ -479,11 +568,11 @@ export class Linker {
   }
 
   #resolve (unresolved: readonly Unresolved[]): void {
-    for (const { module, kind, name, global } of unresolved) {
-      const found = this.#find(name)
+    for (const { handle, module, kind, name, global } of unresolved) {
+      const found = this.#seenBy(handle, name)
       if (found === undefined) {
         if (module.isWeakImport(kind, name)) continue
-        throw new LinkError(`unresolved symbol ${kind}.${name}`)
+        throw new LinkError(`undefined symbol: ${name}`)
       }
       if (kind === 'GOT.func') {
         if (typeof found.value !== 'function') throw new LinkError(`${name} is not a function`)
@@ -535,7 +624,7 @@ export class Linker {
   needsSlot (handle: number, asked: string): boolean {
     const name = this.#linkedName(handle, asked)
     const found = this.#asked(name, handle)
-    return typeof found?.value === 'function' && !this.#slots.has(found.value as Callable)
+    return typeof found?.value === 'function' && this.#slotOf(found.value as Callable) === undefined
   }
 
   /** `dlsym`: a function's table slot, or the address of data, of this thread's copy when it is thread-local. */
@@ -547,6 +636,12 @@ export class Linker {
     if (typeof found.value !== 'object' || found.value === null) throw new LinkError(`${name} is neither a function nor data`)
     return this.#address(found.from, name, found.value as WebAssembly.Global)
   }
+}
+
+/** Whether the library at `path` is the one another module needs as `name`: `x.so` may be there as `x.wasm`. */
+function sameLibrary (name: string, path: string): boolean {
+  const last = (of: string): string => of.slice(of.lastIndexOf('/') + 1).replace(/\.wasm$/, '.so')
+  return last(name) === last(path)
 }
 
 function setTls (instance: WebAssembly.Instance, base: number): void {

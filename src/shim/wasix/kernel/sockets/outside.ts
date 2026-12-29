@@ -8,7 +8,7 @@ import { formatAddress, isLoopback, isUnspecified, parseAddress, type IpAddress 
 import { releasingPort } from '../../../port-releases.js'
 import type { DatagramNames } from '../../../wasi-p2/by-name.js'
 import { groupsOf, type IpFamily } from '../browser-members.js'
-import type { AcceptQueue } from './accept-queue.js'
+import type { AcceptQueue, Incoming } from './accept-queue.js'
 import { isStandIn, sameAddress, unmapped } from './address.js'
 import { E, socketErrno } from './errnos.js'
 import { type Membership, groupKey } from './groups.js'
@@ -43,7 +43,7 @@ export class TcpOutside {
   readonly #users = new Set<object>()
   readonly #listening: Listening[] = []
   /** Connections taken and not yet closed: closing the server would reset them. */
-  readonly #open = new Set<TcpSocket>()
+  readonly #open = new Set<Incoming>()
   #reader: ReadableStreamDefaultReader<TcpSocket> | undefined
   #wake: (() => void) | undefined
   #pumping = false
@@ -81,7 +81,7 @@ export class TcpOutside {
     if (!this.#pumping) void this.#pump()
   }
 
-  unlisten (queue: AcceptQueue, reset: readonly TcpSocket[]): void {
+  unlisten (queue: AcceptQueue, reset: readonly Incoming[]): void {
     const at = this.#listening.findIndex((each) => each.queue === queue)
     if (at !== -1) this.#listening.splice(at, 1)
     for (const handle of reset) this.#open.delete(handle)
@@ -174,8 +174,10 @@ export class UdpOutside {
   readonly writer: WritableStreamDefaultWriter<Datagram>
   readonly refused = new Set<string>()
   readonly #members: UdpMember[] = []
-  /** How many of the members joined each group, which is joined on the socket once. */
-  readonly #joins = new Map<string, number>()
+  /** How many of the members joined each group, which is joined on the socket once, and that join, which those who come while it is under way wait for. */
+  readonly #joins = new Map<string, { count: number, readonly joined: Promise<void> }>()
+  /** The last change of a group on the socket: one is asked after the other, so that no join passes the leave before it. */
+  #groups: Promise<void> = Promise.resolve()
   /** The last datagram handed to orivon.net. */
   sending: Promise<void> | undefined
   /** The card and the loop the browser's socket has now, which the members share, and the change to them under way. */
@@ -262,22 +264,24 @@ export class UdpOutside {
 
   async joinGroup (membership: Membership): Promise<void> {
     const key = groupKey(membership.group, membership.on)
-    const count = this.#joins.get(key) ?? 0
-    if (count === 0) {
-      const members = groupsOf(this.handle)
-      if (members === undefined) throw Object.assign(new Error('no group membership'), { code: 'unavailable' })
-      await members.joinGroup(formatAddress(membership.group), membership.on === undefined ? {} : { address: membership.on })
-    }
-    this.#joins.set(key, count + 1)
+    const there = this.#joins.get(key)
+    if (there !== undefined) { there.count++; await there.joined; return }
+    const members = groupsOf(this.handle)
+    if (members === undefined) throw Object.assign(new Error('no group membership'), { code: 'unavailable' })
+    const joined = this.#groups.then(async () => { await members.joinGroup(formatAddress(membership.group), membership.on === undefined ? {} : { address: membership.on }) })
+    const mine = { count: 1, joined }
+    this.#joins.set(key, mine)
+    this.#groups = joined.catch(() => { if (this.#joins.get(key) === mine) this.#joins.delete(key) })
+    await joined
   }
 
   async leaveGroup (membership: Membership): Promise<void> {
     const key = groupKey(membership.group, membership.on)
-    const count = this.#joins.get(key)
-    if (count === undefined) return
-    if (count > 1) { this.#joins.set(key, count - 1); return }
+    const there = this.#joins.get(key)
+    if (there === undefined || --there.count > 0) return
     this.#joins.delete(key)
-    await groupsOf(this.handle)?.leaveGroup(formatAddress(membership.group), membership.on === undefined ? {} : { address: membership.on }).catch(() => {})
+    this.#groups = this.#groups.then(async () => { await groupsOf(this.handle)?.leaveGroup(formatAddress(membership.group), membership.on === undefined ? {} : { address: membership.on }) }).catch(() => {})
+    await this.#groups
   }
 
   #echoed (data: Uint8Array, address: IpAddress, port: number): boolean {

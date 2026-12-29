@@ -102,6 +102,25 @@ describe('listeners that share a port', () => {
     await turns()
   })
 
+  it.each([[8086, 'a port of its own'], [0, 'any port']])('are reached at 127.0.0.1 when bound to :: on %i, %s, where the site was given the loopback alone', async (port) => {
+    const world = outside()
+    const listen = world.net.listen.bind(world.net)
+    const local = { ...world.net, listen: async (asked: never) => ({ ...await listen(asked), localAddress: '127.0.0.1' }) } as unknown as SocketNet
+    const reach = async (only: boolean, to: typeof ANY | typeof ANY6): Promise<number> => {
+      const family = new FamilyNet(local, new Budget())
+      const server = await listener(family, port, { six: true, only })
+      const caller = new TcpSocket(family, to.tag === 'ipv4' ? 4 : 6)
+      const got = await errnoOf(async () => await caller.connect(call, { address: to, port: server.localEndpoint()?.port } as never))
+      caller.release()
+      server.release()
+      await turns()
+      return got
+    }
+    expect(await reach(false, { tag: 'ipv4', val: [127, 0, 0, 1] } as never)).toBe(0)
+    expect(await reach(false, { tag: 'ipv6', val: [0, 0, 0, 0, 0, 0, 0, 1] } as never)).toBe(0)
+    expect(await reach(true, { tag: 'ipv4', val: [127, 0, 0, 1] } as never)).toBe(E.CONNREFUSED)
+  })
+
   it('keep what was accepted, and listen again while a client is still connected', async () => {
     const world = outside()
     const family = new FamilyNet(world.net, new Budget())

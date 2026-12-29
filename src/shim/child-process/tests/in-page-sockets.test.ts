@@ -7,8 +7,8 @@ import { scripted } from '../../wasix/tests/support/page-script.js'
 import { spawn } from '../index.js'
 import { openPage, removeSite, served, setUpSite, sha256 } from './support/program-site.js'
 
-vi.mock('../../worker/launch.js', async (original) => ({
-  ...await original<typeof import('../../worker/launch.js')>(),
+vi.mock('../../worker/launch-wasix.js', async (original) => ({
+  ...await original<typeof import('../../worker/launch-wasix.js')>(),
   loadChildRuntime: () => undefined,
   createChildWorker: (await import('./support/program-site.js')).newKernel
 }))

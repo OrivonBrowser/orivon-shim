@@ -15,6 +15,8 @@ import { PARENT_PID } from './parent-pid.js'
 import { argsAndOptions, validateArguments, validateCommand, validateSpawnOptions, checkArgumentSize } from './validate.js'
 
 export { validateCommand }
+export { applyLifetime, checkUser, environmentOf } from './spawn-options.js'
+export { missingDirectory, preopensFor } from './launch-here.js'
 import { getOrivon } from '../orivon-global.js'
 import { programPreopens, VIRTUAL_ROOT } from '../virtual-root.js'
 import { createChildWorker, loadChildRuntime } from '../worker/launch.js'
@@ -29,8 +31,12 @@ import { nodeCommand, parseNodeArguments } from './node-program.js'
 import { readStdio } from './stdio.js'
 import { leadsGroup } from './pids.js'
 import { shellStart } from './shell.js'
+import { applyLifetime, checkUser, environmentOf, programsOption, terminalOption } from './spawn-options.js'
+import { launchHere } from './launch-here.js'
 import { start, startNode, startShellCommand } from './start-program.js'
-import { inPageOption, type InPageOption, startInPage } from './in-page.js'
+import { startInPage } from './in-page.js'
+import { setCommand, startSet } from './set-program.js'
+import { inPageOption, type InPageOption } from './in-page-option.js'
 import { createRemoteWorker, hasChildHost } from './host-client.js'
 import { carriedWorker } from '../worker/origin-link.js'
 import { answeringPicks } from '../worker/picked-link.js'
@@ -73,81 +79,6 @@ export interface SpawnOptions {
    * page. Without it a child runs in the app's child host, on the browser's host, until the app's last page closes.
    */
   readonly inPage?: InPageOption
-}
-
-/** Node's `uid` and `gid`: the program's own user is one a child may run as, any other is refused at the call, `EPERM`, as Linux refuses it to an ordinary user. */
-export function checkUser (options: SpawnOptions): void {
-  const own = (globalThis as { process?: { getuid?: () => number, getgid?: () => number } }).process
-  for (const [name, mine] of [['uid', own?.getuid?.() ?? USER.uid], ['gid', own?.getgid?.() ?? USER.gid]] as const) {
-    const value: unknown = options[name]
-    if (value === undefined || value === null) continue
-    if (typeof value !== 'number' || !Number.isInteger(value) || value < -(2 ** 31) || value >= 2 ** 31) {
-      throw invalidOption(name, 'int32', value)
-    }
-    if (value !== mine) throw Object.assign(new Error('spawn EPERM'), { code: 'EPERM', errno: -1, syscall: 'spawn' })
-  }
-}
-
-/** A path of a pick that is alive here, or the list of them. */
-function isPickedFolder (path: string): boolean {
-  const status = resolvePickedPath(path)?.status
-  return status === 'pick' || status === 'list'
-}
-
-/** `cwd` as a path that is missing fails the child, `ENOENT`, as Node's does; what the program cannot ask about is left to the child. */
-export async function missingDirectory (cwd: string | undefined): Promise<boolean> {
-  if (cwd === undefined || !(cwd.startsWith(`${VIRTUAL_ROOT}/`) || isPickedFolder(cwd))) return false
-  try {
-    const fs = await import('../fs/promises.js')
-    return !(await fs.default.stat(cwd)).isDirectory()
-  } catch (error) {
-    return (error as { code?: unknown }).code === 'ENOENT'
-  }
-}
-
-/** `terminal`, checked: two positive whole numbers. */
-function terminalOption (terminal: SpawnOptions['terminal']): { columns: number, rows: number } | undefined {
-  if (terminal === undefined) return undefined
-  for (const name of ['columns', 'rows'] as const) {
-    if (!Number.isInteger(terminal?.[name]) || terminal[name] <= 0) throw invalidOption(`terminal.${name}`, 'a positive integer', terminal?.[name])
-  }
-  return { columns: terminal.columns, rows: terminal.rows }
-}
-
-/** `programs`, checked: a path from the site's origin. */
-function programsOption (programs: unknown): string | undefined {
-  if (programs === undefined) return undefined
-  if (typeof programs !== 'string' || !programs.startsWith('/') || programs.startsWith('//')) throw invalidOption('programs', 'a path from the site\'s origin, such as /assets/programs/', programs)
-  return programs.endsWith('/') ? programs : `${programs}/`
-}
-
-/** The environment a child gets: `env` as given, or the page's process.env. */
-export function environmentOf (env: SpawnOptions['env']): Record<string, string> {
-  // Through a local, never one optional chain from `globalThis`: a bundler's define of it drops the `?.` (util-debuglog.ts).
-  const page = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
-  const source = env ?? page?.env ?? {}
-  return Object.fromEntries(Object.entries(source).flatMap(([key, value]) => value === undefined ? [] : [[key, String(value)]]))
-}
-
-/** `signal` and `timeout`, which end a child the same way `kill()` does. */
-export function applyLifetime (child: ChildProcess, options: SpawnOptions): void {
-  if (options.detached === true) leadsGroup(child)
-  const killSignal = options.killSignal ?? 'SIGTERM'
-  if (options.signal !== undefined) {
-    const abort = (): void => {
-      if (child.kill(killSignal)) child.emit('error', abortError(options.signal?.reason))
-    }
-    if (options.signal.aborted) queueFromEventLoop(abort)
-    else {
-      options.signal.addEventListener('abort', abort, { once: true })
-      // 'close' follows every end, a start that failed too: the signal may outlive many children.
-      child.once('close', () => options.signal?.removeEventListener('abort', abort))
-    }
-  }
-  if (options.timeout !== undefined && options.timeout > 0) {
-    const timer = setTimeout(() => child.kill(killSignal), options.timeout)
-    child.once('exit', () => clearTimeout(timer))
-  }
 }
 
 /**
@@ -196,80 +127,22 @@ export async function launchChild (
     return
   }
 
-  let base: Omit<ToWorker, 'orivon'>
-  try {
-    const made = localStart()
-    base = immediate && !(made instanceof Promise) ? made : await made
-  } catch (error) {
-    child.fail(error as Error)
-    return
-  }
-  if (createWorker === createChildWorker && !immediate) {
-    const loading = loadChildRuntime()
-    if (loading !== undefined) await loading
-  }
-  if (child.stopped) return
-
-  let worker: Worker | LinkedWorker | HostedWorker | undefined
-  let server: ReturnType<typeof serveOrivon>
-  const channel = new MessageChannel()
-  let mail: PageMail | undefined
-  try {
-    worker = createWorker(name)
+  const shared = createWorker === createChildWorker
+  await launchHere(child, name, localStart, {
+    extraTransfer,
+    createWorker,
+    immediate,
+    readsPipe,
+    ...(shared && !immediate ? { load: loadChildRuntime } : {}),
     // A Worker's own spawnSync/execSync/execFileSync (SPAWN_SYNC,
     // worker/sync-channel.ts): served on THIS thread, over the SAME spawn()
     // every other child goes through -- never a synchronous call from the
     // thread that serves it (worker/README.md's rule; only the Worker that
     // asked blocks, over the sync channel).
-    server = 'serve' in worker
-      ? worker.serve(channel.port1)
-      : serveOrivon(
-        channel.port1, getOrivon(),
-        async (payload, registerChild) => await runSpawnSync(spawn, payload as SpawnSyncRequest, registerChild),
-        // A program has none of the page's memory, so no page waits for one, and its files are handles as any page's.
-        mail = pageWaits() && (base as ToWorker).type !== 'spawn' ? createPageMail() : undefined
-      )
-  } catch (error) {
-    // A page whose CSP refuses the Worker, or that has no orivon: a spawn failure, reported as one.
-    worker?.terminate()
-    channel.port1.close()
-    channel.port2.close()
-    child.fail(Object.assign(new Error(`the child cannot start: ${String((error as Error)?.message ?? error)}`), { code: 'ENOEXEC', errno: -8 }))
-    return
-  }
-  // Only the shared runtime reads the pipe; a thread's own start already names what its descriptor 0 reads (thread.ts).
-  let stdinPipe: SharedArrayBuffer | undefined
-  if (readsPipe && (base as ToWorker).type !== 'thread') stdinPipe = child.input.share()
-  else child.input.useMessages()
-  if (stdinPipe !== undefined) base = { ...base, stdinPipe } as typeof base
-
-  const threads = (base as { type?: string }).type === 'fork' ? childThreads() : undefined
-  try {
-    worker.postMessage(
-      { ...base, ...realmsForStart(), orivon: channel.port2, ...(mail === undefined ? {} : { orivonMail: mail }), ...(threads === undefined ? {} : { threadMaker: threads.port }) } as ToWorker,
-      [channel.port2, ...(threads === undefined ? [] : [threads.port]), ...extraTransfer]
-    )
-  } catch (error) {
-    // Neither leaked: nothing else will ever terminate this Worker or dispose this server once
-    // `child.fail()` has already reported the start as never having happened.
-    worker.terminate()
-    void server.dispose()
-    threads?.end()
-    child.fail(error as Error)
-    return
-  }
-  child.attach(worker, threads === undefined ? server : { dispose: async () => { threads.end(); await server.dispose() } })
-}
-
-/**
- * The app's files are the program's `/`, and also `VIRTUAL_ROOT` itself: a program is handed paths in the
- * form the app's own code holds (`/orivon/app/...`), and the runtime picks the longest matching preopen.
- */
-export function preopensFor (cwd: string | undefined): Record<string, string> {
-  const dir = cwd ?? VIRTUAL_ROOT
-  // What the person picked is beside the app's files, and a program may start there.
-  if (!isPickedFolder(dir)) toConfinedPath(dir, 'spawn')
-  return programPreopens(dir)
+    syncs: async (payload, registerChild) => await runSpawnSync(spawn, payload as SpawnSyncRequest, registerChild),
+    mail: () => pageWaits() ? createPageMail() : undefined,
+    threads: childThreads
+  })
 }
 
 export function spawn (command: string, argsOrOptions?: readonly string[] | SpawnOptions, maybeOptions?: SpawnOptions): ChildProcess {
@@ -283,10 +156,11 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
   const inPage = inPageOption(options.inPage)
   const cwd = childDirectory(options.cwd)
   const stdio = readStdio(options.stdio)
-  let shell = inPage === undefined ? shellStart(command, texts, options.shell) : undefined
+  const set = inPage === undefined && (options.shell === undefined || options.shell === false || options.shell === '') ? setCommand(command, texts) : undefined
+  let shell = inPage === undefined && set === undefined ? shellStart(command, texts, options.shell) : undefined
   // `sh -c` with no name after the script has `argv0` for `$0`.
   if (shell !== undefined && options.argv0 !== undefined && shell.argv0 === command) shell = { ...shell, argv0: options.argv0 }
-  const node = shell === undefined && inPage === undefined ? nodeCommand(command, texts) : undefined
+  const node = shell === undefined && inPage === undefined && set === undefined ? nodeCommand(command, texts) : undefined
   const invocation = node === undefined ? undefined : parseNodeArguments(node.args)
   const spawnargs = shell !== undefined && options.shell
     ? [options.argv0 ?? shell.spelled, '-c', shell.script]
@@ -300,6 +174,7 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
   applyLifetime(child, options)
   const request = { command, args: texts, options: { ...options, ...(terminal === undefined ? {} : { terminal }), ...(programs === undefined ? {} : { programs }) }, cwd, stdio }
   if (inPage !== undefined) startInPage(child, inPage, request, options.shell)
+  else if (set !== undefined) startSet(child, set, request)
   else if (shell !== undefined) void startShellCommand(child, shell, request)
   else if (node === undefined || invocation === undefined) void start(child, request)
   else void startNode(child, request, node, invocation)

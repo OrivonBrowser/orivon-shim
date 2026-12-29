@@ -4,6 +4,7 @@ import { USER } from '../../../user.js'
 import { E, refuse } from '../errno.js'
 import { allows, MAY, modeOf } from '../meta/access.js'
 import { willCreate } from '../meta/create.js'
+import { tellNames } from '../meta/tell-names.js'
 import { NO_TYPE, typesAsked, writeStat, writeStatx } from '../meta/statbuf.js'
 import { fdSubject, pathSubject, type Subject } from '../meta/subject.js'
 import type { Call } from '../types.js'
@@ -16,7 +17,7 @@ import type { LinuxCalls, LinuxHandler } from './linux.js'
 async function openStat (call: Call, fd: number): Promise<FullFilestat> {
   const { file } = call.fds.need(fd)
   const stat = await file.stat(call) as FullFilestat
-  if (file.kind === 'stream') return { ...stat, filetype: PIPE }
+  if (file.kind === 'stream' && stat.filetype === Filetypes.SOCKET) return { ...stat, filetype: PIPE }
   // eventfd, epoll and their like are Linux's nameless inodes: a mode with no file type, for their owner alone. A message
   // queue waits like them, and is a file.
   const nameless = (file.kind === 'event' || file.kind === 'epoll') && stat.filetype !== Filetypes.REGULAR_FILE
@@ -48,10 +49,25 @@ async function statOf (call: Call, dirfd: bigint, pathPtr: bigint, flags: number
   return await vfs.stat(from(call, dirfd, path), path, (flags & AT.NOFOLLOW) === 0, call)
 }
 
-const newfstatat: LinuxHandler = async (call, dirfd, pathPtr, buf, flags, types) => {
-  if ((int(flags) & ~(AT.NOFOLLOW | AT.EMPTY_PATH | AT.NO_AUTOMOUNT)) !== 0) return -E.INVAL
-  writeStat(call.memory, pointer(buf), await statOf(call, dirfd, pathPtr, int(flags)), typesAsked(call.process, types))
+/** Writes what is at the path with `write`: in this turn where it is known (Vfs.glance), and then `isKnown` hears of the path first. */
+function statInto (call: Call, dirfd: bigint, pathPtr: bigint, flags: number, write: (stat: FullFilestat) => void, isKnown?: (path: string) => void): number | Promise<number> {
+  const path = pointer(pathPtr) === 0 ? '' : pathAt(call, pathPtr)
+  const known = path === '' ? undefined : vfsFor(call.kernel).glance(from(call, dirfd, path), path, call)
+  // Threads look for what the site ships by themselves, once they are told what the app has beside it.
+  const learns = path !== '' && vfsFor(call.kernel).learn(path)
+  if (known !== undefined && !learns) isKnown?.(path)
+  if (known === null) return -E.NOENT
+  if (known === undefined) {
+    const asked = statOf(call, dirfd, pathPtr, flags).then((stat) => { write(stat); return 0 })
+    return learns ? asked.finally(() => { vfsFor(call.kernel).learn(path) }) : asked
+  }
+  write(known)
   return 0
+}
+
+const newfstatat: LinuxHandler = (call, dirfd, pathPtr, buf, flags, types) => {
+  if ((int(flags) & ~(AT.NOFOLLOW | AT.EMPTY_PATH | AT.NO_AUTOMOUNT)) !== 0) return -E.INVAL
+  return statInto(call, dirfd, pathPtr, int(flags), (stat) => { writeStat(call.memory, pointer(buf), stat, typesAsked(call.process, types)) })
 }
 
 const fstat: LinuxHandler = async (call, fd, buf, types) => {
@@ -59,11 +75,10 @@ const fstat: LinuxHandler = async (call, fd, buf, types) => {
   return 0
 }
 
-const statx: LinuxHandler = async (call, dirfd, pathPtr, flags, mask, buf, types) => {
+const statx: LinuxHandler = (call, dirfd, pathPtr, flags, mask, buf, types) => {
   if ((int(flags) & ~(AT.NOFOLLOW | AT.EMPTY_PATH | AT.NO_AUTOMOUNT | AT.STATX_SYNC)) !== 0) return -E.INVAL
   if ((int(flags) & AT.STATX_SYNC) === AT.STATX_SYNC || (pointer(mask) & 0x80000000) !== 0) return -E.INVAL
-  writeStatx(call.memory, pointer(buf), await statOf(call, dirfd, pathPtr, int(flags)), typesAsked(call.process, types))
-  return 0
+  return statInto(call, dirfd, pathPtr, int(flags), (stat) => { writeStatx(call.memory, pointer(buf), stat, typesAsked(call.process, types)) }, (path) => { tellNames(call, path) })
 }
 
 /** The file a path call names, or the descriptor itself. */
@@ -99,7 +114,7 @@ async function chown (call: Call, subject: Subject, uid: number, gid: number): P
 
 async function access (call: Call, dirfd: bigint, pathPtr: bigint, wanted: number, flags: number): Promise<number> {
   if ((wanted & ~7) !== 0 || (flags & ~(AT.NOFOLLOW | AT.EMPTY_PATH)) !== 0) return -E.INVAL
-  const stat = await statOf(call, dirfd, pathPtr, flags)
+  const stat = await statOf(call, dirfd, pathPtr, flags).finally(() => { if (pointer(pathPtr) !== 0) vfsFor(call.kernel).learn(pathAt(call, pathPtr)) })
   if ((wanted & MAY.WRITE) !== 0 && stat.readOnly === true) return -E.ROFS
   return allows(stat, wanted) ? 0 : -E.ACCES
 }

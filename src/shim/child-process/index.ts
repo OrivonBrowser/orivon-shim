@@ -21,11 +21,13 @@ import { DEFAULT_MAX_BUFFER } from './exec.js'
 import { checkUser, environmentOf, validateCommand, type SpawnOptions } from './spawn.js'
 import { readStdio, writeTo, type Redirect, type Stdio } from './stdio.js'
 import { readSync, writeSync } from '../fs/fs.js'
+import { doubtNames } from '../fs/name-lists.js'
 import { _forkChild } from './fork-child.js'
 import type { SpawnSyncRequest, SpawnSyncWireError, SpawnSyncWireResult } from './spawn-sync.js'
 import { ChildProcess } from './child.js'
 import { exec, execFile } from './exec.js'
 import { fork } from './fork.js'
+import { setCommand } from './set-program.js'
 import { spawn } from './spawn.js'
 
 type Output = string | Buffer
@@ -122,6 +124,8 @@ function spawnSyncCore (
   validateSpawnOptions(options)
   checkUser(options)
   if ((options as { inPage?: unknown }).inPage !== undefined) throw refuseShim(`${api} options.inPage`, 'not-applicable', `a program in the page answers in turns the page takes, which a synchronous call holds: use ${asyncApi}`)
+  const set = setCommand(command, args)
+  if (set !== undefined) throw refuseShim(`${api} of ${set.program.name}`, 'not-applicable', `the page has set ${set.program.name} to a program that runs in it, which answers in turns the page takes and a synchronous call holds: use ${asyncApi}`)
   const stdio = syncStdio(options.stdio)
   const request = spawnSyncRequest(api, asyncApi)
   const from = stdio.redirects[0]
@@ -140,6 +144,7 @@ function spawnSyncCore (
     stdio: stdio.whole ?? 'pipe',
     forwardStderr: forwardStderr && options.stdio == null
   })
+  doubtNames()
   const stdout = decodeOutput(deliver(wire.stdout, 1, stdio), options.encoding)
   const stderr = decodeOutput(deliver(wire.stderr, 2, stdio), options.encoding)
   return {

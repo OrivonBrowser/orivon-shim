@@ -55,6 +55,17 @@ describe('the Workers kept ready', () => {
     expect(made).toHaveLength(1)
   })
 
+  it('give the next thread one that has run before one whose thread never began', async () => {
+    const { pool: one, later } = pool()
+    const [ran, over] = [taken(one), taken(one)]
+    one.want(LIMITS.idleWorkers - 2)
+    one.give(ran)
+    one.give(over, true)
+    await later()
+    expect(taken(one)).toBe(ran)
+    expect(taken(one)).not.toBe(ran)
+  })
+
   it('are made in later tasks, the next once the last is ready', async () => {
     const { pool: one, made } = pool()
     taken(one)

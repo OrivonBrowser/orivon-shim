@@ -8,7 +8,7 @@ import { LIMITS } from '../limits.js'
 import { isScript, isWasm } from './format.js'
 import type { Call, Kernel, OpenFile } from '../types.js'
 import { isErrno } from '../vfs/errno.js'
-import { Filetypes } from '../vfs/filestat.js'
+import { Filetypes, type FullFilestat } from '../vfs/filestat.js'
 import { vfsFor } from '../vfs/index.js'
 import { openPath } from '../vfs/open.js'
 import { Right } from '../vfs/positioned.js'
@@ -16,12 +16,19 @@ import { Right } from '../vfs/positioned.js'
 const APP_ROOT = '/orivon/app'
 /** As much of a file as Linux reads to tell what runs it. */
 const HEAD_BYTES = 256
+const PIECE_BYTES = 1 << 22
+/** Longer than the coarsest times a file system keeps: two writes further apart have two times. */
+const SETTLED_MS = 2500
 
 export interface ProgramStat {
   readonly kind: 'file' | 'directory' | 'other'
   readonly size: number
   /** Whether its mode lets the program run it. */
   readonly executable: boolean
+  /** Its bytes, where the kernel has them in hand. */
+  readonly whole?: (() => Uint8Array) | undefined
+  /** The same for as long as nobody wrote the file; undefined where it was written so lately that a next write may bear the same time. */
+  readonly version: string | undefined
 }
 
 export interface ProgramFiles {
@@ -36,6 +43,14 @@ export function confined (path: string): string {
   return inside === '' ? '.' : inside
 }
 
+/** Under /dev and /proc a path names what the asker holds, so only the asker reads it. */
+const ofTheAsker = (path: string): boolean => path.startsWith('/dev/') || path.startsWith('/proc/')
+
+function versionOf ({ dev, ino, size, mtimNs, ctimNs }: FullFilestat): string | undefined {
+  const written = ctimNs === undefined || mtimNs > ctimNs ? mtimNs : ctimNs
+  return written > BigInt(Date.now() - SETTLED_MS) * 1_000_000n ? undefined : [dev, ino, size, mtimNs, ctimNs].join(' ')
+}
+
 interface Readable extends OpenFile {
   size (): Promise<number>
   readAt (offset: number, max: number): Promise<Uint8Array>
@@ -48,7 +63,7 @@ export function programFiles (kernel: Kernel): ProgramFiles {
     try {
       const found = await vfs.stat('/', path, true, call, true)
       const kind = found.filetype === Filetypes.REGULAR_FILE ? 'file' : found.filetype === Filetypes.DIRECTORY ? 'directory' : 'other'
-      return { kind, size: Number(found.size), executable: allows(found, MAY.EXEC) }
+      return { kind, size: Number(found.size), executable: allows(found, MAY.EXEC), whole: found.whole, version: ofTheAsker(path) ? undefined : versionOf(found) }
     } catch (error) {
       // A file where a folder should be has no code of its own, only the platform's.
       const platform = (error as { platformCode?: unknown }).platformCode
@@ -77,7 +92,8 @@ export function programFiles (kernel: Kernel): ProgramFiles {
       }
       let filled = 0
       while (filled < size) {
-        const part = await readable.readAt(filled, size - filled)
+        // Piece by piece: a read of the whole would be gathered in one more buffer of its size.
+        const part = await readable.readAt(filled, Math.min(size - filled, PIECE_BYTES))
         if (part.length === 0) break
         bytes.set(part, filled)
         filled += part.length
@@ -105,8 +121,7 @@ export function programFiles (kernel: Kernel): ProgramFiles {
       return undefined
     },
     async read (path, call) {
-      // Under /dev and /proc a path names what the asker holds, so only the asker reads it.
-      if (path.startsWith('/dev/') || path.startsWith('/proc/')) return await readNow(path, call)
+      if (ofTheAsker(path)) return await readNow(path, call)
       let found = reading.get(path)
       if (found === undefined) {
         found = readNow(path, call).finally(() => { reading.delete(path) })

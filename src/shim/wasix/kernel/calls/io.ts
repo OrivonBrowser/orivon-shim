@@ -6,8 +6,10 @@ import { type Iovec, unsigned } from '../../../wasi/memory.js'
 import { E, fail } from '../errno.js'
 import { LIMITS } from '../limits.js'
 import { RIGHT_FD_READ, RIGHT_FD_WRITE } from '../stream.js'
+import type { KernelProcess } from '../process.js'
 import type { Call, CallFamily, Descriptor } from '../types.js'
 import { MAX_READ, Positioned } from '../vfs/positioned.js'
+import { pieceRead } from '../bytes.js'
 import { gatherAt } from '../pieces.js'
 import { ownedIovecs } from './files-args.js'
 
@@ -48,12 +50,18 @@ function buffers (call: Call, iovsPtr: number, count: number, sizePtr: number): 
   return { iovecs, total: Math.min(total, LIMITS.transferBytes), all: Math.min(total, MOST_MOVED) }
 }
 
+/** Gives `fd` fewer rights than its file has, which the program's threads know nothing of: they ask here from then on. */
+function limit (call: Call, fd: number, rights: { readonly base: bigint, readonly inheriting: bigint }): void {
+  call.fds.need(fd).rights = rights
+  call.fds.reads?.put(fd, undefined)
+}
+
 async function duplicate (call: Call, fd: number, minimum: number, closeOnExec: boolean, resultPtr: number): Promise<number> {
   const source = call.fds.need(fd)
   if (unsigned(minimum) >= call.fds.limit) throw fail(E.INVAL)
   call.memory.bytes(resultPtr, 4)
   const copy = call.fds.add(source.file, { closeOnExec, minimum })
-  if (source.rights !== undefined) call.fds.need(copy).rights = source.rights
+  if (source.rights !== undefined) limit(call, copy, source.rights)
   call.memory.u32(resultPtr, copy)
   call.process.copies?.duplicated(call, fd, minimum, copy)
   return E.SUCCESS
@@ -64,33 +72,61 @@ function refused (descriptor: Descriptor, right: bigint): number {
   return (descriptor.file.rights.base & right) === 0n ? E.BADF : E.ACCES
 }
 
+/** Counts a read of `moved` bytes, as `/proc/<pid>/io` tells it. */
+export function countRead (call: Call, moved: number): void {
+  const { io } = call.process as KernelProcess
+  io.reads++
+  io.readBytes += moved
+}
+
+export function countWrite (call: Call, moved: number): void {
+  const { io } = call.process as KernelProcess
+  io.writes++
+  io.writtenBytes += moved
+}
+
+async function read (call: Call, fd: number, iovsPtr: number, count: number, readPtr: number): Promise<number> {
+  const descriptor = call.fds.need(fd)
+  if (descriptor.file.kind === 'directory') throw fail(E.ISDIR)
+  if ((rightsOf(descriptor).base & RIGHT_FD_READ) === 0n) throw fail(refused(descriptor, RIGHT_FD_READ))
+  const { iovecs, total, all } = buffers(call, iovsPtr, count, readPtr)
+  const { file } = descriptor
+  if (file instanceof Positioned && all > total) {
+    let next = 0
+    let into = 0
+    const read = await inPieces(all, MAX_READ, async (_at, length) => {
+      let data = await file.read(call, length)
+      const came = data.length
+      while (data.length > 0) {
+        const iov = iovecs[next] as Iovec
+        const part = data.subarray(0, iov.len - into)
+        call.memory.bytes(iov.ptr + into, part.length).set(part)
+        data = data.subarray(part.length)
+        into += part.length
+        if (into === iov.len) { next++; into = 0 }
+      }
+      return came
+    })
+    countRead(call, read)
+    call.memory.u32(readPtr, read)
+    return E.SUCCESS
+  }
+  const data = await file.read(call, total)
+  countRead(call, data.length)
+  call.memory.u32(readPtr, call.memory.scatter(iovecs, data))
+  if (file.kind === 'socket' || file.kind === 'pipe') pieceRead(data)
+  return E.SUCCESS
+}
+
 export const ioCalls: CallFamily = {
-  fd_read: async (call, fd: number, iovsPtr: number, count: number, readPtr: number) => {
-    const descriptor = call.fds.need(fd)
-    if (descriptor.file.kind === 'directory') throw fail(E.ISDIR)
-    if ((rightsOf(descriptor).base & RIGHT_FD_READ) === 0n) throw fail(refused(descriptor, RIGHT_FD_READ))
+  fd_read: (call, fd: number, iovsPtr: number, count: number, readPtr: number) => {
+    const descriptor = call.fds.get(fd)
+    const file = descriptor?.file
+    if (descriptor === undefined || !(file instanceof Positioned) || (rightsOf(descriptor).base & RIGHT_FD_READ) === 0n) return read(call, fd, iovsPtr, count, readPtr)
     const { iovecs, total, all } = buffers(call, iovsPtr, count, readPtr)
-    const { file } = descriptor
-    if (file instanceof Positioned && all > total) {
-      let next = 0
-      let into = 0
-      const read = await inPieces(all, MAX_READ, async (_at, length) => {
-        let data = await file.read(call, length)
-        const came = data.length
-        while (data.length > 0) {
-          const iov = iovecs[next] as Iovec
-          const part = data.subarray(0, iov.len - into)
-          call.memory.bytes(iov.ptr + into, part.length).set(part)
-          data = data.subarray(part.length)
-          into += part.length
-          if (into === iov.len) { next++; into = 0 }
-        }
-        return came
-      })
-      call.memory.u32(readPtr, read)
-      return E.SUCCESS
-    }
-    const data = await file.read(call, total)
+    const data = all > total ? undefined : file.readNow(total)
+    if (data === undefined) return read(call, fd, iovsPtr, count, readPtr)
+    countRead(call, data.length)
     call.memory.u32(readPtr, call.memory.scatter(iovecs, data))
     return E.SUCCESS
   },
@@ -104,22 +140,23 @@ export const ioCalls: CallFamily = {
     if (file.writeFrom !== undefined) written = await file.writeFrom(call, total, slice)
     else if (file instanceof Positioned) written = await inPieces(all, LIMITS.transferBytes, async (at, length) => await file.write(call, slice(at, at + length)))
     else written = await file.write(call, slice(0, total))
+    countWrite(call, written)
     call.memory.u32(writtenPtr, written)
     return E.SUCCESS
   },
-  fd_close: async (call, fd: number) => {
+  fd_close: (call, fd: number) => {
     // A folder the program started with stays open, as under Wasmer.
     if (call.fds.need(fd).preopenName !== undefined) return E.SUCCESS
-    await call.process.copies?.closing(fd)
-    await call.fds.close(fd)
-    return E.SUCCESS
+    const { copies } = call.process
+    const closed = copies === undefined ? call.fds.close(fd) : Promise.resolve(copies.closing(fd)).then(async () => { await call.fds.close(fd) })
+    return closed === undefined ? E.SUCCESS : closed.then(() => E.SUCCESS)
   },
   // As Wasmer does, and the C library's dup2 relies on: the source stays open, the copy is not close-on-exec.
   fd_renumber: async (call, from: number, to: number) => {
     const source = call.fds.need(from)
     if (from !== to) {
       const replaced = call.fds.set(to, source.file)
-      if (source.rights !== undefined) call.fds.need(to).rights = source.rights
+      if (source.rights !== undefined) limit(call, to, source.rights)
       await replaced
     }
     return E.SUCCESS
@@ -155,8 +192,7 @@ export const ioCalls: CallFamily = {
     const now = rightsOf(descriptor)
     const next = { base: BigInt.asUintN(64, base), inheriting: BigInt.asUintN(64, inheriting) }
     if ((next.base & ~now.base) !== 0n || (next.inheriting & ~now.inheriting) !== 0n) throw fail(E.NOTCAPABLE)
-    descriptor.rights = next
-    call.fds.reads?.put(fd, undefined)
+    limit(call, fd, next)
     return E.SUCCESS
   },
   fd_prestat_get: (call, fd: number, statPtr: number) => {

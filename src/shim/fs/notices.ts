@@ -58,6 +58,8 @@ const remote = new Map<string, { readonly count: number, readonly at: number }>(
 let channel: OriginChannel<Message> | undefined
 let attempted = false
 let openedAt = 0
+/** When another context last told of a change. */
+let heardAt = -Infinity
 let beat: unknown
 
 /** A path in the form every announcement and watcher shares: no leading `./` or `/`, no trailing `/`, `''` for the app's root. */
@@ -111,6 +113,7 @@ function open (): OriginChannel<Message> | undefined {
   if (typeof BroadcastChannel === 'undefined') return undefined
   const opened = originChannel<Message>(NOTICES)
   opened.onmessage = ({ data: message }) => {
+    if (message.t === 'fs' || message.t === 'store') heardAt = Date.now()
     if (message.t === 'fs') dispatch(message.path, message.kind, message.others, false)
     else if (message.t === 'store') { for (const listener of storeListeners) listener(message.change) }
     else if (message.t === 'hello') { if (local.size > 0) tellCount() }
@@ -183,6 +186,12 @@ export function announceStore (change: StoreChange): void {
 export function watchersExist (): boolean {
   if (!attempted) open()
   return local.size > 0 || remoteWatching() || (channel?.across === true && Date.now() - openedAt < ANSWER_MS)
+}
+
+/** Whether another context of the app may be changing files: one that watches them, as every program's kernel does, or that spoke of a change lately. */
+export function othersExist (): boolean {
+  if (channel === undefined) return false
+  return remoteWatching() || Date.now() - heardAt < LAPSE_MS || Date.now() - openedAt < ANSWER_MS
 }
 
 function tell (path: string, kind: WatchKind, others?: readonly string[]): void {

@@ -102,6 +102,9 @@ export abstract class Socket implements OpenFile {
     for (const listener of [...this.#listeners]) listener()
   }
 
+  /** One of the `Option`s that are a size is another: a buffer that was full may have room. */
+  resized (_option: number): void { this.notify() }
+
   protected newInput (): void {
     this.inputEdge++
     this.notify()

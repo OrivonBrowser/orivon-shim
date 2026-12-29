@@ -22,6 +22,10 @@ interface PageFacts {
   location?: { hostname?: string }
 }
 
+let zone: string | undefined
+/** The browser's own, asked for once and where somebody wants it: the first question takes the engine some fifteen milliseconds, and every program asks what its computer is as it starts. */
+const ownZone = (): string => zone ??= new Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'
+
 export function machineOf (kernel: Kernel): Machine {
   const given = kernel.options.machine ?? {}
   const page = globalThis as unknown as PageFacts
@@ -29,7 +33,7 @@ export function machineOf (kernel: Kernel): Machine {
   return {
     processors: Math.max(1, given.processors ?? kernel.options.processors ?? page.navigator?.hardwareConcurrency ?? 1),
     memory: given.memory ?? (gigabytes === undefined ? DEFAULT_MEMORY : gigabytes * GIB),
-    timeZone: given.timeZone ?? new Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC',
+    get timeZone () { return given.timeZone ?? ownZone() },
     languages: given.languages ?? page.navigator?.languages ?? ['en-US'],
     hostname: given.hostname ?? (page.location?.hostname || 'localhost')
   }

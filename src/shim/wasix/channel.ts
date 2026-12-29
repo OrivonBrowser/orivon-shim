@@ -27,10 +27,13 @@ const WORD = {
   /** Of the futex wait in FUTEX: the value waited on, the most it waits in ms (-1 for no end), when it began (s). */
   FUTEX_EXPECTED: 10,
   FUTEX_LIMIT: 11,
-  FUTEX_SINCE: 12
+  FUTEX_SINCE: 12,
+  /** Whether the thread answers as a vfork child, whose descriptors are not its program's. */
+  LENT: 13
 } as const
 const ANSWERED = 0
 const CALLING = 1
+const POST = callNumber('$post')
 
 export const Flag = {
   /** A signal is pending for this thread (takeSignals). */
@@ -56,6 +59,42 @@ export function canWaitAsync (): boolean {
   return typeof (Atomics as unknown as Partial<WaitsAsync>).waitAsync === 'function'
 }
 
+/**
+ * How long one side looks for the other's next word before it sleeps, in ms. Falling asleep and being woken take some 5 us each
+ * way, as long as most calls take to answer; a side that finds nothing sleeps, so what waits long takes no processor time.
+ */
+const LOOK_MS = 0.02
+/** Looks between two at the clock, which takes longer than they do, and the most turns: a browser may be told to let its clock stand still. */
+const LOOKS = 50
+const MOST_TURNS = 1000
+
+/** Whether the word is another than `value` within a moment. */
+function changesSoon (words: Int32Array, index: number, value: number): boolean {
+  const until = performance.now() + LOOK_MS
+  for (let turn = 0; turn < MOST_TURNS; turn++) {
+    for (let look = 0; look < LOOKS; look++) if (Atomics.load(words, index) !== value) return true
+    if (performance.now() >= until) return false
+  }
+  return false
+}
+
+/** Whether looking pays: what did not come soon the last times is looked for now and then only. */
+export class Looks {
+  static readonly #MOST = 4
+  /** One look in so many where they do not pay, to see whether they do again. */
+  static readonly #RARELY = 16
+  #worth = Looks.#MOST
+  #skipped = 0
+
+  for (words: Int32Array, index: number, value: number): boolean {
+    if (this.#worth === 0 && ++this.#skipped < Looks.#RARELY) return false
+    this.#skipped = 0
+    const came = changesSoon(words, index, value)
+    this.#worth = came ? Math.min(Looks.#MOST, this.#worth + 2) : Math.max(0, this.#worth - 1)
+    return came
+  }
+}
+
 export function createChannel (): SharedArrayBuffer {
   return new SharedArrayBuffer(CHANNEL_BYTES)
 }
@@ -77,6 +116,10 @@ class Ends {
 /** The thread's end. */
 export class GuestChannel extends Ends {
   readonly #ring: () => void
+  /** One for each call by its number: whether its answer comes soon. */
+  readonly #looks: Array<Looks | undefined> = []
+  /** The last call was a post, which may not be done yet. */
+  #posted = false
   /** Hears when the thread blocks for an answer (true) and runs again (false): the time it is blocked is no processor time. */
   blocked: ((blocked: boolean) => void) | undefined
 
@@ -90,30 +133,74 @@ export class GuestChannel extends Ends {
     return Atomics.load(this.words, WORD.FLAGS)
   }
 
+  get lent (): boolean { return Atomics.load(this.words, WORD.LENT) !== 0 }
+
   /** Makes a call and blocks until the kernel answers. The caller then attends to `flags`. */
   call (name: AnyCallName, args: ReadonlyArray<number | bigint>): number {
     const { words } = this
-    args.forEach((value, index) => {
+    this.settle()
+    for (let index = 0; index < args.length; index++) {
+      const value = args[index] as number | bigint
       if (typeof value === 'bigint') this.i64[index] = value
       else this.i32[index * 2] = value
-    })
-    words[WORD.CALL] = callNumber(name)
+    }
+    const number = words[WORD.CALL] = callNumber(name)
     words[WORD.DATA_LENGTH] = 0
     Atomics.store(words, WORD.STATE, CALLING)
-    Atomics.add(words, WORD.BELL, 1)
-    Atomics.notify(words, WORD.BELL)
+    this.#rings()
+    this.#wait(number)
+    return words[WORD.RESULT] as number
+  }
+
+  /**
+   * Leaves `length` bytes for the file in `place`, which `fill` writes, and goes on at once. `write` is the number of the write among
+   * all there are, and `counted` is told once the kernel finds it: from then on it is done, for whoever asks the kernel anything.
+   */
+  post (place: number, length: number, write: number, fill: (into: Uint8Array) => void, counted: () => void): void {
+    const { words, i32 } = this
+    this.settle()
+    fill(this.data.subarray(0, length))
+    i32[0] = place
+    i32[2] = length
+    i32[4] = write
+    words[WORD.CALL] = POST
+    words[WORD.DATA_LENGTH] = 0
+    this.#posted = true
+    Atomics.store(words, WORD.STATE, CALLING)
+    counted()
+    this.#rings()
+  }
+
+  /** Waits until the last post is done: its bytes lie where the next call's go, and it takes of the room that one asks for. */
+  settle (): void {
+    if (!this.#posted) return
+    this.#posted = false
+    this.#wait(POST)
+  }
+
+  #rings (): void {
+    Atomics.add(this.words, WORD.BELL, 1)
+    Atomics.notify(this.words, WORD.BELL)
     this.#ring()
+  }
+
+  /** Blocks until the call by that number is answered. */
+  #wait (number: number): void {
+    const { words } = this
     // END is looked at after CALLING is stored, and the kernel looks for CALLING after it raises END: one of the two
     // sees the other, so a thread ending as it calls is never left waiting.
     if (Atomics.load(words, WORD.STATE) === CALLING && (Atomics.load(words, WORD.FLAGS) & Flag.END) === 0) {
       this.blocked?.(true)
+      ;(this.#looks[number] ??= new Looks()).for(words, WORD.STATE, CALLING)
       while (Atomics.load(words, WORD.STATE) === CALLING && (Atomics.load(words, WORD.FLAGS) & Flag.END) === 0) {
         Atomics.wait(words, WORD.STATE, CALLING)
       }
       this.blocked?.(false)
     }
-    return words[WORD.RESULT] as number
   }
+
+  /** Whether the last answer carried bytes. */
+  get answeredWithData (): boolean { return this.words[WORD.DATA_LENGTH] !== 0 }
 
   /** A copy of the bytes the last answer carried. */
   answerData (): Uint8Array {
@@ -163,21 +250,63 @@ export interface PendingCall {
   readonly args: ReadonlyArray<number | bigint>
 }
 
+/** A write its thread went on from. */
+export interface PostedWrite {
+  readonly place: number
+  readonly write: number
+  /** Good until it is answered. */
+  readonly data: Uint8Array
+}
+
 /** The kernel's end. */
 export class KernelChannel extends Ends {
-  /** The call the thread has written, or undefined for a ring that has already been answered. */
+  readonly #looks = new Looks()
+  #begun = false
+  /** Hears that a call was answered: the thread may write its next one. */
+  answered: (() => void) | undefined
+
+  /** The write the thread has posted and nobody has begun. */
+  posted (): PostedWrite | undefined {
+    const { words, i32 } = this
+    if (this.#begun || Atomics.load(words, WORD.STATE) !== CALLING || words[WORD.CALL] !== POST) return undefined
+    return { place: i32[0] as number, write: i32[4] as number, data: this.data.subarray(0, i32[2]) }
+  }
+
+  /** The call the thread waits in, or undefined: it computes, or posted a write. */
   read (): PendingCall | undefined {
-    if (Atomics.load(this.words, WORD.STATE) !== CALLING) return undefined
+    if (Atomics.load(this.words, WORD.STATE) !== CALLING || this.words[WORD.CALL] === POST) return undefined
     const name = CALL_NAMES[this.words[WORD.CALL] as number] as AnyCallName
-    return {
-      name,
-      args: Array.from(signatureOf(name), (type, index) => type === 'I' ? this.i64[index] as bigint : this.i32[index * 2] as number)
-    }
+    const types = signatureOf(name)
+    const args: Array<number | bigint> = []
+    for (let index = 0; index < types.length; index++) args.push(types[index] === 'I' ? this.i64[index] as bigint : this.i32[index * 2] as number)
+    return { name, args }
+  }
+
+  /** The posted write, once: to do it may come back here, where it ends a program. */
+  takePosted (): PostedWrite | undefined {
+    const write = this.posted()
+    this.#begun ||= write !== undefined
+    return write
+  }
+
+  /** The call the thread waits in, once: a ring may come behind the call after the one it was for, where a post was done with another's. */
+  take (): PendingCall | undefined {
+    const pending = this.#begun ? undefined : this.read()
+    this.#begun ||= pending !== undefined
+    return pending
   }
 
   /** Rises once for each call the thread writes. */
   get bell (): number {
     return Atomics.load(this.words, WORD.BELL)
+  }
+
+  /** Whether its call is begun and not answered. */
+  get begun (): boolean { return this.#begun }
+
+  /** Whether the thread writes its next call within a moment of the last answer; `free` says whether there is that moment. */
+  ringsSoon (seen: number, free: () => boolean): boolean {
+    return this.bell !== seen || (free() && this.#looks.for(this.words, WORD.BELL, seen))
   }
 
   /** Settles when the bell is no longer `seen`; undefined when it is already not. Only where `canWaitAsync` is true. */
@@ -199,8 +328,16 @@ export class KernelChannel extends Ends {
       this.words[WORD.DATA_LENGTH] = data.length
     }
     this.words[WORD.RESULT] = result
+    this.#begun = false
     Atomics.store(this.words, WORD.STATE, ANSWERED)
     Atomics.notify(this.words, WORD.STATE)
+    this.answered?.()
+  }
+
+  /** Bytes the answer to come carries, where it has none of its own: DATA_BYTES at the most. */
+  carry (data: Uint8Array): void {
+    this.data.set(data)
+    this.words[WORD.DATA_LENGTH] = data.length
   }
 
   addSignal (signal: number): void {
@@ -225,6 +362,9 @@ export class KernelChannel extends Ends {
     const mask = 1 << ((signal - 1) % 32)
     return (Atomics.and(this.words, word, ~mask) & mask) !== 0
   }
+
+  /** Told before the call that lends the thread, or gives it back, is answered. */
+  lend (lent: boolean): void { Atomics.store(this.words, WORD.LENT, lent ? 1 : 0) }
 
   raiseFlag (flag: number): void {
     Atomics.or(this.words, WORD.FLAGS, flag)

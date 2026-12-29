@@ -1,6 +1,7 @@
 // The program's descriptor table, and how a guest path relative to one of
 // its directory descriptors becomes the confined path orivon.fs takes.
 
+import { inodeFor } from './inode.js'
 import { normalize } from 'path/posix'
 import type { FileHandle } from '../../contracts/handles.js'
 import type { Op, SyncFileHandle } from './effects.js'
@@ -118,18 +119,4 @@ export function resolveGuestPath (dir: Pick<DirectoryEntry, 'path' | 'staysAtRoo
   return { path, trailingSlash: guestPath.endsWith('/'), ...(path === dir.path ? { isBase: true } : {}) }
 }
 
-/**
- * orivon.fs has no inodes, so one is derived from the confined path: stable
- * for as long as the file keeps its name, which is what a program comparing
- * `stat` against `fstat` needs. FNV-1a, folded to 53 bits: a program that keeps
- * it signed (libarchive takes a negative one for none) or as a JavaScript
- * number gets it whole, as with the small numbers of a Linux file system.
- */
-export function inodeFor (path: string): bigint {
-  let hash = 0xcbf29ce484222325n
-  for (let i = 0; i < path.length; i++) {
-    hash ^= BigInt(path.charCodeAt(i))
-    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn
-  }
-  return (hash ^ (hash >> 53n)) & ((1n << 53n) - 1n)
-}
+export { inodeFor }

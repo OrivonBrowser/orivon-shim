@@ -5,13 +5,18 @@
 
 import { resolve } from 'path/posix'
 import fsp from '../fs/promises.js'
+import { programsSet } from '../programs.js'
 import { systemEntry } from '../system-programs.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
+import { broughtFile } from './in-page.js'
 import { isNodePath } from './node-program.js'
 import { programUrls } from './program.js'
+import { type SetCommand, setCommand } from './set-program.js'
 import { shellStart, utilityStart, type ShellStart } from './shell.js'
 
 export type ScriptRun =
+  /** Its interpreter is a program the page has set. */
+  | { readonly set: SetCommand }
   | { readonly node: readonly string[] }
   | { readonly shell: ShellStart }
   | { readonly missing: true }
@@ -73,20 +78,30 @@ async function fromSite (path: string): Promise<Script | undefined> {
   return body === undefined ? undefined : { path, head: body.slice(0, LINE_LIMIT), served: body }
 }
 
+/** A script among the files of a program the page has set (`npm` beside `node`): the program finds it at the same path. Fails where the site does not serve the listed file. */
+async function ofPrograms (path: string): Promise<Script | undefined> {
+  for (const { inPage } of programsSet()) {
+    const bytes = await broughtFile(inPage, path)
+    if (bytes === undefined) continue
+    const head = new TextDecoder().decode(bytes.slice(0, LINE_LIMIT))
+    // The built-in shell reads the app's own folder, which does not hold it.
+    return head.startsWith('#!') ? { path, head, served: new TextDecoder().decode(bytes.slice()) } : undefined
+  }
+  return undefined
+}
+
 async function findScript (command: string, cwd: string, env: Readonly<Record<string, string>>): Promise<Script | undefined> {
   if (command.includes('/')) {
     const path = resolve(cwd, command)
-    if (systemEntry(path) !== undefined) return undefined
-    return await inFolder(path) ?? await fromSite(path)
+    return (systemEntry(path) === undefined ? await inFolder(path) : undefined) ?? await ofPrograms(path) ?? (systemEntry(path) === undefined ? await fromSite(path) : undefined)
   }
   for (const folder of (env['PATH'] ?? DEFAULT_PATH).split(':')) {
     const path = resolve(cwd, folder === '' ? '.' : folder, command)
     // Only the app's own folders are searched: the system's hold the programs the shim runs itself.
-    if (!inApp(path)) continue
-    const script = await inFolder(path)
+    const script = (inApp(path) ? await inFolder(path) : undefined) ?? await ofPrograms(path)
     if (script !== undefined) return script
   }
-  return undefined
+  return env['PATH'] === undefined ? await ofPrograms(`/usr/bin/${command}`) : undefined
 }
 
 function interpreterOf (head: string): { name: string, args: string[] } {
@@ -109,6 +124,8 @@ export async function scriptRun (command: string, args: readonly string[], cwd: 
   if (script === undefined) return undefined
   const interpreter = interpreterOf(script.head)
   const name = interpreter.name.slice(interpreter.name.lastIndexOf('/') + 1)
+  const set = setCommand(interpreter.name, [...interpreter.args, script.path, ...args])
+  if (set !== undefined) return { set }
   if (isNodePath(interpreter.name) || isNodePath(name)) return { node: [...interpreter.args, script.path, ...args] }
   // What is left must be one of the system's programs, by name or by the path it is kept at.
   const installed = !interpreter.name.includes('/') || systemEntry(interpreter.name)?.kind === 'program'

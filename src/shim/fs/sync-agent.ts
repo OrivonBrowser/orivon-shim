@@ -22,7 +22,8 @@ import { type RealmView, realmToken } from '../worker/realm-views.js'
 import { SYNCHRONOUS } from '../worker/sync-channel.js'
 import type { SyncOrivonFs } from './sync-orivon.js'
 import { holdWritten } from './held-writes.js'
-import { appFs, diskPath } from './disk-names.js'
+import { ownBytes } from './own-bytes.js'
+import { appFs, diskPathNow } from './disk-names.js'
 import { unansweredCalls } from './unanswered.js'
 import { OrivonFsUnsupportedError } from './unsupported.js'
 import { isRootPath } from './root-path.js'
@@ -343,7 +344,7 @@ export function readLarge (twin: SyncOrivonFs, path: string, size: number): Uint
   let position = 0
   while (position < size) {
     const length = Math.min(PART, size - position)
-    const part = ask(twin, current, { op: 'read', path: diskPath(path), position, length }, length)
+    const part = ask(twin, current, { op: 'read', path: diskPathNow(path), position, length }, length)
     out.set(part, position)
     position += part.length
     // Shorter than asked: the file shrank since its `stat`.
@@ -368,6 +369,8 @@ function notSent (): Error {
 /** A write posted to the browser and watched by `stat`: an error of it is never seen, only that the file does not come. */
 function postedWrite (twin: SyncOrivonFs, path: string, data: Uint8Array): void {
   const part = `${path}.orivon-shim-${token()}.part`
+  const onDisk = diskPathNow(part)
+  const bytes = ownBytes(data)
   const sizeOf = (): number => {
     try {
       return twin.stat(part).size
@@ -387,7 +390,8 @@ function postedWrite (twin: SyncOrivonFs, path: string, data: Uint8Array): void 
     posts += 1
     unanswered += 1
     changed = performance.now()
-    void appFs().writeFile(part, data)
+    // By the disk's name and in one call: more than one would wait for the event loop, which this one holds.
+    void getOrivon().fs.writeFile(onDisk, bytes)
       .then(async () => { if (over === 'failed' || (over === 'written' && posts > 1)) await appFs().rm(part) })
       .catch(() => {})
       .finally(() => { unanswered -= 1; holding = false })
@@ -444,7 +448,7 @@ export function writeLarge (twin: SyncOrivonFs, path: string, data: Uint8Array):
   if (current === undefined) {
     postedWrite(twin, path, data)
     holdPosted(twin, path, data)
-  } else ask(twin, current, { op: 'write', path: diskPath(path), data }, data.length)
+  } else ask(twin, current, { op: 'write', path: diskPathNow(path), data: ownBytes(data) }, data.length)
 }
 
 /** Removes a tree the browser will not measure in one call; false where there is no helper to ask. */
@@ -452,7 +456,7 @@ export function removeLarge (twin: SyncOrivonFs, path: string): boolean {
   noteLarge()
   const current = usable()
   if (current === undefined) { startSyncAgent(); return false }
-  ask(twin, current, { op: 'rm', path: diskPath(path) }, 0)
+  ask(twin, current, { op: 'rm', path: diskPathNow(path) }, 0)
   return true
 }
 

@@ -8,6 +8,7 @@ import { Buffer } from 'buffer'
 import { EventEmitter } from 'events'
 import { Readable, Writable } from 'stream'
 import { codedError } from '../node-errors.js'
+import { doubtNames } from '../fs/name-lists.js'
 import { ChildInput } from './child-input.js'
 import { lineSink } from '../wasi/stdio.js'
 import { holdPipe, holdProcess, type ChildHandle } from './child-hold.js'
@@ -368,6 +369,8 @@ export class ChildProcess extends EventEmitter {
       this.#picks.receive(message)
       return
     }
+    // Of what a program left running too. Not Node's: 'listening', 'unlistening' and 'refused'.
+    if (message.type === 'net-news') { this.emit(message.news.event, message.news.event === 'refused' ? message.news.what : message.news.at); return }
     if (message.type === 'gone') { this.#lingering = false; this.#release(); void this.#writing.then(() => { this.#releaseFiles() }); return }
     if (this.#ended) {
       // A daemon of a WASIX program waits for what it writes to be taken, as any program does.
@@ -458,6 +461,7 @@ export class ChildProcess extends EventEmitter {
   #finish (code: number | null, signal: string | null, emitExit = true): void {
     if (this.#ended) return
     this.#ended = true
+    doubtNames()
     clearTimeout(this.#killTimer)
     releaseChild(this.pid)
     this.input.close()

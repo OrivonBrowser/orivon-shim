@@ -14,7 +14,7 @@ import type { ScalarKind } from '../wasm-writer.js'
 import { addTypes } from '../local/functions.js'
 import { decodeState } from '../saved.js'
 import { VALUE_TYPES } from '../local/value-types.js'
-import { Linker, LinkError, type LibrarySource, type Placement } from './linker.js'
+import { Linker, LinkError, type LibrarySource, type Placement, type StaticMain } from './linker.js'
 import { RTLD_GLOBAL, type LinkEntry, type LoadPlan, type Planned, type Placed } from './log.js'
 import { LeftStack } from '../local/preempt.js'
 
@@ -29,15 +29,26 @@ function ask (guest: Guest, name: AnyCallName, ...args: ReadonlyArray<number | b
   return { errno, data }
 }
 
+/** A program linked statically that opens libraries, and the record it keeps already, of its table (local/closure-record.ts). */
+export interface StaticProgram {
+  readonly main: StaticMain
+  /** Runs `work` while no other thread changes the record, with this thread level with it and every slot of it in its table. */
+  readonly locked: <T>(work: () => T) => T
+  /** Records a change this thread already made, once every other thread that runs has repeated it. */
+  readonly entry: (name: AnyCallName, ...args: number[]) => number
+}
+
 export class Session {
+  readonly #static: StaticProgram | undefined
   readonly linker: Linker
   readonly #guest: Guest
   readonly #sources = new Map<number, LibrarySource>()
   #applied = 0
   #busy = false
 
-  constructor (guest: Guest, link: Link) {
+  constructor (guest: Guest, link: Link, program?: StaticProgram) {
     this.#guest = guest
+    this.#static = program
     for (const library of guest.run.libraries) this.#sources.set(library.handle, sourceOf(library))
     this.linker = new Linker({
       wasm: guest.wasm,
@@ -47,14 +58,16 @@ export class Session {
       // What the reference says and exits with (NOEXEC) when a function has no definition anywhere.
       missing: (name) => this.fail(`WASI error: Dynamically-linked symbol not found or has bad type: ${name}`, 45),
       construct: (fn) => { construct(guest, fn) },
-      placed: () => { guest.onPlaced?.() }
+      placed: () => { guest.onPlaced?.() },
+      main: program?.main
     }, guest.run.module, guest.run.info)
   }
 
   /** Ends the program for a failure nothing can recover from, saying why on its stderr, as the reference does. */
   fail (message: string, code = 1): never {
     const bytes = encoder.encode(`${message}\n`)
-    const at = this.linker.scratch
+    // Below what the thread has on its stack: it never goes on.
+    const at = this.#static === undefined ? this.linker.scratch : (Number(this.linker.stackPointer.value) >>> 0) - bytes.length
     this.#guest.memory.bytes(at, bytes.length).set(bytes)
     this.#guest.call('$dl_fail', at, bytes.length, code)
     return this.#guest.end()
@@ -178,6 +191,7 @@ export class Session {
 
   /** Runs `work` while no other thread changes the record, with this thread level with it. */
   #locked<T> (work: () => T): T {
+    if (this.#static !== undefined) return this.#static.locked(work)
     this.#guest.call('$dl_lock')
     const busy = this.#busy
     this.#busy = true
@@ -192,6 +206,7 @@ export class Session {
 
   /** Records a change of this thread's table and waits until every other thread that runs has repeated it. */
   #entry (name: AnyCallName, ...args: number[]): number {
+    if (this.#static !== undefined) return this.#static.entry(name, ...args)
     const errno = this.#guest.call(name, ...args)
     // An entry the kernel refused is not in the record: counting it would skip the next real one.
     if (errno === 0) this.#applied++
@@ -219,13 +234,10 @@ export class Session {
       // which can be after the thread writes there; asking for no more pages brings this thread's bounds level now.
       this.#guest.run.memory.grow(0)
       for (const entry of entries) {
-        if (entry.op === 'load') {
-          const sources = entry.libraries.map((placed: Placed) => this.#source(placed))
-          if (this.#applied === 0 && thread !== undefined) this.linker.start(sources, entry.libraries, thread)
-          else this.linker.load(sources, entry.libraries)
-          for (const placed of entry.libraries) if (placed.local === true) this.linker.hide(placed.handle)
-        } else if (entry.op === 'global') this.linker.show(entry.handle)
-        else if (entry.op === 'symbol') this.linker.symbol(entry.handle, entry.name)
+        if (entry.op === 'load' && this.#applied === 0 && thread !== undefined) {
+          this.#hide(entry.libraries)
+          this.linker.start(entry.libraries.map((placed: Placed) => this.#source(placed)), entry.libraries, thread)
+        } else if (entry.op === 'load' || entry.op === 'global' || entry.op === 'symbol') this.repeat(entry)
         else if (entry.op === 'slots') this.linker.reserveSlots(entry.count)
         else if (entry.op === 'closure') {
           this.#guest.onClosure?.(entry.slot, {
@@ -239,6 +251,19 @@ export class Session {
       }
     }
     this.#guest.call('$dl_applied', this.#applied)
+  }
+
+  /** Does what another thread did to the libraries. */
+  repeat (entry: Extract<LinkEntry, { op: 'load' | 'global' | 'symbol' }>): void {
+    if (entry.op === 'load') {
+      this.#hide(entry.libraries)
+      this.linker.load(entry.libraries.map((placed) => this.#source(placed)), entry.libraries)
+    } else if (entry.op === 'global') this.linker.show(entry.handle)
+    else this.linker.symbol(entry.handle, entry.name)
+  }
+
+  #hide (libraries: readonly Placed[]): void {
+    for (const placed of libraries) if (placed.local === true) this.linker.hide(placed.handle)
   }
 
   #source (planned: Planned): LibrarySource {

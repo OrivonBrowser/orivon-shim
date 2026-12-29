@@ -2,7 +2,7 @@
 // keeps the record (guest/dynamic/log.ts) that every thread of a process repeats, so that all hold the same libraries at
 // the same places. One thread at a time adds to the record, and waits until every thread that runs has caught up.
 
-import { dirname } from 'path/posix'
+import { basename, dirname } from 'path/posix'
 import { PathError } from '../../../wasi/fds.js'
 import { DATA_BYTES, Flag } from '../../channel.js'
 import { MAIN_HANDLE, RTLD_GLOBAL, RTLD_NOLOAD, type LinkEntry, type LoadPlan, type Placed } from '../../guest/dynamic/log.js'
@@ -11,6 +11,7 @@ import { Gone, live } from '../call.js'
 import { LIMITS } from '../limits.js'
 import { NEVER, type Call, type CallFamily, type Process, type Program, type Thread } from '../types.js'
 import { LibraryFailure, plan, SYSTEM_LIBRARIES, type Found, type Known, type Request } from './libraries-search.js'
+import type { LinuxCalls } from './linux.js'
 import { pathText, text } from '../programs/arguments.js'
 
 /** A wait for other threads looks again this often: a thread that parks on a futex tells nobody. */
@@ -42,6 +43,8 @@ interface State {
   readonly closures: Map<number, number>
   /** The place in the log of the last time each slot was freed for another thread. */
   readonly frees: Map<number, number>
+  /** How often each library was opened and not closed again (`dlclose`). */
+  readonly opened: Map<number, number>
   /** Found for the thread that holds the lock, not yet committed. */
   pending: Found[]
   /** Whether those were asked for without RTLD_GLOBAL, and the handles that still are. */
@@ -55,7 +58,7 @@ const states = new WeakMap<Process, State>()
 function stateOf (process: Process): State {
   let state = states.get(process)
   if (state === undefined || state.program !== process.program) {
-    state = { program: process.program, owner: undefined, depth: 0, log: [], libraries: new Map(), closures: new Map(), frees: new Map(), known: { names: new Map(), paths: new Map(), next: 2 }, pending: [], pendingLocal: false, local: new Set(), applied: new WeakMap() }
+    state = { program: process.program, owner: undefined, depth: 0, log: [], libraries: new Map(), closures: new Map(), frees: new Map(), known: { names: new Map(), paths: new Map(), next: 2 }, opened: new Map(), pending: [], pendingLocal: false, local: new Set(), applied: new WeakMap() }
     states.set(process, state)
   }
   return state
@@ -75,6 +78,7 @@ export function forkLibraries (parent: Process, child: Process): void {
     closures: new Map(state.closures),
     frees: new Map(state.frees),
     known,
+    opened: new Map(state.opened),
     pending: [],
     pendingLocal: false,
     local: new Set(state.local),
@@ -153,8 +157,31 @@ function forget (state: State, found: readonly Found[]): void {
       for (const [key, value] of map) if (value === handle) map.delete(key)
     }
     state.libraries.delete(handle)
+    state.opened.delete(handle)
   }
 }
+
+/**
+ * `dlclose`, 10040 `(handle)`: 0, or -EBADF for what is no library. One closed as often as it was opened is a stranger to the next
+ * `dlopen` of its path, which reads the file and gives a library with its first values, as on Linux. The code and memory of the old one stay:
+ * no thread can be asked whether it still holds a function of it.
+ */
+function close (call: Call, handle: bigint): number {
+  const state = stateOf(call.process)
+  const number = Number(handle)
+  if (!state.libraries.has(number)) return number === MAIN_HANDLE ? 0 : -E.BADF
+  const left = (state.opened.get(number) ?? 0) - 1
+  if (left < 0) return -E.BADF
+  state.opened.set(number, left)
+  if (left > 0) return 0
+  // What another library was linked with is in use for as long as that one is, and none ever goes.
+  const needed = [...state.libraries.values()].some(({ program }) => program.info.dynamic?.needed.some((name) => state.known.names.get(basename(name)) === number) === true)
+  if (needed) return 0
+  for (const map of [state.known.names, state.known.paths]) for (const [key, value] of map) if (value === number) map.delete(key)
+  return 0
+}
+
+export const linuxLibraries: LinuxCalls = { 10040: close }
 
 function discard (state: State): void {
   forget(state, state.pending)
@@ -171,7 +198,7 @@ async function needed (call: Call): Promise<typeof NEVER> {
   const { program } = call.process
   const dynamic = program.info.dynamic as NonNullable<Program['info']['dynamic']>
   const found: Found[] = []
-  const request = { cwd: call.process.cwd, libraryPath: libraryPathOf(call.process.env), runtimePath: dynamic.runtimePath, origin: dirname(program.path), call }
+  const request = { cwd: call.process.cwd, libraryPath: libraryPathOf(call.process.env), runtimePath: dynamic.runtimePath, origin: dirname(program.exe ?? program.path), call }
   try {
     await preload(call, request, state.known, found)
     for (const name of dynamic.needed) await plan(call.kernel, name, request, state.known, found)
@@ -252,7 +279,7 @@ export const librariesCalls: CallFamily = {
     try {
       // The program's run path and folder, as for a library the program itself opens on Linux.
       const { program } = call.process
-      root = await plan(call.kernel, name, { cwd: call.process.cwd, libraryPath, runtimePath: program.info.dynamic?.runtimePath ?? [], origin: dirname(program.path), call }, state.known, found)
+      root = await plan(call.kernel, name, { cwd: call.process.cwd, libraryPath, runtimePath: program.info.dynamic?.runtimePath ?? [], origin: dirname(program.exe ?? program.path), call }, state.known, found)
       if (!fits(planned(root, found))) throw new LibraryFailure(`too many libraries for one call at ${name}`)
     } catch (error) {
       // What this plan found was never loaded.
@@ -263,6 +290,7 @@ export const librariesCalls: CallFamily = {
       return answer(call, encoder.encode(`failed to load module: ${error.message}`), E.NOEXEC)
     }
     keep(state, found)
+    state.opened.set(root, (state.opened.get(root) ?? 0) + 1)
     state.pendingLocal = (flags & RTLD_GLOBAL) === 0
     if ((flags & RTLD_NOLOAD) !== 0 && found.length > 0) {
       discard(state)

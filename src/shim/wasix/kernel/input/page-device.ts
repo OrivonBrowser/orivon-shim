@@ -2,6 +2,7 @@
 // is listed and watched like any other. The node comes with `add` and goes with `remove`, and the page is told while a
 // program holds it open.
 
+import { arrived } from '../../../fs/outside.js'
 import type { MemoryFs } from '../vfs/memory.js'
 import { eventPath, mountInMemory } from '../vfs/places.js'
 import type { Vfs } from '../vfs/vfs.js'
@@ -24,7 +25,7 @@ class Served implements EventOpener {
   readonly #open = new Set<DeviceReader>()
 
   constructor (readonly device: PageDevice, private readonly memory: MemoryFs, private readonly vfs: Vfs) {
-    device.port.onmessage = ({ data }: MessageEvent<ToDevice>) => { this.#hear(data) }
+    device.port.onmessage = ({ data }: MessageEvent<ToDevice>) => { arrived(); this.#hear(data) }
     if (device.describe !== undefined) this.#add(device.describe)
   }
 

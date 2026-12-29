@@ -23,5 +23,5 @@ export function listPackaged (): readonly { readonly name: string, readonly path
     .map((file) => ({ name: `${PROGRAMS_FOLDER}/${servedName(file)}`, path: join(SOURCE, file) }))
 }
 
-/** True for the module that gives a site `child_process`, in the sources and in dist/: a site that holds it can start a program. */
-export const holdsChildProcess = (file: string): boolean => /[\\/](?:dist[\\/](?:node|cjs)[\\/]child_process\.[cm]?js|shim[\\/]child-process[\\/]spawn\.ts)$/.test(file)
+/** True for a module that gives a site `child_process`, or `startProgram` alone, in the sources and in dist/: a site that holds it can start a program. */
+export const holdsChildProcess = (file: string): boolean => /[\\/](?:dist[\\/](?:node|cjs)[\\/](?:child_process|programs)\.[cm]?js|shim[\\/]child-process[\\/](?:spawn|page-program)\.ts)$/.test(file)

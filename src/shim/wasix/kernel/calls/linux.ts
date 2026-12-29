@@ -8,6 +8,7 @@ import { Gone } from '../call.js'
 import { E } from '../errno.js'
 import { linuxComputer } from './linux-computer.js'
 import { linuxFcntl } from './linux-fcntl.js'
+import { linuxLibraries } from './libraries.js'
 import { linuxIdentity } from './linux-identity.js'
 import { linuxInotify } from './linux-inotify.js'
 import { linuxIpc } from './linux-ipc.js'
@@ -49,7 +50,7 @@ const linuxFanotify: LinuxCalls = { 262: () => -E.PERM, 263: () => -E.PERM }
 /** No io_uring, as on a Linux that has it switched off: event libraries ask at every start and use epoll, so no line is printed. */
 const linuxIoUring: LinuxCalls = { 425: () => -E.NOSYS, 426: () => -E.NOSYS, 427: () => -E.NOSYS }
 
-const TABLES: readonly LinuxCalls[] = [linuxLocks, linuxIoctl, linuxIdentity, linuxSockets, linuxMessages, linuxNames, linuxPaths, linuxMoving, linuxSpace, linuxFcntl, linuxInotify, linuxPoll, linuxSignalfd, linuxTimerfd, linuxFanotify, linuxIoUring, linuxJobCalls, linuxProcessCalls, linuxSchedCalls, linuxOtherCalls, linuxSignals, linuxTime, linuxIpc, linuxMqueue, linuxNamedSemaphores, linuxComputer, linuxShared, linuxXattr, linuxMeta, linuxOwn]
+const TABLES: readonly LinuxCalls[] = [linuxLocks, linuxIoctl, linuxIdentity, linuxSockets, linuxMessages, linuxNames, linuxPaths, linuxMoving, linuxSpace, linuxFcntl, linuxInotify, linuxPoll, linuxSignalfd, linuxTimerfd, linuxFanotify, linuxIoUring, linuxJobCalls, linuxProcessCalls, linuxSchedCalls, linuxOtherCalls, linuxSignals, linuxTime, linuxIpc, linuxMqueue, linuxNamedSemaphores, linuxComputer, linuxShared, linuxXattr, linuxMeta, linuxLibraries, linuxOwn]
 
 export function linuxTable (tables: readonly LinuxCalls[] = TABLES): ReadonlyMap<number, LinuxHandler> {
   const table = new Map<number, LinuxHandler>()
@@ -90,11 +91,13 @@ function unanswered (call: Call, number: number): number {
 export function linuxFamily (tables?: readonly LinuxCalls[]): CallFamily {
   const table = linuxTable(tables)
   return {
-    syscall: async (call, number: number, a: bigint, b: bigint, c: bigint, d: bigint, e: bigint, f: bigint) => {
+    syscall: (call, number: number, a: bigint, b: bigint, c: bigint, d: bigint, e: bigint, f: bigint) => {
       const handler = table.get(number)
       if (handler === undefined) return unanswered(call, number)
       try {
-        return await handler(call, a, b, c, d, e, f)
+        // What is known at once is answered in this turn: the thread that asked has not gone to sleep by then.
+        const result = handler(call, a, b, c, d, e, f)
+        return result instanceof Promise ? result.catch(refusal) : result
       } catch (error) {
         return refusal(error)
       }

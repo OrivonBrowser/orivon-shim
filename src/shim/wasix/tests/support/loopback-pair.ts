@@ -1,11 +1,9 @@
-// Two ends of a connection that never leaves the kernel: a program of a family talking to another of the same family.
-// Each end has the shape of an orivon.net TCP socket, so the stream socket above it is the same either way; each
-// direction holds nothing of its own, so a write settles when the other end takes it and what a writer has under way is
-// counted by it.
+// A pair of stream sockets with the shape of orivon.net's, joined to each other: what a test's page connects a program to. Each
+// direction holds nothing of its own, so a write settles when the other end takes it.
 
 import type { TcpSocket } from '../../../../contracts/handles.js'
 import { formatAddress } from '../../../wasi-p2/addresses.js'
-import type { Endpoint } from './address.js'
+import type { Endpoint } from '../../kernel/sockets/address.js'
 
 const HELD_BYTES = 0
 

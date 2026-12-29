@@ -6,7 +6,7 @@
 import { isLoopback, isUnspecified, type IpAddress, parseAddress } from '../../../wasi-p2/addresses.js'
 import type { GuestMemory } from '../../../wasi/memory.js'
 import type { LookupAddress } from '../../../../contracts/handles.js'
-import { ownAddresses } from '../browser-members.js'
+import { lacksIPv6, ownAddresses } from '../browser-members.js'
 import { STAND_IN, Tag, bytesOfAddress, isHere, loopbackAddress, sameAddress, unmapped } from './address.js'
 import { E, failWith, socketErrno } from './errnos.js'
 import type { FamilyNet } from './family.js'
@@ -16,6 +16,9 @@ export const CIDR_SIZE = 28
 const MOST_ADDRESSES = 256
 
 export interface LocalAddress { readonly address: IpAddress, readonly prefix: number }
+
+/** Whether this computer has `::1`: without a network to ask, the family's own programs still have it. */
+export const hasIPv6 = async ({ net }: FamilyNet): Promise<boolean> => net === undefined || !await lacksIPv6(net)
 
 const loopbacks = (): LocalAddress[] => [{ address: loopbackAddress(4), prefix: 8 }, { address: loopbackAddress(6), prefix: 128 }]
 
@@ -45,6 +48,12 @@ export async function localAddresses (net: FamilyNet): Promise<LocalAddress[]> {
     out.push({ address, prefix: isLoopback(address) ? (address.tag === 'ipv4' ? 8 : 128) : address.tag === 'ipv4' ? 32 : 128 })
   }
   return out
+}
+
+/** `localAddresses` as a program is shown them: without `::1` where the computer has no IPv6. */
+export async function listedAddresses (net: FamilyNet): Promise<LocalAddress[]> {
+  const all = await localAddresses(net)
+  return await hasIPv6(net) ? all : all.filter(({ address }) => !sameAddress(address, loopbackAddress(6)))
 }
 
 /** Whether a socket may be bound to it: loopback, any, or one of this computer's own. */

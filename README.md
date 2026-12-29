@@ -166,7 +166,9 @@ the page on a server, it is a stub whose members throw an `ElectronShimError` wh
 to `orivon-shim/electron/remote-main`, whose `initialize` and `enable` do nothing: main and the page share one realm. `node:sqlite` fetches
 `sqlite3.wasm` beside its module, and each of these bundlers copies the file into the build; a page that opens a
 database imports `orivon-shim/node/sqlite/ready` first, an ES module whose top-level `await` is the engine's start (the
-plugin's name for it is `orivon-node-shim/sqlite-ready`). A TypeScript project
+plugin's name for it is `orivon-node-shim/sqlite-ready`). A page that serves a program of its own under a name, `node`
+among them, says so with `setProgram` of `orivon-shim/node/programs` (the plugin's name for it is `orivon-node-shim/programs`;
+[what it takes](src/shim/child-process/README.md#the-program-behind-a-name)). A TypeScript project
 that imports `orivon-shim/node/<name>` by name gets `@types/node`'s types for it (`dist/types/`).
 
 `node scripts/plugin-bench.mjs` measures what a build with the esbuild plugin costs: the seconds under `esbuild-wasm`
@@ -271,6 +273,7 @@ test run) or its command, then review the diff; never edit it by hand:
 | `ORIVON_WRITE_CRYPTO_KEYS_ENGINE=1` | `src/shim/crypto-engine/keys-wasm.generated.ts`: OpenSSL as WebAssembly for keys, MACs and derivation, linked by `scripts/build-crypto-keys-engine.ts`; needs `WASI_SDK_PATH` |
 | `ORIVON_WRITE_ZLIB_ENGINE=1` | `src/shim/zlib/engine.generated.ts`, Node's zlib (Chromium's fork) as WebAssembly, rebuilt from the Node release source; needs `WASI_SDK_PATH` ([`src/shim/zlib/README.md`](src/shim/zlib/README.md)) |
 | `ORIVON_WRITE_BROTLI_ENGINE=1` | `src/shim/brotli/engine.generated.ts`, the Brotli library as WebAssembly, rebuilt from its C sources; needs `WASI_SDK_PATH` and `BROTLI_SRC` ([`src/shim/brotli/README.md`](src/shim/brotli/README.md)) |
+| `ORIVON_WRITE_LINUX_ANSWERS=1` | `src/shim/fs/tests/cased-names-linux.generated.ts`, what Node on Linux says to the programs of `cased-names.test.ts`, for the systems whose disks fold case; on Linux alone |
 | `node scripts/build-support.ts` | the `electron.*` modules and `missing.electron` of `src/shim/support.json`, from `src/shim-electron/support-rows.ts` (`npm run check:support`) |
 | `node scripts/electron-exports.mjs <electron.d.ts>` | `scripts/data/electron-dts-excerpt.txt`, the lines of the `electron.d.ts` of the Electron the shim follows that the script reads, and from it `src/shim-electron/generated/electron-exports.json` and `exports.ts` (`npm run check:electron-exports`) |
 | `node scripts/root-certificates.mjs` | `src/shim/net/root-certificates.generated.ts`, the list `tls.rootCertificates` holds in the Node that runs it (`npm run check:root-certificates`, which compares only under the Node release the file names) |

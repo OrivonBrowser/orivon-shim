@@ -1,20 +1,25 @@
 // A program sees Linux's rules for names whatever disk the browser is on. Here the disk refuses, words and allows what
 // Windows does, so that the rules are held on every system; on Windows itself the programs of files.test.ts hold them too.
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { rmdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import type { WasiFs } from '../../wasi/context.js'
+import { servedFilesFs } from '../../worker/served-files-fs.js'
 import { Oflags } from '../../wasi/preview1/flags.js'
 import type { Call, OpenFile } from '../kernel/types.js'
 import { errnoIn, errnoOf, type ErrnoName } from '../kernel/vfs/errno.js'
 import { withLinuxNames } from '../kernel/vfs/linux-names.js'
-import { makeDirectory, renamePath } from '../kernel/vfs/names.js'
+import { makeDirectory, removeDirectory, renamePath } from '../kernel/vfs/names.js'
 import { openPath } from '../kernel/vfs/open.js'
+import { heardChange } from '../kernel/vfs/seen.js'
 import { Vfs } from '../kernel/vfs/vfs.js'
 
 let disk: RealDiskFs | undefined
 
 afterEach(async () => {
+  vi.unstubAllGlobals()
   await disk?.cleanup()
   disk = undefined
 })
@@ -90,6 +95,43 @@ describe('names on a disk of Windows', () => {
     await expect(vfs.stat('/', '/f/x/y', true, undefined)).rejects.toSatisfy(refusal('ENOTDIR'))
     await expect(makeDirectory(vfs, undefined, '/', '/f/x')).rejects.toSatisfy(refusal('ENOTDIR'))
     await expect(open(vfs, '/none/x')).rejects.toSatisfy(refusal('ENOENT'))
+  })
+
+  it('a look answered without a call leaves a path through a file to be asked, and says ENOENT of one through nothing', async () => {
+    disk = await createRealDiskFs()
+    vi.stubGlobal('navigator', { platform: 'Win32', locks: navigator.locks })
+    const vfs = new Vfs(servedFilesFs({ ...disk.orivon.fs, ...windowsDisk(disk.orivon.fs) }, [{ path: 'shipped/a/x.js', bytes: new Uint8Array(1) }], '.'))
+    const call = { process: { env: [], cwd: '/' } } as unknown as Call
+    await makeDirectory(vfs, undefined, '/', '/d')
+    await put(vfs, '/d/f', 'x')
+    // What the site ships files in is a folder, asked about or not.
+    await expect(vfs.stat('/', '/shipped/a/none', true, undefined)).rejects.toSatisfy(refusal('ENOENT'))
+    expect(vfs.glance('/', '/shipped/other', call)).toBeNull()
+    for (const [path, name, known] of [['/d/f/x', 'ENOTDIR', undefined], ['/d/f/x/y', 'ENOTDIR', undefined], ['/d/none', 'ENOENT', null], ['/d/none/x', 'ENOENT', null],
+      ['/shipped/none', 'ENOENT', null], ['/shipped/a/none/x', 'ENOENT', null], ['/shipped/a/x.js/x', 'ENOTDIR', undefined]] as const) {
+      await expect(vfs.stat('/', path, true, undefined)).rejects.toSatisfy(refusal(name))
+      expect(vfs.glance('/', path, call), path).toBe(known)
+    }
+  })
+
+  it('a file where a folder was is no folder any more, whoever removed that and however', async () => {
+    disk = await createRealDiskFs()
+    const { root } = disk
+    vi.stubGlobal('navigator', { platform: 'Win32', locks: navigator.locks })
+    // A browser that removes an empty folder in one step.
+    const vfs = new Vfs({ ...disk.orivon.fs, ...windowsDisk(disk.orivon.fs), rmdir: async (path: string) => { await rmdir(join(root, path)) } } as never)
+    for (const folder of ['/d', '/e']) {
+      await makeDirectory(vfs, undefined, '/', folder)
+      await expect(open(vfs, `${folder}/x`)).rejects.toSatisfy(refusal('ENOENT'))
+    }
+    await removeDirectory(vfs, undefined, '/', '/d')
+    await put(vfs, '/d', 'a file')
+    await expect(open(vfs, '/d/x')).rejects.toSatisfy(refusal('ENOTDIR'))
+    await rmdir(join(root, 'e'))
+    await writeFile(join(root, 'e'), 'another program\'s')
+    vfs.forget('e')
+    heardChange()
+    await expect(open(vfs, '/e/x')).rejects.toSatisfy(refusal('ENOTDIR'))
   })
 
   it('files that are not there cost one call each, once their folder is known', async () => {

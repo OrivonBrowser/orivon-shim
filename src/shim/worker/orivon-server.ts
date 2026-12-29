@@ -19,6 +19,7 @@ import { servePicked } from './served-picks.js'
 import type { PickCalls } from './symbols.js'
 import { isWritableDescriptor, relayWritable, type Relayed, type WritableDescriptor, type Written } from './relayed-writable.js'
 import { pageLane } from './datagram-lane.js'
+import { NAMES_OF, nameClock, nameClockIfAny, pathsChanged } from './name-clock.js'
 import type { UdpSocket } from '../../contracts/handles.js'
 import { CALL_BY, LATE, NOTICES, ReplyWriter, STORE_CHANGE, STORE_SHARED, type SharesNames, encodeReply } from './sync-channel.js'
 
@@ -50,7 +51,7 @@ export type CallBody =
   | { readonly storeChange: unknown }
 
 /** `abandonable`: the Worker's call carried an AbortSignal, which cannot cross the port; a later `{ abandon: id }` stands for its abort (ADR-0071). */
-export type CallRequest = CallBody & { readonly id: number, readonly sync?: true, readonly abandonable?: true, /** Not to be made after this time (CALL_BY). */ readonly by?: number, /** STORE_SHARED, as the Worker knows it. */ readonly shared?: true, /** The file opened keeps its name while it is used (by-name.ts). */ readonly byName?: true }
+export type CallRequest = CallBody & { readonly id: number, readonly sync?: true, readonly abandonable?: true, /** Not to be made after this time (CALL_BY). */ readonly by?: number, /** The realm whose memory of names follows this call by itself (NAMES_OF). */ readonly namesOf?: string, /** STORE_SHARED, as the Worker knows it. */ readonly shared?: true, /** The file opened keeps its name while it is used (by-name.ts). */ readonly byName?: true }
 
 /** Everything call() dispatches through target() -- CallRequest minus the variants that are no orivon.* call, and the awaited one, which it answers from `awaiting`. */
 type OrivonCallRequest = Exclude<CallRequest, { readonly spawnSync: unknown } | { readonly storeChange: unknown } | { readonly awaited: string }>
@@ -73,6 +74,8 @@ export type Request =
   | { readonly abandon: number }
   | { readonly syncBuffer: SharedArrayBuffer }
   | { readonly syncMore: true }
+  /** The cells of a realm that remembers names of files (name-clock.ts). */
+  | { readonly names: { readonly id: string, readonly cells: Int32Array } }
   /** The next request is in the thread's memory (`PageMail`), where a page that is waiting reads it too. */
   | { readonly 'orivon.req': true }
 
@@ -278,6 +281,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
   let replies: ReplyWriter | undefined
   let nextId = 1
   let disposed = false
+  const clocks = new Set<string>()
 
   const post = (message: ServerMessage, transfer: Transferable[] = []): void => { port.postMessage(message, transfer) }
   listen()
@@ -427,6 +431,21 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
     return further === undefined ? run() : further(by, run)
   }
 
+  /** `run`, a call of the Worker's or of one it serves, made for that one: whoever counts the changes to names leaves it out. */
+  const forWhom = (request: CallRequest, run: () => unknown): unknown => {
+    const further = request.namesOf === undefined ? undefined : (orivon as { [NAMES_OF]?: (id: string | undefined, run: () => unknown) => unknown })[NAMES_OF]
+    return further === undefined ? run() : further(request.namesOf, run)
+  }
+  /** What the other realms remember of the names this call changed is old. */
+  const countNames = (request: CallRequest, failed: boolean): void => {
+    const clock = 'path' in request && request.path[0] === 'fs' ? nameClockIfAny() : undefined
+    if (clock === undefined || clock.served || !('path' in request)) return
+    // A tree may be gone in part.
+    if (failed && request.path[1] !== 'rm') return
+    const paths = pathsChanged(request.path[1], request.args)
+    if (paths.length > 0) clock.changed(paths, request.namesOf)
+  }
+
   const call = async (request: CallRequest): Promise<void> => {
     const sync = request.sync === true
     if (request.shared === true && !heard) hear()
@@ -471,13 +490,14 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
           args[0] = { ...args[0], signal: controller.signal }
         }
         try {
-          value = held ? fn : await inTime(request.by, () => (fn as (...args: unknown[]) => unknown).apply(self, args))
+          value = held ? fn : await inTime(request.by, () => forWhom(request, () => (fn as (...args: unknown[]) => unknown).apply(self, args)))
         } catch (error) {
           if (!('method' in request) || !outgrown(request.handle, error)) throw error
           value = await inTime(request.by, () => (target(request).fn as (...args: unknown[]) => unknown)(...args))
         } finally {
           abandoning.delete(request.id)
         }
+        countNames(request, false)
       }
       // A Worker's port carries no async iterator: the stream is ended at once, so the page that answers it is not left waiting for reads.
       if (isCodeStream(value)) {
@@ -503,6 +523,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
       }
       reply = { id: request.id, ok: true, value: encoded, ...sharing() }
     } catch (error) {
+      countNames(request, true)
       reply = { id: request.id, ok: false, error: wireErrorOf(error), ...sharing() }
     }
     looking.delete(request.id)
@@ -545,6 +566,10 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
     else if ('abandon' in request) abandoning.get(request.abandon)?.abort()
     else if ('syncBuffer' in request) replies = channelOf(request.syncBuffer)
     else if ('syncMore' in request) replies?.more()
+    else if ('names' in request) {
+      nameClock().hold(request.names.id, request.names.cells)
+      clocks.add(request.names.id)
+    }
     // A thread's file is opened through the page's blocking `fs` where the page may wait on the thread: a file opened
     // the other way needs the event loop for every later write and close, which a waiting page holds (`thread-stream`
     // ends its thread from the program's `exit`, and waits for the file to close).
@@ -652,6 +677,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
       if (isTooLarge(error)) return false
       reply = { id: request.id, ok: false, error: wireErrorOf(error) }
     }
+    countNames(request, !reply.ok)
     if (request.sync === true) replies?.send(encodeSync(reply))
     else post(reply)
     if ('handle' in request && request.method === 'close') {
@@ -682,6 +708,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
   return {
     dispose: async () => {
       disposed = true
+      for (const id of clocks) nameClockIfAny()?.drop(id)
       stopWaiting?.()
       port.onmessage = null
       port.close()

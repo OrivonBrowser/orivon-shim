@@ -10,6 +10,7 @@ the preview1 host (`../wasi/`). It translates; it holds no authority.
 |---|---|
 | `abi.ts`, `channel.ts`, `messages.ts`, `module-info.ts` | What the kernel and a guest share: the calls a program imports, the shared block a thread asks over, the messages between Workers, and what a module's bytes say about it |
 | `wasm-code.ts` | A module's code read instruction by instruction, and the pieces to write it again: what the two rewriters share |
+| `code-metadata.ts` | The sections of a module that name instructions by their place (branch hints), moved with what a rewriter moves |
 | `arena/` | The memory a family of programs shares: where it lies, and a module rewritten to reach it |
 | `kernel/shared/` | Which parts of it each process has mapped: anonymous memory, files, System V segments, robust locks |
 | `memory-bounds.ts` | A module rewritten so that a thread sees what another thread grew |
@@ -17,10 +18,12 @@ the preview1 host (`../wasi/`). It translates; it holds no authority.
 | `call-casts.ts`, `casts-stubs.ts`, `casts-table.ts`, `casts-choice.ts`, `casts-late.ts` | A module rewritten so that a call through a pointer of another type runs as on Linux, unless its first program is started with `ORIVON_CALL_CASTS=0`. The likeliest callees of each call have a branch in the module; any other is converted by a small module the host makes at the first such call and keeps |
 | `arena/null-checks.ts` | A module rewritten, when its first program is started with `ORIVON_NULL_CHECKS=1`, so that a read or write below address 1024 is SIGSEGV; its handler may leave by `siglongjmp`, which a handler of an engine trap can only in a build with fork |
 | `preempt-checks.ts`, `preempt-marked.ts`, `counted-loops.ts` | A module rewritten, when it arms a timer, or its first program is started in a terminal or with `ORIVON_PREEMPT=1`, so that a thread that only computes takes its signals at the head of its loops |
-| `programs/` | The files a site gets when a program asks for what it does not ship: dash, toybox and DejaVu Sans, compressed, with their licences and `commands.json` (which names they answer to). `NOTICE` says which versions they are, where their source is and what differs from it |
+| `programs/` | The files a site gets when a program asks for what it does not ship: dash, toybox, `stty` (its source beside it) and DejaVu Sans, compressed, with their licences and `commands.json` (which names they answer to). `NOTICE` says which versions they are, where their source is and what differs from it |
 | `errno.ts`, `signal-names.ts` | The errno numbers, and the signal names `child_process` reports |
 | `ipc-descriptor.ts` | The number of a program's stream to who runs it, below |
 | `shared-reads.ts` | Which descriptors are files of the site a thread reads by itself, and where each is read next |
+| `shipped-names.ts` | Every name the site ships in one block of shared memory, by which a thread looks for itself |
+| `names-known.ts` | The names of a folder the site ships, as a thread was told them, and the count that says whether they still hold |
 | `shared-bytes.ts` | The bytes of a site's file held once for a page and its programs' Workers, and a buffer given back before an engine collects |
 | `collect.ts` | The allocation that makes an isolate collect, which the kernel and a guest both use |
 | `kernel/input/` | The input devices the page serves, below |
@@ -40,7 +43,7 @@ the preview1 host (`../wasi/`). It translates; it holds no authority.
 |---|---|
 | `orivon_32v1.syscall(number: i32, a .. f: i64) -> i64` | What a program asks of Linux that WASIX has no function for, by Linux's asm-generic number. Answers 0 or more, or minus an errno as `errno.h` numbers it; an unknown number is `-ENOSYS`, told once for each program |
 | `orivon_32v1.intl(op: i32, handle: i32, in: i32, in_length: i32, out: i32, out_length: i32) -> i32` | The `Intl` of the engine that runs the program, for one that brings a JavaScript engine without its own. Answered in the thread that asks (`guest/local/intl.ts`, which says how a text and an error come back); what can be asked is a fixed list of numbers (`intl-services.ts`), never a name. It also gives the local time of a `Date`: the C library here knows no time zone |
-| `orivon_32v1.code_slots(count: i32) -> i32`, `code_fill(first: i32, count: i32, function: i32) -> i32`, `code_install(bytes: i32, length: i32, imports: i32, import_count: i32, slots: i32, slot_count: i32) -> i32` | WebAssembly a program writes while it runs, below |
+| `orivon_32v1.code_slots(count: i32) -> i32`, `code_fill(first: i32, count: i32, function: i32) -> i32`, `code_install(bytes: i32, length: i32, imports: i32, import_count: i32, slots: i32, slot_count: i32) -> i32`, `code_keep(bytes: i32, length: i32) -> i32` | WebAssembly a program writes while it runs, below |
 
 A program that imports a function this host lacks still starts, and ends if it calls it. So it asks the number 1000000 first, Orivon's own and not
 Linux's: the sum of the bits of what the host has (`kernel/calls/linux-own.ts`). This table is the one place where a bit is given out, and
@@ -52,8 +55,9 @@ Linux's: the sum of the bits of what the host has (`kernel/calls/linux-own.ts`).
 | 2 | `preempt` |
 | 4 | `dl_modules`, `dl_address`, `dl_next` |
 | 8 | `code_slots`, `code_fill`, `code_install` |
-| 16 | Taken, and never answered by this host |
+| 16 | `code_keep`, and imports from the module `"x"` in the code a program writes |
 | 32 | The calls 10025 to 10029: it follows the files a program maps in its own memory |
+| 64 | The call 10200 |
 
 `kernel/calls/linux.ts` holds the table of numbers. A part adds numbers in a file of its own, a `LinuxCalls` it lists in `TABLES`.
 
@@ -61,7 +65,9 @@ Linux's: the sum of the bits of what the host has (`kernel/calls/linux-own.ts`).
 |---|---|
 | 99, 194 to 197, 10020 to 10024 | Robust lists, `shmget` and its kind, and the C library's shared `mmap` |
 | 10025 to 10029 | What the C library maps of a file in a program's own memory: mapped, moved, given back, `msync`, `mprotect` (`kernel/shared/followed.ts`) |
-| 10030 `(fd, address, length, offset, flags)`, 10031 `(address, length, mode)`; 10025 and 10026 are the same two from a program linked before them, told from the row above by their arguments | A memfd the C library holds in the program's own memory: where it lies, and that it lies there no more. `munmap` waits for a server that is behind before it takes the library's lock (`mode` 1), then unmaps without waiting (2) |
+| 10030 `(fd, address, length, offset, flags)`, 10031 `(address, length, mode)`; 10025 and 10026 are the same two from a program linked before them, told from the row above by their arguments: a first one of 65536 or more is an address and so that row, as is a third one of 10026 above 2 | A memfd the C library holds in the program's own memory: where it lies, and that it lies there no more. `munmap` waits for a server that is behind before it takes the library's lock (`mode` 1), then unmaps without waiting (2) |
+| 10040 `(handle)` | `dlclose`: a library closed as often as it was opened is loaded anew by the next `dlopen` of its path (`kernel/calls/libraries.ts`) |
+| 10200 `(path, buffer, room)` | A file the site ships, read whole: how many bytes it has, all of them in the buffer where there is room for them. Answered by the thread, and by ENOSYS where the site ships none: a program then opens the file |
 | 25 `fcntl` | `F_GETLK`, `F_SETLK`, `F_SETLKW` (5, 6, 7) and `F_OFD_*` (36, 37, 38), with the sysroot's `struct flock`; the signal owner commands, leases, `F_NOTIFY`, pipe sizes and write-life hints |
 | 26 to 28, inotify | Every change made through the family; through the `watch` option, those the page, its Workers and the site's other tabs make; and in what the person picked, by looking every two seconds (`kernel/events/`) |
 | 73 `ppoll` | With the C library's poll bits; it swaps signal masks itself |
@@ -103,16 +109,34 @@ function table (`guest/local/code.ts`). An answer below zero is minus an errno, 
   A thread's table gets reserved slots when `code_fill` or `code_install` names them: an engine takes some 20 bytes for each slot in
   every thread, and most threads of such a program use none. A module that writes to slots by itself (an element segment,
   `table.fill`) has the last of them named first, by a `code_fill`; else it is instantiated twice where the table is still short.
-  A forked child, and an asyncify build whose first shared mapping starts it again, has the slots and none of what was in them.
-- The module imports from `"e"` alone: `"m"` the memory, `"t"` the table, and `"0"`, `"1"`, ... what the thread's table holds at the
+  A forked child, and an asyncify build whose first shared mapping starts it again, has the slots and none of what was in them, nor what was kept.
+- From `"e"` the module imports `"m"` the memory, `"t"` the table, and `"0"`, `"1"`, ... what the thread's table holds at the
   slots listed. A refused module changes no slot.
+- From `"x"` it imports by name what the program exports (functions, globals, tables, tags) and, exported or not, its `memory`,
+  `__indirect_function_table` and `__stack_pointer`; and what kept modules export. The latest kept goes first, then the program.
+  A name nobody exports is EINVAL, and the console line says which.
+- `code_keep` compiles a module and keeps its exports under `"x"`, in the calling thread, for as long as it runs; it puts nothing in the
+  function table. It makes what a compiler of C cannot declare: a table of one function type, whose calls the engine does not
+  check, a global, a tag. Its own imports are as an installed module's, without the numbers. One that is refused keeps nothing.
+- A module may put its functions in tables itself, by a segment or in its start function, and is then installed with no slots.
+  The host does not look into tables a program or a kept module makes. A slot of the function table (`"t"`) is to be given a
+  function of another type through `code_install` or `code_fill`, which tell the calls that convert (`call-casts.ts`).
 
-What holds for made code, each by `tests/code-install.test.ts`:
+A program exports a global, a table or a tag that its assembler declares when it is linked with `--export=<name>`. In a program that
+loads libraries, an exported datum is its place from the program's own start, as its module has it, and not an address.
+
+**A module may be rewritten before it is compiled**: its atomics, `memory.fill` and `memory.copy` become calls, so what follows
+them in a function moves. Nothing a program can see depends on that: no index changes, and a position in the code is told to nobody but in the
+text of an engine's stack. What a program knows of places in its code is about its own copy of the bytes. The sections `metadata.code.*`, which name
+instructions by their place, are moved along; a program's own are left out where another rewriter (`call-casts.ts`, `preempt-checks.ts`,
+`null-checks.ts`) moved its code.
+
+What holds for made code, each by `tests/code-install.test.ts` or `tests/code-keep.test.ts`:
 
 | | |
 |---|---|
 | A call into it, and from it into the program | WebAssembly calls WebAssembly, with no JavaScript between: a context may switch below it, be it, or be made in it, a `longjmp` in the exceptions builds passes through it, and it may be a signal handler |
-| A signal | A handler may install. No signal is taken inside `code_fill` or `code_install`. A loop in made code is not given the checks of `preempt-checks.ts`: it takes a signal where it calls the program |
+| A signal | A handler may install. No signal is taken inside `code_fill`, `code_install` or `code_keep`. A loop in made code is not given the checks of `preempt-checks.ts`: it takes a signal where it calls the program |
 | Calls through a pointer of another type | The program's calls of made code convert as its other calls do, and a slot that is given a function of another type is looked at again. A `call_indirect` in made code is run as written: rewriting it would cost each small module a cache of its own, and what writes the code knows the callee's type |
 | Memory another thread grew; memory shared with other programs | Followed and reached, as in the program itself |
 | A start function | Runs, below a JavaScript frame: a context switch in it answers ENOTSUP |
@@ -120,22 +144,31 @@ What holds for made code, each by `tests/code-install.test.ts`:
 
 A page compiles it wherever it compiles the program: under a `script-src` with `'wasm-unsafe-eval'`, in the thread's Worker, where no size is refused.
 
-One install, on a 4-core server, the middle of 5,000 (of 500 for the large), with six imports:
+One install, the middle of 5,000 (of 300 to 500 for the large), on 4 cores that others kept busy, and how much of it is the engine's
+own `Module` and `Instance`. The larger ones have some 60 types, seven globals, three tables, a tag and branch hints.
 
-| The module | Node 24 | Chromium 159 |
-|---|---|---|
-| 216 bytes | 0.03 ms | 0.06 ms |
-| 205 bytes with an atomic, which is rewritten | 0.07 ms | 0.07 ms |
-| 20 KB | 0.12 ms | 0.14 ms |
-| 20 KB with an atomic | 0.21 ms | 0.22 ms |
+| The module | Node 24 | of it the engine | Chromium 159 | of it the engine |
+|---|---|---|---|---|
+| 192 bytes | 0.08 ms | 0.06 ms | 0.08 ms | 0.07 ms |
+| 191 bytes with an atomic, which is rewritten | 0.11 ms | 0.08 ms | 0.11 ms | 0.09 ms |
+| 1.5 KB | 0.14 ms | 0.12 ms | 0.12 ms | 0.10 ms |
+| 1.5 KB with an atomic | 0.19 ms | 0.14 ms | 0.23 ms | 0.18 ms |
+| 20 KB | 0.15 ms | 0.12 ms | 0.30 ms | 0.26 ms |
+| 20 KB with an atomic | 0.36 ms | 0.25 ms | 0.42 ms | 0.29 ms |
+| 64 functions in 36 KB | 0.34 ms | 0.29 ms | 0.48 ms | 0.41 ms |
+| 64 functions in 36 KB, an atomic in each | 0.55 ms | 0.34 ms | 0.71 ms | 0.47 ms |
 
-An engine compiles a function when it is first called (0.01 ms, 0.1 ms for 20 KB). Many functions in one module cost less than a module for each.
+An engine compiles a function when it is first called. Many functions in one module cost far less than a module for each. Code whose slots were
+given to other code goes: 20,000 installs in 100 places left 1 MB. A module of 1.5 KB that stays takes 4 KB in Node and 6 KB in Chromium.
 
 ## Files the host makes up
 
 `kernel/vfs/made/` answers `/proc` and `/sys`, which are the host's alone, and `/etc`, `/usr`, `/var` and `/run` behind
 the site's own files: a file the site ships always comes first, and nothing made up is written to the site's store. A
-made file's text is written when it is read. The one thing kept is `/etc/machine-id`, among the shim's own files.
+made file's text is written when it is read. `cmdline` and `environ` are read from the program's memory, so one it wrote over is gone
+from there too, and `io` counts what its reads and writes moved. A new name in `/sys`, mounted read-only, is `EROFS`, one in `/proc` `ENOENT`.
+What a program brings of its own below `/usr` (`spawn`'s `inPage`, [`../child-process/`](../child-process/README.md)) stands there too, in front of
+what is made up and behind the site's own (`made/brought.ts`), for its family alone. The one thing kept is `/etc/machine-id`, among the shim's own files.
 `/dev/fd` and `/dev/stdin`, `stdout`, `stderr` are links into `/proc/self/fd`, as on Linux (`kernel/vfs/places.ts`).
 The listing of `/` leaves out `orivon`, the folder above the site's files' other spelling, so a walk of the tree does
 not meet itself.
@@ -262,6 +295,16 @@ reached, and a socket bound to the loopback, or kept to it with `SO_BINDTODEVICE
 computer alone, and one kept to it by either option sends to this computer alone (`ENETUNREACH` to any other). A browser may open every address for the one asked: a TCP server is then given only the connections made to
 the address it bound, the others are closed as they arrive, and the console says the port is open on every address.
 
+## `localhost`
+
+It is 127.0.0.1 and, where the computer has IPv6, `::1`. Asked for both, the C library answers 127.0.0.1 first, so a
+server told to listen on `localhost` listens where a browser connects. Its `getaddrinfo` sorts by connecting a fresh
+datagram socket to each address at port 65535 and reading its source: `::1` is answered as from `::`
+(`kernel/sockets/udp.ts`), which puts it after IPv4. So `::1` comes second also where no name is given and for names under
+`localhost`, and a program that connects such a socket itself reads `::`. Where the browser says the computer has no IPv6,
+`::1` is on no card, in `/proc/net/if_inet6` or behind `localhost` in `/etc/hosts`; `/etc/hosts` keeps its
+`ip6-localhost` line, as Linux does.
+
 ## What the site's page adds
 
 Each member below is asked for in `kernel/browser-members.ts` or `kernel/family-resources.ts` alone, which finds out what the browser has; without it
@@ -272,12 +315,21 @@ the kernel does what it did before. Their names are provisional.
 | Listens or binds on `::` or `::1` | `family` (`'both'`, `'ipv6'`) on `listen` and `udpBind`; without it, IPv4 under any address, and UDP over IPv6 stays in the family |
 | Names an IPv4 address on an IPv6 socket (`::ffff:a.b.c.d`) | The IPv4 address, always: a site may reach it, and is refused it, exactly as when it is written short, and no IPv6 is needed |
 | Sets a TTL or hop limit and sends a datagram | `ttl` on that datagram, as it was at the send, applied where the socket says `datagramTtl` |
-| `getifaddrs`, netlink, `/proc/net` | `net.localAddresses()`; loopback alone where the page lacks it or the site may not ask, and one stand-in private address beside it where the page tells none though the computer is online (a tunnel, a proxy), so that a program does not take itself for offline (a datagram socket on the stand-in opens on every address; where the family holds the port on loopback, one socket then serves both). It gives no card names or prefix lengths, so every other address is on `eth0`, alone (32 or 128). Netlink also tells a default route on `eth0` for each version it has: without one libtorrent takes a private IPv4 card beside a global IPv6 address for a local network, and keeps its DHT off it |
+| `getifaddrs`, netlink, `/proc/net` | `net.localAddresses()`; loopback alone where the page lacks it or the site may not ask (`::1` only where the computer has IPv6), and one stand-in private address beside it where the page tells none though the computer is online (a tunnel, a proxy), so that a program does not take itself for offline (a datagram socket on the stand-in opens on every address; where the family holds the port on loopback, one socket then serves both). It gives no card names or prefix lengths, so every other address is on `eth0`, alone (32 or 128). Netlink also tells a default route on `eth0` for each version it has: without one libtorrent takes a private IPv4 card beside a global IPv6 address for a local network, and keeps its DHT off it |
 | Lists a folder | `readdir` with `kinds: true`, which spares a look at each entry for its type |
 | `rmdir` | `fs.rmdir`, one call for three |
 | Asks DNS for any record (`res_query`, its own resolver at 127.0.0.53) | `net.resolve({ hostname, type })`; its records are written into a DNS message that holds the answer section alone. Without it no name server answers |
+| Sends to a group while its own programs listen | Heard inside as on Linux: by the sockets of the port, once one of them joined the group on the card it was sent by (`lo`, or the one that reaches others) |
+| Binds a port under 1024 | Taken inside the family, as `/proc/sys/net/ipv4/ip_unprivileged_port_start` (0) says; the browser opens none outside |
 | Joins an IPv6 group | `joinGroup` on a socket opened with `family` `'ipv6'` or `'both'`; datagrams to a group leave by the default card |
 | Holds more than 64 programs, 512 threads or 256 MiB of shared memory | the `resources` grant, above the values of `app.undeclaredResources`, which also says the browser knows the declaration; without it a site keeps 1 GiB of shared memory |
+
+## What no page can do
+
+| What a program does | What it hears, and why |
+|---|---|
+| Sends urgent data: `send` with `MSG_OOB` | `EOPNOTSUPP`, and `recv` with it `EINVAL` as when none has come: `orivon.net` carries no urgent byte, and a connection inside the family is made the same way |
+| Sends a datagram to a port nobody listens on | Nothing: a connected socket gets no `ECONNREFUSED` and `MSG_ERRQUEUE` stays empty. `orivon.net` has no connected UDP socket, which is what would hear the refusal |
 
 ## Depends on, never imports
 
@@ -296,6 +348,13 @@ other way) or a `node:` module outside `tests/`.
   its number and arguments in the thread's channel, adds to a word there that the kernel waits on with
   `Atomics.waitAsync` (where there is none, it posts a message too), and blocks in `Atomics.wait`. The kernel reads the arguments, works, writes the program's memory, and stores the errno.
   It never blocks, so many calls are open at once.
+  Falling asleep and being woken take each side about 5 us, as long as most calls take to answer, so each first looks for the
+  other's next word for 20 us, where that has paid lately (`Looks` in `channel.ts`): one that waits long takes no processor time.
+  The kernel does not while another call waits for the site, whose answer it would hold up, and serves at most 16 calls of a thread before everything else has had a turn.
+- **An epoll** asks a TCP socket, a pipe or an event counter whether it is ready once that has said that it changed, not at every
+  wait (`tellsAll`, `kernel/waiting/epoll.ts`), so a wait costs what is ready and not how many connections there are. Where nothing
+  has changed since the last wait, one with no timeout is answered by the thread itself (`shared-reads.ts`): an
+  event loop that has work asks so at every turn.
 - **Workers wait ready** (`kernel/workers.ts`), since one takes some 15 ms to load and about 3 MB while it waits:
   none for a program that starts neither a thread nor a program, one for a program that starts programs, and five
   once a program imports `thread_spawn`. They are made one after another while the program goes on; where many threads
@@ -373,13 +432,23 @@ other way) or a `node:` module outside `tests/`.
   are collected. A kernel's Worker lingers 100 ms after its family has ended, since
   one that closes at once leaves its guests' Workers running.
 - **`dlsym` in a static program** finds what it exports (`--export-dynamic`): every thread puts those functions in the table in one order
-  before it runs (`guest/local/static-symbols.ts`). `dlopen` of a library answers that the program is linked statically.
+  before it runs (`guest/local/static-symbols.ts`).
+- **`dlopen` in a static program** loads the same libraries as any other (built `-shared`, with position independent code), by the same
+  linker (`guest/local/static-libraries.ts`). The program is linked with `--growable-table` and exports its table, `__stack_pointer`,
+  `__tls_base` and, if it uses `longjmp` or C++ exceptions, `__c_longjmp` and `__cpp_exception`; the C library of the `eh` build has no
+  `dlopen`, so it calls `wasix_32v1.dlopen` and `dlsym` itself. A library finds what the program exports, then what its datum `__orivon_symbols` lists:
+  `struct { unsigned functions, data; struct { const char *name; const void *address; } entries[]; }`, the functions and then the data, each
+  part sorted by name as `strcmp` has it; an address of 0 is a name the program has not. A list costs a thread nothing until it opens a library,
+  where each export costs every thread an object. A library's slots come after all the program had reserved (`code_slots`), and a thread that
+  starts has the libraries, and storage of its own for each, before it runs anything of the program.
 - **Libraries** (`dlopen`, and a program linked with shared libraries) are linked in each thread, over the shared
   memory and its own table (`guest/dynamic/`). The kernel finds and reads the files and keeps a record of what was
   placed where; every thread repeats it in order, so all agree. A change to a table waits until every other thread
-  that runs has repeated it, which a thread that only computes does at its next call. Nothing is ever unloaded. A guest also answers what a program asks about its modules
+  that runs has repeated it, which a thread that only computes does at its next call. Nothing is ever unloaded: a library that is closed
+  and opened again is loaded a second time. A guest also answers what a program asks about its modules
   (`orivon_32v1.dl_modules`, `dl_address`, `dl_next`: `dladdr`, `dl_iterate_phdr`, `RTLD_NEXT`), and what `LD_PRELOAD`
-  names is placed first and answers before the program.
+  names is placed first and answers before the program. A library finds the names of the program, of those opened with `RTLD_GLOBAL`, of
+  those it needs and its own: two that each have a function of one name do not get each other's.
   A program with both libraries and `fork` (the C library's forkpic build) keeps asyncify's state in one pair of
   globals the program exports and each library imports, so a stack is saved through any module's frames; a library
   built without it is refused. A forked child, and a program compiled again for shared memory, loads what its parent
@@ -419,10 +488,30 @@ other way) or a `node:` module outside `tests/`.
   message, a path looked up, a signal), or for 20 ms. The first 16 KiB of a file opened to be read are asked for with the
   open, and good for its first read for 500 ms, unless something came from outside, a lock was taken or a name was made or
   taken away, which is how programs that write one file take turns. A file that was only read is closed behind the program (what removes or renames a file waits for that).
-- **A file the site ships** of 32 KiB or more, opened to be read by the first program (one that cannot fork), is read without
+- **A name in a folder the site ships is looked up by the thread itself once it asked for two.** The kernel sends the rest of the folder's names beside
+  its answer, with what `stat` says of the site's (`names-known.ts`, `kernel/meta/tell-names.ts`, `guest/local/names.ts`): a program that loads a hundred modules
+  asks for a thousand names, most of them not there. All of it is good while one shared count stands still, which the kernel raises before and after every call that is
+  not known to leave names alone (`namesStay` in `kernel/vfs/fresh.ts`: a new call is not, until it is listed there), when it hears of a change, and for 500 ms at most from when the store was asked.
+  No folder is told of that holds a link, or that a kept mode closes, nor any while there are named pipes.
+- **What lies below the app's files and ships in shared memory is looked up by the thread, without the kernel** (`shipped-names.ts`, `guest/local/shipped.ts`): `stat`, `access`, the open of a name that is not there, and a file read whole
+  (10200). A shipped file never changes, so its answer always holds, but for one of which a mode, a date or a link is kept, which the kernel is asked about. That something is not there holds as long as the app has nothing of its own there: the kernel
+  stamps the folders it has seen, one stamp being good for every folder below it that the app has not, until the family changes a name in a shipped folder, anything arrives from outside (`fs/outside.ts`: a message, a socket's bytes, a change another realm tells), the store shows
+  that somebody else was at work (below), or 500 ms are over. A process whose PATH has a folder that goes with the working folder asks the kernel for every name that is not there. `tests/fixtures/names-model.c` is a random program that looks, changes and compares
+  with Linux: `tests/names-model.test.ts` runs it on this computer, `scripts/wasix-names.mjs` in Chromium. A name of the app's own, one that differs from a shipped one by the case of a letter, and one with other characters than letters, digits and `_.@+-` are the kernel's to answer.
+- **A file the site ships** that lies in shared memory (by itself from 32 KiB on, or in an archive of that size, however small it is), opened to be read by the first program (one that cannot fork), is read without
   the kernel: its bytes lie in shared memory, every thread is started with them, and `read`, `pread` and `lseek` copy and
   move by themselves (`shared-reads.ts`, `guest/local/reads.ts`). A block the kernel writes says which descriptors
   these are and holds each open file's position. Nobody watching such a file (inotify) hears of those reads.
+- **A small write there is room for** (16 KiB at most, to a TCP socket, a pipe or an event counter) is not
+  waited for: the thread leaves the bytes in its channel and goes on (`post` in `channel.ts`), as a write on Linux is done once
+  the kernel has them. The places in shared memory (`shared-reads.ts`, `kernel/placed.ts`) say how much each file takes. Nobody can
+  tell the difference: the kernel does every posted write, in the order they were posted, before it begins any other call or ends a
+  thread; a thread of any program that would answer by itself asks the kernel while one is under way; and none is posted while a file's
+  bytes are still on their way to the store. Each program has places of its own, and the child that borrows its parent's thread none.
+- **What there is to read of the connections an epoll names goes with its answer**, where it is 16 KiB at most, and the thread's next `read` of one takes it from
+  there (`offer` and `takeAhead` in `shared-reads.ts`, `ahead` in `kernel/sockets/tcp.ts`). It leaves the kernel the number of bytes, which the socket looks at before anything is done
+  with its input. Whatever is told of the socket meanwhile, a write under way, a read by anybody else and the end of the program end the offer: the kernel is asked then.
+  `tests/ahead-reads.test.ts` compares a random program with Linux, and counts every byte where many read at once.
 - **A write goes to the store before the call answers**, but for small ones that follow each other within 50 ms (1 KiB at
   most each, on a file that is not mapped, appended to or opened to be synced; `kernel/vfs/late-writes.ts`): the first
   goes as any other, and those after it are answered at once and go together, 5 ms later at most. They reach the store in
@@ -434,10 +523,18 @@ other way) or a `node:` module outside `tests/`.
 - **A call that names a path** costs one of the site's calls, so what was seen is remembered for up to 500 ms
   (`kernel/vfs/seen.ts`, `remember.ts`): what is at a path, the names in a folder, and that nothing is there. It follows
   every change the family makes and every change told by the shim, and is forgotten when anything from outside reaches
-  the family (input, a socket, a wait on the clock). A change made by someone who tells nobody (a file manager, a page
-  that writes with `orivon.fs` itself and sends no message) is seen within that time. An empty file, which may be a
-  link, is kept 20 ms only.
+  the family (input, a socket, a wait on the clock). An empty file, which may be a link, is kept 20 ms only.
+  A change made by someone who tells nobody (a file manager, a page that writes with `orivon.fs` itself and sends no
+  message) is seen within that time, and with it all that was changed before it as soon as the program can know of it: a
+  look, a listing or a read that finds what this family did not make (`Seen.answered`, `RegularFile.fetch`) makes all else
+  that was seen old, here and in every thread. So does a lock or a name that one alone gets to make or take away, where
+  another part of the app is there to give it (`othersExist` in `fs/notices.ts`). What is left: new bytes of a file whose date was looked at a moment before them are no sign yet; a lock given back by the
+  page's own `orivon.fs`, which no part of the app is told of, leaves what was seen up to 500 ms before it; and a mode or
+  a date that another program sets is in no disk, so it is known once its message is here, a moment later.
   The store of links is asked once for each empty file, by its time.
+- **A file the site ships** is in memory when the program runs, so a call that names one, reads it or closes it is answered in the
+  turn it is asked in (`Vfs.glance`, `openShipped`): the thread that asked is still looking for its answer then, and
+  need not be woken. A name that is missing in a folder that ships is known from the folder's list, without a call to the page.
 - **Open files** of the site hold one of the browser's handles each. The kernel opens until the browser refuses
   (`limit`: 100,000 handles, or 64 or 1,024 in an older one), then gives back the one idle longest and opens its file
   again by its path when next used (`kernel/vfs/handles.ts`). A file removed or replaced while open keeps its handle;
@@ -460,7 +557,9 @@ other way) or a `node:` module outside `tests/`.
   that cannot be given one is refused with ENOMEM, and the family goes on.
 - **Signals**: the C library keeps the handlers and masks; the kernel marks a signal pending, ends the wait with
   INTR and wakes a futex (`kernel/signals.ts`), and the guest runs the handler and decides what goes on
-  (`guest/local/signals.ts`). A library that says what it blocks has blocked signals queued here until a thread takes
+  (`guest/local/signals.ts`). One whose default action ends a program that does not handle it ends it at once, unless
+  the thread it is for, or every thread of the program, blocks it or one waits for it. A library that says what it
+  blocks has blocked signals queued here until a thread takes
   them; one that does not keeps them itself. A sleep over `thread_sleep` or a `poll_oneoff` of clocks alone runs the
   handler and sleeps on, as under Wasmer, since an older library cannot hear EINTR; one over the `syscall` import ends
   with it. A wait that also watches a file answers INTR. A child of a program that handles signals is not ready for
@@ -468,7 +567,8 @@ other way) or a `node:` module outside `tests/`.
   child's for its exec (`kernel/early-signals.ts`). A vfork parent takes nothing on the thread it lent until its library
   says it has its actions and mask back, which is after the exec or exit answers (`kernel/lend.ts`).
 - **Crashes**: a trap is the signal Linux raises for the same fault; the program's handler runs once and the program
-  ends by it (`guest/crash.ts`). A program's stack lies below its data (the toolchain's linker, and the host for one
+  ends by it (`guest/crash.ts`). Where that handler ends the program by the same signal, a line on the console says where
+  the trap was, as the system's log does on Linux: the program itself then says nothing of it. A program's stack lies below its data (the toolchain's linker, and the host for one
   that loads libraries), so running out of it traps: the handler gets room at the bottom of the same stack, and in a
   build with fork may leave by `siglongjmp`. The stack of another thread lies in the heap and has no guard. The site sends a signal with `child.kill`. A thread
   takes a signal at its next call. In a family whose first program is started in a terminal, and with a library that has
@@ -484,11 +584,14 @@ other way) or a `node:` module outside `tests/`.
   reaches the whole family, also from a program that left it; `kill(-1, s)` all of it but the caller; `kill(-n, s)` the
   family when `n` is its first program's number, else the living process `n` with what it started, whether or not `n`
   made a group; any other number is ESRCH.
+- **A program started again** from the same file, by its number, size and times, is neither read nor hashed again, and its
+  processes hold its bytes once (`kernel/programs/files.ts`); a file written in the last seconds always is.
 - **Without a terminal** descriptors 0, 1 and 2 are pipes as Node's `child_process` makes them on Linux, one end of a
   socket pair each: `isatty` says no, `fstat` a socket, and libuv a named pipe.
 - **The terminal** a site asks for (`spawn(..., { terminal })`) edits lines and echoes as a Unix one does
   (`kernel/terminal.ts`).
 - **Run it in plain Node**: `node scripts/wasix-run.mjs program.wasm` (`ORIVON_WASIX_TRACE=1` prints each call, `ORIVON_WASIX_COUNT=1` says how many of each there were). `--dir <folder>` makes a folder the program's `/`; a symbolic link in it that leads out of it is refused.
+  Files and devices at this script's descriptors 0, 1 and 2 are such to the program. `--tty` gives it a terminal with the modes of the one the script runs in.
   `--fd3` gives the program the two-way stream at descriptor 3 that a site's `stdio[3] = 'pipe'` does: it is descriptor 3 of the script.
 - **Publish it rewritten**: `node scripts/wasix-runnable.mjs program.wasm` does this host's rewriting (`kernel/programs/prepare.ts`)
   once, calls of another type included, and marks the module, which a start then compiles as it is. A program of 16 MB starts 0.15 to 0.45 s sooner.
@@ -504,7 +607,7 @@ In headless Chromium 152 (Electron 44), as numbers to judge a design change agai
 
 | What | Cost |
 |---|---|
-| A call to the kernel | 5 us with `Atomics.waitAsync`, 11 us by message |
+| A call to the kernel | 5 us with `Atomics.waitAsync`, 11 us by message; where it follows the last one closely 4 us with all a program does around it (`geteuid` in a loop, Chromium 151) |
 | A context switch | 0.2 us |
 | A first guest Worker; eight at once | 12 ms; 25 ms |
 | A thread created and joined | 0.6 ms (Wasmer 7.6.0: 0.5 ms) |

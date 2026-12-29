@@ -5,7 +5,7 @@ import type { Orivon } from '../../../../contracts/capability-api.js'
 import type { Datagram } from '../../../../contracts/handles.js'
 import type { SocketNet } from '../../../wasi-p2/addresses.js'
 import { parseAddress } from '../../../wasi-p2/addresses.js'
-import { loopbackPair } from '../../kernel/sockets/loopback.js'
+import { loopbackPair } from './loopback-pair.js'
 
 export interface FakeNet {
   readonly net: SocketNet

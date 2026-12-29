@@ -1,10 +1,11 @@
 // A page for the synchronous helper's tests: the page's seven synchronous calls over a real folder with the browser's
 // 2 MiB cap, and the helper's own file run in a second thread over that folder, so it goes on while this one spins.
 
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { open, readdir, stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { Worker } from 'node:worker_threads'
+import { removeSync } from '../../../tests/support/remove-sync.js'
 import type { FromWorker, ToWorker, WorkerLike } from '../../../worker/protocol.js'
 import { SYNCHRONOUS } from '../../../worker/sync-channel.js'
 
@@ -118,7 +119,7 @@ export function openPage (root: string, options: { readonly dies?: string, reado
     readdir: (path: string) => call('readdir', () => readdirSync(at(path))),
     rm: (path: string, opts?: { recursive?: boolean }) => call('rm', () => {
       if (opts?.recursive === true && entries(at(path)) > WALK) throw fail('limit', 'too large for a synchronous call')
-      rmSync(at(path), opts)
+      removeSync(at(path), opts?.recursive)
     }),
     rename: (from: string, to: string) => call('rename', () => { renameSync(at(from), at(to)) })
   }

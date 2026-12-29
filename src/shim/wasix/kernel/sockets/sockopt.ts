@@ -185,6 +185,7 @@ function buffer (name: number, receive: boolean): [string, Entry] {
       const value = Math.max(receive ? LEAST_RCV : LEAST_SND, 2 * Math.min(int() >>> 0, MOST_ASKED))
       socket.options.kept.set(key(SOL_SOCKET, name), value)
       socket.options.sizes.set(size, BigInt(value))
+      socket.resized(size)
     }
   }]
 }
@@ -382,6 +383,7 @@ const SOCKET_ENTRIES: ReadonlyArray<[string, Entry]> = [
       const value = asked === 0 ? 1 : asked < 0 ? 0x7fffffff : asked
       socket.options.kept.set(key(SOL_SOCKET, SO.RCVLOWAT), value)
       socket.options.sizes.set(Option.RECV_LOWAT, BigInt(value))
+      socket.resized(Option.RECV_LOWAT)
     }
   }),
   read(SOL_SOCKET, SO.SNDLOWAT, () => 1),

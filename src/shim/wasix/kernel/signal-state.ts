@@ -51,6 +51,8 @@ export interface ThreadSignals {
 export interface ProcessSignalState {
   /** Blocked by every thread, or waited for: whoever unblocks or waits takes it. */
   readonly queue: SignalInfo[]
+  /** The C library says what each thread blocks, so the mask it reports for the whole process is only its last caller's. */
+  saysMasks?: boolean
   /** SIGCHLD is ignored or has SA_NOCLDWAIT: a child that ends is gone at once. */
   reaps: boolean
   /** Set while an exec has no thread: what the new program's first one will block. */

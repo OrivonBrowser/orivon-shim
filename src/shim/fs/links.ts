@@ -12,6 +12,7 @@
 
 import { normalize } from 'path/posix'
 import { listenStore, onStore } from './notices.js'
+import { kept } from './outside.js'
 import { noteListed } from './records.js'
 import { dataIdOf, dataKeyOf, hardNames, keyOf, under } from './store-keys.js'
 import type { FileStat } from '../../contracts/handles.js'
@@ -140,6 +141,7 @@ export function take (change: Change): void {
   if (link !== undefined) {
     dead.delete(path)
     entries.set(path, { ...link, file: name })
+    kept(path)
     if (link.hard !== undefined && link.soft !== true) bytesMoved(path, dataKeyOf(link.hard))
   } else if (before?.file === name) {
     entries.delete(path)
@@ -191,6 +193,7 @@ export function replaceAll (found: ReadonlyArray<readonly [string, LinkEntry]>, 
   dead.clear()
   for (const [file, entry] of found) {
     entries.set(entry.path, { ...linkOf(entry), file })
+    kept(entry.path)
     if (entry.hard !== undefined && entry.soft !== true && before.get(entry.path)?.hard !== entry.hard) bytesMoved(entry.path, dataKeyOf(entry.hard))
   }
   known = state === undefined ? undefined : { gen: state.gen, seq: state.seq }
@@ -296,6 +299,9 @@ export function loadTableSync (): void {
   readStoreSync(twin)
 }
 
+/** Whether the tables are read and hold every change this realm was told of, so that a path call need not wait for them. */
+export const linksAreRead = (): boolean => loaded && !behind
+
 /** Whether this realm knows of any link: with none, resolving a path costs nothing. */
 export function hasLinks (): boolean {
   return entries.size > 0
@@ -384,6 +390,18 @@ export function symbolicNames (key: string): { readonly identity: string, readon
 
 /** Whether the store holds an entry for `key` itself, a symbolic link or a name of a hard link. */
 export const hasEntry = (key: string): boolean => entries.has(key) || dead.has(key)
+
+/** The folders that hold a name of an entry, as the tables were at `version`. */
+let holders: { readonly version: number, readonly folders: ReadonlySet<string> } | undefined
+
+/** Whether an entry of this realm has its name in the folder `key`, or is `key`, or a folder it is in. */
+export function linksIn (key: string): boolean {
+  if (entries.size + dead.size === 0) return false
+  if (holders?.version !== version) holders = { version, folders: new Set([...entries.keys(), ...dead.keys()].map((name) => name.slice(0, Math.max(0, name.lastIndexOf('/'))))) }
+  if (holders.folders.has(key)) return true
+  for (let end = key.indexOf('/'); end !== -1; end = key.indexOf('/', end + 1)) if (hasEntry(key.slice(0, end))) return true
+  return hasEntry(key)
+}
 
 /** Whether this realm holds an entry at `key` or anything inside it. */
 export function touchesLinks (key: string): boolean {

@@ -10,11 +10,17 @@ import type { Vfs } from '../../kernel/vfs/vfs.js'
 
 async function realm () {
   vi.resetModules()
-  const [names, open, vfs, create] = await Promise.all([
-    import('../../kernel/vfs/names.js'), import('../../kernel/vfs/open.js'), import('../../kernel/vfs/vfs.js'), import('../../kernel/meta/create.js')
+  const [names, open, vfs, create, record, seen, places, records] = await Promise.all([
+    import('../../kernel/vfs/names.js'), import('../../kernel/vfs/open.js'), import('../../kernel/vfs/vfs.js'), import('../../kernel/meta/create.js'),
+    import('../../kernel/meta/record.js'), import('../../kernel/vfs/seen.js'), import('../../kernel/vfs/places.js'), import('../../../fs/records.js')
   ])
   const { servedFilesFs } = await import('../../../worker/served-files-fs.js')
-  return { ...names, ...open, ...vfs, ...create, servedFilesFs }
+  const { answered } = await import('../../kernel/vfs/fresh.js')
+  const [{ arrived }, { refresh }, { useLinkFs }] = await Promise.all([import('../../../fs/outside.js'), import('../../../fs/links.js'), import('../../../fs/link-store.js')])
+  return {
+    ...names, ...open, ...vfs, ...create, servedFilesFs, answered, arrived, refresh, useLinkFs,
+    heardOutside: seen.heardOutside, changeRecord: record.changeRecord, flushRecords: records.flushRecords, recordedPaths: records.recordedPaths, namesTurn: seen.namesTurn, mountInMemory: places.mountInMemory
+  }
 }
 export type Kernel = Awaited<ReturnType<typeof realm>>
 
@@ -23,8 +29,8 @@ export type Before = (call: string) => Promise<void> | void
 
 export interface Site {
   readonly disk: RealDiskFs
-  /** A kernel of its own. With `shipped`, the files the site serves the program, by their paths. */
-  readonly family: (before?: Before, after?: Before, shipped?: Readonly<Record<string, string>>) => Promise<Vfs>
+  /** A kernel of its own. With `shipped`, the files the site serves the program, by their paths; `shared`: in shared memory, as an archive's. */
+  readonly family: (before?: Before, after?: Before, shipped?: Readonly<Record<string, string>>, shared?: boolean) => Promise<Vfs>
   readonly of: (vfs: Vfs) => Kernel
   readonly end: () => Promise<void>
 }
@@ -51,11 +57,20 @@ export async function site (): Promise<Site> {
   })
   return {
     disk,
-    family: async (before = () => {}, after = () => {}, shipped) => {
+    family: async (before = () => {}, after = () => {}, shipped, shared = false) => {
       const mine = await realm()
       const fs = store(before, after)
-      const files = Object.entries(shipped ?? {}).map(([path, text]) => ({ path, bytes: new TextEncoder().encode(text) }))
-      const vfs = new mine.Vfs(shipped === undefined ? fs : mine.servedFilesFs(fs, files, '.'))
+      const archive = shared ? new Uint8Array(new SharedArrayBuffer(1 << 17)) : undefined
+      let end = 0
+      const files = Object.entries(shipped ?? {}).map(([path, text]) => {
+        const bytes = new TextEncoder().encode(text)
+        archive?.set(bytes, end)
+        return { path, bytes: archive?.subarray(end, end += bytes.length) ?? bytes }
+      })
+      const over = shipped === undefined ? fs : mine.servedFilesFs(fs, files, '.')
+      const vfs = new mine.Vfs(over)
+      // The store of links is read by whoever asks about the first path; here the threads ask first.
+      if (shared) { mine.useLinkFs(over); await mine.refresh() }
       realms.set(vfs, mine)
       return vfs
     },

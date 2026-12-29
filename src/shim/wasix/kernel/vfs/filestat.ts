@@ -15,6 +15,8 @@ export interface FullFilestat extends Filestat {
   readonly rdev?: bigint
   /** A file the site serves: nothing changes it. */
   readonly readOnly?: true
+  /** The bytes, of a file the kernel holds whole: the same array each time, so what was compiled from it is found again. */
+  readonly whole?: () => Uint8Array
 }
 
 export const Filetypes = { CHARACTER_DEVICE: 2, DIRECTORY: 3, REGULAR_FILE: 4, SOCKET: 6, SYMBOLIC_LINK: 7 } as const

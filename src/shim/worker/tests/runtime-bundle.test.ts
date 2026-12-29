@@ -27,14 +27,14 @@ const SELF_LAUNCH = fileURLToPath(new URL('../launch-self.ts', import.meta.url))
 
 /**
  * The runtime starts the threads of the `worker_threads` and `child_process` modules a run-time `require` returns in
- * a thread from its own `blob:` URL, so inside its bundle `launch.js`, which holds the runtime's text, is `launch-self.ts`:
+ * a thread from its own `blob:` URL, so inside its bundle `launch.js` and `launch-wasix.js`, which hold the runtime's text, is `launch-self.ts`:
  * a bundle that held its own text would hold a copy of every earlier one.
  */
 function selfLaunch (): Plugin {
   return {
     name: 'worker-runtime-self-launch',
     setup (build) {
-      build.onResolve({ filter: /(^|\/)worker\/launch\.js$/ }, () => ({ path: SELF_LAUNCH }))
+      build.onResolve({ filter: /(^|\/)worker\/launch(-wasix)?\.js$/ }, () => ({ path: SELF_LAUNCH }))
     }
   }
 }
@@ -54,8 +54,8 @@ function packageFolders (inputs: readonly string[]): string[] {
 
 /**
  * The WASIX Worker runs the kernel and a WebAssembly program, no code of an app, so nothing there asks `path` to match a
- * glob, calls `buffer.transcode` or reads how Node itself was built (`process.config`, `process.moduleLoadList`, the flags
- * `NODE_OPTIONS` may hold): all of it stays out of a script the Worker parses before it runs.
+ * glob or for a Windows path (`path.win32`), calls `buffer.transcode` or reads how Node itself was built (`process.config`,
+ * `process.moduleLoadList`, the flags `NODE_OPTIONS` may hold): all of it stays out of a script the Worker parses before it runs.
  */
 function kernelAlone (): Plugin {
   return {
@@ -65,6 +65,12 @@ function kernelAlone (): Plugin {
       build.onLoad({ filter: /.*/, namespace: 'no-glob' }, () => ({ contents: 'export function matchGlobPattern () { throw new Error("no glob matching in the WASIX runtime") }', loader: 'js' }))
       build.onResolve({ filter: /(^|\/)buffer-transcode\.js$/ }, () => ({ path: 'buffer-transcode', namespace: 'no-transcode' }))
       build.onLoad({ filter: /.*/, namespace: 'no-transcode' }, () => ({ contents: 'export function createTranscode () { return () => { throw new Error("no buffer.transcode in the WASIX runtime") } }', loader: 'js' }))
+      build.onLoad({ filter: /[\\/]polyfills[\\/]path-node\.ts$/ }, ({ path }) => {
+        const text = readFileSync(path, 'utf8')
+        const methods = /^const win32Methods: [^\n]* = \{\n.*?^\}\n/ms
+        if (!methods.test(text)) throw new Error('path-node.ts names the methods of path.win32 otherwise')
+        return { contents: text.replace(methods, () => "const win32Methods = { format: _format.bind(null, '\\\\') } as unknown as Omit<PathFlavour, '_makeLong'>\n"), loader: 'ts' }
+      })
       build.onLoad({ filter: /[\\/]process-identity\.generated\.json$/ }, ({ path }) => {
         const recorded = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
         return { contents: JSON.stringify({ ...recorded, config: { target_defaults: {}, variables: {} }, moduleLoadList: [], allowedNodeEnvironmentFlags: [] }), loader: 'json' }
@@ -143,9 +149,19 @@ it('runtime-wasix.generated.json is the current bundle of runtime-wasix.ts, hold
   // In it: timers of a program's own, spare Workers, and 3 kB that make, at run time, the calls through a pointer of another type that no rewritten module foresaw;
   // 30 kB that follow the files a program maps in its own memory, and put code a program made in its table;
   // 2 kB for a connection that leaves from another port and netlink dumps asked as AF_PACKET; and 11 kB that join small writes
-  // and let threads read shipped files by themselves. A default route, a wide UDP socket beside a loopback one and a program served packed
-  // alone are another few hundred bytes. 2 kB, here and in a guest's script, let a thread on ARM write to memory another has just grown.
-  expect(source.length).toBeLessThan(1_278_000)
+  // and let threads read shipped files by themselves;
+  // and 5 kB that keep the exports of code a program made for its later code to import by name, and move what a module says of places in its code.
+  // A default route, a wide UDP socket beside a loopback one and a program served packed alone are another few hundred bytes.
+  // 10 kB bring a program's own files below /usr and its archives, look a project's folders up, and read a file of the site in several parts.
+  // 4 kB are the two ends of a connection inside a family and the bytes of a program that starts itself again; and 11 kB answer sooner: small writes
+  // nobody waits for, an epoll that asks only what changed, and a look for the next call before either side sleeps.
+  // 3 kB load libraries into a program linked statically, and 1 kB tells the page which servers its programs have.
+  // 6 kB answer calls on files that ship in the same turn, check a program by the sums of its pieces, and load a guest's Worker before the program is there.
+  // 4 kB tell a thread the names of a folder the site ships, and answer it from them; and 1 kB hands it what there is to read of a connection.
+  // 19 kB (the guest's script among them, which it holds) have a thread look up by itself every name the site ships.
+  // 15 kB keep names apart that differ by case only, on the disks of Windows and macOS (../../fs/cased-fs.ts).
+  // 2 kB, here and in a guest's script, let a thread on ARM write to memory another has just grown; and 1 kB has renames take turns on Windows.
+  expect(source.length).toBeLessThan(1_369_000)
 }, 30_000)
 
 it('runtime-wasix-window.generated.json is the current bundle of the window part, and holds none of the kernel it is put before', async () => {
@@ -165,7 +181,7 @@ it('runtime-wasix-window.generated.json is the current bundle of the window part
 it('holds no copy of its own text, and starts a thread nested in a thread from its own URL', async () => {
   const { source, inputs } = await bundle()
   expect(inputs.filter((input) => input.endsWith('runtime.generated.json'))).toEqual([])
-  expect(inputs.filter((input) => input.endsWith('worker/launch.ts'))).toEqual([])
+  expect(inputs.filter((input) => /worker\/(launch|launch-wasix|packed-script)\.ts$/.test(input))).toEqual([])
   expect(inputs.filter((input) => input.endsWith('worker/launch-self.ts'))).toHaveLength(1)
   expect(source).toContain('self.location.href')
 })

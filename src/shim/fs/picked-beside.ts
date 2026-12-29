@@ -5,6 +5,7 @@
 
 import type { FileHandle, FileStat } from '../../contracts/handles.js'
 import { guarded, fsError } from './paths.js'
+import { ownBytes } from './own-bytes.js'
 import { progress } from './progress.js'
 
 const CHUNK = 1024 * 1024
@@ -151,7 +152,7 @@ export async function copyOf (handle: FileHandle, size: number): Promise<Bytes> 
 async function put (handle: FileHandle, bytes: Bytes, from: number, to: number): Promise<void> {
   for (let at = from; at < to;) {
     const part = bytes.read(at, Math.min(CHUNK, to - at))
-    at += progress(await guarded(async () => await handle.write({ position: at, data: part })), part.length)
+    at += progress(await guarded(async () => await handle.write({ position: at, data: ownBytes(part) })), part.length)
   }
 }
 

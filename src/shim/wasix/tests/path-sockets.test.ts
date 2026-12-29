@@ -17,8 +17,8 @@ import { fixture } from './support/fixture.js'
 import { buildGuest } from './support/guest-bundle.mjs'
 import { runProgram, type RunResult } from './support/run-program.js'
 
-vi.mock('../../worker/launch.js', async (original) => ({
-  ...await original<typeof import('../../worker/launch.js')>(),
+vi.mock('../../worker/launch-wasix.js', async (original) => ({
+  ...await original<typeof import('../../worker/launch-wasix.js')>(),
   loadChildRuntime: () => undefined,
   createChildWorker: (await import('../../child-process/tests/support/program-site.js')).newKernel
 }))

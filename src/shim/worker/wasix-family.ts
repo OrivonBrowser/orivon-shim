@@ -16,6 +16,7 @@ import { createMemory } from '../wasix/kernel/process.js'
 import { terminalOf } from '../wasix/kernel/terminal.js'
 import { SIGKILL } from '../wasix/kernel/signals.js'
 import type { InputSource, Process, Program } from '../wasix/kernel/types.js'
+import type { Brought } from '../wasix/kernel/vfs/made/brought.js'
 import { signalName } from '../wasix/signal-names.js'
 import { OutputAcks, type ParentChannel } from './parent.js'
 import type { SpawnStart, StreamName } from './protocol.js'
@@ -42,6 +43,8 @@ export interface FamilyFrom {
   readonly net: SocketNet | undefined
   /** Descriptor 0; without it, the `stdin` messages. */
   readonly input?: InputSource | undefined
+  /** Files of the program's own outside the app's folder. */
+  readonly brought?: Brought | undefined
 }
 
 /** Listens to the parent from the moment it is made, so that nothing sent while the program is made ready is missed. */
@@ -93,16 +96,18 @@ export class Family {
   get #env (): string[] { return Object.entries(this.#start.env).map(([key, value]) => `${key}=${value}`) }
 
   /** Makes the kernel, on which nothing runs yet. */
-  open ({ fs, net, input }: FamilyFrom, wasm: typeof WebAssembly): RunningKernel {
+  open ({ fs, net, input, brought }: FamilyFrom, wasm: typeof WebAssembly): RunningKernel {
     const start = this.#start
     const { origin } = self.location
     return this.#kernel = createKernel({
       fs,
       net,
+      netNews: (news) => { this.#parent.post({ type: 'net-news', news }) },
       ...(start.sockets === undefined ? {} : { sockets: start.sockets }),
       ...(start.devices === undefined ? {} : { devices: start.devices }),
       createWorker: createGuestWorker,
       fetchFile: siteFiles(origin),
+      brought,
       // `.gz` is the name in the package's own folder, which a developer may copy to the site by hand.
       packagedFile: async (file) => {
         const at = `${start.programs ?? PROGRAMS_FOLDER}${file}`

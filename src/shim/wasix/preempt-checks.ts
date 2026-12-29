@@ -3,6 +3,7 @@
 // loop (but for those that only count, counted-loops.ts), and at the entry of functions that recurse with none. The kernel sets the word when it posts a signal; the
 // program then takes it there, as it does after a call. A module without the library's export is left as it came.
 
+import { withoutPlaces } from './code-metadata.js'
 import { Loops } from './counted-loops.js'
 import { Reader } from './module-info.js'
 import { blockType, extended, I32, importedFunctions, instruction, joined, leb, SECTION, type Section, sections, Unknown } from './wasm-code.js'
@@ -175,7 +176,7 @@ function question (word: number, point: number, state: number | undefined): numb
 }
 
 function rewrite (bytes: Uint8Array): Uint8Array {
-  const all = sections(bytes)
+  const all = withoutPlaces(bytes, sections(bytes))
   const find = (id: number): Section | undefined => all.find((entry) => entry.id === id)
   const [globals, exports, code] = [find(GLOBAL), find(SECTION.EXPORT), find(SECTION.CODE)]
   if (exports === undefined) return bytes

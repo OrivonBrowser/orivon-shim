@@ -24,6 +24,8 @@ export class Compiler {
   readonly #kept = new Recent<Promise<Compiled>>(MOST_KEPT, LIMITS.keptModuleBytes)
   /** A served program is the same bytes every time, so it is not hashed again: ten megabytes of it take milliseconds. */
   readonly #known = new WeakMap<Uint8Array, string>()
+  /** By digest, the bytes that a program of the family holds, for as long as one does. */
+  readonly #bytes = new Map<string, WeakRef<Uint8Array>>()
   readonly #wasm: typeof WebAssembly
 
   readonly #casts: boolean
@@ -54,6 +56,17 @@ export class Compiler {
       compiled.catch(() => { this.#kept.delete(kept) })
     }
     return await compiled
+  }
+
+  /** The bytes a program of the family holds that are these: a compiler that starts itself again holds one copy. `bytes` have been compiled here. */
+  held (bytes: Uint8Array): Uint8Array {
+    const key = this.#known.get(bytes)
+    if (key === undefined) return bytes
+    const held = this.#bytes.get(key)?.deref()
+    if (held !== undefined) return held
+    for (const [other, ref] of this.#bytes) if (ref.deref() === undefined) this.#bytes.delete(other)
+    this.#bytes.set(key, new WeakRef(bytes))
+    return bytes
   }
 
   /** Takes what was prepared for `bytes`, so that asking for them compiles nothing. */

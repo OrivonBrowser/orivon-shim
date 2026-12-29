@@ -1,5 +1,5 @@
-// The closures of a program linked statically, kept level across its threads through the kernel's record that a
-// program with libraries keeps (dynamic/log.ts). Only table slots and closures are in it here.
+// The table of a program linked statically, kept level across its threads through the kernel's record that a program with
+// libraries keeps (dynamic/log.ts): the slots it reserved, its closures, and the libraries it opened (libraries.ts beside this).
 
 import { Flag } from '../../channel.js'
 import type { AnyCallName } from '../../abi.js'
@@ -56,6 +56,11 @@ export class ClosureRecord {
           results: entry.results.map((code) => VALUE_TYPES[code] as ScalarKind)
         })
       } else if (entry.op === 'free') this.#guest.onClosureFree?.(entry.slot)
+      else if (entry.op !== 'nothing') {
+        // A library's slots come after all that were reserved before it.
+        this.reach(Infinity)
+        this.#guest.onLibrary?.(entry)
+      }
       this.#applied++
     }
   }
@@ -88,7 +93,7 @@ export class ClosureRecord {
 
   /** `count` new slots at the end of every thread's table; undefined when the table cannot grow. */
   reserve (count: number): number | undefined {
-    return this.#locked(() => {
+    return this.locked(() => {
       let base: number | undefined
       try {
         // Its own table shows whether an engine gives as many.
@@ -97,23 +102,24 @@ export class ClosureRecord {
       } catch (error) {
         if (!(error instanceof RangeError)) throw error
       }
-      if (base !== undefined) this.#entry('$dl_slots', count)
+      if (base !== undefined) this.entry('$dl_slots', count)
       return base
     })
   }
 
   publish (name: AnyCallName, ...args: number[]): number {
-    return this.#locked(() => this.#entry(name, ...args))
+    return this.locked(() => this.entry(name, ...args))
   }
 
   /** Records a change this thread already made, once every other thread that runs has repeated it. */
-  #entry (name: AnyCallName, ...args: number[]): number {
+  entry (name: AnyCallName, ...args: number[]): number {
     const errno = this.#guest.call(name, ...args)
     if (errno === 0) this.#applied++
     return errno
   }
 
-  #locked<T> (work: () => T): T {
+  /** Runs `work` while no other thread changes the record, with this thread level with it. */
+  locked<T> (work: () => T): T {
     this.#guest.call('$dl_lock')
     const busy = this.#busy
     this.#busy = true
@@ -136,6 +142,7 @@ export function closureRecordOf (guest: Guest): ClosureRecord {
   return record
 }
 
-/** Whether the program's imports say its table grows as it runs: for closures, or for code it makes (code.ts). */
-export const growsTable = (guest: Guest): boolean =>
-  guest.run.info.imports.some((entry) => entry.name === 'closure_allocate' || entry.name === 'code_slots')
+const GROWS = new Set(['closure_allocate', 'code_slots', 'dlopen'])
+
+/** Whether the program's imports say its table grows as it runs: for closures, for code it makes (code.ts), or for libraries. */
+export const growsTable = (guest: Guest): boolean => guest.run.info.imports.some((entry) => GROWS.has(entry.name))

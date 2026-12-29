@@ -12,7 +12,11 @@ export async function resolveName (net: FamilyNet, name: string): Promise<IpAddr
   if (literal !== undefined) return [literal]
   const lower = name.toLowerCase().replace(/\.$/, '')
   if (lower === 'localhost' || lower.endsWith('.localhost')) return [loopbackAddress(4), loopbackAddress(6)]
-  const found = await net.need().lookup({ hostname: name }).catch((error: unknown) => failWith(socketErrno(error)))
+  const found = await net.need().lookup({ hostname: name }).catch((error: unknown) => {
+    const errno = socketErrno(error)
+    net.told.failed('getaddrinfo', errno, lower)
+    return failWith(errno)
+  })
   return found.flatMap((entry) => {
     const address = parseAddress(entry.address)
     if (address === undefined) return []

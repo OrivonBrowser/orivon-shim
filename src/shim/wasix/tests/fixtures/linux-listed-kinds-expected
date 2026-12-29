@@ -1,0 +1,12 @@
+dir folder
+fifo fifo
+file file
+link link
+mode file
+sock socket
+dir folder
+fifo fifo
+file file
+link link
+mode file
+sock file

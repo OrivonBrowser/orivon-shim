@@ -78,6 +78,8 @@ export class Nodes {
   readonly #gone = new Map<string, number>()
   /** How many records lie inside each folder, so that only the removal of one that has some looks through them. */
   readonly #within = new Map<string, number>()
+  /** Where a new record begins to count changes: at no less than any that was forgotten, so that what was read under one never passes for what is there under the next. */
+  #counted = 0
 
   /** `fileAt` answers the path a name's bytes are under, which is the name itself but for a hard link's. */
   constructor (readonly fileAt: (key: string) => string = (key) => key) {
@@ -100,6 +102,11 @@ export class Nodes {
     return this.#byKey.get(this.fileAt(key))
   }
 
+  /** The changes of the file at `key`, as a record made for it now would count them. */
+  changesOf (key: string): number {
+    return this.find(key)?.changes ?? this.#counted
+  }
+
   /** The record of the file at `key`, made if it has none. */
   of (key: string): Node {
     return this.#recordOf(this.fileAt(key))
@@ -108,7 +115,7 @@ export class Nodes {
   #recordOf (key: string): Node {
     let node = this.#byKey.get(key)
     if (node === undefined) {
-      node = { ino: this.#freshIno(key), key, set: undefined, changes: 0, turn: Promise.resolve(), writes: new Writes(), opens: 0 }
+      node = { ino: this.#freshIno(key), key, set: undefined, changes: this.#counted, turn: Promise.resolve(), writes: new Writes(), opens: 0 }
       this.#add(key, node)
       this.#held.add(node.ino)
     }
@@ -158,6 +165,7 @@ export class Nodes {
   }
 
   #delete (key: string): void {
+    this.#counted = Math.max(this.#counted, this.#byKey.get(key)?.changes ?? 0)
     if (this.#byKey.delete(key)) this.#count(key, -1)
   }
 

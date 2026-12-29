@@ -4,6 +4,7 @@
 import { castHint } from '../call-casts.js'
 import type { Entry, FromGuest, Run, RunMessage } from '../messages.js'
 import { infoOfThread } from '../module-info.js'
+import { Flag } from '../channel.js'
 import { armCasts } from './casts.js'
 import { crashed } from './crash.js'
 import { instantiateDynamic } from './dynamic/index.js'
@@ -11,6 +12,7 @@ import { invokesOf, uncaught } from './exceptions.js'
 import { createGuest } from './guest.js'
 import { createLink, importObject } from './link.js'
 import { closureRecordOf, growsTable } from './local/closure-record.js'
+import { readyForLibraries } from './local/static-libraries.js'
 import { placeStaticExports } from './local/static-symbols.js'
 import { tableOf } from './local/functions.js'
 import { armPreemption, LeftStack } from './local/preempt.js'
@@ -44,7 +46,7 @@ class Crash {
 const ownFault = (guest: Guest, error: unknown): boolean =>
   guest.left !== true && guest.failure === undefined && (error instanceof guest.wasm.RuntimeError || error instanceof RangeError)
 
-async function runToEnd (guest: Guest): Promise<void> {
+async function runToEnd (guest: Guest, tell: Parameters<typeof crashed>[2]): Promise<void> {
   const { run, wasm } = guest
   // A program's first thread alone: a stage costs a thread more than most of what it marks.
   const staged = run.entry.kind !== 'thread'
@@ -58,6 +60,7 @@ async function runToEnd (guest: Guest): Promise<void> {
   if (run.info.dynamic === undefined) {
     // Before the record: its slots come after these in every thread, in those that ran when they were reserved too.
     placeStaticExports(guest)
+    readyForLibraries(guest, link)
     if (growsTable(guest)) closureRecordOf(guest).start(run.record)
   }
   invokes.bind()
@@ -85,7 +88,7 @@ async function runToEnd (guest: Guest): Promise<void> {
       }
       if (!(error instanceof LeftStack)) {
         if (!ownFault(guest, error)) throw error
-        const signal = crashed(guest, error)
+        const signal = crashed(guest, error, tell)
         // With no signal the handler jumped, and the stack it left is being unwound.
         if (signal !== undefined) throw new Crash(error, signal)
       }
@@ -105,11 +108,14 @@ const hasLeft = (guest: Guest | undefined): boolean => guest?.left === true
 export async function runGuest (message: RunMessage, post: (message: FromGuest) => void, wasm: typeof WebAssembly): Promise<void> {
   let trap: { message: string, stack: string, signal?: number } | undefined
   let guest: Guest | undefined
+  const tell: Parameters<typeof crashed>[2] = (fault) => { post({ type: 'fault', ...fault }) }
   try {
     // Inside: a guest that cannot be made (no memory) still has to say so, or its thread never ends.
     const run: Run = { ...message, info: infoOfThread(message.info) }
     guest = createGuest(run, run.ringByMessage === true ? () => { post({ type: 'call' }) } : () => {}, wasm)
-    await runToEnd(guest)
+    // A program may be over before a thread it started has a Worker: to make its instance would hold up those that go on.
+    if ((guest.channel.flags & Flag.END) !== 0) { post({ type: 'idle', unused: true }); return }
+    await runToEnd(guest, tell)
   } catch (error) {
     if (guest?.left !== true) {
       let crash = error instanceof Crash ? error : undefined
@@ -117,7 +123,7 @@ export async function runGuest (message: RunMessage, post: (message: FromGuest) 
       const failure = (guest?.failure ?? thrown) as Partial<Error>
       trap = { message: String(failure?.message ?? thrown), stack: String(failure?.stack ?? '') }
       // A trap before the program was entered (a library's constructor) has had no handler's turn yet.
-      if (crash === undefined && guest !== undefined && ownFault(guest, error)) crash = new Crash(error, crashed(guest, error) ?? SIGSEGV)
+      if (crash === undefined && guest !== undefined && ownFault(guest, error)) crash = new Crash(error, crashed(guest, error, tell) ?? SIGSEGV)
       if (crash !== undefined && guest !== undefined) {
         trap.signal = crash.signal
         trap.stack += castHint(trap.message, guest.run.info)

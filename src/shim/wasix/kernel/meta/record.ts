@@ -41,15 +41,23 @@ export async function changeRecord (key: string, stat: FileStat, patch: (record:
 /** Whether something is kept at the name `key`, of the file there or of one that was. */
 export const recordAt = (key: string): boolean => !isPickedPath(key) && mayHaveRecord(identity(key))
 
+/** Whether what is kept of the folder `key` leaves the way through it as it is: nothing, or a record that was read and lets its owner pass. */
+export function passable (key: string): boolean {
+  if (!recordAt(key)) return true
+  const record = recordOf(identity(key))
+  return record !== undefined && ((record.mode ?? 0o100) & 0o100) !== 0
+}
+
 /** A file or folder just made has nothing kept of an older one of its name. */
 export function newAt (key: string): void {
   if (recordAt(key)) setRecord(identity(key), null)
 }
 
-/** The mode of a file or folder just made; it is born now. */
-export async function keepCreated (key: string, mode: number): Promise<void> {
+/** The mode of a file or folder just made, which `made` describes: its birth time is the time the store gave it, as on Linux. */
+export async function keepCreated (key: string, mode: number, made: (() => Promise<FileStat>) | undefined): Promise<void> {
   if (isPickedPath(key)) return
-  holdingWrites(() => { setRecord(identity(key), { mode, birthtimeMs: Date.now() }) })
+  const birthtimeMs = await made?.().then(({ mtimeMs }) => mtimeMs, () => undefined) ?? Date.now()
+  holdingWrites(() => { setRecord(identity(key), { mode, birthtimeMs }) })
 }
 
 /** Sets a file's times; an undefined one stays what it is. */

@@ -19,19 +19,20 @@ import { DIRECTORY_RIGHTS } from './directory.js'
 import { fail, isErrno } from './errno.js'
 import { Filetypes } from './filestat.js'
 import { openFifo } from './fifo.js'
-import { BytesFile, type First, FIRST_READ, RegularFile, type Seen } from './file.js'
+import { BytesFile, type First, FIRST_READ, RegularFile, type Seen, ShippedFile } from './file.js'
 import { linkAt } from './links.js'
-import { findMade, hasFallback, openMade } from './made/index.js'
+import { findMade, hasFallback, madeStatOf, openMade } from './made/index.js'
 import { noteOpenedAt, type Followed } from './made/opened.js'
 import { MemoryFile } from './memory.js'
 import type { PooledHandle } from './handles.js'
 import { ask, statIfPresent } from './host.js'
 import { afterStores, inOrder, toldResized } from './mapped.js'
 import { intoExpected } from './names.js'
-import { eventPath, DEVICE_LINKS } from './places.js'
+import { eventPath, DEVICE_LINKS, placeOf } from './places.js'
 import { Positioned, Right } from './positioned.js'
 import { isSocketFile, mayBeSocket } from './socket-files.js'
-import type { Found, Vfs } from './vfs.js'
+import { HIDDEN_PREFIX, type Found, join, type Vfs } from './vfs.js'
+import { SHIPPED_MS } from '../programs/format.js'
 
 /** What a file just made or emptied looks like, which a link's own file looks like too. */
 const EMPTIED: FileStat = { isFile: true, isDirectory: false, size: 0, mtimeMs: 0 }
@@ -62,6 +63,27 @@ export async function openPath (vfs: Vfs, call: Call | undefined, request: OpenR
   }, call)
 }
 
+/**
+ * A file the site ships, opened to be read, in this turn: undefined where anything else is asked, or the store has to say what
+ * is there. A program that loads its modules opens hundreds of them one after another.
+ */
+export function openShipped (vfs: Vfs, call: Call, request: OpenRequest): OpenFile | undefined {
+  const rights = request.rights & DIRECTORY_RIGHTS
+  if (request.oflags !== 0 || (rights & Right.FD_WRITE) !== 0n) return undefined
+  const stat = vfs.glance(request.base, request.path, call)
+  if (stat?.filetype !== Filetypes.REGULAR_FILE) return undefined
+  const path = request.path.startsWith('/') ? request.path : join(request.base, request.path)
+  const place = placeOf(path)
+  const bytes = place.kind === 'files' ? vfs.shippedBytes(place.key) : undefined
+  if (place.kind !== 'files' || bytes === undefined || !allows(stat, MAY.READ)) return undefined
+  const { size, mode } = stat
+  const file = new ShippedFile(bytes, { size: Number(size), isFile: true, isDirectory: false, mtimeMs: SHIPPED_MS, ...(mode === undefined ? {} : { mode }) }, vfs.nodes.of(place.key), vfs.nodes, request.fdflags, rights, vfs.fresh, vfs.late)
+  file.sharedFile = vfs.sharedFiles()?.places.get(diskName(place.key))
+  noteOpened(vfs, file, { place }, request, false)
+  noteOpenedAt(file, path, followed(vfs, file, place))
+  return file
+}
+
 /** What a rename changes of the path, where the file's place is a name in a store. */
 function followed (vfs: Vfs, file: OpenFile, place: Found['place']): Followed | undefined {
   const now = vfs.events.follow(file)
@@ -70,7 +92,7 @@ function followed (vfs: Vfs, file: OpenFile, place: Found['place']): Followed | 
 }
 
 /** Gives the file events what was opened, so its reads, writes and close are told. */
-function noteOpened (vfs: Vfs, file: OpenFile, { place }: Found, request: OpenRequest, created: boolean): void {
+function noteOpened (vfs: Vfs, file: OpenFile, { place }: Pick<Found, 'place'>, request: OpenRequest, created: boolean): void {
   const path = eventPath(place)
   if (path === undefined || (file.kind !== 'file' && file.kind !== 'directory')) return
   const written = ((request.rights & DIRECTORY_RIGHTS & Right.FD_WRITE) !== 0n || (request.oflags & Oflags.TRUNC) !== 0) && file.kind === 'file'
@@ -131,7 +153,7 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
     case 'made': {
       if (call === undefined) return fail('ENXIO')
       const node = await findMade(call, path)
-      if (node === undefined) return fail(creat ? 'EACCES' : 'ENOENT')
+      if (node === undefined) return fail(creat && path.startsWith('/sys/') && await madeStatOf(call, path.slice(0, path.lastIndexOf('/')), true) !== undefined ? 'EROFS' : 'ENOENT')
       return openMade(call, node, madeRequest)
     }
     case 'device': {
@@ -194,6 +216,7 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
 
   const { key } = place
   if (key === '.') return await directory()
+  await vfs.lookAbove(path, key)
   if (trailingSlash && creat) fail('EISDIR')
   if (vfs.nodes.find(key)?.socket === true && await statIfPresent(vfs.fs, key) !== undefined) fail(exclusive ? 'EEXIST' : wantsDirectory ? 'ENOTDIR' : 'ENXIO')
 
@@ -232,7 +255,11 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
   }
 
   const kept = exclusive ? undefined : (await recordFor(key))?.mode
-  if (kept !== undefined && !allows({ mode: kept, filetype: Filetypes.REGULAR_FILE }, asked()) && await statIfPresent(vfs.fs, key) !== undefined) fail('EACCES')
+  if (kept !== undefined && !allows({ mode: kept, filetype: Filetypes.REGULAR_FILE }, asked())) {
+    const there = await statIfPresent(vfs.fs, key)
+    // That a folder is not opened to be written comes before what its mode says.
+    if (there !== undefined) fail(there.isDirectory && (write || creat) ? 'EISDIR' : 'EACCES')
+  }
   // A mode other than the usual one is kept only of a file this open makes.
   const keepMode = creat && mode !== 0o644 && (exclusive || await statIfPresent(vfs.fs, key) === undefined)
 
@@ -291,13 +318,13 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
       return undefined
     }
     if (existed) {
-      const left = vfs.fresh.stamp(vfs.nodes.find(key)?.changes ?? 0)
-      const asked = ask(async () => await handle.stat())
+      const left = vfs.fresh.stamp(vfs.nodes.changesOf(key))
       // Who opens a file to read it reads it next: its first bytes are asked for with what it is. What the site serves is at hand anyway.
+      // The bytes first: what somebody else wrote is then not read without the date that tells of it (seen.ts).
       if (read && !write && !servedAt(key) && !isPickedPath(key)) {
         first = { data: ask(async () => await handle.read({ position: 0, length: FIRST_READ })).catch(() => undefined), stamp: left }
       }
-      const stat = await asked
+      const stat = await ask(async () => await handle.stat())
       if (stat.isDirectory) {
         await handle.close()
         return await directory()
@@ -310,7 +337,8 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
       if (!trunc) seen = { stat, stamp: vfs.fresh.arrived(left) }
     }
     // Not where another made the file between the look and the create.
-    if (keepMode && !existed) await keepCreated(key, mode)
+    // Not asked of a file with no name: nothing shows it, and what is remembered of it would hide a later change.
+    if (keepMode && !existed) await keepCreated(key, mode, key.includes(HIDDEN_PREFIX) ? undefined : async () => await ask(async () => await handle.stat()))
     handle.adopt(vfs.nodes.of(key))
     if (trunc && !existed) vfs.nodes.of(key).changes++
     if (existed) {

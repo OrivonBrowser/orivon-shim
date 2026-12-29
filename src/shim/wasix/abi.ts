@@ -79,14 +79,16 @@ export const PRIVATE_SIGNATURES = {
   $dl_applied: 'i',
   $dl_fail: 'iii',
   $dl_closure: 'iiiiiii',
-  $dl_closure_free: 'i'
+  $dl_closure_free: 'i',
+  /** A write the thread goes on from without an answer: (the file's place, the bytes in the channel's data, the write's number). */
+  $post: 'iii'
 } as const satisfies Readonly<Record<string, string>>
 
 export type CallName = keyof typeof SIGNATURES
 export type PrivateCallName = keyof typeof PRIVATE_SIGNATURES
 export type AnyCallName = CallName | PrivateCallName
 /** What a program imports from `orivon_32v1` that a guest answers itself, so it has no number on the channel. */
-export type GuestOnlyName = 'dl_modules' | 'dl_address' | 'dl_next' | 'preempt' | 'context_own_stack' | 'code_slots' | 'code_fill' | 'code_install'
+export type GuestOnlyName = 'dl_modules' | 'dl_address' | 'dl_next' | 'preempt' | 'context_own_stack' | 'code_slots' | 'code_fill' | 'code_install' | 'code_keep'
 
 export const CALL_NAMES: readonly AnyCallName[] = [...Object.keys(SIGNATURES), ...Object.keys(PRIVATE_SIGNATURES)] as AnyCallName[]
 const NUMBERS: ReadonlyMap<string, number> = new Map(CALL_NAMES.map((name, index) => [name, index]))

@@ -9,6 +9,7 @@ import { type FunctionType, type ModuleInfo, readModuleInfo, Reader } from './mo
 import { candidates, type Choice, worthSaying } from './casts-choice.js'
 import { resolveBody, typeOfBody } from './casts-late.js'
 import { BYTES, type Cache, type Known, sayBody, site, slowStub } from './casts-stubs.js'
+import { withoutPlaces } from './code-metadata.js'
 import { tableTypes } from './casts-table.js'
 import { ARRAY_TYPE, blockType, constant, extended, FUNC_TYPE, I32, importedFunctions, instruction, joined, leb, SECTION, type Section, sections, typeCount, Unknown } from './wasm-code.js'
 
@@ -117,7 +118,7 @@ function tableLength (bytes: Uint8Array, info: ModuleInfo, table: Section | unde
 }
 
 function rewrite (bytes: Uint8Array): Uint8Array {
-  const all = sections(bytes)
+  const all = withoutPlaces(bytes, sections(bytes))
   const find = (id: number): Section | undefined => all.find((entry) => entry.id === id)
   const types = find(SECTION.TYPE)
   const functions = find(SECTION.FUNCTION)

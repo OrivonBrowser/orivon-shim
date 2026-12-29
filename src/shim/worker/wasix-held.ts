@@ -116,8 +116,8 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
 export interface Ready { readonly bytes: Uint8Array, readonly made: Prepared }
 
 /** Whether `start` asks for what was started as `held`. */
-export function asksFor ({ program, args, env, preopens, pid, ppid, pipes, ipc, terminal, detached, programs, filesAhead, sockets, devices }: SpawnStart, held: HeldStart): boolean {
-  return program.kind === 'threaded' && program.path === held.path && program.key === held.key && same(args.slice(0, held.args.length), held.args) && sameEnv(env, held.env) &&
+export function asksFor ({ program, args, env, preopens, pid, ppid, pipes, ipc, terminal, detached, programs, filesAhead, sockets, devices, archives }: SpawnStart, held: HeldStart): boolean {
+  return program.kind === 'threaded' && program.placed !== true && archives === undefined && program.path === held.path && program.key === held.key && same(args.slice(0, held.args.length), held.args) && sameEnv(env, held.env) &&
     same(preopens, held.preopens) && pid === held.pid && ppid === held.ppid && same(pipes ?? [], held.pipes ?? []) && filesAhead === true &&
     ipc === undefined && terminal === undefined && detached === undefined && programs === undefined && sockets === undefined && devices === undefined
 }

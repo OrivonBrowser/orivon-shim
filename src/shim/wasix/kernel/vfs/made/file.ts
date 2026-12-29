@@ -29,12 +29,14 @@ export class MadeFile extends Positioned {
   readonly #asker: Asker
   readonly #path: string
   #text: Uint8Array | undefined
+  #parts: ReturnType<NonNullable<MadeFileNode['open']>> | undefined
 
   constructor (node: MadeFileNode, asker: Asker, path: string, flags: number, rightsBase: bigint) {
     super(flags, rightsBase)
     this.#node = node
     this.#asker = asker
     this.#path = path
+    this.#parts = node.open?.()
   }
 
   async #read (): Promise<Uint8Array> {
@@ -42,6 +44,7 @@ export class MadeFile extends Positioned {
   }
 
   protected async fetch (offset: number, max: number): Promise<Uint8Array> {
+    if (this.#parts !== undefined) return await this.#parts.read(offset, max)
     if (offset === 0 || this.#text === undefined) this.#text = await this.#read()
     return this.#text.slice(offset, offset + max)
   }
@@ -53,10 +56,17 @@ export class MadeFile extends Positioned {
     return { written: data.length, end: 0 }
   }
 
-  async size (): Promise<number> { return this.#node.sized === true ? (await this.#read()).length : 0 }
+  async size (): Promise<number> {
+    const { about, sized } = this.#node
+    return about?.size !== undefined ? Number(about.size) : sized === true ? (await this.#read()).length : 0
+  }
+
   /** A shell's `>` empties before it writes, which changes nothing here. */
   async setSize (): Promise<void> { if (this.#node.write === undefined) fail('EINVAL') }
   async sync (): Promise<void> {}
-  async stat (): Promise<FullFilestat> { return madeStat(this.#path, Filetypes.REGULAR_FILE, await this.size()) }
-  release (): void {}
+  async stat (): Promise<FullFilestat> { return { ...madeStat(this.#path, Filetypes.REGULAR_FILE, await this.size()), ...this.#node.about } }
+  release (): void {
+    this.#parts?.close()
+    this.#parts = undefined
+  }
 }

@@ -4,6 +4,7 @@ import { inodeFor } from '../../../../../wasi/fds.js'
 import { Inotify } from '../../../events/inotify.js'
 import { EVENTS, IN } from '../../../events/masks.js'
 import type { KernelProcess, KernelThread } from '../../../process.js'
+import { argumentBytes } from '../../../programs/arguments.js'
 import { mappingsFor } from '../../../shared/mappings.js'
 import type { Kernel, OpenFile, Process } from '../../../types.js'
 import { DirectoryFile } from '../../directory.js'
@@ -86,7 +87,17 @@ function fdinfoFlags (open: OpenFile, closeOnExec: boolean): number {
   return access | ((open.flags & 1) !== 0 ? 0o2000 : 0) | ((open.flags & 4) !== 0 ? 0o4000 : 0) | (closeOnExec ? 0o2000000 : 0)
 }
 
-const nul = (all: readonly string[]): string => all.map((each) => `${each}\0`).join('')
+/**
+ * The arguments or the environment as they stand in the program's memory: a program that writes over one, to hide it or to name itself, has
+ * changed what others read. One that has yet to ask for them has what it was started with.
+ */
+function startText (of: KernelProcess, which: 'args' | 'env'): Uint8Array {
+  const block = of.startText[which]
+  if (block === undefined) return argumentBytes(of[which].map((each) => `${each}\0`).join(''))
+  const bytes = of.memory.bytes(block.start, block.end - block.start).slice()
+  // A name written over the end of the arguments: Linux gives it alone.
+  return which === 'args' && bytes.length > 0 && bytes.at(-1) !== 0 && bytes.includes(0) ? bytes.subarray(0, bytes.indexOf(0) + 1) : bytes
+}
 
 /** `struct { unsigned long key, value; }` as a 32-bit program reads it, ended by AT_NULL. */
 function auxv (who: KernelProcess): Uint8Array {
@@ -99,10 +110,10 @@ function auxv (who: KernelProcess): Uint8Array {
 function entries (kernel: Kernel, target: KernelProcess, thread: KernelThread | undefined): Record<string, MadeNode | (() => MadeNode)> {
   const facts = () => factsOf(kernel, target, thread)
   const dead = target.status !== undefined
-  const fileName = (): string => dead ? '' : target.program.path
+  const fileName = (): string => dead ? '' : target.program.exe ?? target.program.path
   return {
-    cmdline: file(() => dead ? '' : nul(target.args)),
-    environ: file(() => dead ? '' : nul(target.env)),
+    cmdline: file(() => dead ? '' : startText(target, 'args')),
+    environ: file(() => dead ? '' : startText(target, 'env')),
     comm: file(() => `${facts().comm}\n`, (_asker, data) => {
       const name = new TextDecoder().decode(data).slice(0, 15)
       if (thread !== undefined) thread.name = name
@@ -133,11 +144,12 @@ function entries (kernel: Kernel, target: KernelProcess, thread: KernelThread | 
     setgroups: text('allow\n'),
     personality: file(() => `${target.attributes.persona.toString(16).padStart(8, '0')}\n`),
     wchan: file(() => facts().state === 'S' ? 'do_wait' : '0'),
-    io: file(() => lines(['rchar: 0', 'wchar: 0', 'syscr: 0', 'syscw: 0', 'read_bytes: 0', 'write_bytes: 0', 'cancelled_write_bytes: 0'])),
+    // Without what a thread read of a shipped file by itself (shared-reads.ts).
+    io: file(() => lines([`rchar: ${target.io.readBytes}`, `wchar: ${target.io.writtenBytes}`, `syscr: ${target.io.reads}`, `syscw: ${target.io.writes}`, 'read_bytes: 0', 'write_bytes: 0', 'cancelled_write_bytes: 0'])),
     schedstat: file(() => `${facts().userTime * 10_000_000} 0 1\n`),
     auxv: file(() => auxv(target)),
     exe: () => link(fileName, {
-      file: () => dead ? undefined : new BytesFile(target.program.bytes, inodeFor(target.program.path), 0, 2n | 4n)
+      file: () => dead ? undefined : new BytesFile(target.program.bytes, inodeFor(target.program.exe ?? target.program.path), 0, 2n | 4n)
     }),
     cwd: () => link(() => target.cwd),
     root: () => link('/'),

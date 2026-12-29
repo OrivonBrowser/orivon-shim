@@ -6,29 +6,19 @@ import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { PICKED_ROOT } from '../../shim-electron/picked-paths.js'
 import { refuseShim } from '../errors.js'
 import type { ProgramStarter } from '../shell/run.js'
-import type { SpawnProgram, SpawnStart } from '../worker/protocol.js'
+import type { SpawnProgram } from '../worker/protocol.js'
 import type { ChildProcess } from './child.js'
 import { getOrivon } from '../orivon-global.js'
 import { familyResources } from '../wasix/kernel/family-resources.js'
-import { PARENT_PID } from './parent-pid.js'
-import { ownPid } from './pids.js'
 import { answerExit, answerVersion, nodeForkStart, parseNodeArguments, type ForkRequest, type NodeCommand, type NodeExit, type NodeInvocation } from './node-program.js'
 import { loadProgram, spawnError } from './program.js'
 import { startShell, utilityStart, type ShellStart } from './shell.js'
+import { startSet } from './set-program.js'
 import { scriptRun } from './shebang.js'
-import { environmentOf, launchChild, missingDirectory, preopensFor, spawn, type SpawnOptions } from './spawn.js'
-import type { Stdio } from './stdio.js'
+import { environmentOf, launchChild, missingDirectory, spawn } from './spawn.js'
+import { parentPidOf, programRequest, type ProgramRequest } from './program-request.js'
 
-/** Where a child's start was asked from, past what `ChildProcess` itself holds. */
-export interface ProgramRequest {
-  readonly command: string
-  readonly args: readonly string[]
-  readonly options: SpawnOptions
-  readonly cwd: string
-  readonly stdio: Stdio
-}
-
-type ProgramExtra = Pick<SpawnStart, 'picks' | 'pid' | 'ppid' | 'terminal' | 'programs' | 'pipes' | 'ipc' | 'detached'>
+export { programRequest, type ProgramRequest }
 
 /** One program without a shell of its own: what a shell runs for a name that is not one of its own. */
 const startProgram: ProgramStarter = (command, args, options) => spawn(command, args, options)
@@ -86,10 +76,17 @@ export async function start (child: ChildProcess, request: ProgramRequest): Prom
     startBuiltInShell(child, utility, request)
     return
   }
-  const script = utility === undefined ? await scriptRun(command, args, cwd, environmentOf(options.env)) : undefined
+  let script: Awaited<ReturnType<typeof scriptRun>>
+  try {
+    script = utility === undefined ? await scriptRun(command, args, cwd, environmentOf(options.env)) : undefined
+  } catch (error) {
+    child.fail(spawnError('ENOENT', command, args, String((error as Error)?.message ?? error)))
+    return
+  }
   if (script !== undefined) {
     if (child.stopped) return
     if ('missing' in script) child.fail(spawnError('ENOENT', command, args))
+    else if ('set' in script) startSet(child, script.set, request)
     else if ('shell' in script) startBuiltInShell(child, script.shell, request)
     else await startNode(child, request, { args: script.node, env: (each) => ({ ...each }) }, parseNodeArguments(script.node))
     return
@@ -98,40 +95,10 @@ export async function start (child: ChildProcess, request: ProgramRequest): Prom
   await startSiteProgram(child, request)
 }
 
-/** What a child's `getppid` answers: whoever asked for it, or this page or Worker. */
-const parentPidOf = (options: SpawnOptions): number => options[PARENT_PID] ?? ownPid()
-
 /** Refuses pipes past stderr and Node's channel for a program that has three descriptors. */
 export function checkDescriptors (program: SpawnProgram, { pipes = [], ipc }: { readonly pipes?: readonly number[], readonly ipc?: number }): void {
   if (program.kind === 'threaded' || (pipes.length === 0 && ipc === undefined)) return
   throw refuseShim('child_process.spawn options.stdio', 'not-applicable', 'a WASI preview1 or 0.2 program has stdin, stdout and stderr only; build it with WASIX for more descriptors or an IPC channel')
-}
-
-/** What a spawn of one of the site's programs hands its Worker, past the program itself; `undefined` once the child has failed for where it was to start. */
-export async function programRequest (child: ChildProcess, { command, args, options, cwd, stdio }: ProgramRequest): Promise<{ readonly env: Record<string, string>, readonly preopens: Record<string, string>, readonly extra: ProgramExtra } | undefined> {
-  let preopens: Record<string, string>
-  try {
-    preopens = preopensFor(cwd)
-  } catch {
-    child.fail(spawnError('ENOENT', command, args, `cwd ${cwd} is outside the app's files`))
-    return undefined
-  }
-  // A folder of the app's source tree may be asked for before anything has made it: a program in a page has it made.
-  if (options.cwd !== undefined && !(options.inPage !== undefined && cwd.startsWith(`${VIRTUAL_ROOT}/`)) && await missingDirectory(cwd)) { child.fail(spawnError('ENOENT', command, args)); return undefined }
-  // Node's own variables for its channel. A program is handed JSON lines whatever `serialization` asks for the parent's side.
-  const channel = stdio.ipc && stdio.ipcFd !== undefined ? { NODE_CHANNEL_FD: String(stdio.ipcFd), NODE_CHANNEL_SERIALIZATION_MODE: 'json' } : {}
-  const env = { ...environmentOf(options.env), ...channel }
-  const pipes = stdio.extra.map(({ fd }) => fd)
-  const extra: ProgramExtra = {
-    picks: true,
-    ...(child.pid === undefined ? {} : { pid: child.pid, ppid: parentPidOf(options) }),
-    ...(options.terminal === undefined ? {} : { terminal: options.terminal }),
-    ...(options.programs === undefined ? {} : { programs: options.programs }),
-    ...(pipes.length === 0 ? {} : { pipes }),
-    ...(stdio.ipc && stdio.ipcFd !== undefined ? { ipc: stdio.ipcFd } : {}),
-    ...(options.detached === true ? { detached: true as const } : {})
-  }
-  return { env, preopens, extra }
 }
 
 /** A WebAssembly program the site serves. */

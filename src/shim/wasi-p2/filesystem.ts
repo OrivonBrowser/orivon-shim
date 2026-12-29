@@ -5,6 +5,7 @@
 // grant the same way; only the error's spelling differs.
 
 import type { FileHandle, FileStat } from '../../contracts/handles.js'
+import { ownBytes } from '../fs/own-bytes.js'
 import { toConfinedPath } from '../fs/paths.js'
 import { linkCount } from '../fs/links.js'
 import { HostContext, type WasiFs, fileOf } from '../wasi/context.js'
@@ -163,7 +164,7 @@ export class Descriptor {
       await runAsync(ctx, (function * (): Op<void> {
         if (append) position = (yield * handleCall<FileStat>(handle, 'stat')).size
         for (let written = 0; written < bytes.length;) {
-          const count = yield * handleCall<number>(handle, 'write', { position, data: bytes.subarray(written) })
+          const count = yield * handleCall<number>(handle, 'write', { position, data: ownBytes(bytes.subarray(written)) })
           position += count
           written += count
         }

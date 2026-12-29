@@ -7,7 +7,7 @@ import { IN } from '../events/masks.js'
 import type { Call, OpenFile, Readiness } from '../types.js'
 import { fail } from './errno.js'
 import type { FullFilestat } from './filestat.js'
-import { positionOf, type SharedReads } from '../../shared-reads.js'
+import { positionOf, type SharedPart, type SharedReads } from '../../shared-reads.js'
 import { afterStores, storesOf, toldWritten, type Mappable, type Mapped, type StoredCopies } from './mapped.js'
 
 export const Right = { FD_READ: 2n, FD_SEEK: 4n, FD_TELL: 32n, FD_WRITE: 64n } as const
@@ -31,8 +31,8 @@ export abstract class Positioned implements OpenFile {
   #shared: { readonly reads: SharedReads, readonly slot: number } | undefined
   /** What a mapping of the file hangs on, for a file that can be mapped shared. */
   declare readonly node?: Mappable
-  /** Its number among the site's files that lie in shared memory. */
-  sharedFile?: number | undefined
+  /** Where it lies among the site's files in shared memory. */
+  sharedFile?: SharedPart | undefined
   /** Told what is read and written (inotify), once the file system has seen the file opened. */
   onUse?: ((mask: number) => void) | undefined
   #turn: Promise<unknown> = Promise.resolve()
@@ -58,6 +58,7 @@ export abstract class Positioned implements OpenFile {
   /** Moves from `from` on by `by`; false where a thread has moved the file since it was at `from`. */
   #advance (from: number, by: number): boolean {
     if (this.#shared === undefined) { this.#position = from + by; return true }
+    if (from + by > 0xffffffff) fail('EINVAL')
     const { reads, slot } = this.#shared
     const now = reads.now(slot)
     return positionOf(now) === from && reads.move(slot, now, from + by)
@@ -136,6 +137,20 @@ export abstract class Positioned implements OpenFile {
         if (this.#advance(from, data.length)) return data
       }
     })
+  }
+
+  /** `read` in this turn, of a file whose bytes are at hand; undefined where one before it is not done or a mapping may hold others. */
+  readNow (_max: number): Uint8Array | undefined { return undefined }
+
+  protected readFrom (bytes: Uint8Array, max: number): Uint8Array | undefined {
+    if (this.#underWay > 0 || !this.readable || this.node?.mapped !== undefined || this.node?.copies !== undefined) return undefined
+    for (;;) {
+      const from = this.position
+      const data = bytes.subarray(from, from + Math.min(max, MAX_READ))
+      if (!this.#advance(from, data.length)) continue
+      if (data.length > 0) this.onUse?.(IN.ACCESS)
+      return data
+    }
   }
 
   /** The bytes between the position and the end of the file: `FIONREAD`. */
@@ -263,11 +278,15 @@ export abstract class Positioned implements OpenFile {
   async seek (offset: bigint, whence: number): Promise<number> {
     return await this.inTurn(async () => {
       if (whence < 0 || whence > 2) fail('EINVAL')
-      const from = whence === 0 ? 0 : whence === 1 ? this.position : await this.size()
-      const next = BigInt(from) + offset
-      if (next < 0n || next > BigInt(Number.MAX_SAFE_INTEGER)) fail('EINVAL')
-      this.position = Number(next)
-      return Number(next)
+      for (;;) {
+        const from = whence === 0 ? 0 : whence === 1 ? this.position : await this.size()
+        const next = BigInt(from) + offset
+        if (next < 0n || next > BigInt(Number.MAX_SAFE_INTEGER)) fail('EINVAL')
+        if (whence !== 1) this.position = Number(next)
+        // Another thread may read there meanwhile: one that only asks for the place must not take it back.
+        else if (!this.#advance(from, Number(offset))) continue
+        return Number(next)
+      }
     })
   }
 }

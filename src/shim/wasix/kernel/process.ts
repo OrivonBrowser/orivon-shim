@@ -25,6 +25,12 @@ function firstCredentials (): Credentials {
 
 export interface SpawnAttributes { readonly flags: number, readonly pgroup: number, readonly mask: number }
 
+/** Addresses in a program's memory, from its first byte to the one after its last. */
+export interface TextBlock {
+  readonly start: number
+  readonly end: number
+}
+
 export class KernelProcess extends Changes implements Process {
   readonly pid: number
   parent: Process | undefined
@@ -37,6 +43,10 @@ export class KernelProcess extends Changes implements Process {
   cwdRemoved: string | undefined
   /** Where the program's library is to be told that its folder was renamed, as an address; it keeps the name itself. */
   cwdMoved: number | undefined
+  /** What its reads and writes of open files were and moved, for `/proc/<pid>/io`. */
+  readonly io = { reads: 0, readBytes: 0, writes: 0, writtenBytes: 0 }
+  /** Where the program's arguments and environment were written, once it has asked for them: what it writes there is what `/proc` reads. */
+  startText: { args?: TextBlock, env?: TextBlock } = {}
   fds: DescriptorTable
   readonly credentials: Credentials
   umask: number
@@ -44,6 +54,8 @@ export class KernelProcess extends Changes implements Process {
   memory!: GuestMemory
   #raw!: WebAssembly.Memory
   readonly threads = new Map<number, Thread>()
+  /** The last trap of its own that it was given a signal for. */
+  fault: string | undefined
   libraries: PlacedLibrary[] = []
   readonly signals: ProcessSignals
   status: ExitStatus | undefined = undefined
@@ -71,6 +83,8 @@ export class KernelProcess extends Changes implements Process {
     const parent = start.parent instanceof KernelProcess ? start.parent : undefined
     this.credentials = parent === undefined ? firstCredentials() : { ...parent.credentials }
     this.umask = parent?.umask ?? 0o022
+    // A child of one whose working folder is gone has none either.
+    if (parent?.cwdRemoved === start.cwd) this.cwdRemoved = start.cwd
     if (start.parent instanceof KernelProcess) new Uint8Array(this.clockOffsets).set(new Uint8Array(start.parent.clockOffsets))
     this.signals = { handled: false, ignored: new Set(start.ignoredSignals) }
     this.libraries = start.libraries ?? []
@@ -87,6 +101,7 @@ export class KernelProcess extends Changes implements Process {
     this.memory = new GuestMemory()
     this.memory.bind(memory)
     this.cwdMoved = undefined
+    this.startText = {}
   }
 
   /** A rename took the working folder, or one above it, to another name: the process goes with it. */

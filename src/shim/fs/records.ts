@@ -5,6 +5,7 @@
 // the app's files, has a record in this realm only.
 
 import { announceStore, onStore } from './notices.js'
+import { kept } from './outside.js'
 import {
   encodeRecord, isRecordName, readRecordFile, readRecordFileSync, removeRecordFile, removeRecordFileSync, writeRecordFile,
   writeRecordFileSync, type FileRecord
@@ -65,6 +66,7 @@ export function noteListed (names: readonly string[]): void {
 onStore((change) => {
   if (change.kind !== 'record' || pending.has(change.path)) return
   cache.set(change.path, change.record)
+  if (change.record !== null) kept(change.path, change.record.mode)
   if (change.record === null) listed.delete(recordNameFor(change.path))
   else listed.add(recordNameFor(change.path))
 })
@@ -76,7 +78,9 @@ function unread (key: string): string | undefined {
 }
 
 function take (found: { readonly path: string, readonly record: FileRecord } | undefined): void {
-  if (found !== undefined && !cache.has(found.path)) cache.set(found.path, found.record)
+  if (found === undefined || cache.has(found.path)) return
+  cache.set(found.path, found.record)
+  kept(found.path, found.record.mode)
 }
 
 /** Reads `key`'s record if there is one this realm has not read. */
@@ -152,6 +156,7 @@ export function setRecord (key: string, record: FileRecord | null): void {
   const onDisk = listed.has(name)
   if (record === null && !onDisk && (had === undefined || had === null)) return
   cache.set(key, record)
+  if (record !== null) kept(key, record.mode)
   if (!persisted(key)) return
   if (record === null) {
     listed.delete(name)
@@ -182,6 +187,13 @@ export function forgetTimes (key: string, record: FileRecord): void {
 /** The keys with a record at `folder` or inside it, as far as this realm has read. */
 export function recordKeysUnder (folder: string): string[] {
   return [...cache].filter(([key, record]) => record !== null && under(key, folder)).map(([key]) => key)
+}
+
+/** Every path that something is kept of; undefined where a record could not be read, or there are more than `most`. */
+export async function recordedPaths (most: number): Promise<ReadonlyArray<readonly [string, number | undefined]> | undefined> {
+  if (listed.size > most) return undefined
+  await loadRecords()
+  return unreadFiles().length > 0 ? undefined : [...cache].flatMap(([key, record]) => record === null ? [] : [[key, record.mode] as const])
 }
 
 export const hasRecords = (): boolean => listed.size > 0 || cache.size > 0

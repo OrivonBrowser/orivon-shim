@@ -1,17 +1,18 @@
 // `spawn` with `inPage`: a program the site serves, run in the page (support/program-site.ts).
 
 import { once } from 'node:events'
-import { readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import type { Duplex } from 'node:stream'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type ChildProcess, execFileSync, spawn, spawnSync } from '../index.js'
+import type { InPageOption } from '../in-page-option.js'
 import { runnable } from '../../wasix/kernel/programs/prepare.js'
-import { DATA, data, extra, fetched, inPage, live, openPage, PROGRAM, program, removeSite, root, served, setUpSite, sha256, spawns } from './support/program-site.js'
+import { DATA, data, digests, extra, fetched, inPage, kernels, live, openPage, PROGRAM, program, removeSite, root, served, setUpSite, sha256, spawns } from './support/program-site.js'
 
-vi.mock('../../worker/launch.js', async (original) => ({
-  ...await original<typeof import('../../worker/launch.js')>(),
+vi.mock('../../worker/launch-wasix.js', async (original) => ({
+  ...await original<typeof import('../../worker/launch-wasix.js')>(),
   loadChildRuntime: () => undefined,
   createChildWorker: (await import('./support/program-site.js')).newKernel
 }))
@@ -213,6 +214,39 @@ describe('a program spawned in the page', () => {
     expect((await done)[1]).toBe('SIGTERM')
   })
 
+  it('has the folder it starts in made under the name a disk that takes two names for one leaves it', async () => {
+    mkdirSync(join(root, 'cased/Work'), { recursive: true })
+    vi.stubGlobal('navigator', { platform: 'Win32', locks: navigator.locks })
+    await openPage()
+    try {
+      const { child, fd3 } = start([], { cwd: '/orivon/app/cased/work' })
+      fd3.end('x')
+      fd3.resume()
+      child.on('error', () => {})
+      await closed(child)
+      expect(existsSync(join(root, 'cased/work\uf000'))).toBe(true)
+    } finally {
+      rmSync(join(root, 'cased'), { recursive: true, force: true })
+    }
+  })
+
+  it('runs in another Worker where the script of its own fails just before it is listened to', async () => {
+    const orivon = await openPage()
+    mkdirSync(join(root, 'inner'), { recursive: true })
+    kernels.length = 0
+    let failed = false
+    const mkdir: typeof orivon.fs.mkdir = async (...args) => {
+      if (!failed) { failed = true; kernels[0]?.onerror?.({ message: 'the script failed' } as ErrorEvent) }
+      await orivon.fs.mkdir(...args)
+    }
+    vi.stubGlobal('orivon', { ...orivon, fs: { ...orivon.fs, mkdir } })
+    const { child, fd3 } = start([], { cwd: '/orivon/app/inner' })
+    fd3.end('x')
+    fd3.resume()
+    expect(await closed(child)).toEqual([0, null])
+    expect([failed, kernels.length]).toEqual([true, 2])
+  })
+
   it('ends one killed while it is starting', async () => {
     const { child } = start(['wait'])
     const done = closed(child)
@@ -291,6 +325,137 @@ describe('a program served as its gzip copy alone', () => {
 
   it('is refused without the copy\'s address', () => {
     expect(() => spawn(PROGRAM, [], { inPage: { ...inPage(), gzipOnly: true } as never })).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }) as Error)
+  })
+})
+
+describe('a program named by the sums of its pieces', () => {
+  const sumsOf = (bytes: Uint8Array, size: number): NonNullable<InPageOption['sums']> =>
+    ({ length: bytes.length, size, sha256: Array.from({ length: Math.ceil(bytes.length / size) }, (_, at) => sha256(bytes.subarray(at * size, (at + 1) * size))) })
+
+  it.each([['many pieces', 10_000], ['one', 1 << 30]])('runs where each of %s is the one that is named', async (_, size) => {
+    const ready = runnable(served.get(PROGRAM) as Uint8Array)
+    const path = `/summed-${String(size)}.wasm`
+    served.set(path, ready)
+    spawns.length = 0
+    const { child, fd3 } = start([], { inPage: { ...inPage(undefined, ready), sums: sumsOf(ready, size) } }, path)
+    const back = collect(fd3)
+    const done = closed(child)
+    fd3.end('summed')
+    expect(await done).toEqual([0, null])
+    expect(back().toString()).toBe('summed')
+    expect(spawns.map((spawn) => spawn.program.kind === 'threaded' && spawn.program.prepared !== undefined)).toEqual([true])
+  }, 60_000)
+
+  it.each([
+    ['a piece is another', (bytes: Uint8Array) => { const other = bytes.slice(); other[other.length - 1]! ^= 1; return other }],
+    ['it is longer', (bytes: Uint8Array) => Buffer.concat([bytes, new Uint8Array(1)])],
+    ['it is shorter', (bytes: Uint8Array) => bytes.subarray(0, -1)]
+  ])('is refused, and never run, where %s', async (what, changed) => {
+    const ready = runnable(served.get(PROGRAM) as Uint8Array)
+    const path = `/${encodeURIComponent(what)}.wasm`
+    served.set(path, changed(ready))
+    spawns.length = 0
+    const { child } = start([], { inPage: { ...inPage(undefined, ready), sums: sumsOf(ready, 10_000) } }, path)
+    const [error] = await once(child, 'error') as [Error]
+    expect(error.message).toContain('its SHA-256 differs')
+    expect(spawns).toEqual([])
+  }, 60_000)
+
+  /** `ready`, not the bytes of any other test, so that nothing of it is kept yet. */
+  const own = (mark: number): Uint8Array => runnable(new Uint8Array([...served.get(PROGRAM) as Uint8Array, 0, 2, 1, mark]))
+  /** What `child` says it has read, once it is over. */
+  const loadedBy = async (child: ChildProcess): Promise<number> => {
+    let most = 0
+    child.on('loading' as 'exit', (({ loaded }: { loaded: number }) => { most = loaded }) as never)
+    await closed(child)
+    return most
+  }
+
+  it.each([
+    ['as it is', false, (bytes: Uint8Array) => bytes],
+    ['as a gzip copy', true, (bytes: Uint8Array) => gzipSync(bytes)],
+    ['as a gzip copy that the browser has unpacked by then', true, (bytes: Uint8Array) => bytes]
+  ])('says how much of it has come, served %s', async (how, packed, answer) => {
+    const ready = own(how.length)
+    const path = `/loading-${String(how.length)}.wasm`
+    served.set(packed ? `${path}.gz` : path, answer(ready))
+    const { child, fd3 } = start([], { inPage: { ...inPage(undefined, ready), sums: sumsOf(ready, 10_000), ...(packed ? { gzip: `${path}.gz`, gzipOnly: true } : {}) } }, path)
+    fd3.end('x')
+    fd3.resume()
+    // The file beside it is held since an earlier start.
+    expect(await loadedBy(child)).toBe(ready.length)
+    expect(child.exitCode).toBe(0)
+  }, 60_000)
+
+  it.each([
+    ['of another program', (ready: Uint8Array) => gzipSync(own(ready.at(-1) as number + 1))],
+    ['of its copy', (ready: Uint8Array) => gzipSync(gzipSync(ready))]
+  ])('is refused, and never run, where the copy is one %s', async (what, copy) => {
+    const ready = own(40)
+    const path = `/${encodeURIComponent(what)}.wasm`
+    served.set(`${path}.gz`, copy(ready))
+    spawns.length = 0
+    const { child } = start([], { inPage: { ...inPage(undefined, ready), sums: sumsOf(ready, 10_000), gzip: `${path}.gz`, gzipOnly: true } }, path)
+    const [error] = await once(child, 'error') as [Error]
+    expect(error.message).toContain('its SHA-256 differs')
+    expect(spawns).toEqual([])
+  }, 60_000)
+
+  it('is what its sums say, and no start that names it by its hash is given it', async () => {
+    const [ready, other] = [own(50), own(51)]
+    served.set('/two.wasm', other)
+    spawns.length = 0
+    // The file is named by the hash of the program too, which these bytes do not have.
+    served.set('/files/same', ready)
+    const files = [{ path: DATA, url: '/files/tool.data', sha256: sha256(data) }, { path: '/orivon/app/again', url: '/files/same', sha256: sha256(ready) }]
+    const { child, fd3 } = start([], { inPage: { ...inPage(files, ready), sums: sumsOf(other, 10_000) } }, '/two.wasm')
+    fd3.end('x')
+    fd3.resume()
+    expect(await closed(child)).toEqual([0, null])
+    expect(spawns.flatMap(({ files: given }) => given ?? []).map(({ path, bytes }) => [path, sha256(bytes)])).toEqual([['tool.data', sha256(data)], ['again', sha256(ready)]])
+    const { error } = await refused(start([], { inPage: inPage(undefined, ready) }, '/two.wasm').child)
+    expect(error.message).toContain('its SHA-256 differs')
+    expect(spawns).toHaveLength(1)
+  }, 60_000)
+
+  it('is checked by the page where its Worker cannot', async () => {
+    const ready = own(60)
+    served.set('/unmade.wasm', ready)
+    digests.fail = true
+    try {
+      const { child, fd3 } = start([], { inPage: { ...inPage(undefined, ready), sums: sumsOf(ready, 10_000) } }, '/unmade.wasm')
+      fd3.end('x')
+      fd3.resume()
+      expect(await closed(child)).toEqual([0, null])
+    } finally { digests.fail = false }
+  }, 60_000)
+
+  it('starts after a start that failed while it was still read', async () => {
+    const ready = own(70)
+    const read = globalThis.fetch
+    let go = (): void => {}
+    const gone = new Promise<void>((resolve) => { go = resolve })
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (!url.endsWith('/slow.wasm')) return await read(url)
+      return new Response(new ReadableStream({
+        start: (to) => { to.enqueue(ready.slice(0, 20_000)) },
+        pull: async (to) => { await gone; to.enqueue(ready.slice(20_000)); to.close() }
+      }), { headers: { 'content-type': 'application/wasm' } })
+    })
+    const sums = sumsOf(ready, 10_000)
+    const first = await refused(start([], { inPage: { ...inPage([{ path: DATA, url: '/files/none', sha256: sha256(data) }], ready), sums } }, '/slow.wasm').child)
+    expect(first.error.message).toContain('the site answered 404')
+    const { child, fd3 } = start([], { inPage: { ...inPage(undefined, ready), sums } }, '/slow.wasm')
+    const done = closed(child)
+    fd3.end('x')
+    fd3.resume()
+    go()
+    expect(await done).toEqual([0, null])
+  }, 20_000)
+
+  it('is refused at the call where the list has not one for each piece', () => {
+    const sums = { length: 100, size: 10, sha256: [sha256(data)] }
+    expect(() => spawn(PROGRAM, [], { inPage: { ...inPage(), sums } as never })).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }) as Error)
   })
 })
 

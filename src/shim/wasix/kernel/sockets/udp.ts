@@ -48,9 +48,19 @@ export interface Reachable extends Target {
   readonly multicastAll: () => boolean
 }
 
+/**
+ * The C library's `getaddrinfo` sorts the addresses of a name (RFC 6724) by connecting a fresh datagram socket to each,
+ * at port 65535, and reading where it would send from. `::1` is answered as from `::`, which puts 127.0.0.1 before it, so
+ * that a server told to listen on `localhost` listens where a browser connects. The connect itself succeeds, as the same
+ * library's `AI_ADDRCONFIG` needs.
+ */
+const asksOrder = ({ address, port }: Endpoint): boolean => port === 65_535 && sameAddress(address, loopbackAddress(6))
+
 export class UdpSocket extends Socket {
   readonly filetype = SOCKET_DGRAM
   #local: Endpoint | undefined
+  /** The program bound it to a loopback address: Linux sends nothing from there to another computer. */
+  #fromLoopback = false
   #peer: Endpoint | undefined
   /** The outside socket behind this one, which others of the family on the port may share. */
   #outside: UdpOutside | undefined
@@ -62,7 +72,7 @@ export class UdpSocket extends Socket {
     loopbackOnly: () => this.options.onLoopbackDevice || (this.#local !== undefined && isLoopback(unmapped(this.#local.address))),
     connectedTo: () => this.#peer === undefined ? undefined : { address: unmapped(this.#peer.address), port: this.#peer.port },
     joined: () => this.groups.size > 0,
-    heard: (data, address, port) => { if (this.groups.size === 0 || this.groups.hears(undefined, address)) this.#arrived(data, { address, port }, { at: Date.now() }) },
+    heard: (data, address, port) => { if (this.groups.size === 0 || this.groups.hears(address)) this.#arrived(data, { address, port }, { at: Date.now() }) },
     fault: (errno) => { if (!this.released) this.#fault(errno) },
     moved: (to) => {
       this.#outside = to
@@ -150,6 +160,7 @@ export class UdpSocket extends Socket {
     // Linux binds a datagram socket to a group or to a broadcast address too.
     if (!isMulticast(at.address) && !await broadcastsTo(this.net, at.address) && !await isOwn(this.net, at.address)) fail('ADDRNOTAVAIL')
     await this.#open(at, false)
+    this.#fromLoopback = isLoopback(unmapped(at.address))
   }
 
   /** Binds where the program has not, so a send or a connect has a port of its own. */
@@ -311,11 +322,13 @@ export class UdpSocket extends Socket {
     if (broadcast && !this.options.flag(Option.BROADCAST)) fail('ACCES')
     // A group or a broadcast address is left to the send, which keeps it on this computer.
     if (this.options.onLoopbackDevice && !broadcast && !isMulticast(real) && await isElsewhere(this.net, real)) fail('NETUNREACH')
+    if (this.#fromLoopback && !broadcast && !isMulticast(real) && await isElsewhere(this.net, real)) fail('INVAL')
+    const order = this.#local === undefined && asksOrder(to)
     await this.#autobind()
     this.#peer = isUnspecified(real) ? { address: seenBy(this.#ip(), loopbackAddress(familyOf(real))), port: to.port } : to
     // Datagrams from anyone else are no longer this socket's.
     const peer = this.#peer
-    this.#source = await this.#sourceFor(peer.address)
+    this.#source = order ? undefined : await this.#sourceFor(peer.address)
     this.#queue = this.#queue.filter(({ from }) => sameAddress(from.address, peer.address) && from.port === peer.port)
     const kept = this.#queue.reduce((sum, { data }) => sum + cost(data), 0)
     this.net.budget.give(this.#queuedBytes - kept)
@@ -407,6 +420,8 @@ export class UdpSocket extends Socket {
     if (to.address.tag === 'ipv6' && !this.#sixOutside && isHere(to.address)) return data.length
     if (this.#ip() === 6 && to.address.tag === 'ipv6' && !this.#sixOutside) fail('NETUNREACH')
     if (this.options.onLoopbackDevice && await isElsewhere(this.net, to.address)) fail('NETUNREACH')
+    // The socket behind it may be one that others of the family opened on every address.
+    if (this.#fromLoopback && await isElsewhere(this.net, to.address)) fail('INVAL')
     if (this.#outside === undefined) return failWith(this.#refused !== 0 ? this.#refused : E.NETUNREACH)
     const host = formatAddress(isHere(to.address) ? loopbackAddress(familyOf(to.address)) : to.address)
     if (this.#outside?.refused.has(`${host}:${to.port}`) === true) fail('ACCES')
@@ -430,12 +445,12 @@ export class UdpSocket extends Socket {
     if (!group && !this.options.flag(Option.BROADCAST)) fail('ACCES')
     const local = this.#local as Endpoint
     const hops = group ? flags.ttl ?? Number(this.options.sizes.get(Option.MULTICAST_TTL_V4) ?? 1n) : ttl
-    const sent = await sourceOf(this.net, this.options.kept.get('0:32'), unmapped(local.address), to.address)
+    const sent = await sourceOf(this.net, this.options.kept.get(to.address.tag === 'ipv6' ? '41:17' : '0:32'), unmapped(local.address), to.address)
     // The loopback card gives back what it is handed whatever IP_MULTICAST_LOOP says.
     const loop = !group || sent.loopback || this.options.flag(to.address.tag === 'ipv4' ? Option.MULTICAST_LOOP_V4 : Option.MULTICAST_LOOP_V6)
-    const joined = this.net.all<Reachable>('udp', to.port).some((t) => t.groups.hears(to.address, sent.from))
+    const joined = this.net.all<Reachable>('udp', to.port).some((t) => t.groups.has(to.address, sent.index))
     const heard = loop
-      ? this.net.all<Reachable>('udp', to.port).filter((t) => hears(t, to.address, sent.from, group, joined))
+      ? this.net.all<Reachable>('udp', to.port).filter((t) => hears(t, to.address, sent.from, group, sent.index, joined))
       : []
     const packet = { at: Date.now(), to: to.address, ttl: hops ?? Number(DEFAULT_TTL), tos: flags.tos ?? Number(this.options.kept.get('0:1') ?? 0) }
     for (const datagram of datagrams) for (const socket of heard) socket.deliver(datagram, { address: sent.from, port: local.port }, packet)
@@ -505,15 +520,14 @@ export class UdpSocket extends Socket {
 }
 
 /**
- * Linux hands what goes to a group to each socket on the port that joined it, and, unless IP_MULTICAST_ALL is off, to
- * each that hears every address once any socket joined; what goes to a broadcast address, to each.
+ * Linux hands what goes to a group by a card, once a socket joined it there, to each socket on the port that did, and,
+ * unless IP_MULTICAST_ALL is off, to each that did not; what goes to a broadcast address, to each.
  */
-function hears (socket: Reachable, to: IpAddress, from: IpAddress, group: boolean, joined: boolean): boolean {
+function hears (socket: Reachable, to: IpAddress, from: IpAddress, group: boolean, card: number | undefined, joined: boolean): boolean {
   const at = unmapped(socket.local.address)
   if (!isUnspecified(at) && !sameAddress(at, to)) return false
   if (!group) return true
-  if (socket.groups.list().some((m) => sameAddress(m.group, to))) return socket.groups.hears(to, from)
-  return joined && socket.multicastAll() && isUnspecified(at)
+  return joined && (socket.groups.has(to, card) ? socket.groups.hears(from, to, card) : socket.multicastAll())
 }
 
 /** The datagrams UDP_SEGMENT cuts `data` into; itself alone where it asks for no cut. */

@@ -1,6 +1,7 @@
 // Named pipes. orivon.fs has none, so a FIFO is a name the kernel holds for the family, beside the site's files and the
 // memory mounts: it is gone when the family ends. An open waits for the other end, as Linux does.
 
+import { shippedOver } from './seen.js'
 import { budgetOf } from '../budget.js'
 import { E, fail as refuse } from '../errno.js'
 import { LIMITS } from '../limits.js'
@@ -179,6 +180,7 @@ export class Fifos {
     if (this.#bySlot.has(slot)) fail('EEXIST')
     if (this.#bySlot.size >= LIMITS.fifos) fail('ENOSPC')
     this.#bySlot.set(slot, new FifoNode())
+    shippedOver()
   }
 
   remove (place: Place): void {
@@ -196,6 +198,7 @@ export class Fifos {
     this.#bySlot.delete(slotOf(from) as string)
     this.remove(to)
     this.#bySlot.set(slot, node)
+    shippedOver()
   }
 
   /** A folder was renamed: what is inside goes with it. */

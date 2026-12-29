@@ -14,6 +14,13 @@ export const RLIMIT = { CPU: 0, FSIZE: 1, DATA: 2, STACK: 3, CORE: 4, RSS: 5, NP
  */
 const STACK_SOFT = 864n << 10n
 
+/**
+ * RLIMIT_AS: all that a program of 32 bits can address, less a page: many keep it in a size of 32 bits, where 4 GiB is 0.
+ * `sysinfo` tells the computer's memory, which may be more, and a program that plans its heap as a share of that asks here
+ * how much of it is its own.
+ */
+const ADDRESSES = (1n << 32n) - (1n << 16n)
+
 export interface Limit { readonly soft: bigint, readonly hard: bigint }
 
 export const NPROC_CEILING = 4096n
@@ -23,6 +30,7 @@ function defaults (): Limit[] {
   const set = (which: number, soft: bigint, hard = soft): void => { all[which] = { soft, hard } }
   set(RLIMIT.STACK, STACK_SOFT, UNLIMITED)
   set(RLIMIT.CORE, 0n, UNLIMITED)
+  set(RLIMIT.AS, ADDRESSES, UNLIMITED)
   // The ceiling is as high as a program asks for, as Linux's is; the family holds what it was granted whatever it says.
   set(RLIMIT.NPROC, BigInt(LIMITS.processes), NPROC_CEILING)
   set(RLIMIT.NOFILE, BigInt(LIMITS.descriptors), BigInt(LIMITS.descriptorsHard))

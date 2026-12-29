@@ -7,61 +7,20 @@
 //
 // A name the disk holds that the rule did not make, though it has such a character (the page's own), is read back as it
 // is. It goes down unchanged too once it was listed, and a call that finds nothing under the rule's name tries it.
+//
+// Where the disk may take `A` for `a` a name that would meet another one is moved too: cased-fs.ts has those disks' calls.
 
 import type { Orivon } from '../../contracts/capability-api.js'
 import { getOrivon } from '../orivon-global.js'
-import { onWindows } from './host-system.js'
+import { SYNCHRONOUS } from '../worker/sync-channel.js'
+import { apartSegment } from './case-names.js'
+import { casedFs, casedPath, givenByDisk } from './cased-fs.js'
+import { diskSegment, MAYBE, MAYBE_ON_WINDOWS, programSegment, RESERVED } from './disk-segment.js'
+import { mayFoldNames, onWindows } from './host-system.js'
+import { ownBytes } from './own-bytes.js'
 import type { SyncOrivonFs } from './sync-orivon.js'
 
-const MOVED = 0xf000
-const QUOTE = '\uf000'
-const DEVICE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/
-const DRIVE = /^[a-zA-Z]:/
-const WINDOWS_ONLY = /[<>:"|?*\x01-\x1f]/
-/** Whether any segment of a path may need another name: the one look an ordinary path costs. */
-const MAYBE = /[\\\udc80-\udcff\uf000-\uf0ff]|(?:^|\/)(?:(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?=[ ./]|$)|[a-z]:|\s+(?=\/|$))/iu
-const MAYBE_ON_WINDOWS = /[<>:"|?*\x01-\x1f]|[. ](?=\/|$)/u
-const RESERVED = /[\uf000-\uf0ff]/
-
-const moved = (code: number): string => String.fromCharCode(MOVED + code)
-
-/** One segment of a path as the disk keeps it. Never `.`, `..`, empty or with a `/` unless it was so. */
-export function diskSegment (segment: string, windows: boolean): string {
-  if (segment === '' || segment === '.' || segment === '..') return segment
-  const parts = segment.split('')
-  for (let at = 0; at < parts.length; at++) {
-    const code = segment.charCodeAt(at)
-    if (code >= 0xdc80 && code <= 0xdcff && !((segment.charCodeAt(at - 1) & 0xfc00) === 0xd800)) parts[at] = moved(code - 0xdc00)
-    else if (code >= MOVED && code <= MOVED + 0xff) parts[at] = QUOTE + parts[at]
-    else if (code === 0x5c || (windows && WINDOWS_ONLY.test(parts[at] as string))) parts[at] = moved(code)
-  }
-  const move = (at: number): void => { if (parts[at] === segment[at]) parts[at] = moved(segment.charCodeAt(at)) }
-  if (DRIVE.test(segment)) move(1)
-  // Windows looks a device up by what is before the first dot, less the spaces that end it.
-  const base = (segment.split('.')[0] as string).replace(/[ .]+$/, '')
-  if (DEVICE.test(base.toUpperCase())) move(base.length - 1)
-  const last = segment.length - 1
-  if (parts.join('').trim() === '') {
-    if (segment.charCodeAt(last) < 0x80) move(last)
-    else parts[0] = QUOTE + parts[0]
-  }
-  if (windows && (segment[last] === '.' || segment[last] === ' ')) move(last)
-  return parts.join('')
-}
-
-/** A segment the disk holds, as the program knows it: one this rule did not make stays as it is. */
-export function programSegment (segment: string, windows: boolean): string {
-  if (!RESERVED.test(segment)) return segment
-  let out = ''
-  for (let at = 0; at < segment.length; at++) {
-    const code = segment.charCodeAt(at)
-    if (code === MOVED && at + 1 < segment.length) out += segment[++at]
-    else if (code > MOVED && code < MOVED + 0x80) out += String.fromCharCode(code - MOVED)
-    else if (code >= MOVED + 0x80 && code <= MOVED + 0xff) out += String.fromCharCode(0xdc00 + code - MOVED)
-    else out += segment[at]
-  }
-  return diskSegment(out, windows) === segment ? out : segment
-}
+export { diskSegment, programSegment }
 
 /** The names seen on the disk that the rule did not make, which are their own names there: each with its folder. */
 const asTheyAre = new Set<string>()
@@ -97,8 +56,22 @@ export function programPath (path: string, windows = onWindows(), under = ''): s
   }).join('/')
 }
 
+/** The paths `path`, a program's, may have in a folder that has its own name on the disk: the rule's, and the one it is kept apart under. */
+export function diskPathsOf (path: string): readonly string[] {
+  const plain = diskPath(path)
+  const apart = diskPathApart(plain)
+  return apart === undefined ? [plain] : [plain, apart]
+}
+
+/** Where the last name of `path`, the disk's, is kept beside one it would meet; `undefined` on a disk that takes no two names for one. */
+export function diskPathApart (path: string): string | undefined {
+  if (!mayFoldNames()) return undefined
+  const slash = path.lastIndexOf('/') + 1
+  return `${path.slice(0, slash)}${apartSegment(path.slice(slash))}`
+}
+
 export const diskName = (name: string): string => diskPath(name)
-export const programName = (name: string, under = ''): string => programPath(name, onWindows(), under)
+export const programName = (name: string, under = ''): string => mayFoldNames() ? name.split('/').map((segment) => programSegment(segment, onWindows(), true)).join('/') : programPath(name, onWindows(), under)
 
 /** The members of `orivon.fs`, or of its blocking twin, whose arguments are paths, and how many of them. */
 const PATHS = { readFile: 1, readFileSync: 1, writeFile: 1, open: 1, mkdir: 1, readdir: 1, stat: 1, rm: 1, rmdir: 1, utimes: 1, chmod: 1, rename: 2 } as const
@@ -152,7 +125,8 @@ function renaming<T extends object> (inner: T, path: (value: string) => string, 
     Object.defineProperty(out, name, { enumerable: true, get: () => typeof own[name] === 'function' ? turn(own[name] as Call) : own[name] })
   }
   for (const [name, count] of Object.entries(PATHS)) {
-    member(name, (call) => (...args) => {
+    member(name, (call) => (...given) => {
+      const args = name === 'writeFile' && ArrayBuffer.isView(given[1]) ? [given[0], ownBytes(given[1] as Uint8Array), ...given.slice(2)] : given
       let asked: unknown
       const result = eitherName(args, count, path, (turned) => { asked = turned[0]; return call.apply(own, turned) })
       if (name !== 'readdir') return result
@@ -177,17 +151,37 @@ function once<T extends object> (cache: WeakMap<object, object>, inner: T, make:
   return made
 }
 
-/** `fs` under the program's own names: what every part of the shim that takes a program's path calls. */
-export function diskNames<T extends object> (fs: T): T {
+interface Whose {
+  /** What the names seen are remembered for, where `fs` is made anew at each look: a Worker's `orivon`. */
+  readonly of?: object | undefined
+  /** The calls answer at once (sync-orivon.ts). */
+  readonly blocking?: boolean
+}
+
+/**
+ * `fs` under the program's own names: what every part of the shim that takes a program's path calls. On a disk that may
+ * take two of a program's names for one, every folder on the way is listed once (cased-fs.ts).
+ */
+export function diskNames<T extends object> (fs: T, { of, blocking = false }: Whose = {}): T {
   // A kernel that is given no files asks for none.
   if (fs === undefined) return fs
-  return once(onDisk, fs, () => renaming(fs, diskName, programName))
+  return once(onDisk, fs, () => mayFoldNames() ? casedFs(fs, of ?? fs, blocking) : renaming(fs, diskName, programName))
 }
 
 /** `fs` under the disk's names, for a caller whose paths have been turned already: the page answering a thread's calls. */
 export function namedByDisk (fs: SyncOrivonFs): SyncOrivonFs {
-  return once(fromDisk, fs, () => renaming(fs, programName, diskName))
+  return once(fromDisk, fs, () => mayFoldNames() ? givenByDisk(fs, Object.keys(PATHS), (path) => path.split('/').map((segment) => programSegment(segment, onWindows(), true)).join('/')) : renaming(fs, programName, diskName))
+}
+
+/** `path` as the disk names it now, where a new file of the name goes too: for the page's helper, which has `orivon.fs` alone. */
+export function diskPathNow (path: string): string {
+  const orivon = getOrivon()
+  const twin = (orivon as unknown as { [SYNCHRONOUS]?: { fs: object } })[SYNCHRONOUS]?.fs
+  return mayFoldNames() && twin !== undefined ? casedPath(diskNames(twin, { of: orivon, blocking: true }), path) : diskPath(path)
 }
 
 /** The page's own `orivon.fs`, under the program's names. */
-export const appFs = (): Orivon['fs'] => diskNames(getOrivon().fs)
+export const appFs = (): Orivon['fs'] => {
+  const orivon = getOrivon()
+  return diskNames(orivon.fs, { of: orivon })
+}

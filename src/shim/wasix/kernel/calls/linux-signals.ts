@@ -60,6 +60,7 @@ function mask (call: Call, how: bigint, set: bigint, old: bigint): number {
   const before = callerSignals(thread).blocked
   if (old !== 0n) call.memory.u64(pointer(old), before)
   if (set === 0n) return 0
+  processSignals(thread.borrowed ?? thread.process).saysMasks = true
   const given = call.memory.readU64(pointer(set))
   const change = number(how)
   if (change !== SIG_BLOCK && change !== SIG_UNBLOCK && change !== SIG_SETMASK) return -E.INVAL

@@ -110,6 +110,8 @@ export async function addBoth (table: DescriptorTable, files: readonly [OpenFile
 export class Descriptors implements DescriptorTable {
   #closed = false
   readonly #entries = new Map<number, Descriptor>()
+  /** Every number below it is taken, so that a program with thousands of open files gets the next one at once. */
+  #taken = 0
   readonly #preopens = new Map<number, Preopen>()
   onClosed: DescriptorTable['onClosed'] = undefined
   limit: number = LIMITS.descriptors
@@ -149,6 +151,7 @@ export class Descriptors implements DescriptorTable {
       // A file the program or its parent put on the number stays.
       if (this.#entries.get(old)?.preopenName !== undefined) {
         this.#entries.delete(old)
+        this.#taken = Math.min(this.#taken, old)
         void drop(preopen.file)
       }
       const fd = first + index
@@ -158,14 +161,16 @@ export class Descriptors implements DescriptorTable {
   }
 
   checkRoom (): void {
-    let fd = 0
+    let fd = this.#taken
     while (this.#entries.has(fd)) fd++
     if (fd >= this.limit) throw fail(E.MFILE)
   }
 
   add (file: OpenFile, options: { readonly closeOnExec?: boolean, readonly minimum?: number, readonly preopenName?: string } = {}): number {
-    let fd = Math.max(0, options.minimum ?? 0)
+    const minimum = Math.max(0, options.minimum ?? 0)
+    let fd = Math.max(minimum, this.#taken)
     while (this.#entries.has(fd)) fd++
+    if (minimum <= this.#taken) this.#taken = fd
     // As on Linux, no new number reaches the limit: a program may size a table by it.
     if (this.#closed || fd >= this.limit) {
       discard(file)
@@ -203,22 +208,37 @@ export class Descriptors implements DescriptorTable {
     // It says close-on-exec, so that a program looking for numbers it would hand a child finds none it did not open;
     // across exec it is put back all the same.
     this.#entries.set(fd, preopen?.file === file ? { file, closeOnExec: true, preopenName: preopen.name } : { file, closeOnExec })
-    this.reads?.put(fd, file instanceof Positioned ? file.sharedIn(this.reads) : undefined)
+    this.#share(fd, file)
+  }
+
+  /** Says what the program's threads may do with `fd` by themselves. */
+  #share (fd: number, file: OpenFile): void {
+    const { reads } = this
+    if (reads === undefined) return
+    if (file.placeIn !== undefined) reads.putPlace(fd, file.placeIn(reads))
+    else reads.put(fd, reads.ships && file instanceof Positioned ? file.sharedIn(reads) : undefined)
+  }
+
+  /** What is in the table is told in `reads`, and what comes into it. */
+  tellIn (reads: SharedReads): void {
+    this.reads = reads
+    for (const [fd, { file, rights }] of this.#entries) if (rights === undefined) this.#share(fd, file)
   }
 
   /** Frees `fd`, or gives it back to the folder the program started with there. */
   #vacate (fd: number): void {
     this.#entries.delete(fd)
+    this.#taken = Math.min(this.#taken, fd)
     this.reads?.put(fd, undefined)
     const preopen = this.#preopens.get(fd)
     if (preopen !== undefined) this.#put(fd, preopen.file, false)
   }
 
-  async close (fd: number): Promise<void> {
+  close (fd: number): void | Promise<void> {
     const entry = this.#entries.get(fd)
     if (entry === undefined) throw fail(E.BADF)
     this.#vacate(fd)
-    await this.#gone(entry)
+    return this.#gone(entry)
   }
 
   async move (from: number, to: number): Promise<void> {
@@ -230,7 +250,8 @@ export class Descriptors implements DescriptorTable {
     const { preopenName: _, ...moved } = entry
     this.#vacate(from)
     this.#entries.set(to, moved)
-    this.reads?.put(to, moved.file instanceof Positioned ? moved.file.sharedIn(this.reads) : undefined)
+    if (moved.rights === undefined) this.#share(to, moved.file)
+    else this.reads?.put(to, undefined)
     if (old !== undefined) await this.#gone(old)
   }
 
@@ -251,6 +272,7 @@ export class Descriptors implements DescriptorTable {
 
   async closeAll (): Promise<void> {
     this.#closed = true
+    this.reads?.end()
     // Forgotten first, so that closing does not put a folder back.
     const folders = [...this.#preopens.values()]
     this.#preopens.clear()

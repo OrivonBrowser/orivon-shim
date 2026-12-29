@@ -76,8 +76,9 @@ export function restoreContexts (guest: Guest, saved: SavedContexts): (() => Pro
     const found = from.slot < 0 ? undefined : signaturesOf(guest).of(from.slot)
     const entry = found?.state === 'found' ? found.fn as () => void : undefined
     const made = context(BigInt(from.id), from.slot, entry)
-    Object.assign(made, { started: from.started, pointer: from.pointer, stack: from.stack, own: from.own, frames: from.frames })
+    Object.assign(made, { started: from.started, pointer: from.pointer, stack: from.stack, frames: from.frames })
     contexts.all.set(made.id, made)
+    if (from.own !== undefined) contexts.place(made, from.own)
   }
   if (contexts.current === MAIN) return undefined
   const first = contexts.all.get(MAIN) as Context

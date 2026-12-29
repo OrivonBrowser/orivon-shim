@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
+import { removeSync } from '../../../tests/support/remove-sync.js'
 import { shimEsbuildPlugin } from '../../../tests/support/shim-esbuild-plugin.js'
 import type { FromWorker, ToWorker, WorkerLike } from '../../../worker/protocol.js'
 import { SYNCHRONOUS } from '../../../worker/sync-channel.js'
@@ -48,7 +49,7 @@ export async function openRunPage (): Promise<RunPage> {
     writeFile: (path: string, data: Uint8Array) => call(() => { writeFileSync(at(path), data) }),
     mkdir: (path: string, options?: { recursive?: boolean }) => call(() => { mkdirSync(at(path), options) }),
     readdir: (path: string) => call(() => readdirSync(at(path))),
-    rm: (path: string, options?: { recursive?: boolean }) => call(() => { rmSync(at(path), options) }),
+    rm: (path: string, options?: { recursive?: boolean }) => call(() => { removeSync(at(path), options?.recursive) }),
     rename: (from: string, to: string) => call(() => { renameSync(at(from), at(to)) })
   }
   const holder = globalThis as unknown as Record<string, unknown>

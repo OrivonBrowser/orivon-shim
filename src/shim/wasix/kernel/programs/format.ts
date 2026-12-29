@@ -38,6 +38,12 @@ export function parseShebang (bytes: Uint8Array): Shebang | undefined {
   return { interpreter, argument: argument === '' ? undefined : argument }
 }
 
+/** When a file shipped with a site was changed last: 1 January 1980, as archives made to be the same each time say. At 0 a program takes it for missing: `File.lastModified()` of Java. */
+export const SHIPPED_MS = Date.UTC(1980, 0, 1)
+
+/** The mode of a shipped file: a program and a script may be run, as in the package of a Linux program. */
+export const shippedMode = (bytes: Uint8Array, mode?: number): number => mode ?? (isWasm(bytes) || isScript(bytes) ? 0o755 : 0o644)
+
 const NATIVE_MAGICS: ReadonlyArray<readonly number[]> = [
   [0x7f, 0x45, 0x4c, 0x46], // ELF
   [0x4d, 0x5a], // PE (MZ)

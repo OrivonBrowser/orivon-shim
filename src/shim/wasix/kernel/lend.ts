@@ -25,6 +25,7 @@ function withdraw (thread: Thread, noted: SignalInfo[]): SignalInfo[] {
 
 export function lend (kernel: Kernel, thread: Thread, child: Process): void {
   const { process } = thread
+  thread.channel.lend(true)
   // Only a library that says when it has its state back is waited for.
   if (!jobOf(process).signals.saysAfterVfork) {
     thread.borrowed = child
@@ -43,6 +44,7 @@ export function giveBack (kernel: Kernel, thread: Thread): void {
   const waits = jobOf(thread.process).signals.saysAfterVfork
   const childs = waits ? withdraw(thread, callerSignals(thread).delivering) : []
   thread.borrowed = undefined
+  thread.channel.lend(false)
   if (waits) returning.add(thread)
   for (const info of childs) deliver(kernel, child, info.signal, undefined, true, info)
 }

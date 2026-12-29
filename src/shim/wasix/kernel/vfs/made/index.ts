@@ -21,8 +21,8 @@ export async function madeStatOf (call: Call | undefined, path: string, follow: 
 }
 
 async function statNode (call: Call, node: MadeNode, path: string, follow: boolean): Promise<FullFilestat | undefined> {
-  if (node.kind === 'dir') return madeStat(path, Filetypes.DIRECTORY)
-  if (node.kind === 'file') return madeStat(path, Filetypes.REGULAR_FILE, node.sized === true ? bytesOf(await node.read(call)).length : 0)
+  if (node.kind === 'dir') return { ...madeStat(path, Filetypes.DIRECTORY), ...node.about }
+  if (node.kind === 'file') return { ...madeStat(path, Filetypes.REGULAR_FILE, node.sized === true ? bytesOf(await node.read(call)).length : 0), ...node.about }
   if (!follow) return madeStat(path, Filetypes.SYMBOLIC_LINK, bytesOfText(node.target(call)).length)
   const open = node.file?.(call)
   if (open !== undefined) return await open.stat(call)
@@ -56,6 +56,7 @@ export function openMade (call: Call, node: MadeNode, request: MadeOpen): OpenFi
     return next === undefined ? fail('ENOENT') : openMade(call, next, request)
   }
   if (request.wantsDirectory) fail('ENOTDIR')
+  if (write && node.about?.readOnly === true) fail('EROFS')
   if (node.secret === true || (write && node.write === undefined)) fail('EACCES')
   return new MadeFile(node, call, path, request.flags, request.rights)
 }

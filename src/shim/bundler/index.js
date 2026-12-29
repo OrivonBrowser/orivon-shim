@@ -3146,11 +3146,12 @@ var WORKER_FILES = [
 var HERE = fileURLToPath5(new URL(".", import.meta.url));
 var WORKER_DIR = fileURLToPath5(new URL("../worker/", import.meta.url));
 var LAUNCH_FILE = join11(WORKER_DIR, "launch-file.ts");
+var LAUNCHERS = ["launch.js", "launch-wasix.js"].map((name) => join11(WORKER_DIR, name));
 var NAMES3 = "orivon-shim-worker-files";
 function registerWorkerRuntimeFile(build, from, used) {
   const esm = (build.initialOptions.format ?? (build.initialOptions.platform === "node" ? "cjs" : "iife")) === "esm";
   build.initialOptions.inject = [...build.initialOptions.inject ?? [], join11(HERE, esm ? "bundle-url-module.ts" : "bundle-url-classic.ts")];
-  build.onResolve({ filter: /(^|\/)(worker\/)?launch\.js$/ }, (args) => resolve10(args.resolveDir, args.path) === join11(WORKER_DIR, "launch.js") ? { path: LAUNCH_FILE } : void 0);
+  build.onResolve({ filter: /(^|\/)(worker\/)?launch(-wasix)?\.js$/ }, (args) => LAUNCHERS.includes(resolve10(args.resolveDir, args.path)) ? { path: LAUNCH_FILE } : void 0);
   build.onResolve({ filter: new RegExp(`^${NAMES3}$`) }, () => ({ path: NAMES3, namespace: NAMES3 }));
   build.onLoad({ filter: /.*/, namespace: NAMES3 }, () => {
     used.found = true;
@@ -3203,7 +3204,7 @@ function listPackaged() {
   if (!existsSync7(SOURCE)) return [];
   return readdirSync(SOURCE).filter((file) => file.endsWith(".gz") || file.startsWith("LICENSE.")).map((file) => ({ name: `${PROGRAMS_FOLDER}/${servedName(file)}`, path: join12(SOURCE, file) }));
 }
-var holdsChildProcess = (file) => /[\\/](?:dist[\\/](?:node|cjs)[\\/]child_process\.[cm]?js|shim[\\/]child-process[\\/]spawn\.ts)$/.test(file);
+var holdsChildProcess = (file) => /[\\/](?:dist[\\/](?:node|cjs)[\\/](?:child_process|programs)\.[cm]?js|shim[\\/]child-process[\\/](?:spawn|page-program)\.ts)$/.test(file);
 
 // replace.ts
 import { existsSync as existsSync8, readFileSync as readFileSync14, realpathSync as realpathSync8, statSync as statSync6 } from "node:fs";
@@ -3354,7 +3355,8 @@ var NO_WAIT = "orivon-shim-no-atomics-wait";
 var ATOMICS_WAIT = join14(SHIM_DIR2, "polyfills", "atomics-wait.ts");
 var SHIM_SUBPATHS = {
   "orivon-node-shim/sqlite-ready": join14(SHIM_DIR2, "sqlite", "ready.ts"),
-  "orivon-node-shim/sync-ready": join14(SHIM_DIR2, "fs", "sync-ready.ts")
+  "orivon-node-shim/sync-ready": join14(SHIM_DIR2, "fs", "sync-ready.ts"),
+  "orivon-node-shim/programs": join14(SHIM_DIR2, "programs.ts")
 };
 var BETTER_SQLITE3 = join14(SHIM_DIR2, "sqlite", "better-sqlite3.ts");
 var ADDON_NAMESPACE = "orivon-shim-addon";
@@ -3645,7 +3647,7 @@ function orivonShimPlugin(options = {}) {
         return named2 ? { path: ATOMICS_WAIT, sideEffects: false } : { path: "orivon-shim-wait", namespace: NO_WAIT, sideEffects: false };
       });
       build.onLoad({ filter: /.*/, namespace: NO_WAIT }, () => ({ contents: "", loader: "js" }));
-      build.onResolve({ filter: /^(orivon-node-shim\/(?:sqlite|sync)-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
+      build.onResolve({ filter: /^(orivon-node-shim\/(?:(?:sqlite|sync)-ready|programs)|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
         const shimPath = SHIM_SUBPATHS[args.path];
         return { path: shimPath ?? sqliteEngine() };
       });

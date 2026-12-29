@@ -52,8 +52,9 @@ const tellOfMoves: LinuxHandler = (call, at) => {
 async function openPathOnly (call: Call, base: string, path: string, flags: number): Promise<number> {
   const vfs = vfsFor(call.kernel)
   const follow = (flags & O.NOFOLLOW) === 0
-  const found = await vfs.resolve(base, path, follow, call)
+  // The look first: it may be what finds that a name there is a link another program made, which the way to it then follows.
   const stat = await vfs.stat(base, path, follow, call)
+  const found = await vfs.resolve(base, path, follow, call)
   const directory = stat.filetype === Filetypes.DIRECTORY
   if ((flags & O.DIRECTORY) !== 0 && !directory) return -E.NOTDIR
   const file = directory

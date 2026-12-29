@@ -2,6 +2,7 @@
 
 import type { Entry } from '../../messages.js'
 import { E } from '../errno.js'
+import type { KernelProcess } from '../process.js'
 import { argumentBytes } from '../programs/arguments.js'
 import type { Call, CallFamily } from '../types.js'
 import { NEVER } from '../types.js'
@@ -13,8 +14,9 @@ function sizes (call: Call, list: readonly string[], countPtr: number, bytesPtr:
   return E.SUCCESS
 }
 
-/** The pointers at `tablePtr`, the strings one after another at `bufferPtr`, each ended by a zero. */
-function strings (call: Call, list: readonly string[], tablePtr: number, bufferPtr: number): number {
+/** The pointers at `tablePtr`, the strings one after another at `bufferPtr`, each ended by a zero. The last block a program asked for is the one `main` has. */
+function strings (call: Call, which: 'args' | 'env', tablePtr: number, bufferPtr: number): number {
+  const list = call.process[which]
   let at = bufferPtr >>> 0
   list.forEach((text, index) => {
     const bytes = argumentBytes(text)
@@ -24,6 +26,7 @@ function strings (call: Call, list: readonly string[], tablePtr: number, bufferP
     room[bytes.length] = 0
     at += bytes.length + 1
   })
+  ;(call.process as KernelProcess).startText[which] = { start: bufferPtr >>> 0, end: at }
   return E.SUCCESS
 }
 
@@ -41,9 +44,9 @@ export const programCalls: CallFamily = {
     return NEVER
   },
   args_sizes_get: (call, countPtr: number, bytesPtr: number) => sizes(call, call.process.args, countPtr, bytesPtr),
-  args_get: (call, tablePtr: number, bufferPtr: number) => strings(call, call.process.args, tablePtr, bufferPtr),
+  args_get: (call, tablePtr: number, bufferPtr: number) => strings(call, 'args', tablePtr, bufferPtr),
   environ_sizes_get: (call, countPtr: number, bytesPtr: number) => sizes(call, call.process.env, countPtr, bytesPtr),
-  environ_get: (call, tablePtr: number, bufferPtr: number) => strings(call, call.process.env, tablePtr, bufferPtr),
+  environ_get: (call, tablePtr: number, bufferPtr: number) => strings(call, 'env', tablePtr, bufferPtr),
   proc_exit: (call, code: number) => {
     // exit (not _exit) in a vfork child of the exceptions build is undefined: Wasmer ends the whole program with 129.
     if (call.thread.borrowed !== undefined) call.kernel.endProcess(call.thread.process, { code: 129 })

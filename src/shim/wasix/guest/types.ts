@@ -7,6 +7,8 @@ import type { GuestMemory } from '../../wasi/memory.js'
 import type { AnyCallName, GuestOnlyName } from '../abi.js'
 import type { GuestChannel } from '../channel.js'
 import type { Entry, Run } from '../messages.js'
+import type { Session } from './dynamic/session.js'
+import type { LinkEntry } from './dynamic/log.js'
 import type { ScalarKind } from './wasm-writer.js'
 
 export type ImportFunction = (...args: never[]) => unknown
@@ -67,6 +69,10 @@ export interface Guest {
   onClosure?: (slot: number, closure: ClosureDescription) => void
   /** Another thread freed a closure slot: the thread that reserved it may hand it out again. */
   onClosureFree?: (slot: number) => void
+  /** Readies a program linked statically to open libraries; undefined where it is not linked for it (local/static-libraries.ts). */
+  libraries?: () => Session | undefined
+  /** Repeats what another thread did to the libraries of a program linked statically (local/static-libraries.ts). */
+  onLibrary?: (entry: Extract<LinkEntry, { op: 'load' | 'global' | 'symbol' }>) => void
   /** Records a closure this thread prepared, for every other thread; the types are read from the program's memory. */
   publishClosure?: (slot: number, backing: number, environment: number, argumentsAt: number, argumentCount: number, resultsAt: number, resultCount: number) => number
   /** Records that this thread freed a slot it did not reserve, for the one that did. */

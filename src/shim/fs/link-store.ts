@@ -10,12 +10,15 @@
 // shim keeps its links, since the app never named this folder.
 
 import type { Orivon } from '../../contracts/capability-api.js'
-import type { FileHandle } from '../../contracts/handles.js'
+import type { FileHandle, FileStat } from '../../contracts/handles.js'
 import { hasOrivon } from '../orivon-global.js'
+import type { ShippedNames } from '../wasix/shipped-names.js'
+import type { SharedPart } from '../wasix/shared-reads.js'
 import { retryLimited, storeQueue } from '../limit-retry.js'
 import { entryNameFor } from './link-entry-name.js'
 import { LINK_DIR, TRASH_NAME } from './store-keys.js'
 import { toFsError } from './errors.js'
+import { ownBytes } from './own-bytes.js'
 import { retriedSync, type SyncFileHandleWire, type SyncOrivonFs } from './sync-orivon.js'
 import { appFs } from './disk-names.js'
 
@@ -42,9 +45,24 @@ export interface Serves {
   readonly serves: (path: string) => 'file' | 'folder' | undefined
   /** Its files whose bytes lie in shared memory and may be read there (wasix/shared-reads.ts), and the place of each in the list by its path. */
   readonly shared?: () => SharedFiles | undefined
+  /** What `stat` would answer, where that is known without a call: null for nothing there, undefined where the store has to say. */
+  readonly glance?: (path: string) => (FileStat & { readonly mode?: number }) | null | undefined
+  /** Every name in one of its folders, the app's own there too, where that is known without a call, and how many ms ago the store was asked. */
+  readonly namesIn?: (path: string) => { readonly names: readonly string[], readonly age: number } | undefined
+  /** Tells threads what is known by now of the folders `path` is in (wasix/shipped-names.ts). False where they are told of none. */
+  readonly learn?: (path: string) => boolean
+  /** The bytes of one of its files, where they are at hand. */
+  readonly bytesOf?: (path: string) => Uint8Array | undefined
+  /** The names it has in the root of the app's files, which not every browser lists. */
+  readonly servedAtRoot: () => readonly string[] | Promise<readonly string[]>
 }
 
-export interface SharedFiles { readonly files: readonly Uint8Array[], readonly places: ReadonlyMap<string, number> }
+export interface SharedFiles {
+  readonly files: readonly Uint8Array[]
+  readonly places: ReadonlyMap<string, SharedPart>
+  /** Every name below the app's files, for threads that look for themselves (wasix/shipped-names.ts). */
+  readonly names?: ShippedNames | undefined
+}
 
 /** The orivon.fs a host names for the shim's own files, where the realm has no `orivon` of its own (a program's Worker). */
 let named: StoreFs | undefined
@@ -237,7 +255,7 @@ export async function readEntry (name: string): Promise<LinkEntry | undefined> {
 export async function writeAll (handle: FileHandle, data: Uint8Array): Promise<void> {
   let written = 0
   while (written < data.length) {
-    const wrote = await asked(async () => await handle.write({ position: written, data: data.subarray(written) }))
+    const wrote = await asked(async () => await handle.write({ position: written, data: ownBytes(data.subarray(written)) }))
     if (wrote <= 0) throw new Error('the shim could not write a link entry')
     written += wrote
   }
@@ -274,7 +292,7 @@ export function readEntrySync (twin: SyncOrivonFs, name: string): LinkEntry | un
 export function writeAllSync (handle: SyncFileHandleWire, data: Uint8Array): void {
   let written = 0
   while (written < data.length) {
-    const wrote = retriedSync(() => handle.write({ position: written, data: data.subarray(written) }))
+    const wrote = retriedSync(() => handle.write({ position: written, data: ownBytes(data.subarray(written)) }))
     if (wrote <= 0) throw new Error('the shim could not write a link entry')
     written += wrote
   }

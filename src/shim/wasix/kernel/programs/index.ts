@@ -16,6 +16,7 @@ import { live } from '../call.js'
 import { type ProgramFiles, programFiles } from './files.js'
 import { isScript, isWasm, parseShebang } from './format.js'
 import { packagedName, packagedProgramFile } from './packaged.js'
+import { Recent } from './lru.js'
 import { DEFAULT_PATH, folders, type Served } from './served.js'
 import { vfsFor } from '../vfs/index.js'
 import { bytesOfText } from '../../../fs/name-bytes.js'
@@ -25,8 +26,13 @@ export { DEFAULT_PATH, searchPathOf } from './served.js'
 const MAX_SCRIPTS = 5
 const MAX_NAME = 255
 
+/** How many programs are remembered by path. */
+const MOST_READ = 64
+
 interface Finder {
   readonly files: ProgramFiles
+  /** What was read at a path and compiled, for as long as a program holds it: a program that starts itself again is neither read nor digested. */
+  readonly read: Recent<{ readonly version: string, readonly bytes: WeakRef<Uint8Array> }>
   readonly served: Served
   readonly compiler: Compiler
 }
@@ -37,7 +43,7 @@ function finderOf (kernel: Kernel): Finder {
   let finder = finders.get(kernel)
   if (finder === undefined) {
     const served = vfsFor(kernel).served as Served
-    finder = { files: programFiles(kernel), served, compiler: new Compiler(kernel.options.wasm, kernel.options.casts, kernel.options.nullChecks, kernel.options.preempt) }
+    finder = { files: programFiles(kernel), read: new Recent(MOST_READ), served, compiler: new Compiler(kernel.options.wasm, kernel.options.casts, kernel.options.nullChecks, kernel.options.preempt) }
     finders.set(kernel, finder)
   }
   return finder
@@ -46,6 +52,8 @@ function finderOf (kernel: Kernel): Finder {
 interface Found {
   readonly path: string
   readonly bytes: Uint8Array
+  /** What the file was when it was read. */
+  readonly version?: string | undefined
 }
 
 function refuseLongNames (path: string): void {
@@ -79,7 +87,10 @@ async function find (finder: Finder, name: string, cwd: string, searchPath: stri
         denied = true
         continue
       }
-      return { path, bytes: await finder.files.read(path, call) }
+      const { version, whole } = found
+      const before = finder.read.get(path)
+      const same = before !== undefined && before.version === version ? before.bytes.deref() : undefined
+      return { path, bytes: same ?? whole?.() ?? await finder.files.read(path, call), version }
     }
     if (found !== undefined) denied = true
     const served = await finder.served.find(path)
@@ -117,7 +128,14 @@ export async function programOf (kernel: Kernel, path: string, bytes: Uint8Array
   const { compiler } = finderOf(kernel)
   if (prepared !== undefined) compiler.adopt(bytes, prepared)
   const { module, info } = await compiler.compile(bytes, shares)
-  return { path, module, info, bytes }
+  return { path, module, info, bytes: compiler.held(bytes) }
+}
+
+/** Says that `program` was read from the file at its path, for whoever read it outside the kernel: starting itself, it is not read again. */
+export async function readFromItsPath (kernel: Kernel, { path, bytes }: Program): Promise<void> {
+  const { files, read } = finderOf(kernel)
+  const version = (await files.stat(path, undefined).catch(() => undefined))?.version
+  if (version !== undefined) read.set(path, { version, bytes: new WeakRef(bytes) })
 }
 
 /** Keeps the bytes a kernel was started with for an `exec` of the same path. */
@@ -129,6 +147,11 @@ export function keepProgram (kernel: Kernel, path: string, bytes: Uint8Array): v
 export async function programToShare (kernel: Kernel, program: Program): Promise<Program> {
   const { module, info } = await finderOf(kernel).compiler.compile(program.bytes, true)
   return { ...program, module, info }
+}
+
+/** Where `path` leads through the links on its way; itself where it is only served, so nothing is there to follow. */
+async function realPathOf (kernel: Kernel, path: string): Promise<string> {
+  return await vfsFor(kernel).resolve('/', path, true, undefined).then((found) => found.path, () => path)
 }
 
 /** The program `name` runs and the arguments it gets: a script's are those of its interpreter. */
@@ -148,7 +171,10 @@ export async function findProgram (kernel: Kernel, name: string, options: LoadOp
       if (utility !== undefined && packagedProgramFile(utility) === 'toybox.wasm' && args[0]?.slice(args[0].lastIndexOf('/') + 1) !== utility) {
         args = [found.path, ...args.slice(1)]
       }
-      const program = await programOf(kernel, found.path, found.bytes, undefined, options.shares === true)
+      const exe = await realPathOf(kernel, found.path)
+      const loaded = await programOf(kernel, found.path, found.bytes, undefined, options.shares === true)
+      if (found.version !== undefined) finder.read.set(found.path, { version: found.version, bytes: new WeakRef(loaded.bytes) })
+      const program = exe === found.path ? loaded : { ...loaded, exe }
       return { program: script === undefined ? program : { ...program, script }, args }
     }
     const line = isScript(found.bytes) ? parseShebang(found.bytes) : undefined

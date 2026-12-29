@@ -279,6 +279,7 @@ export const socketsCalls: CallFamily = {
     const socket = socketOf(call, fd)
     if (!isSizeOption(option)) fail('INVAL')
     socket.options.sizes.set(option, BigInt.asUintN(64, value))
+    socket.resized(option)
     return E.SUCCESS as number
   },
   sock_get_opt_time: (call, fd: number, option: number, resultPtr: number) => {

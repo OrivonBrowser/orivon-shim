@@ -1,0 +1,7 @@
+fields: 52, exit signal 17
+arguments: 1, environment: 1
+/proc/self/cmdline:named|first|second|
+/proc/self/environ:SECRET=hidden|SHOWN=1|
+/proc/self/environ:SECRET=hidden|SHOWN=1|
+/proc/self/environ:||||||||||||||SHOWN=1|
+/proc/self/cmdline:named|other|second|

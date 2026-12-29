@@ -3,11 +3,14 @@
 // child or a thread, and every Worker parses all of its script before it runs a line.
 
 import './early-globals.js'
+import { arrived } from '../fs/outside.js'
 import { carryFrom } from './origin-link.js'
 import { parentOf } from './parent.js'
 import type { ToWorker } from './protocol.js'
 import { Ahead, runThreaded } from './runtime-spawn-wasix.js'
 import { installWindowPart } from './window-install.js'
+import { startGuestWorker } from '../wasix/kernel/launch.js'
+import { digestHere } from './site-bytes.js'
 import { stamp } from '../wasix/stamp.js'
 
 const scope = globalThis as unknown as {
@@ -16,6 +19,7 @@ const scope = globalThis as unknown as {
   onmessage: ((event: MessageEvent<ToWorker>) => void) | null
 }
 stamp('the kernel\'s Worker runs')
+startGuestWorker()
 installWindowPart()
 const handlers: Array<(message: ToWorker) => void> = []
 const parent = parentOf((message, transfer) => { scope.postMessage(message, transfer) }, (handler) => { handlers.push(handler) })
@@ -27,9 +31,15 @@ let isLinks: ((message: ToWorker) => boolean) | undefined
 
 scope.onmessage = (event) => {
   const message = event.data
+  if (message.type !== 'ack' && message.type !== 'digest') arrived()
   if (isLinks?.(message) === true) return
+  if (message.type === 'digest') {
+    const { id } = message
+    void digestHere(message.bytes).then((sha256) => { scope.postMessage({ type: 'digest', id, sha256 }, []) }, () => { scope.postMessage({ type: 'digest', id }, []) })
+    return
+  }
   if (message.type === 'prepare') {
-    ahead = new Ahead(message.url, message.files, message.held)
+    ahead = new Ahead(message.url, message.files, message.held, WebAssembly, message.archives)
     return
   }
   if (message.type === 'spawn' && message.origin !== undefined) isLinks = carryFrom(message.origin, parent.post, false)

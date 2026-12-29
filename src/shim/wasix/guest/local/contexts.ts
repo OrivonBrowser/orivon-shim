@@ -12,6 +12,7 @@ import { guardedImport } from '../trampoline.js'
 import { trapValue } from '../trap.js'
 import { Errno } from './errnos.js'
 import { signaturesOf, stackPointerOf } from './functions.js'
+import { type Stack, StackPlaces } from './stack-places.js'
 
 export const MAIN = 0n
 const PAGE = 65536
@@ -29,7 +30,7 @@ const FREEZE = -2
 /** What Wasmer exits with when a context's function returns. */
 const RETURNED_STATUS = 129
 
-export interface Stack { readonly low: number, readonly high: number }
+export type { Stack }
 
 interface Wake {
   readonly resume: (value: number) => void
@@ -47,7 +48,7 @@ export interface Context {
   /** The stack pointer it had when it last switched away. */
   pointer: number
   stack: Stack | undefined
-  /** The stack the program gave it, which takes no memory of ours. */
+  /** The stack the program gave it, which takes no memory of ours: `ownStack` sets it. */
   own: Stack | undefined
   /** Set while it waits in a switch. */
   wake: Wake | undefined
@@ -63,6 +64,8 @@ export class Contexts {
   readonly all = new Map<bigint, Context>()
   current = MAIN
   next = MAIN + 1n
+  /** Where the stacks the program gave lie. */
+  readonly #places = new StackPlaces<Context>()
   readonly free: Stack[] = []
   allocated = 0
   /** Set while a context is being frozen: called when it is suspended again. */
@@ -94,11 +97,15 @@ export class Contexts {
    * and never says so, so the contexts that had it are dropped, or their number would grow without end.
    */
   ownStack (target: Context, low: number, high: number): void {
-    target.own = { low, high }
+    this.place(target, { low, high })
     if (this.all.size <= KEPT_ON_A_STACK) return
-    for (const other of [...this.all.values()]) {
-      if (other !== target && other.id !== this.current && other.own !== undefined && other.own.low < high && low < other.own.high) this.destroy(other)
-    }
+    for (const other of this.#places.on({ low, high })) if (other !== target && other.id !== this.current) this.destroy(other)
+  }
+
+  /** `target` has that stack of the program's. */
+  place (target: Context, own: Stack): void {
+    target.own = own
+    this.#places.set(target, own)
   }
 
   destroy (target: Context): void {
@@ -248,6 +255,7 @@ export class Contexts {
   }
 
   #release (target: Context): void {
+    this.#places.delete(target)
     if (target.stack !== undefined) this.free.push(target.stack)
     target.stack = undefined
   }

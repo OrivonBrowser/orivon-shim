@@ -11,6 +11,7 @@ import { heldBytes } from './held-writes.js'
 import { callDeadline, refuseLate } from '../worker/call-deadline.js'
 import type { SyncFileHandleWire, SyncOrivonFs } from './sync-orivon.js'
 import { pageHooks } from './page-hooks.js'
+import { diskPathNow } from './disk-names.js'
 import { isRootPath } from './root-path.js'
 import { OrivonFsUnsupportedError } from './unsupported.js'
 
@@ -250,7 +251,7 @@ function recover (): void {
 function hold (file: OpenPageFile): void {
   const helper = readyAgent()
   if (helper === undefined || file.holder === helper || file.shared.dir) return
-  postAgent({ op: 'open', id: file.id, path: file.shared.path, flags: reopen(file.flags) })
+  postAgent({ op: 'open', id: file.id, path: diskPathNow(file.shared.path), flags: reopen(file.flags) })
   file.holder = helper
   unacked.add(file)
 }
@@ -642,7 +643,7 @@ export function openPageFile (twin: SyncOrivonFs, path: string, flags: string): 
   if (made) {
     file.holder = helper
     try {
-      askAgent(channel, { op: 'open', id: file.id, path, flags }, 0)
+      askAgent(channel, { op: 'open', id: file.id, path: diskPathNow(path), flags }, 0)
     } catch (error) {
       file.holder = undefined
       closeFile(file)

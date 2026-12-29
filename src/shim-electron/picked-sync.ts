@@ -8,6 +8,7 @@
 import { pickedName, registerPickedDirectory, registerPickedFile, resolvePickedPath, type PickedResolution } from './picked-paths.js'
 import { addChange, appendOf, applyChanges, writeAt, writeWhole, type Change } from './picked-changes.js'
 import { bareHandles, isMarker, knownSameness, onePlace, outermost, pathIn, sameFolder, sweepMarkers, type Spot } from './picked-places.js'
+import { underOwnNames } from './picked-case.js'
 import { account, patiently, patience, release, touch, type Patience } from './picked-budget.js'
 import type { DirectoryHandle, FileHandle, FileStat } from '../contracts/handles.js'
 
@@ -538,7 +539,8 @@ export function holdEmptyFile (handle: FileHandle, name: string, report: ReportW
 }
 
 /** Lists a picked folder, reads what fits and answers its stand-in path. */
-export async function holdPickedDirectory (handle: DirectoryHandle, report: ReportWrite, limits: HoldLimits = HOLD_LIMITS, ahead: Ahead = true): Promise<string> {
+export async function holdPickedDirectory (bare: DirectoryHandle, report: ReportWrite, limits: HoldLimits = HOLD_LIMITS, ahead: Ahead = true): Promise<string> {
+  const handle = underOwnNames(bare)
   const root = folderNode(Date.now())
   const waiting = patience(limits.waitMs)
   if (ahead !== false) await listFolder(handle, root, limits, waiting, ahead === true)
@@ -565,7 +567,7 @@ export async function holdPickedDirectory (handle: DirectoryHandle, report: Repo
   }
   const wrapped = heldFolder(held, handle)
   picks.set(wrapped, held)
-  bareHandles.set(wrapped, handle)
+  bareHandles.set(wrapped, bare)
   return registerPickedDirectory(wrapped)
 }
 

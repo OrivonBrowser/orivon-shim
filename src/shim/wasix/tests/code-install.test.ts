@@ -101,5 +101,11 @@ it('has its slots, empty, in a forked child', async () => {
 
 it('reaches memory shared with other programs', async () => {
   const result = await runProgram(fixture('code-shared'), { guestSource })
-  expect(result).toEqual({ ...ended, stdout: text('installed 0', 'in the segment 1 1', 'in its own memory 1 1', 'from the segment 0', 'called 1', 'without memory 0', 'called 42') })
+  expect(result).toEqual({ ...ended, stdout: text('installed 0', 'in the segment 1 1', 'in its own memory 1 1', 'from the segment 0', 'called 1', 'without memory 0', 'called 42',
+    'kept 0', 'installed 0', 'by name, in the segment 1 1 1', 'by name, in its own memory 1 1 1') })
+})
+
+it('is given no name that the host\'s own objects have by themselves', async () => {
+  const { stdout } = await runProgram(fixture('code-names'), { guestSource })
+  expect(stdout).toBe(text("a module's name: -EINVAL, kept: -EINVAL", 'a name beside the numbers: -EINVAL, kept: -EINVAL', "a name beside the program's: -EINVAL, kept: -EINVAL", 'a name beside the shared memory: -EINVAL, kept: -EINVAL'))
 })

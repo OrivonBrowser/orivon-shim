@@ -13,9 +13,9 @@ export const SIGXFSZ = 25
 /** Reads what the program has used of the processor, and acts on RLIMIT_CPU. */
 export function chargeTime (kernel: Kernel, thread: Thread): void {
   const { attributes, cpu } = thread.process as KernelProcess
-  attributes.cpuMs = cpu.total()
   const { soft, hard } = attributes.limits[RLIMIT.CPU]!
   if (soft === UNLIMITED) return
+  attributes.cpuMs = cpu.total()
   const seconds = Math.floor(attributes.cpuMs / 1000)
   if (hard !== UNLIMITED && BigInt(seconds) >= hard) deliver(kernel, thread.process, SIGKILL)
   else if (BigInt(seconds) >= soft && seconds > attributes.cpuWarned) {

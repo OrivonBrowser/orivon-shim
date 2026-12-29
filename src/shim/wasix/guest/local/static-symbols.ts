@@ -38,7 +38,7 @@ export function placeStaticExports (guest: Guest): void {
 }
 
 /** The slot of an exported function: the one the program's own pointers to it name, where it takes its address. */
-function slotOf (guest: Guest, fn: Function): number | undefined {
+export function staticSlotOf (guest: Guest, fn: Function): number | undefined {
   const found = slots.get(guest)
   const table = tableOf(guest)
   if (found === undefined || table === undefined) return undefined
@@ -58,7 +58,7 @@ export function staticSymbol (guest: Guest, name: string): number | undefined {
   const { exports } = guest.instance
   const linked = HEADER_NAMES.get(name)
   const value = (linked === undefined ? undefined : exports[linked]) ?? exports[name]
-  if (typeof value === 'function') return slotOf(guest, value)
+  if (typeof value === 'function') return staticSlotOf(guest, value)
   if (value instanceof guest.wasm.Global && typeof value.value === 'number') return value.value
   return undefined
 }

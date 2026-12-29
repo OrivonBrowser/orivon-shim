@@ -49,7 +49,7 @@ describe('a thread that reads a shipped file by itself', () => {
     fds.add(await open('/one', 0, READ), { minimum: 3 })
     const memory = new GuestMemory()
     memory.bind(new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }))
-    const guest = { run: { reads: fds.reads.buffer, files: vfs.sharedFiles()?.files }, memory, attend: () => {}, call: () => 99 } as unknown as Guest
+    const guest = { run: { reads: fds.reads.buffer, files: vfs.sharedFiles()?.files }, memory, channel: { lent: false }, attend: () => {}, call: () => 99 } as unknown as Guest
     const calls = Object.fromEntries(localFunctions(guest, [signalsFunctions])) as Record<string, (...args: never[]) => number>
     const read = (fd: number, length: number): number[] => {
       memory.u32(IOVS, BUFFER); memory.u32(IOVS + 4, length)
@@ -81,6 +81,13 @@ describe('a thread that reads a shipped file by itself', () => {
     const { read, seek } = await start()
     before('move', () => { read(3, 10) })
     seek(3, 100n, 1)
+    expect(seek(3, 0n, 1)).toBe(110)
+  })
+
+  it('loses no move of a thread, where the kernel seeks from where the file is, for a program that has it open too', async () => {
+    const { fds, read, seek } = await start()
+    before('move', () => { read(3, 10) })
+    expect(await (fds.need(3).file as Positioned).seek(100n, 1)).toBe(110)
     expect(seek(3, 0n, 1)).toBe(110)
   })
 })

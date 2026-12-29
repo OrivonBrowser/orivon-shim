@@ -21,7 +21,11 @@ import { Fifos } from '../kernel/vfs/fifo.js'
 import { isErrno } from '../kernel/vfs/errno.js'
 import { openPath } from '../kernel/vfs/open.js'
 import { vfsFor } from '../kernel/vfs/index.js'
+import { Filetypes } from '../kernel/vfs/filestat.js'
+import { madeStatOf } from '../kernel/vfs/made/index.js'
+import { machineOf } from '../kernel/vfs/made/machine.js'
 import { findMade, madeNames } from '../kernel/vfs/made/tree.js'
+import { zoneFile } from '../kernel/vfs/made/zoneinfo.js'
 import { makeDirectory, removeDirectory, renamePath } from '../kernel/vfs/names.js'
 import { LINUX_TYPES } from '../kernel/meta/statbuf.js'
 import type { Place } from '../kernel/vfs/places.js'
@@ -188,6 +192,19 @@ describe('the time zones', () => {
     mkdirSync(join(root, 'usr/share/zoneinfo'), { recursive: true })
     const open = await openPath(vfs, call, { base: '/', path: '/usr/share/zoneinfo/America', follow: true, oflags: Oflags.DIRECTORY, rights: 0n, fdflags: 0 })
     expect(open.kind).toBe('directory')
+  })
+
+  it('have the computer\'s own under /etc/localtime, a link that names it and reads as its file', async () => {
+    const { call } = await family()
+    const { timeZone } = machineOf(call.kernel)
+    const node = await findMade(call, '/etc/localtime')
+    if (node?.kind !== 'link') throw new Error(`/etc/localtime is ${String(node?.kind)}`)
+    expect(node.target(call)).toBe(`/usr/share/zoneinfo/${timeZone}`)
+    const behind = node.through?.(call)
+    if (behind?.kind !== 'file') throw new Error('it leads to no file')
+    expect(await behind.read(call)).toEqual(zoneFile(timeZone))
+    expect((await madeStatOf(call, '/etc/localtime', true))?.filetype).toBe(Filetypes.REGULAR_FILE)
+    expect((await madeStatOf(call, '/etc/localtime', false))?.filetype).toBe(Filetypes.SYMBOLIC_LINK)
   })
 
   it('are listed and looked up without writing their files', async () => {

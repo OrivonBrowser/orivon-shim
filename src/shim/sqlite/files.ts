@@ -5,6 +5,7 @@
 
 import { refuseShim } from '../errors.js'
 import { fsError } from '../fs/errors.js'
+import { ownBytes } from '../fs/own-bytes.js'
 import { confineSync } from '../fs/paths.js'
 import { guardedSync, syncFsForFiles, syncFsHasOpen, type SyncFileHandleWire } from '../fs/sync-orivon.js'
 import { VIRTUAL_TMPDIR } from '../virtual-root.js'
@@ -91,7 +92,7 @@ function wrap (handle: SyncFileHandleWire): SqliteFile {
     // A disk that is filling up takes part of a write and says so: SQLite must have every byte in, or hear that it is not.
     write: (position, data) => {
       for (let written = 0; written < data.length;) {
-        const count = guardedSync(() => handle.write({ position: position + written, data: data.subarray(written) }))
+        const count = guardedSync(() => handle.write({ position: position + written, data: ownBytes(data.subarray(written)) }))
         if (count === 0) throw fsError('ENOSPC', 'no space left on device', 'write')
         written += count
       }

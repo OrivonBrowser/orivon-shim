@@ -1,0 +1,22 @@
+bound to 127.0.0.1: the server sees 127.0.0.1, the client 127.0.0.1, the port is kept 1
+bound to 127.0.0.2: the server sees 127.0.0.2, the client 127.0.0.2, the port is kept 1
+bound to 0.0.0.0: the server sees 127.0.0.1, the client 127.0.0.1, the port is kept 1
+bound to 127.9.8.7: the server sees 127.9.8.7, the client 127.9.8.7, the port is kept 1
+open: poll OUT recv EAGAIN send 5 poll IN OUT recv 5 recv EAGAIN
+the peer shut its side: poll IN OUT RDHUP recv 0 send 5 recv 5 poll IN OUT RDHUP HUP poll IN OUT RDHUP HUP recv 0 send EPIPE SO_ERROR 0
+the peer closed: send 3 poll IN OUT RDHUP recv 3 recv 0 poll IN OUT RDHUP
+a write to one that closed: send 5 poll IN OUT RDHUP HUP ERR recv 0 send EPIPE poll IN OUT RDHUP HUP send EPIPE
+SO_ERROR after a write to one that closed: send 5 SO_ERROR EPIPE SO_ERROR 0 poll IN OUT RDHUP HUP send EPIPE
+the peer closed with input unread: send 5 send 7 poll IN OUT RDHUP HUP ERR recv 7 poll IN OUT RDHUP HUP ERR recv ECONNRESET recv 0 send EPIPE poll IN OUT RDHUP HUP
+the same, and a write is what finds it: send 5 send ECONNRESET send EPIPE recv 0
+the peer closed with a linger of zero: poll IN OUT RDHUP HUP ERR SO_ERROR ECONNRESET recv 0 poll IN OUT RDHUP HUP
+reset after both sides ended: poll IN OUT RDHUP HUP SO_ERROR 0 recv 0 send EPIPE
+what is written behind a shut read: send 5 poll IN OUT RDHUP poll IN OUT RDHUP HUP ERR send ECONNRESET poll IN OUT RDHUP HUP
+a read after the read was shut: poll IN OUT RDHUP recv 0 send 5 recv 5 recv 0 poll IN OUT RDHUP
+a peer whose side is over: poll IN OUT RDHUP HUP recv 0 SO_ERROR 0 send EPIPE
+closed before it was accepted: send 9 poll IN OUT RDHUP recv 9 recv 0
+a look at what holds nothing: peek EAGAIN peek EAGAIN send 5 peek 1 recv 5 peek EAGAIN send 1 recv 1 peek EAGAIN
+by a copy of the descriptor: peek EAGAIN send 2 peek 1 recv 2 peek EAGAIN peek Bad file descriptor peek EAGAIN
+after the peer ended: peek 0
+after a reset: peek ECONNRESET peek 0
+by a child whose descriptors are its own: send 7 child 0, parent peek EAGAIN

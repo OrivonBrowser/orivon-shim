@@ -226,6 +226,57 @@ export function joined (parts: ReadonlyArray<Uint8Array | readonly number[]>): U
   return out
 }
 
+/** Fewer bytes than this are copied faster one by one. */
+const SHORT = 32
+/** A number of 32 bits written in this many bytes is right for every value. */
+const SIZE_BYTES = 5
+
+/** What is written goes in one buffer: an array for each piece, joined after, takes longer than the engine does over a small module. */
+export class Writer {
+  #bytes: Uint8Array
+  at = 0
+
+  constructor (room: number) { this.#bytes = new Uint8Array(room) }
+
+  #room (more: number): void {
+    if (this.at + more <= this.#bytes.length) return
+    const larger = new Uint8Array(2 * (this.at + more))
+    larger.set(this.written())
+    this.#bytes = larger
+  }
+
+  written (): Uint8Array { return this.#bytes.subarray(0, this.at) }
+
+  copy (from: Uint8Array, start: number, end: number): void {
+    this.#room(end - start)
+    if (end - start < SHORT) for (let at = start; at < end; at++) this.#bytes[this.at++] = from[at] as number
+    else { this.#bytes.set(from.subarray(start, end), this.at); this.at += end - start }
+  }
+
+  byte (value: number): void {
+    this.#room(1)
+    this.#bytes[this.at++] = value
+  }
+
+  number (value: number): void {
+    for (; value >= 0x80; value >>>= 7) this.byte(value & 0x7f | 0x80)
+    this.byte(value)
+  }
+
+  /** Leaves room for a size that is known when what it counts is written, and answers where. */
+  size (): number {
+    this.#room(SIZE_BYTES)
+    this.at += SIZE_BYTES
+    return this.at
+  }
+
+  /** Writes the size of all since `from`, in as many bytes as were left for it. */
+  sized (from: number): void {
+    let value = this.at - from
+    for (let byte = SIZE_BYTES; byte > 0; byte--, value >>>= 7) this.#bytes[from - byte] = value & 0x7f | (byte > 1 ? 0x80 : 0)
+  }
+}
+
 export interface Section {
   readonly id: number
   readonly start: number

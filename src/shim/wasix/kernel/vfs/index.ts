@@ -23,6 +23,7 @@ export function vfsFor (kernel: Kernel): Vfs {
   let vfs = systems.get(kernel)
   if (vfs === undefined) {
     vfs = new Vfs(kernel.options.fs, new Served(kernel.options.fetchFile, kernel.options))
+    vfs.brought = kernel.options.brought
     vfs.onMoved = (moved) => {
       for (const process of kernel.processes.values()) if (process instanceof KernelProcess) process.followFolder(moved)
     }

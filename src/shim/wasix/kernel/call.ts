@@ -40,7 +40,10 @@ const LONGEST_TIMER = 0x7fffffff
 
 export async function waitFor<T> (thread: Waiter, sources: Iterable<Waitable>, check: () => T | undefined, options: WaitOptions = {}): Promise<T | undefined> {
   if (thread.ended) throw new Gone()
-  if (options.once === true) return check()
+  // Most calls find what they came for. Nothing can change between this look and the subscriptions below, and what the look
+  // itself changed is seen by the next one.
+  const found = check()
+  if (found !== undefined || options.once === true) return found
   return await new Promise<T | undefined>((resolve, reject) => {
     const unsubscribes: Array<() => void> = []
     let timer: ReturnType<typeof setTimeout> | undefined

@@ -18,6 +18,12 @@ vi.mock('../launch.js', async (original) => ({
   loadChildRuntime: () => undefined,
   createChildWorker: (await import('../../child-process/tests/support/program-site.js')).newKernel
 }))
+// What an `inPage` program starts from.
+vi.mock('../launch-wasix.js', async (original) => ({
+  ...await original<typeof import('../launch-wasix.js')>(),
+  loadChildRuntime: () => undefined,
+  createChildWorker: (await import('../../child-process/tests/support/program-site.js')).newKernel
+}))
 
 const program = fixture('linux-picked')
 let folder = ''

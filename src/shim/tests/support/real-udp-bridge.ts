@@ -12,7 +12,7 @@ import { LIMITS } from '../../../contracts/limits.js'
 import type { UdpBindFn } from '../../net/dgram-socket.js'
 
 export function bindViaRealUdp (): UdpBindFn {
-  return async ({ port }) => {
+  return async ({ port, scope }) => {
     const raw = createRealDgramSocket('udp4')
     await new Promise<void>((resolve, reject) => {
       raw.once('error', reject)
@@ -24,15 +24,23 @@ export function bindViaRealUdp (): UdpBindFn {
     const readable = new ReadableStream<Datagram>({
       start (controller) { readableController = controller }
     })
-    raw.on('message', (data, rinfo) => {
+    const heard = (data: Buffer, rinfo: { address: string, port: number, family: string }): void => {
       readableController.enqueue({
         data: new Uint8Array(data),
         address: rinfo.address,
         port: rinfo.port,
         family: rinfo.family === 'IPv6' ? 'IPv6' : 'IPv4'
       })
-    })
+    }
+    raw.on('message', heard)
     raw.on('error', (error) => readableController.error(error))
+    // A socket of the network scope talks to other computers, such as a name server, and one bound to 127.0.0.1 cannot. What it sends them
+    // leaves by a second socket, whose port nobody was told: this computer opens no port of the program's to its network.
+    let outward: ReturnType<typeof createRealDgramSocket> | undefined
+    const from = (address: string): typeof raw => {
+      if (scope !== 'network' || address.startsWith('127.') || address === 'localhost') return raw
+      return outward ??= createRealDgramSocket('udp4').on('message', heard).on('error', () => {})
+    }
 
     // As in the browser: a write waits only while as many sends as the window holds are with the system.
     let underWay = 0
@@ -41,7 +49,7 @@ export function bindViaRealUdp (): UdpBindFn {
       async write (datagram, controller) {
         if (underWay >= LIMITS.outboundDatagramWindow) await new Promise<void>((resolve) => { room = resolve })
         underWay++
-        raw.send(datagram.data, datagram.port, datagram.address, (error) => {
+        from(datagram.address).send(datagram.data, datagram.port, datagram.address, (error) => {
           underWay--
           if (error !== null) controller.error(error)
           room?.()
@@ -55,7 +63,7 @@ export function bindViaRealUdp (): UdpBindFn {
     const handle: UdpSocket = {
       id: 'real-udp-bridge',
       closed: new Promise(() => {}),
-      close: async () => { raw.close() },
+      close: async () => { raw.close(); outward?.close() },
       readable,
       writable,
       localAddress: address.address,

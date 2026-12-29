@@ -1,0 +1,12 @@
+mkdir("/sys/new", 0755): -1 Read-only file system
+mkdir("/sys/new/inner", 0755): -1 No such file or directory
+mkdir("/sys/kernel", 0755): -1 File exists
+symlink("x", "/sys/new"): -1 Read-only file system
+open("/sys/new", O_CREAT | O_WRONLY, 0644): -1 Read-only file system
+open("/sys/new/inner", O_CREAT | O_WRONLY, 0644): -1 No such file or directory
+rmdir("/sys/kernel"): -1 Read-only file system
+mkdir("/proc/new", 0755): -1 No such file or directory
+mkdir("/proc/new/inner", 0755): -1 No such file or directory
+mkdir("/proc/self", 0755): -1 File exists
+symlink("x", "/proc/new"): -1 No such file or directory
+open("/proc/new", O_CREAT | O_WRONLY, 0644): -1 No such file or directory

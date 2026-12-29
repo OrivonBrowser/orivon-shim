@@ -54,12 +54,17 @@ export function unsigned (value: number): number {
   return value >>> 0
 }
 
+// By name: a buffer another realm made is none of this one's class.
+const isShared = (buffer: ArrayBufferLike): boolean => Object.prototype.toString.call(buffer) === '[object SharedArrayBuffer]'
+
 /** A C program handed the host a null pointer, where Linux has nothing mapped. */
 export class NullPointer extends RangeError {}
 
 export class GuestMemory {
   #memory: WebAssembly.Memory | undefined
   #view: DataView | undefined
+  /** Whether the memory is shared: a view of one stays good when it grows, and only ends too early. */
+  #shared = false
   /** A second memory the program sees from the address `#from` up, and nothing below it. */
   #upper: WebAssembly.Memory | undefined
   #from = Infinity
@@ -69,6 +74,8 @@ export class GuestMemory {
 
   bind (memory: WebAssembly.Memory): void {
     this.#memory = memory
+    this.#view = undefined
+    this.#shared = isShared(memory.buffer)
   }
 
   bindUpper (memory: WebAssembly.Memory, from: number): void {
@@ -94,13 +101,17 @@ export class GuestMemory {
   #at (ptr: number, length: number): [DataView, number] {
     const start = unsigned(ptr)
     if (this.nullFaults && start === 0 && length > 0) throw new NullPointer('null guest pointer')
+    // To ask a memory for its buffer takes longer than the read or the write itself.
+    const known = this.#shared && start < this.#from ? this.#view : undefined
+    if (known !== undefined && start + length <= known.byteLength) return [known, start]
     const upper = start >= this.#from ? this.#upper : undefined
     const offset = upper === undefined ? start : start - this.#from
     const memory = upper ?? this.#memory
     let view = upper === undefined ? this.view : new DataView(upper.buffer)
-    if (offset + length > view.byteLength && Object.prototype.toString.call(view.buffer) === '[object SharedArrayBuffer]') {
+    if (offset + length > view.byteLength && isShared(view.buffer)) {
       memory?.grow(0)
       view = new DataView((memory as WebAssembly.Memory).buffer)
+      if (upper === undefined) this.#view = view
     }
     return [view, offset]
   }
@@ -115,7 +126,7 @@ export class GuestMemory {
   whole (): ArrayBufferLike[] {
     return [this.#memory, this.#upper].flatMap((memory) => {
       if (memory === undefined) return []
-      if (Object.prototype.toString.call(memory.buffer) === '[object SharedArrayBuffer]') memory.grow(0)
+      if (isShared(memory.buffer)) memory.grow(0)
       return [memory.buffer]
     })
   }

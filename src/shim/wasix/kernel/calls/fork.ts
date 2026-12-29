@@ -92,6 +92,7 @@ function startChild (call: Call, start: { memory: WebAssembly.Memory, entry?: En
     })
     // Its memory is a copy, or the same one: what the parent's library told the kernel still stands.
     ;(child as KernelProcess).cwdMoved = (process as KernelProcess).cwdMoved
+    ;(child as KernelProcess).startText = { ...(process as KernelProcess).startText }
     return child
   } catch (error) {
     // A family that is full: the copies must not keep a pipe open.

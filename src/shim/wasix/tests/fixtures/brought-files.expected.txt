@@ -1,0 +1,14 @@
+/usr/bin/brought-files [brought-files] [args] [one] [two words] from the-page in /orivon/app
+/usr/lib/brought/data.txt: 9 bytes, mode 644, 'the data.', run 0, write refused, access refused, remove refused
+/usr/lib/brought/deep: folder
+/usr/lib/brought/none: No such file or directory
+/usr/bin/brought-script: 29 bytes, mode 755, '#!/usr/bin/env b', run 1, write refused, access refused, remove refused
+/usr/lib/brought: data.txt deep
+/usr/lib/brought/deep: more.bin
+/orivon/app: readme src
+/orivon/app/src: main.js
+2 files, 13 bytes
+/usr/bin/brought-files [/usr/bin/brought-files] [args] [child] from the-page in /orivon/app
+again: ended with 7
+/usr/bin/brought-files [brought-files] [/usr/bin/brought-script] [args] from the-page in /orivon/app
+again: ended with 7

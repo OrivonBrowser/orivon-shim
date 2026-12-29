@@ -3,7 +3,7 @@
 // It holds no authority: a file, a socket or a program reaches the world through the orivon.* calls and the site's own
 // files its options hand it, and a process number or a signal reaches only a process of the same family.
 
-import type { SharedReads } from '../shared-reads.js'
+import type { Ahead, SharedReads } from '../shared-reads.js'
 import type { Resources } from './limits.js'
 import type { Copies } from './shared/copies.js'
 import type { Followed } from './shared/followed.js'
@@ -17,7 +17,9 @@ import type { Entry, GuestWorker, PlacedLibrary } from '../messages.js'
 import type { ModuleInfo } from '../module-info.js'
 import type { PageDevice } from './input/protocol.js'
 import type { PageSocket } from './sockets/page-protocol.js'
+import type { NetNews } from './sockets/server-news.js'
 import type { SignalInfo } from './signal-state.js'
+import type { Brought } from './vfs/made/brought.js'
 import type { Machine } from './vfs/made/machine.js'
 
 // ---- What a call may wait for ------------------------------------------------------------------------------------
@@ -83,6 +85,12 @@ export interface OpenFile extends Waitable {
   readonly pathOnly?: true
   /** Settles once the calls under way on the file are done, or have had their time; undefined where there are none. */
   settled? (): Promise<void> | undefined
+  /** It says through `onChange` whenever it may have become ready, so an epoll need not ask it at every wait. */
+  readonly tellsAll?: true
+  /** Its place among the files a program's threads do something with by themselves (shared-reads.ts). */
+  placeIn? (reads: SharedReads): number | undefined
+  /** Offers the program's threads all there is to read, for the next read to take without a call; undefined where the kernel is to be asked. */
+  ahead? (reads: SharedReads, most: number): Ahead | undefined
   release (): void | Promise<void>
 }
 
@@ -115,15 +123,17 @@ export interface DescriptorTable {
   add (file: OpenFile, options?: { readonly closeOnExec?: boolean, readonly minimum?: number, readonly preopenName?: string }): number
   /** Opens at exactly `fd`, closing what was there. */
   set (fd: number, file: OpenFile, options?: { readonly closeOnExec?: boolean }): Promise<void>
-  close (fd: number): Promise<void>
+  /** What is left to be done is a promise: closing a file that only a program read is not waited for. */
+  close (fd: number): void | Promise<void>
   /** Moves a descriptor, closing what was at `to`. */
   move (from: number, to: number): Promise<void>
   /** The table of a child: the same open files, each with one more descriptor. */
   copy (): DescriptorTable
   /** Told of each descriptor taken out of the table, with the table, and handed on to the table's copies. */
   onClosed?: ((table: DescriptorTable, file: OpenFile) => void) | undefined
-  /** What the program's threads read by themselves; not handed on to copies of the table (shared-reads.ts). */
+  /** What the program's threads read by themselves; not handed on to copies of the table (shared-reads.ts): `tellIn` sets it. */
   reads?: SharedReads | undefined
+  tellIn (reads: SharedReads): void
   /** RLIMIT_NOFILE's soft value: the first number that may not be opened. */
   limit: number
   /** Closes every descriptor for good: what is added afterwards is released and fails with `Gone`. */
@@ -143,6 +153,8 @@ export interface Program {
   readonly info: ModuleInfo
   /** The module's own bytes: a library loader and a signature reader go back to them. */
   readonly bytes: Uint8Array
+  /** Where `path` leads when a link is on its way: what `/proc/self/exe` names and `$ORIGIN` is taken from, as on Linux. */
+  readonly exe?: string
   /** A script's path, where this is its interpreter: the process goes by the script's name. */
   readonly script?: string
 }
@@ -288,6 +300,8 @@ export interface KernelOptions {
   readonly fs: StoreFs
   /** Undefined where the site has no network: every socket call then fails as with no network interface. */
   readonly net: SocketNet | undefined
+  /** Hears of the TCP servers of the family, and of what of its network was refused. */
+  readonly netNews?: ((news: NetNews) => void) | undefined
   /** Unix socket paths the page serves (sockets/page-server.ts). */
   readonly sockets?: readonly PageSocket[] | undefined
   /** Input devices the page serves (input/page-device.ts). */
@@ -297,6 +311,8 @@ export interface KernelOptions {
   readonly stackLimit?: bigint
   /** The bytes the site serves at an absolute path, or undefined where it serves none. */
   readonly fetchFile: (path: string) => Promise<Uint8Array | undefined>
+  /** The files the program brings outside the site's own folder. */
+  readonly brought?: Brought | undefined
   /** One of the files this package carries (programs/packaged.ts), compressed as it is or not, or undefined where the site does not serve it. */
   readonly packagedFile?: ((file: string) => Promise<Uint8Array | undefined>) | undefined
   readonly input: InputSource

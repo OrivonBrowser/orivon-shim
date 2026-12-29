@@ -17,6 +17,7 @@
 // - node/sqlite/ready.js: what a site imports before the code that opens a database. Its top-level await is the
 //   start of the engine node/sqlite.js uses, which is one module of the same build. ES only, with its types: a
 //   require() cannot wait.
+// - node/programs.js: `setProgram` (src/shim/programs.ts), which says what program of the site a name stands for.
 // - electron/index.js: the Electron module, in the same build as node/ so the code they share is shared.
 // - electron/remote-main.js: `@electron/remote/main`, which is not the Electron module: main and the page share a
 //   realm, so its `initialize` and `enable` do nothing, as in a bundle the plugin builds.
@@ -53,6 +54,9 @@ const ALIAS_TABLE = 'src/shim/bundler/alias-table.generated.json'
 /** The output of the SQLite ready module, and the name the plugin resolves to its source. */
 const SQLITE_READY = 'node/sqlite/ready'
 const SQLITE_READY_SPECIFIER = 'orivon-node-shim/sqlite-ready'
+/** `setProgram`, which is no module of Node's: `orivon-shim/node/programs`. */
+const PROGRAMS = 'node/programs'
+const PROGRAMS_SPECIFIER = 'orivon-node-shim/programs'
 const NODE_EXPORTS = 'src/shim/node-builtin-exports.generated.json'
 const SUPPORT_TABLE = 'src/shim/support.json'
 
@@ -303,6 +307,39 @@ const UNDECLARED_TYPES: Readonly<Record<string, string>> = {
   ].join('\n')
 }
 
+/** What src/shim/programs.ts, in-page-option.ts and in-page-files.ts of src/shim/child-process export, in one file that needs nothing else. */
+const PROGRAMS_TYPES = [
+  'export type SiteAddress = string | readonly string[]',
+  'export interface InPagePiece { readonly url: string, readonly sha256: string }',
+  'export interface InPageFile {',
+  '  readonly path: string',
+  '  readonly url?: SiteAddress',
+  '  readonly sha256: string',
+  '  readonly size?: number',
+  '  readonly mtime?: number',
+  '  readonly executable?: boolean',
+  '  readonly pieces?: { readonly size: number, readonly parts: readonly InPagePiece[] }',
+  '  readonly in?: { readonly pack: string, readonly offset: number }',
+  '}',
+  "export type InPagePack = Pick<InPageFile, 'path' | 'url' | 'sha256' | 'pieces'> & { readonly size: number }",
+  'export interface InPageArchived { readonly path: string, readonly offset: number, readonly size: number, readonly mode?: number }',
+  'export interface InPageArchive { readonly url: SiteAddress, readonly sha256: string, readonly files: readonly InPageArchived[] }',
+  'export interface ProgramOption {',
+  '  readonly url: SiteAddress',
+  '  readonly sha256: string',
+  '  readonly path?: string',
+  '  readonly files?: readonly InPageFile[]',
+  '  readonly packs?: readonly InPagePack[]',
+  '  readonly archives?: readonly InPageArchive[]',
+  '  readonly env?: Readonly<Record<string, string>>',
+  '  readonly ahead?: boolean | readonly string[]',
+  '  readonly gzip?: string',
+  '  readonly gzipOnly?: boolean',
+  '}',
+  'export declare function setProgram (name: string, option: ProgramOption): void',
+  ''
+].join('\n')
+
 /**
  * The types of a Node module entry: `@types/node`'s, which a site's own TypeScript already has. They sit in types/, a
  * CommonJS folder, so a module declared with `export =` gives a default and its names under every module resolution.
@@ -387,6 +424,7 @@ export async function buildDist (outDir: string = join(ROOT, 'dist')): Promise<D
     nodeEntries[`node/${row.specifier}`] = row.prefixOnly === true ? `node:${row.specifier}` : row.specifier
   }
   sources.set(SQLITE_READY, `import ${JSON.stringify(SQLITE_READY_SPECIFIER)}\n`)
+  sources.set(PROGRAMS, `export { setProgram } from ${JSON.stringify(PROGRAMS_SPECIFIER)}\n`)
   sources.set('electron/index', 'export * from "electron"\nexport { default } from "electron"\n')
   // The plugin answers the specifier with its own CommonJS module, whose names an ES module reads off it.
   const remoteMain = JSON.stringify(REMOTE_MAIN.specifier)
@@ -420,6 +458,7 @@ export async function buildDist (outDir: string = join(ROOT, 'dist')): Promise<D
     write(outDir, `types/${row.specifier}.d.ts`, nodeTypes(row), written)
   }
   write(outDir, `types/${SQLITE_READY.slice('node/'.length)}.d.ts`, 'export {}\n', written)
+  write(outDir, `types/${PROGRAMS.slice('node/'.length)}.d.ts`, PROGRAMS_TYPES, written)
   write(outDir, 'ssr/electron.cjs', ssrStub((exportsOf['electron/index'] ?? []).filter((name) => name !== 'default')), written)
 
   for (const entry of CLASSIC_ENTRIES) {

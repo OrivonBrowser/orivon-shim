@@ -5,12 +5,12 @@ import { unsigned } from '../../../wasi/memory.js'
 import { live } from '../call.js'
 import { allows, MAY } from '../meta/access.js'
 import { takeMode } from '../meta/create.js'
-import type { Call, CallFamily } from '../types.js'
+import type { Call, CallFamily, OpenFile } from '../types.js'
 import { fail } from '../vfs/errno.js'
 import { Filetypes, writeFilestat } from '../vfs/filestat.js'
 import { vfsFor } from '../vfs/index.js'
 import { makeDirectory, makeHardLink, makeSymlink, removeDirectory, renamePath, unlinkFile } from '../vfs/names.js'
-import { openPath } from '../vfs/open.js'
+import { openPath, openShipped } from '../vfs/open.js'
 import { linkUnnamed } from '../vfs/anonymous.js'
 import { PathFile } from '../vfs/path-file.js'
 import { baseOf, readPath, writeText } from './files-args.js'
@@ -22,24 +22,27 @@ const FOLLOW = 1
 const CLOSE_ON_EXEC = 1
 
 
-async function open (call: Call, dirFd: number, lookup: number, pathPtr: number, pathLen: number, oflags: number,
-  rights: bigint, fdflags: number, extended: number, fdPtr: number): Promise<number> {
+function open (call: Call, dirFd: number, lookup: number, pathPtr: number, pathLen: number, oflags: number,
+  rights: bigint, fdflags: number, extended: number, fdPtr: number): number | Promise<number> {
   const path = readPath(call.memory, pathPtr, pathLen)
-  const file = await openPath(vfsFor(call.kernel), call, {
-    base: baseOf(call, dirFd), path, follow: (lookup & FOLLOW) !== 0, oflags, rights, fdflags
-  })
-  call.memory.u32(fdPtr, call.fds.add(file, { closeOnExec: (extended & CLOSE_ON_EXEC) !== 0 }))
-  return SUCCESS
+  const request = { base: baseOf(call, dirFd), path, follow: (lookup & FOLLOW) !== 0, oflags, rights, fdflags }
+  const vfs = vfsFor(call.kernel)
+  const opened = (file: OpenFile): number => {
+    call.memory.u32(fdPtr, call.fds.add(file, { closeOnExec: (extended & CLOSE_ON_EXEC) !== 0 }))
+    return SUCCESS
+  }
+  const shipped = openShipped(vfs, call, request)
+  return shipped === undefined ? openPath(vfs, call, request).then(opened).finally(() => { vfs.learn(path) }) : opened(shipped)
 }
 
 export const filePathCalls: CallFamily = {
-  async path_open (call: Call, fd: number, lookup: number, path: number, pathLen: number, oflags: number,
+  path_open (call: Call, fd: number, lookup: number, path: number, pathLen: number, oflags: number,
     rights: bigint, _inheriting: bigint, fdflags: number, fdPtr: number) {
-    return await open(call, fd, lookup, path, pathLen, oflags, rights, fdflags, 0, fdPtr)
+    return open(call, fd, lookup, path, pathLen, oflags, rights, fdflags, 0, fdPtr)
   },
-  async path_open2 (call: Call, fd: number, lookup: number, path: number, pathLen: number, oflags: number,
+  path_open2 (call: Call, fd: number, lookup: number, path: number, pathLen: number, oflags: number,
     rights: bigint, _inheriting: bigint, fdflags: number, extended: number, fdPtr: number) {
-    return await open(call, fd, lookup, path, pathLen, oflags, rights, fdflags, extended, fdPtr)
+    return open(call, fd, lookup, path, pathLen, oflags, rights, fdflags, extended, fdPtr)
   },
   async path_filestat_get (call: Call, fd: number, lookup: number, path: number, pathLen: number, bufPtr: number) {
     const text = readPath(call.memory, path, pathLen)

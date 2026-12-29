@@ -5,15 +5,15 @@ import type { Orivon } from '../../contracts/capability-api.js'
 import { setOrivon } from '../orivon-global.js'
 import type { PathError } from '../wasi/fds.js'
 import type { SocketNet } from '../wasi-p2/addresses.js'
-import { shareBytes } from '../wasix/shared-bytes.js'
 import { LEAST_BYTES } from '../wasix/shared-reads.js'
 import { LaterFiles } from './later-files.js'
-import { servedFilesFs, type Later } from './served-files-fs.js'
+import { laterSource, servedFilesFs, type Later } from './served-files-fs.js'
 import type { StoreFs } from '../fs/link-store.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { E } from '../wasix/errno.js'
 import { placedFunctions } from '../wasix/casts-table.js'
 import { asksForPreemption } from '../wasix/preempt-checks.js'
+import { Brought } from '../wasix/kernel/vfs/made/brought.js'
 import { keepProgram, programOf } from '../wasix/kernel/programs/index.js'
 import { digestOf, prepareProgram } from '../wasix/kernel/programs/prepare.js'
 import { isRunnable } from '../wasix/kernel/programs/runnable.js'
@@ -21,7 +21,8 @@ import { readModuleInfo } from '../wasix/module-info.js'
 import { createOrivonClient } from './orivon-client.js'
 import { KeptParent, type ParentChannel } from './parent.js'
 import { createPickedChannel } from './picked-client.js'
-import type { AheadFile, HeldStart, ServedFile, SpawnProgram, SpawnStart } from './protocol.js'
+import type { AheadArchive, AheadFile, HeldStart, ServedFile, SpawnProgram, SpawnStart } from './protocol.js'
+import { ANOTHER_FILE, filesIn, keptOnce, programAnswer, siteBytes } from './site-bytes.js'
 import { PipeReader } from './stdin-pipe.js'
 import { Family } from './wasix-family.js'
 import { asksFor, Held, type Page, type Ready } from './wasix-held.js'
@@ -33,20 +34,14 @@ import { stamp } from '../wasix/stamp.js'
 const LINGER_MS = 100
 
 const NOT_ISOLATED = 'a program with threads shares memory between them, which needs the site to be cross-origin isolated: declare "crossOriginIsolated": true in the app\'s manifest'
-const ANOTHER_FILE = 'is not the file asked for: its SHA-256 differs'
 
-async function read (url: string): Promise<Uint8Array> {
-  const response = await fetch(url)
-  if (!response.ok) throw new Error(`${url} could not be read: the site answered ${String(response.status)}`)
-  return new Uint8Array(await response.arrayBuffer())
-}
+const listOf = (url: string | readonly string[]): readonly string[] => typeof url === 'string' ? [url] : url
 
-async function readAhead (url: string): Promise<Ready> {
-  const response = await fetch(url)
-  if (!response.ok) throw new Error(`${url} could not be read: the site answered ${String(response.status)}`)
-  const copy = response.clone()
+async function readAhead (urls: readonly string[]): Promise<Ready> {
+  const answer = await programAnswer(urls)
+  const copy = answer.clone()
   // Not every answer can be compiled as it comes: the bytes are compiled then.
-  const streamed = (async () => await WebAssembly.compileStreaming(response))().catch(() => undefined)
+  const streamed = (async () => await WebAssembly.compileStreaming(answer))().catch(() => undefined)
   const bytes = new Uint8Array(await copy.arrayBuffer())
   stamp('its program is read')
   const made = await madeOf(bytes, streamed)
@@ -65,23 +60,29 @@ async function madeOf (bytes: Uint8Array, streamed: Promise<WebAssembly.Module |
   return { key, module, info: { ...info, table: placedFunctions(bytes, info) }, casts: true, checksLoops: false }
 }
 
-async function readFile ({ url, sha256, path }: AheadFile): Promise<ServedFile> {
-  const bytes = await read(url)
-  if (await digestOf(bytes) !== sha256) throw new Error(`${path} ${ANOTHER_FILE}`)
-  // The program's threads read a larger one by themselves.
-  return { path, bytes: bytes.length < LEAST_BYTES || typeof SharedArrayBuffer === 'undefined' ? bytes : shareBytes(bytes) }
-}
+/** A larger one the program's threads read by themselves. */
+const forThreads = (bytes: Uint8Array): Uint8Array => bytes.length < LEAST_BYTES ? bytes : keptOnce(bytes)
+
+const sameList = (one: readonly string[], other: readonly string[]): boolean => one.length === other.length && one.every((url, at) => url === other[at])
+
 /** A file that is the program itself (a `/bin/sh` of the site's own, say) is the program's bytes, held once. */
-const readFiles = async (files: readonly AheadFile[], url: string, program: Promise<Ready | undefined>): Promise<readonly ServedFile[]> =>
-  await Promise.all(files.map(async (file) => {
-    const ready = file.url === url ? await program : undefined
-    return ready?.made.key === file.sha256 ? { path: file.path, bytes: ready.bytes } : await readFile(file)
-  }))
+async function readFiles (files: readonly AheadFile[], archives: readonly AheadArchive[], urls: readonly string[], program: Promise<Ready | undefined>): Promise<readonly ServedFile[]> {
+  const [single, archived] = await Promise.all([
+    Promise.all(files.map(async ({ url, sha256, path, gzip }) => {
+      const from = listOf(url)
+      const ready = sameList(from, urls) ? await program : undefined
+      return { path, bytes: ready?.made.key === sha256 ? ready.bytes : forThreads(await siteBytes(from, sha256, path, { gzip })) }
+    })),
+    Promise.all(archives.map(async ({ url, sha256, files: inside, gzip }) => filesIn({ bytes: forThreads(await siteBytes(listOf(url), sha256, listOf(url)[0] as string, { gzip })), files: inside })))
+  ])
+  return [...single, ...archived.flat()]
+}
 
 /** What a `prepare` before the start named: read, made ready and started since then, and read again by the start where that failed. */
 export class Ahead {
-  readonly #url: string
+  readonly #urls: readonly string[]
   readonly #files: readonly AheadFile[]
+  readonly #archives: readonly AheadArchive[]
   readonly #first: Promise<Ready | undefined>
   readonly #firstFiles: Promise<readonly ServedFile[] | undefined>
   readonly #start: HeldStart | undefined
@@ -89,11 +90,12 @@ export class Ahead {
   /** A start asked for something else before the program was started: it is not, then. */
   #unwanted = false
 
-  constructor (url: string, files: readonly AheadFile[] = [], held?: HeldStart, wasm: typeof WebAssembly = WebAssembly) {
-    this.#url = url
+  constructor (url: string | readonly string[], files: readonly AheadFile[] = [], held?: HeldStart, wasm: typeof WebAssembly = WebAssembly, archives: readonly AheadArchive[] = []) {
+    this.#urls = listOf(url)
     this.#files = files
-    this.#first = readAhead(url).catch(() => undefined)
-    this.#firstFiles = readFiles(files, url, this.#first).catch(() => undefined)
+    this.#archives = archives
+    this.#first = readAhead(this.#urls).catch(() => undefined)
+    this.#firstFiles = readFiles(files, archives, this.#urls, this.#first).catch(() => undefined)
     this.#start = held
     this.#held = held === undefined ? Promise.resolve(undefined) : this.#hold(held, wasm).catch((error: unknown) => {
       stamp(`not held: ${String((error as Error | undefined)?.message ?? error)}`)
@@ -110,8 +112,8 @@ export class Ahead {
     return await Held.start(held, ready, files, wasm)
   }
 
-  async ready (): Promise<Ready> { return await this.#first ?? await readAhead(this.#url) }
-  async files (): Promise<readonly ServedFile[]> { return await this.#firstFiles ?? await readFiles(this.#files, this.#url, this.#first) }
+  async ready (): Promise<Ready> { return await this.#first ?? await readAhead(this.#urls) }
+  async files (): Promise<readonly ServedFile[]> { return await this.#firstFiles ?? await readFiles(this.#files, this.#archives, this.#urls, this.#first) }
 
   /** The program that was started ahead, gone on as `start` says. Undefined where `start` asks for something else, which waits for nothing of it then, or where it did not get as far. */
   async take (start: SpawnStart, page: Page, parent: ParentChannel): Promise<Held | undefined> {
@@ -137,17 +139,36 @@ async function readied ({ bytes, key, prepared }: Threaded, wasm: typeof WebAsse
   return ready
 }
 
-/** The files `start` brings, the ones read ahead of it included. */
-async function filesOf ({ files, filesAhead }: SpawnStart, ahead: Ahead | undefined): Promise<readonly ServedFile[] | undefined> {
-  return filesAhead === true ? [...files ?? [], ...await ahead?.files() ?? []] : files
-}
-
 /** What is fetched as it is opened, the ones the list names fetched before. */
 function laterOf ({ later, packs = [], ahead, env }: SpawnStart): Later | undefined {
   if (later === undefined) return undefined
   const fetched = new LaterFiles({ log: env['ORIVON_FILES_LOG'] === '1' })
   if (ahead !== undefined) void fetched.ahead([...later, ...packs], ahead)
   return { files: later, fetched }
+}
+
+interface Files {
+  /** Among the app's; undefined where the start names none at all. */
+  readonly app: readonly ServedFile[] | undefined
+  /** Those of them that are fetched as they are opened. */
+  readonly later: Later | undefined
+  readonly brought: Brought | undefined
+}
+
+const isOutside = ({ path }: { readonly path: string }): boolean => path.startsWith('/')
+const isInApp = (file: { readonly path: string }): boolean => !isOutside(file)
+
+/** The files `start` brings, the ones read ahead of it included. */
+async function filesOf ({ files, filesAhead, archives, program }: SpawnStart, ahead: Ahead | undefined, later: Later | undefined): Promise<Files> {
+  const all = [...files ?? [], ...filesAhead === true ? await ahead?.files() ?? [] : [], ...archives?.flatMap(filesIn) ?? []]
+  const named = files !== undefined || filesAhead === true || archives !== undefined
+  const outside = all.filter(isOutside)
+  const fetched = later?.files.filter(isOutside) ?? []
+  const placed = program.kind === 'threaded' && program.placed === true
+  if (!placed && outside.length === 0 && fetched.length === 0) return { app: named ? all : undefined, later, brought: undefined }
+  const brought = new Brought(outside)
+  for (const file of fetched) brought.addLater(file.path, laterSource(file, (later as Later).fetched))
+  return { app: named ? all.filter(isInApp) : undefined, later: later === undefined ? undefined : { ...later, files: later.files.filter(isInApp) }, brought }
 }
 
 /** Runs the program, then lingers: the caller closes this Worker as soon as this returns. */
@@ -191,14 +212,16 @@ async function run (start: SpawnStart, program: Threaded, parent: ParentChannel,
   kept.settled()
   let made: Ready['made'] | undefined
   try {
-    const files = await filesOf(start, ahead)
-    const kernel = family.open({ fs: files === undefined && later === undefined ? disk : servedFilesFs(disk, files ?? [], folder, later), net: orivon.net as unknown as SocketNet | undefined, input }, wasm)
+    const given = await filesOf(start, ahead, later)
+    const fs = given.app === undefined && given.later === undefined ? disk : servedFilesFs(disk, given.app ?? [], folder, given.later)
+    const kernel = family.open({ fs, net: orivon.net as unknown as SocketNet | undefined, input, brought: given.brought }, wasm)
     stamp('its kernel is made')
     // Prepared here and not by the page, whose thread the rewrite and the digest would hold.
     const ready = await readied(program, wasm, start.returnPrepared === true, asksForPreemption(Object.entries(start.env).map(([name, value]) => `${name}=${value}`), start.terminal !== undefined), ahead)
     made = ready.made
+    if (program.placed === true) given.brought?.add(program.path, ready.bytes)
     const loaded = await programOf(kernel, program.path, ready.bytes, program.prepared ?? made)
-    keepProgram(kernel, program.path, ready.bytes)
+    if (program.placed !== true) keepProgram(kernel, program.path, ready.bytes)
     stamp('compiled')
     await family.run(loaded, start.args)
   } catch (error) {

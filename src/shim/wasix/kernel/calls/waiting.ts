@@ -3,7 +3,8 @@
 import { unsigned } from '../../../wasi/memory.js'
 import { E, fail } from '../errno.js'
 import type { Call, CallFamily, OpenFile } from '../types.js'
-import { Epoll, type EpollData } from '../waiting/epoll.js'
+import { type Ahead, aheadMessage, MOST_AHEAD } from '../../shared-reads.js'
+import { Epoll, EPOLL, type EpollData, type EpollReport } from '../waiting/epoll.js'
 import { poll } from '../waiting/poll.js'
 
 const EVENT_SIZE = 32
@@ -41,6 +42,22 @@ function readEvent (call: Call, ptr: number): { events: number, data: EpollData 
     events: memory.readU32(at),
     data: { ptr: memory.readU32(at + 8), fd: memory.readU32(at + 12), data1: memory.readU32(at + 16), data2: memory.readU64(at + 24) }
   }
+}
+
+/** Sends what there is to read of the files an epoll names with its answer, where a program reads next. Not to a vfork child, whose descriptors are not its thread's. */
+function offerInput (call: Call, reports: readonly EpollReport[]): void {
+  const { reads } = call.fds
+  if (reads === undefined || call.thread.borrowed !== undefined) return
+  const ahead: Ahead[] = []
+  let room = MOST_AHEAD
+  for (const { events, file } of reports) {
+    // An end or an error is the kernel's to tell.
+    const offered = events === EPOLL.IN || events === (EPOLL.IN | EPOLL.OUT) ? file.ahead?.(reads, room) : undefined
+    if (offered === undefined) continue
+    ahead.push(offered)
+    room -= offered.data.length
+  }
+  if (ahead.length > 0) call.thread.channel.carry(aheadMessage(ahead))
 }
 
 export const waitingCalls: CallFamily = {
@@ -89,6 +106,7 @@ export const waitingCalls: CallFamily = {
       call.memory.u64(at + 24, data.data2)
     })
     call.memory.u32(countPtr, reports.length)
+    offerInput(call, reports)
     return E.SUCCESS
   }
 }

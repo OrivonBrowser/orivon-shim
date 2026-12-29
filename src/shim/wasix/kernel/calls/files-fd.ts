@@ -20,6 +20,7 @@ import { timesOf } from '../vfs/nodes.js'
 import { Positioned, Right } from '../vfs/positioned.js'
 import { timesAsked, type Vfs } from '../vfs/vfs.js'
 import { fileOf, iovecsOf, offsetOf } from './files-args.js'
+import { countRead, countWrite } from './io.js'
 import { bytesOfText } from '../../../fs/name-bytes.js'
 
 const SUCCESS = 0
@@ -180,6 +181,7 @@ export const fileDescriptorCalls: CallFamily = {
     const { copies } = call.process
     await copies?.reading(fd)
     const data = await file.readAt(offsetOf(offset), iovecs.reduce((sum, iov) => sum + iov.len, 0))
+    countRead(call, data.length)
     call.memory.u32(nreadPtr, call.memory.scatter(iovecs, data))
     copies?.read(call.thread, fd, offsetOf(offset), iovecs, data)
     return SUCCESS
@@ -190,7 +192,9 @@ export const fileDescriptorCalls: CallFamily = {
     const file = positioned(call, fd)
     const data = call.memory.gather(iovecs)
     const at = offsetOf(offset)
-    call.memory.u32(nwrittenPtr, await file.writeAt(at, data.subarray(0, fileRoom(call, at, data.length))))
+    const written = await file.writeAt(at, data.subarray(0, fileRoom(call, at, data.length)))
+    countWrite(call, written)
+    call.memory.u32(nwrittenPtr, written)
     return SUCCESS
   },
   async fd_sync (call: Call, fd: number) { return await sync(call, fd) },

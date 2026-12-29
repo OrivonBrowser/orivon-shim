@@ -2,12 +2,12 @@
 // thread, from what it has placed. A program linked statically is one module.
 
 import { E } from '../../errno.js'
-import { sessionOf } from '../dynamic/index.js'
 import { dataAt, functionAt } from '../dynamic/introspect.js'
 import { MAIN_HANDLE } from '../dynamic/log.js'
 import { LinkError } from '../dynamic/linker.js'
 import type { Guest, LocalFamily } from '../types.js'
 import { tableOf } from './functions.js'
+import { librariesOf } from './static-libraries.js'
 
 const encoder = new TextEncoder()
 // A record: size, handle, memory base and size, table base and size, thread-local base, the number of runs of further
@@ -27,7 +27,7 @@ function runs (slots: readonly number[]): number[] {
 export const modulesFunctions: LocalFamily = (guest: Guest) => ({
   // Writes every record if they all fit, and answers the bytes they take either way.
   dl_modules: (buffer: number, length: number): number => {
-    const session = sessionOf(guest)
+    const session = librariesOf(guest)
     const table = tableOf(guest)
     const modules = session?.linker.modules() ?? [{ handle: MAIN_HANDLE, path: '', memoryBase: 0, memorySize: 0, tableBase: 1, tableSize: Math.max((table?.length ?? 1) - 1, 0), tlsBase: undefined }]
     const records = modules.map((module) => {
@@ -50,7 +50,7 @@ export const modulesFunctions: LocalFamily = (guest: Guest) => ({
   },
   // Writes the module's handle and the name's address to `out`, and the name to `name`. Answers 0 for an address in no module.
   dl_address: (address: number, limit: number, out: number, name: number, nameLength: number): number => {
-    const session = sessionOf(guest)
+    const session = librariesOf(guest)
     const table = tableOf(guest)
     const wanted = address >>> 0
     let found
@@ -72,7 +72,7 @@ export const modulesFunctions: LocalFamily = (guest: Guest) => ({
   },
   // `dlsym(RTLD_NEXT)`: `caller` is an address in the data of the module that asks.
   dl_next: (caller: number, namePtr: number, nameLength: number, symbolPtr: number): number => {
-    const session = sessionOf(guest)
+    const session = librariesOf(guest)
     if (session === undefined) return E.NOENT
     const name = guest.memory.string(namePtr, nameLength)
     const asking = dataAt(session.linker.modules(), caller >>> 0)?.handle ?? MAIN_HANDLE

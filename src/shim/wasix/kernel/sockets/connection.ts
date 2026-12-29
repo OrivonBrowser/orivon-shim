@@ -37,6 +37,7 @@ export class Connection {
   #drained: (() => void) | undefined
   readonly #peerEnded: Promise<void>
   #ended = false
+  #finished = false
   #readShut = false
   #writeShut = false
   #released = false
@@ -54,11 +55,15 @@ export class Connection {
   get available (): number { return this.#input.length }
   get unsent (): number { return this.#inFlight }
   get ended (): boolean { return this.#ended || this.#readShut }
+  /** The peer ended its side, and everything it wrote before has arrived. */
+  get finished (): boolean { return this.#finished }
   get readShut (): boolean { return this.#readShut }
   /** Nothing more goes out: the program shut its side, or the connection broke. */
   get writeShut (): boolean { return this.#writeShut || this.#broken }
   /** The peer reset it or it failed: no connection any more, whether or not the program has read of it. */
   get broken (): boolean { return this.#broken }
+  /** No connection any more: it was reset, or both sides ended and nothing is left to go out. */
+  get over (): boolean { return this.#broken || (this.#writeShut && this.#finished && this.#inFlight === 0) }
   get room (): number { return Math.max(0, Math.min(this.limits.send() - this.#inFlight, this.limits.budget.roomFor(this.#inFlight))) }
 
   get #full (): boolean {
@@ -70,7 +75,7 @@ export class Connection {
       for (;;) {
         while (this.#full && !this.#readShut) await new Promise<void>((resolve) => { this.#drained = resolve })
         const { done, value } = await this.#reader.read()
-        if (done) break
+        if (done) { this.#finished = true; break }
         // After SHUT_RD the peer goes on sending, and what arrives is thrown away, as Linux does.
         if (value.length === 0 || this.#readShut) continue
         this.#input.push(value)
@@ -90,7 +95,8 @@ export class Connection {
     if (this.#released || this.#broken || (this.#writeShut && this.#readShut)) return
     this.#broken = true
     const errno = socketErrno(error)
-    this.error = errno === E.IO ? E.CONNRESET : errno
+    // A reset behind the peer's own end is a broken pipe to who writes, as on Linux.
+    this.error = (errno !== E.IO && errno !== E.CONNRESET ? errno : this.#finished ? E.PIPE : E.CONNRESET) as number
     this.limits.onInput()
     this.limits.onRoom()
   }
@@ -211,8 +217,6 @@ export class Connection {
       release: () => { this.#release() },
       reset: (this.handle as { reset?: () => Promise<void> }).reset?.bind(this.handle),
       graceMs: STALL_MS,
-      // Nothing relays the bytes of a loopback pair, so there is nothing to wait for once its writer has closed.
-      ...(this.handle.id === 'loopback' ? { fenceMs: 0 } : {}),
       lastProgress: () => this.#progress
     })
   }

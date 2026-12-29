@@ -171,14 +171,16 @@ export class WorkerPool {
     return worker
   }
 
-  /** A Worker whose thread has left it. */
-  give (worker: GuestWorker): void {
+  /** A Worker whose thread has left it; `unused` where the thread was over before it began. */
+  give (worker: GuestWorker, unused = false): void {
     worker.onmessage = null
     worker.onerror = (event) => { event.preventDefault?.(); this.drop(worker) }
     if (this.#closed) { this.drop(worker); return }
     // One that ran a whole program holds its memory until it is collected, and a page may hold some hundred of them.
     const keep = this.#threads.delete(worker) ? Math.max(LIMITS.idleWorkers, Math.min(LIMITS.idleWorkersAfterMany, this.#most + LIMITS.workersAhead)) : LIMITS.idleWorkers
-    this.#idle.push(worker)
+    // A Worker's first thread takes tens of milliseconds longer than its next ones: the next thread gets one that has run.
+    if (unused) this.#idle.unshift(worker)
+    else this.#idle.push(worker)
     // One that has run a program stays, and the one waiting longest goes.
     if (this.#idle.length > keep) this.drop(this.#idle[0] as GuestWorker)
     this.#trimLater()

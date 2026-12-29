@@ -70,6 +70,27 @@ describe('a multicast group', () => {
     expect(asked.at(-1)).toBe('leave 239.1.2.3')
   })
 
+  it('is joined once outside by sockets that join at the same time, and again after a leave under way', async () => {
+    const { net, asked } = fake()
+    const held = new Set<string>()
+    const { udpBind } = net
+    // As a computer answers: a socket that holds the group already may not join it again.
+    const strict = async (options: Parameters<typeof udpBind>[0]): Promise<unknown> => {
+      const handle = await udpBind(options) as unknown as { joinGroup: (group: string) => Promise<void>, leaveGroup: (group: string) => Promise<void> }
+      return {
+        ...handle,
+        joinGroup: async (group: string) => { await turn(); if (held.has(group)) throw Object.assign(new Error('in use'), { code: 'unavailable' }); held.add(group); await handle.joinGroup(group) },
+        leaveGroup: async (group: string) => { await turn(); held.delete(group); await handle.leaveGroup(group) }
+      }
+    }
+    const family = new FamilyNet({ ...net, udpBind: strict } as unknown as SocketNet)
+    const [first, second, third] = [await bound(family), await bound(family), await bound(family)]
+    await Promise.all([first, second, third].map(async (socket) => { await socket.membership({ what: 'join', group: GROUP }) }))
+    await Promise.all([first, second].map(async (socket) => { await socket.membership({ what: 'leave', group: GROUP }) }))
+    await Promise.all([third.membership({ what: 'leave', group: GROUP }), first.membership({ what: 'join', group: GROUP })])
+    expect(asked.filter((a) => a.startsWith('join') || a.startsWith('leave'))).toEqual(['join 239.1.2.3', 'leave 239.1.2.3', 'join 239.1.2.3'])
+  })
+
   it('asks for a port others may share, and hands what arrives to each socket that joined', async () => {
     const { net, asked, hear } = fake()
     const family = new FamilyNet(net)
@@ -180,6 +201,32 @@ describe('a multicast group', () => {
     sender.options.sizes.set(Option.MULTICAST_TTL_V4, 0n)
     await sender.send(call, Uint8Array.of(1), { to: { address: GROUP, port: 5353 } })
     expect(sent).toEqual([])
+  })
+
+  it('is heard by the card it was sent by, once a socket joined it there', async () => {
+    const family = new FamilyNet({ ...fake().net, localAddresses: async () => [{ address: '10.0.0.5', family: 'IPv4' }] } as unknown as SocketNet)
+    const [onLoopback, onDefault, none, joinedAlone] = [await bound(family), await bound(family), await bound(family), await bound(family)]
+    joinedAlone.options.kept.set('0:49', 0)
+    const sender = new UdpSocket(family, 4)
+    const [byDefault, byLoopback] = [new Uint8Array(4), new Uint8Array([127, 0, 0, 1])]
+    const heardOf = async (card: Uint8Array): Promise<boolean[]> => {
+      sender.options.kept.set('0:32', card)
+      await sender.send(call, Uint8Array.of(1), { to: { address: GROUP, port: 5353 } })
+      return await Promise.all([onLoopback, onDefault, none, joinedAlone].map(async (socket) => {
+        const heard = socket.readiness().readable
+        if (heard) await socket.recv(call, 10, {})
+        return heard
+      }))
+    }
+    // What the same sockets hear on Linux.
+    await onLoopback.membership({ what: 'join', group: GROUP, on: ip(127, 0, 0, 1) })
+    expect(await heardOf(byDefault)).toEqual([false, false, false, false])
+    expect(await heardOf(byLoopback)).toEqual([true, true, true, false])
+    await onDefault.membership({ what: 'join', group: GROUP })
+    expect(await heardOf(byDefault)).toEqual([true, true, true, false])
+    await joinedAlone.membership({ what: 'join', group: GROUP, on: ip(127, 0, 0, 1) })
+    expect(await heardOf(byDefault)).toEqual([true, true, true, false])
+    expect(await heardOf(byLoopback)).toEqual([true, true, true, true])
   })
 
   it('needs no grant on the loopback card', async () => {

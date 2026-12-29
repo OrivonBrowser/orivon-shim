@@ -3,6 +3,7 @@
 
 export const IFLAG = { ISTRIP: 0o40, INLCR: 0o100, IGNCR: 0o200, ICRNL: 0o400, IUCLC: 0o1000, IXON: 0o2000, IXANY: 0o4000, IXOFF: 0o10000, IUTF8: 0o40000 } as const
 export const OFLAG = { OPOST: 1, OLCUC: 2, ONLCR: 4, OCRNL: 8, ONOCR: 0o20, ONLRET: 0o40, TABDLY: 0o14000, TAB3: 0o14000 } as const
+export const CFLAG = { CSIZE: 0o60, CS8: 0o60, CREAD: 0o200, PARENB: 0o400 } as const
 export const LFLAG = { ISIG: 1, ICANON: 2, ECHO: 0o10, ECHOE: 0o20, ECHOK: 0o40, ECHONL: 0o100, NOFLSH: 0o200, TOSTOP: 0o400, ECHOCTL: 0o1000, ECHOPRT: 0o2000, ECHOKE: 0o4000, IEXTEN: 0o100000, EXTPROC: 0o200000 } as const
 export const CC = { INTR: 0, QUIT: 1, ERASE: 2, KILL: 3, EOF: 4, TIME: 5, MIN: 6, START: 8, STOP: 9, SUSP: 10, EOL: 11, REPRINT: 12, DISCARD: 13, WERASE: 14, LNEXT: 15, EOL2: 16 } as const
 
@@ -30,7 +31,7 @@ export function defaultTermios (): Termios {
   return {
     iflag: IFLAG.ICRNL | IFLAG.IXON,
     oflag: OFLAG.OPOST | OFLAG.ONLCR,
-    cflag: B38400 | 0o60 | 0o200,
+    cflag: B38400 | CFLAG.CS8 | CFLAG.CREAD,
     lflag: LFLAG.ISIG | LFLAG.ICANON | LFLAG.ECHO | LFLAG.ECHOE | LFLAG.ECHOK | LFLAG.ECHOCTL | LFLAG.ECHOKE | LFLAG.IEXTEN,
     line: 0,
     cc,

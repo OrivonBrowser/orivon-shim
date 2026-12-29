@@ -1,14 +1,16 @@
 // `/etc`, for a site that ships none of it.
 
 import { bundledRootCertificates } from '../../../../net/root-certificates.js'
+import { familyNet } from '../../sockets/family.js'
+import { hasIPv6 } from '../../sockets/local-addresses.js'
 import { mountsText } from './proc/mounts.js'
 import { group, passwd } from './accounts.js'
 import { machineOf } from './machine.js'
 import { machineId } from './machine-id.js'
 import { PROTOCOLS, SERVICES } from './network-tables.js'
-import { folder, lines, sized, type Asker, type MadeDirectory, type MadeNode } from './node.js'
+import { folder, lines, link, sized, type Asker, type MadeDirectory, type MadeNode } from './node.js'
 import { terminfo } from './usr.js'
-import { zoneFile } from './zoneinfo.js'
+import { isZone, zoneFile } from './zoneinfo.js'
 
 const fixed = (content: string): MadeNode => sized(() => content)
 
@@ -16,6 +18,9 @@ const fixed = (content: string): MadeNode => sized(() => content)
 const ownName = (hostname: string): string[] => hostname === 'localhost' ? [] : [`127.0.1.1	${hostname}`]
 
 const certificates = (): MadeNode => sized(() => `${bundledRootCertificates().join('\n')}\n`)
+
+/** This computer's time zone, or UTC where there is no file for it. */
+const ownZone = ({ kernel }: Asker): string => isZone(machineOf(kernel).timeZone) ? machineOf(kernel).timeZone : 'UTC'
 
 const OPENSSL = '# Orivon: no engine and no provider beyond the default.\nopenssl_conf = openssl_init\n\n[openssl_init]\n'
 
@@ -41,7 +46,12 @@ export function etcTree (): MadeDirectory {
     group: sized(group),
     shadow: { kind: 'file', secret: true, read: () => '' },
     // A machine named localhost has no line of its own name: a second address for localhost breaks a program that looks it up.
-    hosts: sized((a) => lines(['127.0.0.1\tlocalhost', ...ownName(machineOf(a.kernel).hostname), '::1\tlocalhost ip6-localhost ip6-loopback', 'ff02::1\tip6-allnodes', 'ff02::2\tip6-allrouters'])),
+    // `localhost` has 127.0.0.1 and, where the computer has IPv6, ::1, each on a line of its own, so that ::1 is still
+    // named ip6-localhost. 127.0.0.1 comes first where a program asks for both (sockets/udp.ts `connect`).
+    hosts: sized(async (a) => lines([
+      '127.0.0.1\tlocalhost', ...ownName(machineOf(a.kernel).hostname), '::1\tip6-localhost ip6-loopback',
+      ...(await hasIPv6(familyNet(a.kernel)) ? ['::1\tlocalhost'] : []), 'ff02::1\tip6-allnodes', 'ff02::2\tip6-allrouters'
+    ])),
     // The C library's resolver asks the host whatever server is named. A resolver a program carries asks this one, which
     // the kernel answers where the browser has `net.resolve` (../../dns/server.ts); elsewhere it gets what it gets with no
     // server named, so the line a program looks for is always there.
@@ -51,7 +61,9 @@ export function etcTree (): MadeDirectory {
     protocols: fixed(PROTOCOLS),
     hostname: sized((a) => `${machineOf(a.kernel).hostname}\n`),
     timezone: sized((a) => `${machineOf(a.kernel).timeZone}\n`),
-    localtime: sized((a) => zoneFile(machineOf(a.kernel).timeZone) ?? zoneFile('UTC')!),
+    // A link, as Linux has it: ICU, and so Node's `Date`, reads the zone's name off where it leads, and where it is a file
+    // compares it with every zone's file there is, which takes seconds.
+    localtime: link((a) => `/usr/share/zoneinfo/${ownZone(a)}`, { through: (a) => sized(() => zoneFile(ownZone(a))!) }),
     'os-release': fixed(OS_RELEASE),
     'lsb-release': fixed('DISTRIB_ID=Orivon\nDISTRIB_RELEASE=1\nDISTRIB_DESCRIPTION="Orivon"\n'),
     'machine-id': sized(async (a) => `${await machineId(a.kernel)}\n`),

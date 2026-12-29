@@ -1167,11 +1167,12 @@ given a different name.
 $Id$
 
 ------------------------------------------------------------------------------
-26. wasix-libc v2026-10-02.1: the C library inside dash and toybox
+26. wasix-libc v2026-10-02.1: the C library inside dash, stty and toybox
 
 Covers:
   src/shim/wasix/programs/dash.wasm.gz
   src/shim/wasix/programs/toybox.wasm.gz
+  src/shim/wasix/programs/stty.wasm.gz
 
 Source: https://github.com/wasix-org/wasix-libc/tree/2025b44a5d2eb22b64ecdbf1bb16f3e7699dfb60
 

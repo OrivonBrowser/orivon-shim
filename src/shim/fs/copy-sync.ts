@@ -20,6 +20,7 @@ import { guardedSync, syncFs, type SyncFileHandleWire, type SyncOrivonFs } from 
 import { FILE_MODE, keepNewMode, diskModeOf, modeOf } from './modes.js'
 import { flushRecordsSync, setRecord } from './records.js'
 import { keyOf } from './store-keys.js'
+import { ownBytes } from './own-bytes.js'
 import { progress } from './progress.js'
 
 const API = 'fs.copyFileSync'
@@ -39,7 +40,7 @@ function streamBytes (reader: SyncFileHandleWire, writer: SyncFileHandleWire, si
     const bytes = reader.read({ position, length: Math.min(READ_CHUNK, size - position) })
     if (bytes.length === 0) return
     for (let written = 0; written < bytes.length;) {
-      const count = writer.write({ position: position + written, data: bytes.subarray(written) })
+      const count = writer.write({ position: position + written, data: ownBytes(bytes.subarray(written)) })
       written += progress(count, bytes.length - written)
     }
     position += bytes.length

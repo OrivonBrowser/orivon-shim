@@ -1,0 +1,20 @@
+a connection: 0 missing
+a pipe: 0 missing
+an event counter: 0 missing
+a look that does not wait: 0 missing
+two that write in turn: 0 wrong
+close: 5 0
+shutdown: 5 0
+reset: ECONNRESET
+a full connection: stopped 1, room 0, arrived 1, in order 1, room 1
+a full pipe: stopped 1, room 0, arrived 1, in order 1, room 1
+a writer that waits for room: 1800000 bytes, in order 1
+a connection nobody reads: EPIPE, soon 1
+a pipe nobody reads: EPIPE, soon 1
+three that count: 1
+refused: -1 1, -1 1
+nearly full: 8, -1 1
+signals to one that only writes: 50
+a thread that ended: 4 last
+a program that ended: goodby
+then the end: 0

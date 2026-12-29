@@ -8,8 +8,9 @@ import { NPROC_CEILING, RLIMIT, UNLIMITED } from './jobs/attributes.js'
 import { toErrno } from '../../wasi/host.js'
 import { NullPointer } from '../../wasi/memory.js'
 import { createWarnOnce } from '../../warn-once.js'
-import { canWaitAsync, createChannel, Flag, KernelChannel, type PendingCall } from '../channel.js'
-import type { Entry, FromGuest } from '../messages.js'
+import { canWaitAsync, createChannel, Flag, KernelChannel, type PendingCall, type PostedWrite } from '../channel.js'
+import { programFoldersAnywhere } from './programs/served.js'
+import type { Entry, FromGuest, RunMessage } from '../messages.js'
 import { infoForThread } from '../module-info.js'
 import { WASIX } from '../abi.js'
 import { Gone, waitFor } from './call.js'
@@ -18,7 +19,7 @@ import { recordFor } from './calls/libraries.js'
 import { Departures } from './departures.js'
 import { Descriptors } from './descriptors.js'
 import { ARENA } from '../arena/layout.js'
-import { SharedReads } from '../shared-reads.js'
+import { PostedWrites, SharedReads } from '../shared-reads.js'
 import { wakeFutex } from './shared/futex.js'
 import { arenaFor } from './shared/arena.js'
 import { mappingsFor } from './shared/mappings.js'
@@ -33,7 +34,8 @@ import { findProgram } from './programs/index.js'
 import { familyNet } from './sockets/family.js'
 import { providers } from './providers.js'
 import { Reclaimer } from './reclaim.js'
-import { answered } from './vfs/fresh.js'
+import { answered, begins } from './vfs/fresh.js'
+import { namesTurn } from './vfs/seen.js'
 import { flushRecords } from '../../fs/records.js'
 import { vfsFor, vfsOf } from './vfs/index.js'
 import { stopTimers } from './posix-timers.js'
@@ -70,6 +72,8 @@ export interface RunningKernel extends Kernel {
   allow (resources: Resources): void
 }
 
+/** The signals a trap is: SIGILL, SIGABRT, SIGBUS, SIGFPE and SIGSEGV. */
+const CRASHES: ReadonlySet<number> = new Set([4, SIGABRT, 7, 8, 11])
 /** The most times a thread's next call is taken without giving other work a turn. */
 const CALLS_BEFORE_A_TURN = 16
 /** Stands for the memory of an ended process that still has to be waited for. No real one: programs end where none can be had. */
@@ -102,9 +106,12 @@ class FamilyKernel implements RunningKernel {
   readonly #waits = canWaitAsync()
   readonly #turns: Array<() => void> = []
   #turn: MessageChannel | undefined
+  #nextTurn: MessagePort | undefined
   #nextId: number
   #first: Process | undefined
   #ipc: ProgramIpc | undefined
+  /** The writes the family's threads posted. */
+  readonly #writes = new PostedWrites()
   #stall: StallWatch | undefined
   #threadCount = 0
   #over = false
@@ -180,8 +187,14 @@ class FamilyKernel implements RunningKernel {
       throw error
     }
     const process = new KernelProcess(this.#nextId++, start, memory)
-    // A program that can fork may have a child on one of its threads, with descriptors of its own.
-    if (start.parent === undefined && !start.program.info.imports.some(({ name }) => name === 'proc_fork')) process.fds.reads = new SharedReads(undefined, true)
+    // A child without a thread of its own answers on its parent's, which asks the kernel for it.
+    if (start.threadless !== true) process.fds.tellIn(this.#readsFor(process, start.parent === undefined))
+    if (start.parent === undefined) {
+      // A message to anybody comes after what the family wrote in files before it, so none is posted meanwhile.
+      const late = vfsOf(this)?.late
+      if (late === undefined) this.#writes.hold(true)
+      else late.told = (pending) => { this.#writes.hold(pending) }
+    }
     if (start.parent === undefined) process.attributes.limits[RLIMIT.NPROC] = { soft: BigInt(this.#resources.programs), hard: BigInt(Math.max(Number(NPROC_CEILING), this.#resources.programs)) }
     const { stackLimit } = this.options
     if (stackLimit !== undefined && !(start.parent instanceof KernelProcess)) process.attributes.limits[RLIMIT.STACK] = { soft: stackLimit, hard: UNLIMITED }
@@ -202,6 +215,17 @@ class FamilyKernel implements RunningKernel {
       }
     }
     return process
+  }
+
+  /** What the program's threads read and write by themselves, counted as its calls are. */
+  #readsFor (process: KernelProcess, ships: boolean): SharedReads {
+    const reads = new SharedReads(undefined, true, this.#writes, ships)
+    reads.onRead = (bytes) => {
+      this.options.counted?.('fd_read, by the thread')
+      process.io.reads++
+      process.io.readBytes += bytes
+    }
+    return reads
   }
 
   #holdsThreads (): void {
@@ -259,7 +283,9 @@ class FamilyKernel implements RunningKernel {
       clockOffsets: (process as KernelProcess).clockOffsets,
       cpuTimes: (process as KernelProcess).cpuTable,
       cpuSlot: thread.cpuSlot,
-      ...(process.fds.reads === undefined ? {} : { reads: process.fds.reads.buffer, files: vfsOf(this)?.sharedFiles()?.files }),
+      ...(process.fds.reads === undefined ? {} : { reads: process.fds.reads.buffer, writes: this.#writes.buffer, names: namesTurn.buffer }),
+      ...(process.fds.reads?.ships === true ? { files: vfsOf(this)?.sharedFiles()?.files } : {}),
+      ...this.#shippedFor(process),
       ...(this.#waits ? {} : { ringByMessage: true })
     })
     // Once the caller has given the thread its signals: the Worker may have written its first call already, and serving
@@ -268,37 +294,84 @@ class FamilyKernel implements RunningKernel {
     return thread
   }
 
-  /** Serves each call the thread writes, until the thread ends. */
+  /** What a thread looks for names with, and reads the site's files from. */
+  #shippedFor (process: Process): Pick<RunMessage, 'shipped' | 'programFolders' | 'files'> {
+    const shared = vfsOf(this)?.sharedFiles()
+    if (shared?.names === undefined) return {}
+    return { files: shared.files, shipped: shared.names.shape, programFolders: programFoldersAnywhere(process) }
+  }
+
+  /** Serves each call the thread writes, until the thread ends. It writes none before the last is answered. */
   #listen (thread: KernelThread): void {
+    const { channel } = thread
     let served = 0
+    let taken = 0
+    /** Between calls; a call is begun, and was answered meanwhile; or its answer is to come. Another thread's call may answer a write posted here. */
+    let state: 'between' | 'begins' | 'answered' | 'waits' = 'between'
+    const free = (): boolean => !this.#works()
     const next = (): void => {
-      for (let taken = 0; !thread.ended; taken++) {
-        const { bell } = thread.channel
-        if (bell !== served) {
-          served = bell
-          this.#serve(thread)
-          if (thread.ended) return
+      state = 'between'
+      while (!thread.ended) {
+        if (taken >= CALLS_BEFORE_A_TURN) { taken = 0; this.#later(next); return }
+        if (!channel.ringsSoon(served, free)) {
+          taken = 0
+          const rung = channel.nextBell(served)
+          if (rung !== undefined) { void rung.then(next); return }
         }
-        const rung = thread.channel.nextBell(served)
-        if (rung !== undefined) { void rung.then(next); return }
-        if (taken >= CALLS_BEFORE_A_TURN) { this.#later(next); return }
+        served = channel.bell
+        taken++
+        state = 'begins'
+        const began = this.#serve(thread)
+        if (began && (state as string) === 'begins') { state = 'waits'; return }
+        state = 'between'
+      }
+    }
+    channel.answered = () => {
+      if (state === 'begins') state = 'answered'
+      else if (state === 'waits') {
+        state = 'between'
+        // Not now: whoever answered may have more to do first.
+        queueMicrotask(next)
       }
     }
     next()
   }
 
-  /** Runs `work` after what waits now has had its turn. */
+  /** Whether a call is under way that waits for no change but for the site: its answer may be here, and nobody else looks at it meanwhile. */
+  #works (): boolean {
+    for (const { threads } of this.processes.values()) {
+      for (const thread of threads.values()) if (thread.channel.begun && (thread as KernelThread).waits.size === 0) return true
+    }
+    return false
+  }
+
+  /**
+   * Runs `work` after what waits now has had its turn. The two ports answer each other: Node takes up to a thousand messages that
+   * come to one port before it looks at anything else.
+   */
   #later (work: () => void): void {
     if (this.#turn === undefined) {
-      this.#turn = new MessageChannel()
-      this.#turn.port1.onmessage = () => { this.#turns.shift()?.() }
+      const { port1, port2 } = this.#turn = new MessageChannel()
+      this.#nextTurn = port1
+      for (const port of [port1, port2]) {
+        port.onmessage = () => {
+          this.#nextTurn = port
+          this.#turns.shift()?.()
+        }
+      }
     }
     this.#turns.push(work)
-    this.#turn.port2.postMessage(0)
+    this.#nextTurn?.postMessage(0)
   }
 
   #hear (thread: KernelThread, message: FromGuest): void {
     if (message.type === 'call') { this.#serve(thread); return }
+    if (message.type === 'fault') {
+      const process = thread.process as KernelProcess
+      process.fault = message.stack === '' ? message.message : message.stack
+      if (process.status !== undefined) this.#sayFault(process)
+      return
+    }
     if (message.type !== 'idle') return
     if (!thread.ended) {
       if (message.trap !== undefined) { this.#crashed(thread, message.trap.message, message.trap.stack, message.trap.signal); return }
@@ -308,7 +381,18 @@ class FamilyKernel implements RunningKernel {
     const leaving = this.#leaving.get(thread)
     if (leaving === undefined) return
     this.#stopWaking(thread, leaving)
-    this.#pool.give(thread.worker)
+    this.#pool.give(thread.worker, message.unused === true)
+  }
+
+  /**
+   * What Linux writes to the system's log of a program that crashed: a handler that ends its program by the same signal says
+   * nothing of where that was, so the console does.
+   */
+  #sayFault (process: KernelProcess): void {
+    const { status, fault } = process
+    if (fault === undefined || status === undefined || !('signal' in status) || !CRASHES.has(status.signal)) return
+    process.fault = undefined
+    console.warn(`orivon WASIX host: ${process.args[0] ?? process.program.path} (process ${String(process.pid)}) ended by ${signalName(status.signal)} after: ${fault}`)
   }
 
   /** A trap, or a Worker that failed: the program ends as one that aborted, saying why on its stderr. */
@@ -339,19 +423,74 @@ class FamilyKernel implements RunningKernel {
     }
   }
 
-  #serve (thread: KernelThread): void {
-    const pending = thread.channel.read()
-    if (pending === undefined) return
+  /**
+   * Does the writes that threads posted and went on from, in the order they were posted: before anything else, so that nobody finds
+   * one undone. `found`: there is one, which its thread may be about to count.
+   */
+  #takePosted (found = false): void {
+    if (!found && !this.#writes.underWay) return
+    const { count } = this.#writes
+    const posted: Array<{ readonly thread: Thread, readonly write: PostedWrite }> = []
+    let busy = false
+    for (const { threads } of this.processes.values()) {
+      for (const thread of threads.values()) {
+        const { channel } = thread
+        const write = channel.posted()
+        if (write !== undefined) posted.push({ thread, write })
+        else busy ||= channel.read() === undefined && channel.futex === undefined
+      }
+    }
+    posted.sort((a, b) => (a.write.write - b.write.write) | 0)
+    for (const { thread } of posted) {
+      const write = thread.channel.takePosted()
+      if (write === undefined) continue
+      this.options.counted?.('fd_write, posted')
+      try {
+        const taker = thread.process.fds.reads?.takerOf(write.place)
+        if (taker !== undefined) {
+          const { io } = thread.process as KernelProcess
+          io.writes++
+          io.writtenBytes += write.data.length
+          taker.takePosted(write.data)
+        }
+      } catch (error) {
+        console.error('orivon WASIX host: a posted write failed', error)
+      }
+      // As any call, it may be a child's first.
+      if (!thread.ended) readyAt(this, thread, 'fd_write')
+      this.options.trace?.(`[${thread.process.pid}:${thread.tid}] fd_write of ${write.data.length} bytes, posted = 0`)
+      this.#writes.done()
+      thread.channel.answer(E.SUCCESS)
+    }
+    // One that a thread was ended in is never found.
+    if (posted.length === 0 && !busy) this.#writes.done(count)
+  }
+
+  /** Begins the call the thread has written; false where there is none, or it was answered already. */
+  #serve (thread: KernelThread): boolean {
+    if (thread.channel.posted() !== undefined && !thread.ended) {
+      this.#takePosted(true)
+      return true
+    }
+    const pending = thread.channel.take()
+    if (pending === undefined) return false
+    this.#answer(thread, pending)
+    return true
+  }
+
+  #answer (thread: KernelThread, pending: PendingCall): void {
     if (thread.ended) { thread.channel.answer(E.INTR); return }
+    this.#takePosted()
     this.options.counted?.(pending.name === 'syscall' ? `syscall ${String(pending.args[0])}` : pending.name)
     // A stopped process's calls are not even begun until it goes on.
-    if (heldWhileStopped(thread.process, () => { this.#serve(thread) })) return
+    if (heldWhileStopped(thread.process, () => { this.#answer(thread, pending) })) return
     chargeTime(this, thread)
     if (thread.ended) return
     this.#stall?.asked(thread, pending)
     readyAt(this, thread, pending.name)
     if (thread.ended) return
     const answerer = this.#calls.get(pending.name)
+    begins(pending.name, pending.args)
     const settle = (result: number | typeof NEVER): void => {
       this.options.trace?.(describe(thread, pending, result))
       // A thread that ended meanwhile has been answered by its end.
@@ -409,6 +548,8 @@ class FamilyKernel implements RunningKernel {
 
   /** Tells a thread it is over and takes it from its process; its Worker comes back when it says it has left. */
   #stop (thread: KernelThread): void {
+    // What it wrote is written, however it ends.
+    this.#takePosted()
     thread.ended = true
     const own = thread.process as KernelProcess
     own.cpu.retire(thread.cpuSlot)
@@ -497,6 +638,7 @@ class FamilyKernel implements RunningKernel {
     own.attributes.childMaxKb = Math.max(own.attributes.childMaxKb, Math.ceil(own.rawMemory.buffer.byteLength / 1024))
     const threads = [...own.threads.values()] as KernelThread[]
     for (const thread of threads) this.#stop(thread)
+    this.#sayFault(own)
     this.#runCleanups(own)
     ipcEnded(this, own)
     stopTimers(own, true)
@@ -620,6 +762,7 @@ class FamilyKernel implements RunningKernel {
     void before.closeAll()
     await own.fds.closeForExec()
     if (own.status !== undefined) return
+    own.fds.tellIn(this.#readsFor(own, false))
     const old = own.rawMemory
     own.program = program
     own.args = args

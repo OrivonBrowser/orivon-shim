@@ -2,6 +2,7 @@
 // positions. It goes on working after the file is renamed or removed, as a descriptor does.
 
 import type { FileHandle, FileStat } from '../../../../contracts/handles.js'
+import { ownBytes } from '../../../fs/own-bytes.js'
 import { Fdflags, SYNC_FDFLAGS } from '../../../wasi/preview1/flags.js'
 import { msToNs } from '../../../wasi/time.js'
 import { IN } from '../events/masks.js'
@@ -12,11 +13,12 @@ import { fail } from './errno.js'
 import { FILES_DEVICE, Filetypes, type FullFilestat } from './filestat.js'
 import type { Freshness, Stamp } from './fresh.js'
 import type { PooledHandle } from './handles.js'
+import { othersWere } from './seen.js'
 import { ask } from './host.js'
 import { linkCount } from './links.js'
 import { type LateWrites, SMALL } from './late-writes.js'
 import { inOrder, toldResized, toldWritten } from './mapped.js'
-import { type Node, timesOf } from './nodes.js'
+import { type Node, timesOf, type Nodes } from './nodes.js'
 import { Positioned } from './positioned.js'
 import { appendingAlone, appendsWhereTold } from './system.js'
 
@@ -50,6 +52,14 @@ interface Ahead {
   /** True where `data` ends at the end of the file. */
   readonly ended: boolean
   readonly stamp: Stamp
+}
+
+/** Whether what is in a file from `offset` on, up to its end with `ended`, is not what was read of it before. */
+function differs (before: Ahead, offset: number, data: Uint8Array, ended: boolean): boolean {
+  const [end, last] = [offset + data.length, before.start + before.data.length]
+  if ((before.ended && end > last) || (ended && last > end)) return true
+  for (let at = Math.max(offset, before.start); at < Math.min(end, last); at++) if (data[at - offset] !== before.data[at - before.start]) return true
+  return false
 }
 
 /** The handle a file is read through: the pool's (handles.ts), which can also be made to write only at the end. */
@@ -113,6 +123,9 @@ export class RegularFile extends Positioned {
     const length = offset === this.#next && undisturbed && max < READ_AHEAD ? READ_AHEAD : max
     const left = this.#fresh.stamp(this.node.changes)
     const data = await ask(async () => await this.#handle.read({ position: offset, length }))
+    // Bytes that nobody here wrote may be how a program is told of what else was made.
+    const before = this.#ahead
+    if (before !== undefined && before.stamp.changes === this.node.changes && differs(before, offset, data, data.length < length)) othersWere()
     const stamp = this.#fresh.arrived(left)
     this.#last = stamp
     this.#ahead = length > READ_AHEAD ? undefined : { start: offset, data, ended: data.length < length, stamp }
@@ -231,7 +244,7 @@ export class RegularFile extends Positioned {
     if (append && handle.writeAs === undefined) return undefined
     let written = 0
     while (written < data.length) {
-      const piece = { position: offset + written, data: data.subarray(written) }
+      const piece = { position: offset + written, data: ownBytes(data.subarray(written)) }
       const wrote = await ask(async () => (handle.writeAs === undefined ? await handle.write(piece) : await handle.writeAs(append, piece)))
       // Its name went between two pieces: the rest goes where the first ended up, by the caller's next call.
       if (wrote === undefined) return written === 0 ? undefined : written
@@ -314,7 +327,9 @@ export class RegularFile extends Positioned {
     await this.#refusal()
   }
 
-  async release (): Promise<void> {
+  release (): void | Promise<void> { return this.#released() }
+
+  async #released (): Promise<void> {
     this.leaveShared()
     if (this.#late?.pending === true) await this.#late.flush()
     await this.#handle.close()
@@ -324,6 +339,28 @@ export class RegularFile extends Positioned {
   /** The host's own stat, as the file is now. */
   async current (): Promise<FileStat> {
     return await ask(async () => await this.#handle.stat())
+  }
+}
+
+/** A file the site ships in its folder, only read: its bytes are at hand and never change, so what most programs ask of one is answered in the same turn. */
+export class ShippedFile extends RegularFile {
+  readonly #bytes: Uint8Array
+  readonly #letGo: () => void
+
+  constructor (bytes: Uint8Array, stat: FileStat, node: Node, nodes: Nodes, flags: number, rightsBase: bigint, fresh: Freshness, late: LateWrites) {
+    const refuse = async (): Promise<never> => fail('EBADF')
+    super({ read: async ({ position, length }) => bytes.slice(position, position + length), stat: async () => stat, close: async () => {}, sync: async () => {}, write: refuse, truncate: refuse },
+      node, flags, rightsBase, fresh, { stat, stamp: fresh.stamp(node.changes) }, late)
+    this.#bytes = bytes
+    nodes.hold(node)
+    this.#letGo = () => { nodes.letGo(node) }
+  }
+
+  override readNow (max: number): Uint8Array | undefined { return this.readFrom(this.#bytes, max) }
+
+  override release (): void {
+    this.leaveShared()
+    this.#letGo()
   }
 }
 

@@ -137,7 +137,8 @@ describe('names', () => {
     const out = await lines(['names'], { socketNet: refusing(asked) })
     expect(out.slice(0, 3)).toEqual(['localhost: 0', '  127.0.0.1 8080', 'literal: 0'])
     expect(out[3]).toBe('unknown: failed')
-    expect(asked).toEqual(['lookup'])
+    // `listen`: the throwaway socket that asks whether the computer has IPv6, for the `::1` line of `/etc/hosts`.
+    expect(asked).toEqual(['listen', 'lookup'])
   })
 })
 

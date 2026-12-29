@@ -130,17 +130,20 @@ export interface Source {
   /** The address of the card `IP_MULTICAST_IF` names, where it names one. */
   readonly card: string | undefined
   readonly loopback: boolean
+  /** The card's index as netif.ts numbers the two; unknown where the browser tells no address of this computer. */
+  readonly index: number | undefined
   /** This computer's addresses, any of which the copy that comes back may be from. */
   readonly own: readonly IpAddress[]
 }
 
-/** The address a datagram to `to` leaves from: IP_MULTICAST_IF's, the socket's own, else the card that reaches others. */
+/** The address a datagram to `to` leaves from: that of the card IP_MULTICAST_IF or IPV6_MULTICAST_IF (an index) chose, the socket's own, else the card that reaches others. */
 export async function sourceOf (net: FamilyNet, chosen: number | Uint8Array | undefined, local: IpAddress, to: IpAddress): Promise<Source> {
   const own = (await localAddresses(net)).map(({ address }) => address)
   const named = chosen instanceof Uint8Array && chosen.length >= 4 ? addressFromBytes(4, chosen) : undefined
-  let from = named !== undefined && !isUnspecified(named) ? named : isUnspecified(local) || isMulticast(local) ? undefined : local
+  const byLoopback = chosen === 1 && to.tag === 'ipv6'
+  let from = byLoopback ? loopbackAddress(6) : named !== undefined && !isUnspecified(named) ? named : isUnspecified(local) || isMulticast(local) ? undefined : local
   from ??= own.find((address) => address.tag === unmapped(to).tag && !isLoopback(address)) ?? loopbackAddress(to.tag === 'ipv4' ? 4 : 6)
-  const loopback = isLoopback(unmapped(from)) && (named !== undefined || isLoopback(local))
+  const loopback = isLoopback(unmapped(from)) && (byLoopback || named !== undefined || isLoopback(local))
   const card = from === named && unmapped(to).tag === 'ipv4' ? formatAddress(from) : undefined
-  return { from: to.tag === 'ipv6' ? mapped(from) : from, card, loopback, own }
+  return { from: to.tag === 'ipv6' ? mapped(from) : from, card, loopback, index: loopback ? 1 : isLoopback(unmapped(from)) ? undefined : 2, own }
 }

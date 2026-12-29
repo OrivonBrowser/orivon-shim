@@ -9,10 +9,13 @@ import { networkInterfaces } from 'node:os'
 import type { Datagram, SendRefusal, TcpServer, TcpSocket, UdpSocket } from '../../../../contracts/handles.js'
 import type { SocketNet } from '../../../wasi-p2/addresses.js'
 import { fakeResolve } from './fake-dns.js'
+import { realResolve } from './real-dns.js'
 
 export interface MemberGrants {
   /** `udp.discovery`: without it a join is `denied`. */
   readonly discovery?: boolean
+  /** Asks this computer's name servers; without it, a table of records (fake-dns.ts). */
+  readonly realNames?: boolean
 }
 
 const failed = (error: NodeJS.ErrnoException): Error => Object.assign(new Error(error.message), {
@@ -135,7 +138,7 @@ export function memberNet (grants: MemberGrants = {}): SocketNet {
     udpBind: (async (place: Place) => await udpBind(place, grants)) as unknown as SocketNet['udpBind'],
     lookup: async ({ hostname }) => (await lookup(hostname, { all: true })).map(({ address, family }) => ({ address, family: family === 6 ? 'IPv6' as const : 'IPv4' as const })),
     ...{
-      resolve: fakeResolve,
+      resolve: grants.realNames === true ? realResolve : fakeResolve,
       localAddresses: async () => Object.values(networkInterfaces()).flatMap((list) => list ?? []).map(({ address, family }) => ({ address, family }))
     }
   }

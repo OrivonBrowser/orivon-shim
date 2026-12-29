@@ -9,6 +9,7 @@ import { isNative, isScript, isWasm } from './format.js'
 import { confined } from './files.js'
 import { Recent } from './lru.js'
 import { LIMITS } from '../limits.js'
+import { VIRTUAL_ROOT } from '../../../virtual-root.js'
 
 const MOST_REMEMBERED = 512
 
@@ -31,6 +32,11 @@ export function folders (searchPath: string, cwd: string): string[] {
  */
 export function programFolders (process: Process): ReadonlySet<string> {
   return new Set([...folders(searchPathOf(process), process.cwd), ...folders(DEFAULT_PATH, '/')])
+}
+
+/** The same for a thread, which is told once: a folder of its PATH that goes with the working folder may be any of the app's. */
+export function programFoldersAnywhere (process: Process): readonly string[] {
+  return searchPathOf(process).split(':', LIMITS.searchFolders).every((folder) => folder.startsWith('/')) ? [...programFolders(process)] : [VIRTUAL_ROOT]
 }
 
 export interface ServedProgram {

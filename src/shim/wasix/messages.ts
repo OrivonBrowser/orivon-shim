@@ -2,6 +2,7 @@
 // channel (channel.ts); messages start a guest, ring the kernel, and say how a guest ended.
 
 import type { LinkEntry } from './guest/dynamic/log.js'
+import type { ShippedNames } from './shipped-names.js'
 import type { ModuleInfo, ThreadInfo } from './module-info.js'
 
 /** Where a guest begins. */
@@ -52,6 +53,13 @@ export interface RunMessage {
   /** What this program's threads read by themselves (shared-reads.ts): the block that says which descriptors, and the bytes of the files. */
   readonly reads?: SharedArrayBuffer | undefined
   readonly files?: readonly Uint8Array[] | undefined
+  /** Every name the site ships (shipped-names.ts), and the folders of which the kernel alone says what is not there. */
+  readonly shipped?: ShippedNames['shape'] | undefined
+  readonly programFolders?: readonly string[] | undefined
+  /** Whether what the thread was told of names still holds (names-known.ts). */
+  readonly names?: ArrayBufferLike | undefined
+  /** The family's count of posted writes. */
+  readonly writes?: SharedArrayBuffer | undefined
   /** Set where the kernel has no `Atomics.waitAsync`: each call is then told with a message too. */
   readonly ringByMessage?: boolean
 }
@@ -71,8 +79,13 @@ export type FromGuest =
   | { readonly type: 'ready' }
   /** A call is written in the channel of the program this Worker runs. */
   | { readonly type: 'call' }
-  /** The program has left the Worker, which may run another. `trap` is set when it did not leave by returning or by a call that ends it. */
-  | { readonly type: 'idle', readonly trap?: { readonly message: string, readonly stack: string, readonly signal?: number } }
+  /** The program trapped, and a handler of its own is about to run, which may end it by the same signal: then this says where. */
+  | { readonly type: 'fault', readonly message: string, readonly stack: string }
+  /**
+   * The program has left the Worker, which may run another. `trap` is set when it did not leave by returning or by a call that ends it, `unused` when
+   * the thread was over before anything of it ran.
+   */
+  | { readonly type: 'idle', readonly unused?: true, readonly trap?: { readonly message: string, readonly stack: string, readonly signal?: number } }
 
 /** A guest's Worker as the kernel uses it: a Web Worker, or what stands for one in a test. */
 export interface GuestWorker {

@@ -19,7 +19,7 @@ It is the second of the matrix's adapter families, a sibling of [`src/shim/`](..
 must not happen:
 
 - `unimplemented.ts` (`refusingProxy`, A135, A160), and `picked-paths.ts`, the table of stand-in paths `dialog` fills
-  and `src/shim/fs/` reads. `picked-places.ts`, which picked folders are one place on the disk, found out before a write between two. `picked-sync.ts`, what `src/shim/fs/sync-target.ts` serves a synchronous call on a picked path from.
+  and `src/shim/fs/` reads. `picked-case.ts`, which refuses a write that would change the file of another case of its name. `picked-places.ts`, which picked folders are one place on the disk, found out before a write between two. `picked-sync.ts`, what `src/shim/fs/sync-target.ts` serves a synchronous call on a picked path from.
 - `bundler/shared-runtime.ts`, the one script a built Electron app's pages share, imports `runtime.ts`, `factories.ts`
   and `seams.ts` to compose the runtime and hand it the Node built-ins, and gives `utility-process.ts` the launch that
   starts a utility process. Its first module, `bundler/frame-globals.ts`, reads `hidden-frame.ts` (`tabOf`) and
@@ -32,7 +32,7 @@ global the preload installs before app code runs, and the packages `fast-png`, `
 
 **What it must never import.** `electron`: this package *is* its replacement, and must never load
 a native Electron binding (`npm run check:natives`). Orivon's `src/broker/`: it runs entirely in the sandbox. `src/shim/`
-(but for its leaf modules `virtual-root.ts` and `other-site.ts`)
+(but for its leaf modules `virtual-root.ts`, `other-site.ts`, `fs/case-names.ts` and `fs/host-system.ts`)
 or Orivon's `src/preload/`: nothing else here needs either; if something does, raise it as a design question.
 
 **The alias.** The `electron` alias entry lives in [`src/shim/module-map.ts`](../shim/module-map.ts).

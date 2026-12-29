@@ -56,8 +56,8 @@ export const LIMITS = {
   mappings: 65530,
   /** inotify instances of one family, as Linux's `max_user_instances`. */
   inotifyInstances: 128,
-  /** Paths one family watches, as Linux's `max_user_watches`. */
-  watches: 8192,
+  /** Paths one family watches, as Linux's `max_user_watches` on a computer of 16 GB: a watcher of a project's folder has one for each file in it. */
+  watches: 1 << 17,
   /** System V semaphore sets, and the semaphores in them together. */
   semaphoreSets: 4096,
   semaphores: 1 << 17,

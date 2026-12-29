@@ -10,6 +10,7 @@ import type { PageMail } from './page-wait.js'
 import type { PortMail } from './node-port.js'
 import type { PageDevice } from '../wasix/kernel/input/protocol.js'
 import type { PageSocket } from '../wasix/kernel/sockets/page-protocol.js'
+import type { NetNews } from '../wasix/kernel/sockets/server-news.js'
 import type { RealmsKnown } from './realm-views.js'
 import type { Prepared } from '../wasix/kernel/programs/prepare.js'
 import type { ThreadIdBlock } from './thread-hub.js'
@@ -19,10 +20,17 @@ export type SpawnProgram =
   | { readonly kind: 'core', readonly module: WebAssembly.Module }
   /** `glue` is the output's JavaScript, `base` the URL its core modules are named against. */
   | { readonly kind: 'component', readonly glue: string, readonly base: string }
-  /** A WASIX program, which imports a shared memory and runs on the kernel (../wasix/); `bytes` are the module's own, or what the `prepare` before this names, whose SHA-256 in hex is `key`; `prepared` is what the kernel would make of them. */
-  | { readonly kind: 'threaded', readonly bytes?: Uint8Array, readonly path: string, readonly key?: string, readonly prepared?: Prepared }
+  /** A WASIX program, which imports a shared memory and runs on the kernel (../wasix/); `bytes` are the module's own, or what the `prepare` before this names, whose SHA-256 in hex is `key`; `prepared` is what the kernel would make of them. With `placed` the program is a file at `path` to itself and what it starts. */
+  | { readonly kind: 'threaded', readonly bytes?: Uint8Array, readonly path: string, readonly placed?: true, readonly key?: string, readonly prepared?: Prepared }
 
-export interface ServedFile { readonly path: string, readonly bytes: Uint8Array }
+/** A file of the site a program is given. `path` is from the root of the app's files, or absolute for one the program brings outside them (../wasix/kernel/vfs/made/brought.ts). */
+export interface ServedFile { readonly path: string, readonly bytes: Uint8Array, readonly mode?: number }
+
+/** Many of them in one: `bytes` may be shared memory, which the page and every kernel hold once. */
+export interface ServedArchive {
+  readonly bytes: Uint8Array
+  readonly files: ReadonlyArray<{ readonly path: string, readonly offset: number, readonly size: number, readonly mode?: number }>
+}
 
 /** A file that is there from the start and fetched when first opened (later-files.ts); the URLs are whole. */
 export interface LaterFile {
@@ -33,6 +41,8 @@ export interface LaterFile {
   readonly mtime?: number
   readonly executable?: boolean
   readonly pieces?: { readonly size: number, readonly parts: ReadonlyArray<{ readonly url: string, readonly sha256: string }> }
+  /** The site serves gzip copies, of the whole or of each piece; sizes and sums are of what they hold. */
+  readonly gzip?: true
   /** The file is bytes of a pack, which is fetched and checked in its place; `sha256` only names it. */
   readonly in?: { readonly pack: LaterFile, readonly offset: number }
 }
@@ -80,12 +90,14 @@ export interface SpawnStart {
   readonly sockets?: readonly PageSocket[]
   /** Input devices the page serves a WASIX program, each with the kernel's end of its port. */
   readonly devices?: readonly PageDevice[]
+  readonly archives?: readonly ServedArchive[]
   /** The files the `prepare` before this named are among `files` too. */
   readonly filesAhead?: true
 }
 
 /** A file a `prepare` names, which nothing reads unless its SHA-256, in hex, is this; `path` as in `files`. */
-export interface AheadFile { readonly url: string, readonly sha256: string, readonly path: string }
+export interface AheadFile { readonly url: string | readonly string[], readonly sha256: string, readonly path: string, readonly gzip?: true }
+export interface AheadArchive { readonly url: string | readonly string[], readonly sha256: string, readonly files: ServedArchive['files'], readonly gzip?: true }
 
 /** What a program is started as before the page asks for it (wasix-held.ts): what the `spawn` it is for will say, but for its command line. */
 export interface HeldStart extends Pick<SpawnStart, 'env' | 'preopens' | 'pid' | 'ppid' | 'pipes'> {
@@ -198,7 +210,9 @@ export type ToWorker =
   | ForkStart
   | ThreadStart
   /** Sent before the `spawn` of the WASIX program at `url`, which then names it by its hash: the Worker reads it and makes it ready to run meanwhile, with `held` up to where it would read its command line. */
-  | { readonly type: 'prepare', readonly url: string, readonly files?: readonly AheadFile[], readonly held?: HeldStart }
+  | { readonly type: 'prepare', readonly url: string | readonly string[], readonly files?: readonly AheadFile[], readonly archives?: readonly AheadArchive[], readonly held?: HeldStart }
+  /** The SHA-256 of bytes in shared memory is asked for, which a page's thread would stand still for; answered with `digest`. */
+  | { readonly type: 'digest', readonly id: number, readonly bytes: Uint8Array }
   | { readonly type: 'stdin', readonly data: Uint8Array }
   | { readonly type: 'stdin-end' }
   /** The page has taken the last chunk of `stream`: the Worker may send the next. */
@@ -243,6 +257,8 @@ export interface WireError {
 }
 
 export type FromWorker =
+  /** Without a `sha256` the Worker could not make it: there was no memory for a copy. */
+  | { readonly type: 'digest', readonly id: number, readonly sha256?: string }
   | PickedAsk
   /** `takesSignals` is set when the program can be sent a `signal` message: a WASIX one, which may also be `resize`d. */
   /** `ownSignals`: the child's runtime reports what it listens for as `ipc-shim`, and takes a signal there. */
@@ -255,6 +271,8 @@ export type FromWorker =
   /** `orphans`: the child left children running, so its Worker stays until it says `gone`. */
   | { readonly type: 'exit', readonly code: number | null, readonly signal: string | null, readonly endMarked?: true, readonly orphans?: true }
   | { readonly type: 'gone' }
+  /** A WASIX program's servers, and what of its network was refused. */
+  | { readonly type: 'net-news', readonly news: NetNews }
   | { readonly type: 'failed', readonly error: WireError }
   /** An uncaught error or rejection, raw rather than a WireError: Chromium structured-clones an Error, which a worker_threads.Worker's 'error' event wants as itself, not a plain record. */
   | { readonly type: 'crash', readonly error: unknown }

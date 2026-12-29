@@ -3,6 +3,7 @@
 // as one message, and each way has a window: past it the page stops reading, so the browser drops as UDP does, and the
 // Worker's writes wait. Nothing waits for a datagram that has not come.
 
+import { arrived as heard } from '../fs/outside.js'
 import type { Datagram } from '../../contracts/handles.js'
 import { type Batch, type Carried, eachDatagram, fits, Packer } from './datagram-batch.js'
 import { type Sending, WrittenCount, type Written } from './relayed-writable.js'
@@ -238,6 +239,7 @@ export function workerLane (port: MessagePort, unwire: (wired: unknown) => unkno
   }, new CountQueuingStrategy({ highWaterMark: OUT_WINDOW }))
 
   port.onmessage = ({ data: message }: MessageEvent<ToWorker>) => {
+    heard()
     if ('datagrams' in message) {
       eachDatagram(message.datagrams, (datagram) => {
         if (ended) return

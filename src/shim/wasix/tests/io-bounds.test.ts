@@ -61,6 +61,28 @@ describe('small writes', () => {
     expect(out.length).toBe(10_000)
     expect([out[0], out[9998], out[9999]]).toEqual([1, 9999 % 251, 7])
   })
+
+  it('come out as they went in, whatever is done with what was taken', () => {
+    const queue = new ByteQueue()
+    let state = 1
+    const random = (below: number): number => { state = (state * 48271) % 2147483647; return state % below }
+    let [written, read] = [0, 0]
+    for (let round = 0; round < 4000; round++) {
+      const data = Uint8Array.from({ length: random(4) === 0 ? 4096 + random(3) * 100 : random(700) }, (_, n) => (written + n) % 251)
+      queue.push(data)
+      written += data.length
+      data.fill(255)
+      const peeked = queue.take(random(5000), true)
+      const taken = queue.take(random(2) === 0 ? queue.length : random(5000))
+      for (const [part, times] of [[peeked, 0], [taken, 1]] as const) {
+        expect(part.every((byte, n) => byte === (read + n) % 251)).toBe(true)
+        read += part.length * times
+        // Whoever took it may write in it.
+        part.fill(254)
+      }
+      expect(queue.length).toBe(written - read)
+    }
+  })
 })
 
 /** A socket whose writes are taken one every `every` ms, or never. */

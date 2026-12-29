@@ -7,6 +7,7 @@ import { beside, Bytes, BESIDE_LIMITS, commit, copyOf, makeRoom, PERSON, type Be
 import { isAppendFlag } from './cursor.js'
 import { readable } from './open-files.js'
 import { guarded, fsError } from './paths.js'
+import { ownBytes } from './own-bytes.js'
 import { progress } from './progress.js'
 import { assertRootMkdirAllowed, assertRootOpenAllowed, rootDirectoryHandle, rootIsDirectoryError } from './root.js'
 import type { PickedOps } from './picked.js'
@@ -31,7 +32,7 @@ async function readAll (handle: FileHandle): Promise<Uint8Array> {
 async function writeAll (handle: FileHandle, data: Uint8Array): Promise<void> {
   for (let at = 0; at < data.length;) {
     const part = data.subarray(at, Math.min(at + READ_CHUNK, data.length))
-    at += progress(await guarded(async () => await handle.write({ position: at, data: part })), part.length)
+    at += progress(await guarded(async () => await handle.write({ position: at, data: ownBytes(part) })), part.length)
   }
 }
 
@@ -39,7 +40,7 @@ async function writeAll (handle: FileHandle, data: Uint8Array): Promise<void> {
 const appending = new WeakMap<FileHandle, Promise<unknown>>()
 
 async function atEnd (handle: FileHandle, data: Uint8Array): Promise<number> {
-  const next = (appending.get(handle) ?? Promise.resolve()).then(async () => await handle.write({ position: (await handle.stat()).size, data }))
+  const next = (appending.get(handle) ?? Promise.resolve()).then(async () => await handle.write({ position: (await handle.stat()).size, data: ownBytes(data) }))
   appending.set(handle, next.catch(() => {}))
   return await next
 }
@@ -60,7 +61,7 @@ function sharedOpen (handle: FileHandle, flags: string): FileHandle {
     },
     write: async (opts) => {
       if (!writes) throw badFile('write')
-      return await (isAppendFlag(flags) ? atEnd(handle, opts.data) : handle.write(opts))
+      return await (isAppendFlag(flags) ? atEnd(handle, opts.data) : handle.write({ ...opts, data: ownBytes(opts.data) }))
     },
     // Asked only if a caller reaches for them.
     readable: (opts) => handle.readable(opts),
@@ -103,7 +104,7 @@ function ownOpen (folder: Beside, name: string, rel: string, person: FileHandle,
       if (!writes) throw badFile('write')
       return await folder.turn(async () => {
         const at = isAppendFlag(flags) ? await end() : position
-        return bytes.moved === undefined ? bytes.write(at, data) : await bytes.moved.write({ position: at, data })
+        return bytes.moved === undefined ? bytes.write(at, data) : await bytes.moved.write({ position: at, data: ownBytes(data) })
       })
     },
     stat: async () => bytes.moved === undefined ? bytes.stat() : await bytes.moved.stat(),

@@ -1,8 +1,9 @@
 // A Worker's synchronous twin straight over a real folder: every call is answered in the thread that makes it, so
 // this thread goes on while another spins.
 
-import { closeSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
+import { removeSync } from '../../../tests/support/remove-sync.js'
 import { SYNCHRONOUS } from '../../../worker/sync-channel.js'
 
 export function installDiskSyncFs (root: string): void {
@@ -22,7 +23,7 @@ export function installDiskSyncFs (root: string): void {
     writeFile: (path: string, data: Uint8Array) => call(() => { writeFileSync(at(path), data) }),
     mkdir: (path: string, opts?: { recursive?: boolean }) => call(() => { mkdirSync(at(path), opts) }),
     readdir: (path: string) => call(() => readdirSync(at(path))),
-    rm: (path: string, opts?: { recursive?: boolean }) => call(() => { rmSync(at(path), opts) }),
+    rm: (path: string, opts?: { recursive?: boolean }) => call(() => { removeSync(at(path), opts?.recursive) }),
     rename: (from: string, to: string) => call(() => { renameSync(at(from), at(to)) }),
     open: (path: string, flags: string) => call(() => {
       const fd = openSync(at(path), flags)

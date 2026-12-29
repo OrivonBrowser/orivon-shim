@@ -30,6 +30,8 @@ export interface Facts {
   readonly threads: number
   /** Ticks between the start of the computer and of the program. */
   readonly startTime: number
+  /** Where its arguments and its environment lie in its memory, zeros before it has asked for them. */
+  readonly text: readonly [argStart: number, argEnd: number, envStart: number, envEnd: number]
   /** Bytes of the program's memory. */
   readonly size: number
 }
@@ -71,6 +73,7 @@ export function factsOf (kernel: Kernel, process: Process, thread?: KernelThread
     nice: attributes.nice,
     threads: threads.length,
     startTime: Math.max(0, Math.floor((own.startedAt - bootTime()) / (1000 / HERTZ))),
+    text: own.status === undefined ? [own.startText.args?.start ?? 0, own.startText.args?.end ?? 0, own.startText.env?.start ?? 0, own.startText.env?.end ?? 0] : [0, 0, 0, 0],
     size: sizeOf(own)
   }
 }
@@ -81,8 +84,8 @@ export function statLine (facts: Facts): string {
   const fields: Array<number | string> = [
     facts.tid, `(${facts.comm})`, facts.state, facts.ppid, facts.pgrp, facts.session, facts.ttyNumber, facts.foreground,
     4194560, 0, 0, 0, 0, facts.userTime, 0, facts.childTime, 0, 20 + facts.nice, facts.nice, facts.threads, 0, facts.startTime,
-    facts.size, pages, '4294967295', 65536, 131072, 0, 0, 0, 0, 0, 0, 0, 0, 0, 17, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0
+    facts.size, pages, '4294967295', 65536, 131072, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 17, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, ...facts.text, 0
   ]
   return `${fields.slice(0, 52).join(' ')}\n`
 }
