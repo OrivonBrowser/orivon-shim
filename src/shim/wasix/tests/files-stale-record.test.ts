@@ -10,6 +10,7 @@ import { recordNameFor } from '../../fs/store-keys.js'
 import { createRealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { Oflags } from '../../wasi/preview1/flags.js'
 import type { Call } from '../kernel/types.js'
+import { unlinkFile } from '../kernel/vfs/names.js'
 import { site, type Site } from './support/two-kernels.js'
 
 let here: Site | undefined
@@ -69,3 +70,17 @@ describe('a record set over a removal that is not written yet', () => {
   })
 })
 
+
+describe('the number of a file made where another was removed', () => {
+  it('is the same while the file is open and once it is closed', async () => {
+    here = await site()
+    const vfs = await here.family()
+    const open = async () => await here!.of(vfs).openPath(vfs, noCall, { base: '/', path: 'again', follow: true, oflags: Oflags.CREAT, rights: 64n, fdflags: 0 })
+    await (await open()).release()
+    await unlinkFile(vfs, noCall, '/', 'again')
+    const made = await open()
+    const while_ = (await vfs.stat('/', 'again', true, undefined)).ino
+    await made.release()
+    expect((await vfs.stat('/', 'again', true, undefined)).ino).toBe(while_)
+  })
+})

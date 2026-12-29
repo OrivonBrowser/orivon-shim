@@ -37,7 +37,8 @@ describe('what a watched folder hears', () => {
     const { vfs, heard, disk } = await watched()
     await writeFile(join(disk.root, 'd', 'a'), 'x')
     await makeHardLink(vfs, undefined, '/', 'd/a', false, '/', 'd/b')
-    expect(heard).toEqual([told(IN.ATTRIB, 'a'), told(IN.CREATE, 'b')])
+    // The new link count is the file's own news: Linux tells a folder watch of the new name alone.
+    expect(heard).toEqual([told(IN.CREATE, 'b')])
   })
 
   it('hears of a named pipe made, renamed, renamed over a file and removed', async () => {

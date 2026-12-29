@@ -3,6 +3,7 @@
 // the child takes the frames and puts a context's stack back when something first switches to it.
 
 import { context, contextsOf, madeContexts, MAIN, type Context, type Contexts, type Stack } from './contexts.js'
+import { keptStacks } from './kept-stacks.js'
 import { stackState } from '../reentry.js'
 import { signaturesOf, stackPointerOf } from './functions.js'
 import type { Guest } from '../types.js'
@@ -78,6 +79,7 @@ export function restoreContexts (guest: Guest, saved: SavedContexts): (() => Pro
     const made = context(BigInt(from.id), from.slot, entry)
     Object.assign(made, { started: from.started, pointer: from.pointer, stack: from.stack, frames: from.frames })
     contexts.all.set(made.id, made)
+    if (made.id !== MAIN) keptStacks.promise(true)
     if (from.own !== undefined) contexts.place(made, from.own)
   }
   if (contexts.current === MAIN) return undefined

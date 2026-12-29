@@ -5,6 +5,7 @@ import { basename, dirname, resolve } from 'path/posix'
 import { PathError } from '../../../wasi/fds.js'
 import { E } from '../errno.js'
 import { live } from '../call.js'
+import { MAIN_HANDLE } from '../../guest/dynamic/log.js'
 import { usesArena } from '../shared/program.js'
 import type { Call, Kernel, Program } from '../types.js'
 
@@ -18,7 +19,9 @@ export class LibraryFailure extends Error {}
 
 export interface Found {
   readonly handle: number
-  readonly program: Program
+  program: Program
+  /** The libraries it was linked with, by handle. */
+  readonly needs: readonly number[]
   preload?: boolean | undefined
 }
 
@@ -27,6 +30,19 @@ export interface Known {
   readonly names: Map<string, number>
   readonly paths: Map<string, number>
   next: number
+  /** The handles of what is loaded. */
+  readonly held: { has: (handle: number) => boolean }
+}
+
+/** The C library takes a number past 65536 for RTLD_NEXT, so the handles of closed libraries are given again, the oldest first. */
+const MOST_HANDLES = 1 << 15
+
+function newHandle (known: Known): number {
+  do {
+    if (known.next >= MOST_HANDLES) known.next = MAIN_HANDLE + 1
+    known.next++
+  } while (known.held.has(known.next - 1))
+  return known.next - 1
 }
 
 export interface Request {
@@ -78,31 +94,33 @@ async function locate (kernel: Kernel, name: string, request: Request): Promise<
 }
 
 /**
- * The handle of `name`, loading what it needs first: each library once, and a cycle is left where it closes.
+ * The handle of `name`, loading what it needs first: each library once, and a cycle goes back to the one it began with.
  * `plan` collects the new ones in the order they are to be placed.
  */
-export async function plan (kernel: Kernel, name: string, request: Request, known: Known, found: Found[], pending: Set<string> = new Set()): Promise<number> {
+export async function plan (kernel: Kernel, name: string, request: Request, known: Known, found: Found[], pending: Map<string, number> = new Map()): Promise<number> {
   const bare = !name.includes('/')
   const named = bare ? known.names.get(name) : undefined
   if (named !== undefined) return named
   const program = await locate(kernel, name, request)
   const loaded = known.paths.get(program.path)
   if (loaded !== undefined) return loaded
-  if (pending.has(program.path)) return 0
+  const closing = pending.get(program.path)
+  if (closing !== undefined) return closing
   const dynamic = program.info.dynamic
   if (dynamic === undefined) throw new LibraryFailure('Module is not a dynamic library')
   if (pending.size + found.length >= MOST_LIBRARIES) throw new LibraryFailure(`too many libraries at ${name}`)
-  pending.add(program.path)
+  const handle = newHandle(known)
+  pending.set(program.path, handle)
+  const needs: number[] = []
   try {
     for (const needed of dynamic.needed) {
-      await plan(kernel, needed, { ...request, runtimePath: dynamic.runtimePath, origin: dirname(program.path) }, known, found, pending)
+      needs.push(await plan(kernel, needed, { ...request, runtimePath: dynamic.runtimePath, origin: dirname(program.path) }, known, found, pending))
     }
   } finally {
     pending.delete(program.path)
   }
-  const handle = known.next++
   known.paths.set(program.path, handle)
   known.names.set(bare ? name : basename(name), handle)
-  found.push({ handle, program })
+  found.push({ handle, program, needs })
   return handle
 }

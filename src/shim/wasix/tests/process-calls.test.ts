@@ -62,7 +62,7 @@ describe('an exec whose thread another exec stopped meanwhile', () => {
     const kernel = { options: {}, withMemory: async () => { caller.ended = true; return {} } }
     const { replaceProgram } = Object.getPrototypeOf(createKernel({ createWorker: () => ({ postMessage: () => {}, terminate: () => {} }) } as unknown as KernelOptions)) as ReturnType<typeof createKernel>
     const replace = replaceProgram.call(kernel as unknown as ReturnType<typeof createKernel>, process as unknown as Process,
-      {} as never, [], [], caller as unknown as Thread)
+      { info: { imports: [] } } as never, [], [], caller as unknown as Thread)
     await expect(replace).rejects.toBeInstanceOf(Gone)
   })
 })

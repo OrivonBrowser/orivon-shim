@@ -131,12 +131,17 @@ const fallocate: LinuxHandler = async (call, fdArg, modeArg, offsetArg, lengthAr
  */
 async function exchange (call: Call, fromBase: string, source: string, toBase: string, target: string): Promise<void> {
   const vfs = vfsFor(call.kernel)
+  const names: string[] = []
   for (const [base, path] of [[fromBase, source], [toBase, target]] as const) {
     await vfs.stat(base, path, false, call)
     // FAT has no exchange of two names, and nothing of the person's is moved through a third.
-    const { place } = await vfs.resolve(base, path, false, call)
+    const { place, path: resolved } = await vfs.resolve(base, path, false, call)
+    names.push(resolved)
     if (place.kind === 'files' && isPickedPath(place.key)) fail('EINVAL')
   }
+  // A folder and what is inside it cannot change places.
+  const [one, two] = names as [string, string]
+  if (one.startsWith(`${two}/`) || two.startsWith(`${one}/`)) fail('EINVAL')
   const aside = `${source.replace(/\/+$/, '')}.exchange-${crypto.randomUUID()}`
   await renamePath(vfs, call, fromBase, source, fromBase, aside)
   try {

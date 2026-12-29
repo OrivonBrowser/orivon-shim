@@ -88,7 +88,8 @@ describe('what a thread says of the names a site ships', () => {
       expect(mine.syscall(79, ROOT + path, 8192, 1, 1), path).toBe(0n)
       expect(mine.bytes(144), path).toEqual(kernels.bytes(0, 144))
       expect(mine.syscall(439, ROOT + path, 4), path).toBe(0n)
-      expect(mine.syscall(439, ROOT + path, 2), path).toBe(ASKED)
+      // A file is not the program's to write; its folder is, by a mode the kernel knows.
+      expect(mine.syscall(439, ROOT + path, 2), path).toBe(found.uid === 0 ? -2n : ASKED)
     }
     expect(mine.syscall(48, `${ROOT}m/b.js`, 1)).toBe(-2n)
     expect(mine.syscall(48, `${ROOT}m/a/lib/run.sh`, 1)).toBe(0n)

@@ -137,7 +137,8 @@ function openStatic (guest: Guest, link: Link): Session | undefined {
       record.reach(Infinity)
       return work()
     }),
-    entry: (name, ...args) => record.entry(name, ...args)
+    entry: (name, ...args) => record.entry(name, ...args),
+    did: () => { record.did() }
   })
   sessions.set(guest, session)
   return session

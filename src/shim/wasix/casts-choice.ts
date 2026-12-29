@@ -2,7 +2,7 @@
 // call-casts.ts writes a branch for each, so a module of thousands of types keeps only the nearest.
 
 import type { Known } from './casts-stubs.js'
-import { unlike } from './casts-stubs.js'
+import { integer, unlike } from './casts-stubs.js'
 import type { FunctionType } from './module-info.js'
 
 /** The most types one call may mean. A module of 1,000 types would else hold a million branches. */
@@ -92,12 +92,14 @@ function rank (kept: Ranked[], entry: Ranked, most: number): void {
 }
 
 /**
- * A call whose numbers are converted. One that only gives more arguments or fewer behaves as it does on Linux: they stay
+ * A call that takes an integer for a floating-point number, or the other way round. One that only gives more arguments or fewer behaves as it does on Linux: they stay
  * where the function does not look. A variadic function reached so is the exception, and its type does not say it is one.
  */
-export const worthSaying = (has: FunctionType, wants: FunctionType): boolean => mismatched(has, wants)
+export const worthSaying = (has: FunctionType, wants: FunctionType): boolean =>
+  has.parameters.some((kind, at) => wants.parameters[at] !== undefined && integer(kind) !== integer(wants.parameters[at])) ||
+  (has.results[0] !== undefined && wants.results[0] !== undefined && integer(has.results[0]) !== integer(wants.results[0]))
 
 const spelled = (type: FunctionType): string => `(${type.parameters.join(', ')}) -> ${type.results[0] ?? 'void'}`
 
 export const castLine = (has: FunctionType, wants: FunctionType): string =>
-  `a function of type ${spelled(has)} was called as ${spelled(wants)}: the numbers are converted, where Linux would pass what another register holds`
+  `a function of type ${spelled(has)} was called as ${spelled(wants)}: an integer is read as a floating-point number, or the other way round, as Linux would misread it`

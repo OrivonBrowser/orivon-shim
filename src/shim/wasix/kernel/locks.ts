@@ -2,6 +2,7 @@
 // file description (`F_OFD_SETLK`), and whole-file `flock` locks, which the ranges do not see. A file is known by its
 // identity, so two spellings of a path, a rename and a second open all meet the same locks.
 
+import { live } from './call.js'
 import { Changes } from './changes.js'
 import { E, refuse } from './errno.js'
 import { LIMITS } from './limits.js'
@@ -92,6 +93,21 @@ class FileLocks extends Changes {
   }
 }
 
+/** What a lock has to agree with beside the kernels' own, before it is granted (database/). */
+export interface Beside {
+  /** Runs `take`, which answers whether the lock was still to be had, once the others agree; false where they do not. */
+  readonly grant: (take: () => boolean) => Promise<boolean>
+  /** Before a lock is given back. */
+  readonly before: () => Promise<void>
+  /** After locks were given back. */
+  readonly settle: () => Promise<void>
+  /** Whether another holds what `F_GETLK` asks about. */
+  readonly meets: () => Promise<boolean>
+}
+
+/** How often a lock another holds in `Beside`'s way, which tells nobody that it is free, is asked for again. */
+const BESIDE_MS = 20
+
 /** A process that waits in `F_SETLKW`, which a cycle is found through. */
 interface Waiting {
   readonly locks: FileLocks
@@ -109,9 +125,25 @@ export class Locks {
   /** By name, not by file: a removed file and the one made in its place are two files under one path, and one kernel
    * must not wait for itself. */
   readonly #holds = new Map<string, SharedHold>()
+  /** By name too: the release under way of a hold that was dropped, which the next hold of the name waits for. */
+  readonly #releasing = new Map<string, Promise<unknown>>()
   readonly #waiting = new Map<Process, Set<Waiting>>()
 
+  /** Told of a file that lost locks with a descriptor or a program. */
+  released: ((identity: object) => void) | undefined
+
   constructor (readonly manager: () => LockManagerLike | undefined) {}
+
+  /** The ranges held on a file. */
+  of (identity: object | undefined): readonly Range[] { return identity === undefined ? [] : this.#files.get(identity)?.ranges ?? [] }
+
+  /** The same as they would be with `wanted`. */
+  with (identity: object, wanted: LockRequest): readonly Range[] {
+    const locks = new FileLocks(identity, undefined)
+    locks.ranges = [...this.of(identity)]
+    locks.apply(wanted)
+    return locks.ranges
+  }
 
   #of (target: Target): FileLocks {
     let locks = this.#files.get(target.identity)
@@ -126,7 +158,7 @@ export class Locks {
       let shared = this.#holds.get(name)
       if (shared === undefined) {
         const files = new Set<FileLocks>()
-        shared = { files, hold: new WebHold(manager as LockManagerLike, name, () => { for (const each of files) each.changed() }) }
+        shared = { files, hold: new WebHold(manager as LockManagerLike, name, () => { for (const each of files) each.changed() }, this.#releasing.get(name)) }
         this.#holds.set(name, shared)
       }
       shared.files.add(locks)
@@ -146,6 +178,9 @@ export class Locks {
     if (shared === undefined || shared.files.size > 0) return
     this.#holds.delete(hold.name)
     hold.letGo()
+    const { released } = hold
+    this.#releasing.set(hold.name, released)
+    void released.then(() => { if (this.#releasing.get(hold.name) === released) this.#releasing.delete(hold.name) })
   }
 
   /** Whether another process of this family waits, through any number of others, for `process`. */
@@ -169,11 +204,12 @@ export class Locks {
    * Runs `grant` once nothing of this family stands in its way (`blocked`) and this kernel holds the file. Without
    * `wait`, fails with AGAIN where it would have to.
    */
-  async #take (call: Call, target: Target, wait: boolean, blocked: (locks: FileLocks) => boolean, grant: (locks: FileLocks) => void): Promise<void> {
+  async #take (call: Call, target: Target, wait: boolean, blocked: (locks: FileLocks) => boolean, grant: (locks: FileLocks) => void, beside?: Beside): Promise<void> {
     const locks = this.#of(target)
     locks.users++
     try {
       const { hold } = locks
+      if (beside !== undefined) { await this.#takeBeside(call, locks, wait, blocked, grant, beside); return }
       if (!wait) {
         if (hold !== undefined && !await hold.takeIfFree()) refuse(hold.failed ? E.NOLCK : E.AGAIN)
         if (blocked(locks)) refuse(E.AGAIN)
@@ -196,17 +232,40 @@ export class Locks {
     }
   }
 
+  async #takeBeside (call: Call, locks: FileLocks, wait: boolean, blocked: (locks: FileLocks) => boolean, grant: (locks: FileLocks) => void, beside: Beside): Promise<void> {
+    const { hold } = locks
+    for (;;) {
+      const free = hold === undefined || await hold.takeIfFree()
+      if (hold?.failed === true) refuse(E.NOLCK)
+      if (free && !blocked(locks) && await beside.grant(() => {
+        live(call)
+        if (blocked(locks) || hold?.held === false) return false
+        grant(locks)
+        return true
+      })) return
+      if (!wait) refuse(E.AGAIN)
+      await call.wait([locks], () => undefined, { until: performance.now() + BESIDE_MS })
+    }
+  }
+
   /**
    * A byte-range lock or unlock. `open` says whether the descriptor it came through is still the file's, which another
    * thread may have closed while this one waited.
    */
-  async setRange (call: Call, target: Target, wanted: LockRequest, wait: boolean, open: () => boolean): Promise<void> {
+  async setRange (call: Call, target: Target, wanted: LockRequest, wait: boolean, open: () => boolean, beside?: Beside): Promise<void> {
     if (wanted.type === Lock.NONE) {
       const locks = this.#files.get(target.identity)
       if (locks === undefined) return
-      locks.apply(wanted)
-      locks.changed()
-      this.#settle(locks)
+      locks.users++
+      try {
+        await beside?.before()
+        locks.apply(wanted)
+        locks.changed()
+        await beside?.settle()
+      } finally {
+        locks.users--
+        this.#settle(locks)
+      }
       return
     }
     const process = 'pid' in wanted.owner ? wanted.owner : undefined
@@ -228,7 +287,9 @@ export class Locks {
         locks.apply(wanted)
         // A read lock that replaces a write lock lets readers in.
         locks.changed()
-      })
+      }, beside)
+      // One lock in the place of another may need less of the others.
+      if (wanted.type === Lock.READ) await beside?.settle()
     } finally {
       if (waiting !== undefined) {
         const own = this.#waiting.get(process as Process)
@@ -239,15 +300,16 @@ export class Locks {
   }
 
   /** `F_GETLK`: the lock that would stand in the way of `wanted`, or undefined where it would be given. */
-  async blocking (target: Target, wanted: LockRequest): Promise<Omit<Range, 'owner'> & { readonly owner: Owner | undefined } | undefined> {
+  async blocking (target: Target, wanted: LockRequest, beside?: Beside): Promise<Omit<Range, 'owner'> & { readonly owner: Owner | undefined } | undefined> {
     const locks = this.#of(target)
     locks.users++
     try {
       const own = locks.conflict(wanted)
       if (own !== undefined) return own
       const { hold } = locks
-      if (hold !== undefined && !await hold.takeIfFree()) {
-        if (hold.failed) refuse(E.NOLCK)
+      const free = hold === undefined || await hold.takeIfFree()
+      if (!free || await beside?.meets() === true) {
+        if (hold?.failed === true) refuse(E.NOLCK)
         // Another kernel's: which bytes it has is not told, so all that were asked about.
         return { owner: undefined, type: Lock.WRITE, start: wanted.start, end: wanted.end }
       }
@@ -288,5 +350,6 @@ export class Locks {
     if (locks === undefined || !locks.drop(owner)) return
     locks.changed()
     this.#settle(locks)
+    this.released?.(identity)
   }
 }

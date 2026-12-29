@@ -13,7 +13,7 @@ const BTN_A = 0x130
 const FF_RUMBLE = 0x50
 const device = (): DeviceState => deviceOf({ name: 'pad', bustype: 3, vendor: 1, product: 2, version: 1, keys: [BTN_A], axes: [{ code: 0, min: -100, max: 100 }], forceFeedback: [FF_RUMBLE] }) as DeviceState
 const told: FromDevice[] = []
-const opener = { opened: () => {}, closed: () => {}, tell: (message: FromDevice) => { told.push(message) } }
+const opener = { opened: () => {}, closed: () => {}, steadyMs: () => performance.now(), tell: (message: FromDevice) => { told.push(message) } }
 
 describe('an open input device', () => {
   it('tells a joystick\'s reader that fell behind everything anew, so that no button stays down', async () => {

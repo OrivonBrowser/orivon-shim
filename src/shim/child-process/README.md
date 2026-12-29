@@ -38,6 +38,9 @@ host for a host-routed one ([`../worker/host.ts`](../worker/host.ts)) -- since a
 host connection at all: a thread stays local to whatever created it, so a `SharedArrayBuffer` or a
 shared `WebAssembly.Memory`/`Module` in its `workerData` never has to cross into another process.
 
+`host-locks.ts` is the same page's way to the locks of files the host's programs hold ([`../wasix/README.md`](../wasix/README.md), "File locks"): one
+connection over the same bridge, made when a program of the page's own partition first locks a file.
+
 **A child's pid is the number `process.kill` reaches it by** (`pids.ts`). The page is pid 1 and a child takes the next number from 2,
 given back when it ends; `process.kill(pid, signal)` and `process._kill` look the pid up in the realm that started the child (a
 forked child that starts children of its own sees those, never the page's or a sibling's) through the slot
@@ -164,8 +167,8 @@ folder that holds one is not renamed (`EACCES`). Or below `/usr/`, for what is t
 library, its data, `/usr/bin/<name>`): those are in the kernel's memory
 ([`../wasix/kernel/vfs/made/brought.ts`](../wasix/kernel/vfs/made/brought.ts)), are never written to the person's computer, never
 show under `/orivon/app`, stand behind a file the app's own folder has at the same path, and are seen by that program
-and what it starts alone. Writing, moving or removing one is `EROFS`, and so is a rename over one; making something at its name is `EEXIST`, but for a folder of
-the same path, which the app's own folder may have as well. Every other place is refused at the call, and so are `..`, `.` and an
+and what it starts alone. They are root's files to the program, as those below `/orivon/app` are (0644, or 0755 where they run; `EACCES` for writing, moving, removing or renaming over one, `EEXIST` for making something at its name),
+and a folder they are in takes files of the program's own, which the app's folder then keeps ([`../wasix/README.md`](../wasix/README.md)). Every other place is refused at the call, and so are `..`, `.` and an
 empty segment, a path given twice, and a file inside another file: `/etc`, `/proc`, `/dev`, `/bin`, `/tmp` and the rest of
 `/orivon` are the kernel's or the app's to answer.
 
@@ -322,9 +325,14 @@ the descriptor `NODE_CHANNEL_FD` names. `options.shell` and `sh -c` run the prog
 (`/bin/sh`) where there is one, and the built-in shell where not. `tests/support/spawn-scenarios.mjs` records what Node on Linux
 does with each option and `tests/wasix-program.test.ts` holds this to it.
 
-`detached` starts a group that `process.kill(-pid)` reaches. A forked child that ends by itself or by `process.exit`
+`detached` starts a group that `process.kill(-pid)` reaches. **What a WASIX program leaves running goes on**, as on Linux, with
+no `setsid` asked for: `'exit'` comes when the program ends, and `'close'`, which `exec` and `spawnSync` wait for, when no program holds
+its streams any more. What is left is signalled by the child's group, `process.kill(-pid)`, `detached` or not; SIGKILL
+to that ends every one of them, those in groups of their own too, as the end of the app's last page does. A forked child that ends by itself or by `process.exit`
 with children still running leaves them running, unheard, and its Worker stays until the last has ended; a killed child
-takes its children with it, since terminating its Worker ends theirs.
+takes its children with it, since terminating its Worker ends theirs. The forked child's own `stdout` and `stderr` end with it where none it left writes into them ('inherit'),
+so its parent's 'close' does not wait for a daemon. A child that is not `detached` is of its starter's process group, so it may
+call `setsid`.
 
 ## Design notes
 
@@ -343,8 +351,9 @@ other flags have nothing to configure in a Worker.
 
 **`kill()` stops the Worker at once and emits `'exit'` a turn later**, as Node's arrives after the
 operating system reaps the child; code that calls `kill()` and then listens for `'exit'` sees it. A WASIX
-program's `SIGKILL` goes through its kernel instead, which ends every process of its family; the Worker is
-terminated if it has not answered within a second.
+program's `SIGKILL` goes through its kernel instead, which ends that program alone, as on Linux (the ones it started: `process.kill(-pid,
+'SIGKILL')`); the Worker is terminated if it has not answered within a second. The time limit and the `maxBuffer` of `exec` and `spawnSync` close the
+child's streams too, as Node's do, so what the command left holds nothing back.
 `kill(0)` answers whether the child still runs. A Worker the page cannot create (a CSP without
 `blob:` workers, no `window.orivon`) is a spawn failure: `'error'`, then `'close'`.
 
@@ -370,5 +379,6 @@ channel was open, as Node does.
 ## A script by its path
 
 `shebang.ts` reads the first line of a script started by its path, or found by name on a `PATH` folder of the app, and
-starts `node`, the shell or a utility with it, as the kernel would. No file mode is kept, so no executable bit is asked
-for. A script the site serves is found by its path only, one among the files of a program the page has set by its name too.
+starts `node`, the shell or a utility with it, as the kernel would, whether or not it has an executable bit. Of the other files
+in the app's folder, a text that has the bit is run by `/bin/sh`, as `execvp` does, and what cannot run fails with Linux's code: EACCES (no
+bit, a folder), ENOTDIR, ENAMETOOLONG (thrown at the call, as Node's), or ENOEXEC for a program, since those start from what the site serves. A script the site serves is found by its path only, one among the files of a program the page has set by its name too.

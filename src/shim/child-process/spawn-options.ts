@@ -42,7 +42,10 @@ export function environmentOf (env: SpawnOptions['env']): Record<string, string>
   // Through a local, never one optional chain from `globalThis`: a bundler's define of it drops the `?.` (util-debuglog.ts).
   const page = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
   const source = env ?? page?.env ?? {}
-  return Object.fromEntries(Object.entries(source).flatMap(([key, value]) => value === undefined ? [] : [[key, String(value)]]))
+  // Every enumerable name, inherited ones too, as Node's `for ... in` reads it.
+  const names: string[] = []
+  for (const key in source) names.push(key)
+  return Object.fromEntries(names.flatMap((key) => source[key] === undefined ? [] : [[key, String(source[key])]]))
 }
 
 /** `signal` and `timeout`, which end a child the same way `kill()` does. */
@@ -50,8 +53,15 @@ export function applyLifetime (child: ChildProcess, options: SpawnOptions): void
   if (options.detached === true) leadsGroup(child)
   const killSignal = options.killSignal ?? 'SIGTERM'
   if (options.signal !== undefined) {
+    // Node tells of the spawn a turn after the call: an abort that comes later than that is heard after it, however long the
+    // program takes to be found here.
+    let late = false
+    queueFromEventLoop(() => { late = true })
     const abort = (): void => {
-      if (child.kill(killSignal)) child.emit('error', abortError(options.signal?.reason))
+      if (!child.kill(killSignal)) return
+      const tell = (): void => { child.emit('error', abortError(options.signal?.reason)) }
+      if (late && !child.started) child.once('spawn', tell)
+      else tell()
     }
     if (options.signal.aborted) queueFromEventLoop(abort)
     else {

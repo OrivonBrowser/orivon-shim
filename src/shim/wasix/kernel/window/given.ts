@@ -2,12 +2,13 @@
 // copy of: the classes and functions of the kernel it extends and calls. The part's build reads each name from here, and
 // its test fails where the part imports a module that is neither its own nor listed.
 
-import { arrived } from '../../../fs/outside.js'
+import { arrived, told } from '../../../fs/outside.js'
 import { USER } from '../../../user.js'
 import { ungzipped } from '../../../worker/gzip-copy.js'
 import { STALL_MS } from '../../../wasi-p2/release.js'
 import { Filetype } from '../../../wasi/memory.js'
 import { ARENA } from '../../arena/layout.js'
+import { collectNow } from '../../collect.js'
 import { budgetOf } from '../budget.js'
 import { live } from '../call.js'
 import { Changes } from '../changes.js'
@@ -29,11 +30,12 @@ import { IDLE, KernelFile, NONBLOCK, RIGHT } from '../waiting/open-file.js'
 import { PipeEnd, pipeEnd } from '../waiting/pipe.js'
 
 export const given = {
-  'fs/outside': { arrived },
+  'fs/outside': { arrived, told },
   'user': { USER },
   'wasi-p2/release': { STALL_MS },
   'wasi/memory': { Filetype },
   'wasix/arena/layout': { ARENA },
+  'wasix/collect': { collectNow },
   'wasix/kernel/budget': { budgetOf },
   'wasix/kernel/call': { live },
   'wasix/kernel/changes': { Changes },

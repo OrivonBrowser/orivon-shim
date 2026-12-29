@@ -13,6 +13,7 @@ class FakeWorker {
   constructor (readonly url: URL, readonly options: object) { FakeWorker.made.push(this) }
   postMessage (message: unknown): void { this.sent.push(message) }
   terminate (): void { this.ended = true }
+  addEventListener (): void {}
 }
 
 const HASH = '0'.repeat(64)

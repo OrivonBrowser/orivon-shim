@@ -1,9 +1,8 @@
 // The files of `/proc` about the computer as a whole.
 import { PAGE } from './facts.js'
 
-import { cpuMsOf } from '../../../jobs/usage.js'
-import type { KernelProcess } from '../../../process.js'
-import { memoryUsed, machineOf, running, uptimeSeconds, bootTime, type Machine } from '../machine.js'
+import { familyCpuMs } from '../../../jobs/usage.js'
+import { memoryUsed, machineOf, running, uptimeSeconds, bootSecond, type Machine } from '../machine.js'
 import { file, lines, text, type MadeNode } from '../node.js'
 
 const KB = 1024
@@ -53,18 +52,16 @@ export function systemEntries (): Record<string, MadeNode> {
     meminfo: file((a) => meminfo(machineOf(a.kernel), memoryUsed(a.kernel))),
     stat: file((a) => {
       const count = machineOf(a.kernel).processors
-      let user = 0
-      for (const process of a.kernel.processes.values()) user += cpuMsOf(process as KernelProcess)
-      const ticks = Math.floor(user / 10)
-      const idle = Math.max(0, Math.floor(uptimeSeconds() * 100) * count - ticks)
+      const ticks = Math.floor(familyCpuMs(a.kernel) / 10)
+      const idle = Math.max(0, Math.floor(uptimeSeconds(a.kernel) * 100) * count - ticks)
       const cpu = (name: string, u: number, i: number): string => `${name} ${u} 0 0 ${i} 0 0 0 0 0 0`
       const { running: busy, latest } = running(a.kernel)
       return lines([cpu('cpu ', ticks, idle),
         ...Array.from({ length: count }, (_, i) => cpu(`cpu${i}`, Math.floor(ticks / count), Math.floor(idle / count))),
-        'intr 0', 'ctxt 0', `btime ${Math.floor(bootTime() / 1000)}`, `processes ${latest}`, `procs_running ${Math.max(1, busy)}`, 'procs_blocked 0', 'softirq 0'])
+        'intr 0', 'ctxt 0', `btime ${bootSecond(a.kernel)}`, `processes ${latest}`, `procs_running ${Math.max(1, busy)}`, 'procs_blocked 0', 'softirq 0'])
     }),
     uptime: file((a) => {
-      const up = uptimeSeconds()
+      const up = uptimeSeconds(a.kernel)
       return `${up.toFixed(2)} ${(up * machineOf(a.kernel).processors).toFixed(2)}\n`
     }),
     loadavg: file((a) => loadLine(a.kernel)),

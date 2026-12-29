@@ -59,6 +59,13 @@ describe('a regular file read a little at a time', () => {
     expect(reads).toEqual([16, 16])
   })
 
+  it('reads ahead again where a read skips a little way forward, as a program going from line to line does', async () => {
+    const { file, reads } = counted(200_000)
+    await file.readAt(100_000, 1024)
+    for (let at = 100_007; at < 104_000; at += 7) await file.readAt(at, 1024)
+    expect(reads).toHaveLength(2)
+  })
+
   it.each([
     ['the kernel wrote the file', (it: ReturnType<typeof counted>) => { it.node.changes++ }],
     ['something from outside arrived', (it: ReturnType<typeof counted>) => { it.fresh.heard() }],

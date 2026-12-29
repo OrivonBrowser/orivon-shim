@@ -16,6 +16,9 @@ export const ROOT_DEVICE = 1n
 export const deviceOf = (path: string): bigint =>
   path === '/proc' || path.startsWith('/proc/') ? PROC_DEVICE : path === '/sys' || path.startsWith('/sys/') ? SYS_DEVICE : ROOT_DEVICE
 
+/** What `stat` says of a made file whose size is not read: nothing under `/proc`, and a page under `/sys`, as Linux. */
+export const unreadSize = (path: string): number => path.startsWith('/sys/') ? 4096 : 0
+
 export const bytesOf = (content: string | Uint8Array): Uint8Array => typeof content === 'string' ? bytesOfText(content) : content
 
 export function madeStat (path: string, filetype: number, size = 0): FullFilestat {
@@ -58,7 +61,7 @@ export class MadeFile extends Positioned {
 
   async size (): Promise<number> {
     const { about, sized } = this.#node
-    return about?.size !== undefined ? Number(about.size) : sized === true ? (await this.#read()).length : 0
+    return about?.size !== undefined ? Number(about.size) : sized === true ? (await this.#read()).length : unreadSize(this.#path)
   }
 
   /** A shell's `>` empties before it writes, which changes nothing here. */

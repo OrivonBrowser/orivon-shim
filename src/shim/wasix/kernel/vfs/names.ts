@@ -5,16 +5,17 @@ import { dirname } from 'path/posix'
 import { IN } from '../events/masks.js'
 import { needWrite } from '../meta/permission.js'
 import { keepCreated, newAt, recordFor } from '../meta/record.js'
+import { barred, unlessBarred } from './barred.js'
 import { errnoOf, errnoIn, fail, isErrno } from './errno.js'
 import { Filetypes } from './filestat.js'
-import { madeStatOf } from './made/index.js'
+import { hasFallback, madeStatOf } from './made/index.js'
 import { ask, statIfPresent } from './host.js'
 import type { Call } from '../types.js'
 import type { MemoryFs } from './memory.js'
 import { createHardLink, createLink, fileAt, linkAt, sameFile } from './links.js'
-import { eventPath, expectedFolderAbove, type Place } from './places.js'
+import { eventPath, expectedFolderAbove, type Place, placeOf } from './places.js'
 import { renameOverOpen, turns } from '../../../fs/rename-over-open.js'
-import { MAX_PATH } from './walk.js'
+import { MAX_PATH, tooLong } from './walk.js'
 import { HIDDEN_PREFIX, type Found, type Vfs } from './vfs.js'
 import { isPickedPath, isPickRoot, pickOf } from '../picked/place.js'
 import { servedAt } from '../../../fs/link-store.js'
@@ -40,7 +41,10 @@ export async function intoExpected<T> (vfs: Vfs, path: string, run: () => Promis
     return await run()
   } catch (error) {
     const parent = path.slice(1, path.lastIndexOf('/'))
-    const folder = MADE_WRITABLE.test(parent) ? parent : expectedFolderAbove(path)
+    const above = path.slice(0, path.lastIndexOf('/')) || '/'
+    const place = placeOf(above)
+    // So does one made in a folder that only what the site serves is in.
+    const folder = MADE_WRITABLE.test(parent) ? parent : place.kind === 'files' && vfs.holdsServed(above, place.key) ? place.key : expectedFolderAbove(path)
     if (folder === undefined || !isErrno(error, 'ENOENT') || await statIfPresent(vfs.fs, folder) !== undefined) throw error
     await ask(async () => { await vfs.fs.mkdir(folder, { recursive: true }) })
     await vfs.rootNames.made(folder)
@@ -57,6 +61,15 @@ async function refuseMade (call: Call | undefined, { place, path }: Found): Prom
   if (await madeStatOf(call, path, false) !== undefined) fail('EEXIST')
   if (await madeStatOf(call, dirname(path), true) === undefined) fail('ENOENT')
   fail(refusalIn(path) === 'EROFS' ? 'EROFS' : 'ENOENT')
+}
+
+/**
+ * A name the store has none of may still be one the host answers for (`/etc/passwd`, `/bin/sh`): it stays, and says it may not be taken
+ * rather than that it is not there, which `rm -f` takes for done.
+ */
+async function refuseKept (vfs: Vfs, call: Call | undefined, base: string, path: string): Promise<void> {
+  const there = await vfs.stat(base, path, false, call).catch(() => undefined)
+  if (there !== undefined) fail('EACCES')
 }
 
 /** The key of a path that may be made or removed: the devices, the root and the folders that exist only here may not. */
@@ -104,8 +117,7 @@ export async function makeDirectory (vfs: Vfs, call: Call | undefined, base: str
     const key = changeable(found, 'EEXIST')
     // `/tmp` is there whether or not the site has made it.
     if (found.place.kind === 'files' && found.place.expected === true) fail('EEXIST')
-    // A folder the program brought may be the site's as well, for what is made in it (`mkdir -p`); a file it brought stays one.
-    if (vfs.brought?.isFolder(found.path) !== true && await vfs.isBrought(found.path, key)) fail('EEXIST')
+    if (await vfs.isBrought(found.path, key, call)) fail('EEXIST')
     await intoExpected(vfs, found.path, async () => { await ask(async () => { await vfs.fs.mkdir(key) }) })
     await vfs.rootNames.made(key)
     newAt(key)
@@ -115,6 +127,11 @@ export async function makeDirectory (vfs: Vfs, call: Call | undefined, base: str
 }
 
 export async function removeDirectory (vfs: Vfs, call: Call | undefined, base: string, path: string): Promise<void> {
+  await unlessBarred(vfs, [base, path], async () => { await removedDirectory(vfs, call, base, path) })
+}
+
+async function removedDirectory (vfs: Vfs, call: Call | undefined, base: string, path: string): Promise<void> {
+  await refuseSlashedLink(vfs, call, base, path)
   await vfs.at(base, path, false, async (found) => {
     if (found.lastPart === '.') fail('EINVAL')
     if (found.lastPart === '..') fail('ENOTEMPTY')
@@ -128,9 +145,16 @@ export async function removeDirectory (vfs: Vfs, call: Call | undefined, base: s
     }
     const key = changeable(found, 'EBUSY')
     if (linkAt(key) !== undefined) fail('ENOTDIR')
-    if (await vfs.isBrought(found.path, key)) fail('EROFS')
-    const stat = await statIfPresent(vfs.fs, key) ?? fail('ENOENT')
+    // What it holds goes with nobody's folder: another user's files are in it.
+    if (vfs.holdsServed(found.path, key)) fail('ENOTEMPTY')
+    if (await vfs.isBrought(found.path, key, call)) fail('ENOTDIR')
+    // A folder the host answers for (`/etc`) stays, whatever the site has stored beside it.
+    if (hasFallback(found.path) && (await madeStatOf(call, found.path, false))?.filetype === Filetypes.DIRECTORY) fail('EACCES')
+    const stat = await statIfPresent(vfs.fs, key)
+    if (stat === undefined) await refuseKept(vfs, call, base, path)
+    if (stat === undefined) return fail('ENOENT')
     if (!stat.isDirectory) fail('ENOTDIR')
+    await vfs.databases?.leaveIn(key)
     let names = await ask(async () => await vfs.fs.readdir(key))
     // What is remembered of a folder with names in it is not enough to remove any of them on.
     if (names.length > 0) {
@@ -209,7 +233,13 @@ async function putBack (vfs: Vfs, aside: string, key: string, names: readonly st
 }
 
 export async function unlinkFile (vfs: Vfs, call: Call | undefined, base: string, path: string): Promise<void> {
+  await unlessBarred(vfs, [base, path], async () => { await unlinkedFile(vfs, call, base, path) })
+}
+
+async function unlinkedFile (vfs: Vfs, call: Call | undefined, base: string, path: string): Promise<void> {
+  await refuseSlashedLink(vfs, call, base, path)
   await vfs.at(base, path, false, async (found) => {
+    if (dotted(found)) fail('EISDIR')
     await needWrite((at) => vfs.memory(at), found.path)
     if (vfs.fifos.at(found.place) !== undefined) {
       if (found.trailingSlash) fail('ENOTDIR')
@@ -241,7 +271,8 @@ export async function unlinkFile (vfs: Vfs, call: Call | undefined, base: string
       await ask(async () => { await vfs.fs.rm(key) })
       vfs.nodes.drop(key)
     } catch (error) {
-      if (isErrno(error, 'ENOENT') && vfs.brought?.has(found.path) === true) fail('EROFS')
+      if (isErrno(error, 'ENOENT') && await vfs.isBrought(found.path, key, call)) fail(vfs.holdsServed(found.path, key) ? 'EISDIR' : 'EACCES')
+      if (isErrno(error, 'ENOENT')) await refuseKept(vfs, call, base, path)
       if (isErrno(error, 'ENOENT') || isErrno(error, 'ENOTDIR')) throw error
       if ((await statIfPresent(vfs.fs, key))?.isDirectory === true) fail('EISDIR')
       throw error
@@ -269,6 +300,17 @@ async function removeReplaced (vfs: Vfs, target: Found): Promise<boolean> {
   return true
 }
 
+/** A link written with a slash after it is followed by nothing that moves or removes a name: Linux says ENOTDIR. */
+async function refuseSlashedLink (vfs: Vfs, call: Call | undefined, base: string, path: string): Promise<void> {
+  const bare = path.replace(/\/+$/, '')
+  if (bare === path || bare === '') return
+  const stat = await vfs.stat(base, bare, false, call, true).catch((error: unknown) => {
+    if (isErrno(error, 'ENOENT') || isErrno(error, 'ENOTDIR')) return undefined
+    throw error
+  })
+  if (stat?.filetype === Filetypes.SYMBOLIC_LINK) fail('ENOTDIR')
+}
+
 /** A folder that no longer is: what had it open has no folder to resolve a path in. */
 function forget (vfs: Vfs, key: string, path: string): void {
   vfs.nodes.drop(key)
@@ -276,12 +318,18 @@ function forget (vfs: Vfs, key: string, path: string): void {
 }
 
 export async function renamePath (vfs: Vfs, call: Call | undefined, fromBase: string, from: string, toBase: string, to: string): Promise<void> {
+  await unlessBarred(vfs, [fromBase, from, toBase, to], async () => { await renamedPath(vfs, call, fromBase, from, toBase, to) })
+}
+
+async function renamedPath (vfs: Vfs, call: Call | undefined, fromBase: string, from: string, toBase: string, to: string): Promise<void> {
+  await refuseSlashedLink(vfs, call, fromBase, from)
+  await refuseSlashedLink(vfs, call, toBase, to)
   await vfs.at(fromBase, from, false, async (source) => {
     await vfs.at(toBase, to, false, async (target) => {
       for (const found of [source, target]) if (found.lastPart === '.' || found.lastPart === '..') fail('EBUSY')
       needOneDisk(source, target)
       // Neither moved nor replaced: what took its name in the site's folder would stand in its place from then on.
-      for (const { place, path } of [source, target]) if (place.kind === 'files' && await vfs.isBrought(path, place.key)) fail('EROFS')
+      for (const { place, path } of [source, target]) if (place.kind === 'files' && await vfs.isBrought(path, place.key, call)) fail('EACCES')
       await needWrite((at) => vfs.memory(at), source.path)
       await needWrite((at) => vfs.memory(at), target.path)
       if (vfs.fifos.at(source.place) !== undefined) {
@@ -320,7 +368,12 @@ export async function renamePath (vfs: Vfs, call: Call | undefined, fromBase: st
         if (await statIfPresent(vfs.fs, fromKey) === undefined) fail('ENOENT')
         return
       }
-      if (toKey.startsWith(`${fromKey}/`)) fail('EINVAL')
+      // Onto a folder it lies under, Linux says the folder is not empty, whatever the source is.
+      if (fromKey.startsWith(`${toKey}/`) && await statIfPresent(vfs.fs, fromKey) !== undefined) fail('ENOTEMPTY')
+      if (toKey.startsWith(`${fromKey}/`)) {
+        const moving = await statIfPresent(vfs.fs, fromKey) ?? fail('ENOENT')
+        fail(moving.isDirectory ? 'EINVAL' : 'ENOTDIR')
+      }
       const watched = vfs.events.watching
       const isDirectory = watched && (await statIfPresent(vfs.fs, fromKey))?.isDirectory === true
       const replaced = watched && await statIfPresent(vfs.fs, toKey) !== undefined
@@ -329,6 +382,7 @@ export async function renamePath (vfs: Vfs, call: Call | undefined, fromBase: st
         try {
           await intoExpected(vfs, target.path, async () => { await move(vfs, fromKey, toKey) })
         } catch (error) {
+          if (isErrno(error, 'ENOENT') && await statIfPresent(vfs.fs, fromKey) === undefined) await refuseKept(vfs, call, fromBase, from)
           throw await renameError(vfs, fromKey, toKey, error)
         }
         // Two names of one file: both stay, as rename(2) leaves them.
@@ -378,7 +432,7 @@ async function renameError (vfs: Vfs, from: string, to: string, error: unknown):
 
 export async function makeSymlink (vfs: Vfs, call: Call | undefined, target: string, base: string, path: string): Promise<void> {
   if (target === '') fail('ENOENT')
-  if (bytesOfText(target).length > MAX_PATH) fail('ENAMETOOLONG')
+  if (bytesOfText(target).length >= MAX_PATH) fail('ENAMETOOLONG')
   // A link is not a folder, so a name that ends in a slash never gets one: what is there already is EEXIST, else ENOENT.
   // The C library writes `name/` as `name/.`.
   const name = path.replace(/([^/])\/+\.?$/, '$1')
@@ -393,12 +447,12 @@ export async function makeSymlink (vfs: Vfs, call: Call | undefined, target: str
     }
     await refuseMade(call, found)
     const key = changeable(found, 'EEXIST')
-    if (await statIfPresent(vfs.fs, key) !== undefined || await vfs.isBrought(found.path, key)) fail('EEXIST')
+    if (await statIfPresent(vfs.fs, key) !== undefined || await vfs.isBrought(found.path, key, call)) fail('EEXIST')
     if (isPickedPath(key)) fail('EPERM')
     const folder = dirname(key)
     if (folder !== '.') {
       const parent = await statIfPresent(vfs.fs, folder)
-      if (parent === undefined && expectedFolderAbove(found.path) === undefined) fail('ENOENT')
+      if (parent === undefined && expectedFolderAbove(found.path) === undefined && !vfs.holdsServed(dirname(found.path), folder)) fail('ENOENT')
       if (parent !== undefined && !parent.isDirectory) fail('ENOTDIR')
     }
     await intoExpected(vfs, found.path, async () => { await createLink(key, target) })
@@ -412,13 +466,25 @@ export async function makeHardLink (vfs: Vfs, call: Call | undefined, fromBase: 
   return await vfs.at(fromBase, from, follow, async (source) => {
     // `file/` asks for a folder, and a folder has no hard link: either way there is none to make.
     if (source.trailingSlash && (await vfs.stat(fromBase, from, true, call)).filetype !== Filetypes.DIRECTORY) fail('ENOTDIR')
+    if (vfs.fifos.at(source.place) !== undefined) {
+      return await vfs.at(toBase, to, false, async (target) => {
+        if (target.place.kind !== 'memory' && target.place.kind !== 'files') fail('EXDEV')
+        await needWrite((at) => vfs.memory(at), target.path)
+        const taken = target.place.kind === 'memory' ? vfs.memory(target.place).find(target.place.key) !== undefined : await statIfPresent(vfs.fs, changeable(target, 'EEXIST')) !== undefined
+        if (taken || vfs.fifos.at(target.place) !== undefined) fail('EEXIST')
+        if (target.place.kind === 'files') await vfs.lookAbove(target.path, target.place.key)
+        vfs.fifos.link(source.place, target.place)
+        vfs.events.linked(eventPath(source.place) as string)
+        made(vfs, target.place, false)
+      }, call)
+    }
     if (source.place.kind === 'memory') {
       return await vfs.at(toBase, to, false, async (target) => {
         const held = inMemory(vfs, source, target)
         await needWrite((at) => vfs.memory(at), target.path)
         held?.memory.link(held.from, held.to)
         // Linux tells the file of its new link count, then the folder of the name.
-        vfs.events.happened(eventPath(source.place) as string, false, IN.ATTRIB)
+        vfs.events.linked(eventPath(source.place) as string)
         made(vfs, target.place, false)
       }, call)
     }
@@ -428,36 +494,49 @@ export async function makeHardLink (vfs: Vfs, call: Call | undefined, fromBase: 
       return fail('EXDEV')
     }
     const key = changeable(source, 'EBUSY')
-    if (await vfs.isBrought(source.path, key)) fail('EXDEV')
-    const stat = await statIfPresent(vfs.fs, key) ?? fail('ENOENT')
-    if (follow && await vfs.links.targetOf(key, stat) !== undefined) return await makeHardLink(vfs, call, fromBase, from, follow, toBase, to)
-    if (stat.isDirectory) fail('EPERM')
+    if (await vfs.isBrought(source.path, key, call)) fail('EXDEV')
+    // The store looks at both names itself, holding its token: what is there, whether it is a folder, and the folder of the new one.
+    const linksHere = isPickedPath(key)
+    if (follow || linksHere) {
+      const stat = await statIfPresent(vfs.fs, key) ?? fail('ENOENT')
+      if (follow && await vfs.links.targetOf(key, stat) !== undefined) return await makeHardLink(vfs, call, fromBase, from, follow, toBase, to)
+      // A folder has no second name, and Linux says first that the new one is taken.
+      if (stat.isDirectory) return await vfs.at(toBase, to, false, async (target) => fail(target.place.kind !== 'memory' && await statIfPresent(vfs.fs, changeable(target, 'EEXIST')) !== undefined ? 'EEXIST' : 'EPERM'), call)
+    }
     // As between two disks: a name in the app's files would be of the app's own file there, which is another.
     if (servedAt(key)) fail('EXDEV')
+    // Linux says first that there is nothing to link, which the store is not asked for a name elsewhere.
+    const elsewhere = async (): Promise<never> => fail(await statIfPresent(vfs.fs, key) === undefined ? 'ENOENT' : 'EXDEV')
     return await vfs.at(toBase, to, false, async (target) => {
-      if (target.place.kind === 'memory') fail('EXDEV')
+      if (target.place.kind === 'memory') await elsewhere()
       // Nothing can be made under /proc, which Linux says of the name; the devices' folder is another file system.
       if (target.path.startsWith('/proc/')) fail('ENOENT')
-      if (target.path.startsWith('/dev/')) fail('EXDEV')
+      if (target.path.startsWith('/dev/')) await elsewhere()
       const toKey = changeable(target, 'EEXIST')
-      if (pickOf(key) !== pickOf(toKey)) fail('EXDEV')
-      if (await statIfPresent(vfs.fs, toKey) !== undefined || await vfs.isBrought(target.path, toKey)) fail('EEXIST')
+      if (pickOf(key) !== pickOf(toKey)) await elsewhere()
+      // The store sees what the site keeps, not what it serves.
+      if (vfs.fifos.at(target.place) !== undefined || servedAt(toKey) || vfs.holdsServed(target.path, toKey) || await vfs.isBrought(target.path, toKey, call)) fail('EEXIST')
+      const refused = await needWrite((at) => vfs.memory(at), target.path).then(() => undefined, (error: unknown) => ({ error }))
+      if (linksHere || target.trailingSlash || refused !== undefined) {
+        if (await statIfPresent(vfs.fs, key) === undefined) fail('ENOENT')
+        if (await statIfPresent(vfs.fs, toKey) !== undefined) fail('EEXIST')
+      }
       if (isPickedPath(toKey)) {
         const link = vfs.linkPicked ?? fail('EPERM')
-        await needWrite((at) => vfs.memory(at), target.path)
+        if (refused !== undefined) throw refused.error
         await ask(async () => { await link(key, toKey) })
         vfs.forget(toKey)
         return made(vfs, target.place, false)
       }
       const folder = dirname(toKey)
-      if (folder !== '.' && !vfs.knownFolder(folder) && await statIfPresent(vfs.fs, folder) === undefined && expectedFolderAbove(target.path) === undefined) fail('ENOENT')
+      if (refused !== undefined && folder !== '.' && !vfs.knownFolder(folder) && await statIfPresent(vfs.fs, folder) === undefined && expectedFolderAbove(target.path) === undefined && !vfs.holdsServed(dirname(target.path), folder)) fail('ENOENT')
       if (target.trailingSlash) fail('ENOENT')
-      await needWrite((at) => vfs.memory(at), target.path)
+      if (refused !== undefined) throw refused.error
       // An open file keeps its record, and its number, while its bytes go to where both names lead.
       vfs.nodes.of(key)
       await intoExpected(vfs, target.path, async () => { await createHardLink(key, toKey) })
       await vfs.rootNames.made(toKey)
-      vfs.events.happened(eventPath(source.place) as string, false, IN.ATTRIB)
+      vfs.events.linked(eventPath(source.place) as string)
       made(vfs, target.place, false)
     }, call)
   }, call)

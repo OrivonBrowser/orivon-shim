@@ -42,12 +42,12 @@ describe('no wake is lost', () => {
       args: ['linux-wakeup.wasm', 'stall'],
       stdin,
       // The program waits to be told, so the report is out however late a busy computer writes it.
-      stderr: (data) => {
-        report += new TextDecoder().decode(data)
+      stalled: (said) => {
+        report += said
         stdin.push(new Uint8Array([10]))
       }
     })
-    expect(result.stdout).toBe('woken at last\n')
+    expect(result).toMatchObject({ stdout: 'woken at last\n', stderr: '' })
     expect(report).toContain('nothing has moved for 1 s')
     expect(report).toMatch(/futex 0x[0-9a-f]+ \(private\) waits while 0, now 1, .*COULD GO ON: the word has changed/)
   }, 30_000)

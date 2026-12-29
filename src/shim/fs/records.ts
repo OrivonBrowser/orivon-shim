@@ -29,6 +29,8 @@ const persisted = (key: string): boolean => key !== '' && !key.startsWith('/')
 
 /** Record names whose file has not been written yet: one that goes again before it is costs no call. */
 const unwritten = new Set<string>()
+/** How many record files are written at a time. */
+const WRITTEN_AT_ONCE = 4
 /** How long a change held back waits for others of the same file before it is written. */
 const HELD_MS = 100
 let holding = false
@@ -58,9 +60,13 @@ function writeLater (): void {
   } else if (pending.size === heldBack.size) queueMicrotask(() => { flushDueRecords().catch(() => {}) })
 }
 
+/** Every record file that is listed was read: nothing but another listing adds one that was not. */
+let allRead = false
+
 /** The names of a listing of the folder. */
 export function noteListed (names: readonly string[]): void {
   for (const name of names) if (isRecordName(name)) listed.add(name)
+  allRead = false
 }
 
 onStore((change) => {
@@ -101,10 +107,12 @@ export function recordOf (key: string): FileRecord | undefined {
 
 /** The record files this realm has not read: it takes them all before a removal or a rename, which must find what lies inside a folder. */
 function unreadFiles (): string[] {
-  if (listed.size === 0) return []
+  if (allRead || listed.size === 0) return []
   const read = new Set<string>()
   for (const [key, record] of cache) if (record !== null) read.add(recordNameFor(key))
-  return [...listed].filter((name) => !read.has(name))
+  const unread = [...listed].filter((name) => !read.has(name))
+  allRead = unread.length === 0
+  return unread
 }
 
 /** Reads every record not read yet and answers those refused, by record file name. */
@@ -220,17 +228,24 @@ function taken (due: boolean): Array<[string, FileRecord | null]> {
 }
 
 async function writePending (due: boolean): Promise<void> {
-  const batch = taken(due)
-  for (const [index, [key, record]] of batch.entries()) {
-    try {
-      if (record === null) await removeRecordFile(recordNameFor(key))
-      else await writeRecordFile(recordNameFor(key), encodeRecord(key, record))
-    } catch (error) {
-      restore(batch, index)
-      throw error
+  // Each is a file of its own, and nothing is said of the order they come in.
+  const rest = taken(due).values()
+  const failures: unknown[] = []
+  await Promise.all(Array.from({ length: WRITTEN_AT_ONCE }, async () => {
+    for (const one of rest) {
+      const [key, record] = one
+      try {
+        if (record === null) await removeRecordFile(recordNameFor(key))
+        else await writeRecordFile(recordNameFor(key), encodeRecord(key, record))
+      } catch (error) {
+        restore([one], 0)
+        failures.push(error)
+        continue
+      }
+      announceStore({ kind: 'record', path: key, record })
     }
-    announceStore({ kind: 'record', path: key, record })
-  }
+  }))
+  if (failures.length > 0) throw failures[0]
 }
 
 async function queued (due: boolean): Promise<void> {

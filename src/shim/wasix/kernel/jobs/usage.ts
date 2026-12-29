@@ -2,7 +2,7 @@
 // memory, and nothing for what a browser does not tell.
 
 import type { KernelProcess } from '../process.js'
-import type { Call } from '../types.js'
+import type { Call, Kernel } from '../types.js'
 
 /** ru_utime 0, ru_stime 16 (each a 64-bit seconds and a 64-bit microseconds), then 30 longs from 32. */
 export const RUSAGE_BYTES = 32 + 30 * 4
@@ -20,6 +20,20 @@ export function writeUsageOf (call: Call, at: number, milliseconds: number, maxK
 
 /** What a process has used of the processor so far; what it had used when it ended. */
 export const cpuMsOf = (process: KernelProcess): number => process.status === undefined ? process.cpu.total() : process.attributes.cpuMs
+
+const collected = new WeakMap<Kernel, number>()
+
+/** `process` leaves the table of processes: what it used stays a part of what the computer did. */
+export function keepUsed (kernel: Kernel, process: KernelProcess): void {
+  collected.set(kernel, (collected.get(kernel) ?? 0) + cpuMsOf(process))
+}
+
+/** What the family has used of the processors since it began, those that are gone included: `/proc/stat` only grows. */
+export function familyCpuMs (kernel: Kernel): number {
+  let sum = collected.get(kernel) ?? 0
+  for (const process of kernel.processes.values()) sum += cpuMsOf(process as KernelProcess)
+  return sum
+}
 
 export function writeUsage (call: Call, at: number, of: KernelProcess): void {
   writeUsageOf(call, at, cpuMsOf(of), of.attributes.childMaxKb)

@@ -7,7 +7,7 @@ import { createListing, entryStatSync, isVanished } from './entry-kinds.js'
 import { storeFs } from './link-store.js'
 import { guarded } from './paths.js'
 import { dropRootName, knownRootNames, rootMarksWritten } from './root-index.js'
-import { isShimFolder, ROOT_INDEX_DIR } from './shim-folders.js'
+import { isShimFolder, isUnnamed, ROOT_INDEX_DIR } from './shim-folders.js'
 import { guardedSync, syncFs } from './sync-orivon.js'
 
 /** The entries of the root and the stat of each, in name order. */
@@ -22,7 +22,7 @@ function entriesOf (names: readonly string[], stats: ReadonlyArray<FileStat | un
   names.forEach((name, index) => {
     const stat = stats[index]
     if (stat === undefined) dropRootName(name)
-    else entries.set(name, stat)
+    else if (!isUnnamed(name)) entries.set(name, stat)
   })
   return entries
 }
@@ -52,7 +52,7 @@ export function rootNamesSync (syscall: string, api: string): readonly string[] 
 
 /** The listing without the shim's own folders, in name order. */
 function ofTheApp (listed: Listed | undefined): Listed | undefined {
-  return listed === undefined ? undefined : { kinds: listed.kinds, names: listed.names.filter((name) => !isShimFolder(name)).sort() }
+  return listed === undefined ? undefined : { kinds: listed.kinds, names: listed.names.filter((name) => !isShimFolder(name) && !isUnnamed(name)).sort() }
 }
 
 /** The root as the disk has it where the browser lists it, else `undefined`: the index is read instead. */

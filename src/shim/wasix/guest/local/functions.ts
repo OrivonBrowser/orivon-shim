@@ -68,6 +68,7 @@ class Signatures {
 
   of (slot: number): Found {
     const table = tableOf(this.#guest)
+    if (table !== undefined && (slot >= table.length || table.get(slot) === null)) this.#guest.level()
     if (table === undefined || slot >= table.length) return { state: 'absent' }
     const fn = table.get(slot) as Function | null
     if (fn === null) return { state: 'empty' }

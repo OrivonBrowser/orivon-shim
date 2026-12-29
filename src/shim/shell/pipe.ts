@@ -14,6 +14,17 @@ export interface Input {
 export interface Io extends Input {
   write: (stream: 'stdout' | 'stderr', data: Uint8Array) => void
   signal: AbortSignal
+  /** Takes what runs on when the shell ends, where the shell is one whose end is told by itself: another waits for it. */
+  leave?: (left: Left) => void
+}
+
+/** What a shell leaves running. */
+export interface Left {
+  /** It holds the shell's own output. */
+  readonly holds: boolean
+  readonly done: Promise<unknown>
+  /** `signal` as `SIGTERM`. */
+  kill: (signal: string) => void
 }
 
 /** Runs one stage as a shell over `io`; `stdin` is what it reads where `io` is not asked. */

@@ -15,7 +15,16 @@ const DRESS = `import { parentPort, workerData, Worker as NodeWorker } from 'nod
 globalThis.self = globalThis
 globalThis.location = new URL(workerData.origin)
 globalThis.postMessage = (message, transfer) => parentPort.postMessage(message, transfer)
-globalThis.close = () => {}
+globalThis.close = () => { parentPort.postMessage('closed') }
+// Node keeps the locks of a thread that was ended: that a guest's Worker is gone is known from its end here.
+const { locks } = navigator
+const ended = []
+const request = locks.request.bind(locks)
+locks.request = async (name, ...rest) => {
+  if (!String(name).startsWith('orivon.wasix.worker.')) return await request(name, ...rest)
+  await Promise.all(ended)
+  return rest.at(-1)()
+}
 const read = globalThis.fetch
 globalThis.fetch = async (url) => {
   if (String(url).endsWith('/never')) return await new Promise(() => {})
@@ -26,13 +35,14 @@ globalThis.fetch = async (url) => {
 globalThis.Worker = class {
   onmessage = null
   onerror = null
+  addEventListener (type, hear) { this.#worker.on(type, (data) => { hear({ data }) }) }
   #worker = new NodeWorker(workerData.guest)
   constructor () {
     this.#worker.on('message', (data) => this.onmessage?.({ data }))
     this.#worker.on('error', (error) => this.onerror?.({ message: String(error.stack ?? error) }))
   }
   postMessage (message) { this.#worker.postMessage(message) }
-  terminate () { void this.#worker.terminate() }
+  terminate () { ended.push(this.#worker.terminate()) }
 }
 parentPort.on('message', (data) => globalThis.onmessage?.({ data }))
 `
@@ -61,8 +71,15 @@ export class NodeKernelWorker {
   /** `served`: what the site answers, by the whole address. */
   constructor (origin: string, guest: string, served: Readonly<Record<string, Uint8Array>> = {}, window = false) {
     this.#worker = new Worker(scriptFile(window), { workerData: { origin, guest, served } })
-    this.#worker.on('message', (data: FromWorker) => { this.onmessage?.({ data }) })
+    this.#worker.on('message', (data: FromWorker | 'closed') => { if (data === 'closed') { this.terminate(); return }
+      this.onmessage?.({ data })
+      if (data.type === 'over') this.terminate()
+     })
     this.#worker.on('error', (error) => { this.onerror?.({ message: String(error.stack ?? error) }) })
+  }
+
+  addEventListener (_type: string, hear: (event: { readonly data: FromWorker }) => void): void {
+    this.#worker.on('message', (data: FromWorker | 'closed') => { if (data !== 'closed') hear({ data }) })
   }
 
   postMessage (message: ToWorker, transfer?: Transferable[]): void {

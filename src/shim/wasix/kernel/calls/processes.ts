@@ -7,17 +7,18 @@ import { Gone, live } from '../call.js'
 import { inheritSignals } from './fork.js'
 import { giveBack } from '../lend.js'
 import { ignoredNow, spawnedSignals } from '../jobs/stop.js'
-import { createMemory } from '../process.js'
+import { createMemory, pagesOf } from '../process.js'
 import { E } from '../errno.js'
 import { parentPidOf } from '../jobs/groups.js'
 import type { SpawnAttributes } from '../process.js'
 import { applySpawn, takeSpawnAttributes } from '../jobs/spawn.js'
-import { applyActions, type FileAction, fileActions, ignoredSignals } from '../programs/spawn.js'
+import { applyActions, type FileAction, fileActions, ignoredSignals, takeOpenedTerminals } from '../programs/spawn.js'
 import { DEFAULT_PATH } from '../programs/index.js'
 import type { Call, CallFamily, Process } from '../types.js'
 import { NEVER } from '../types.js'
 import { scratch } from '../programs/as-child.js'
 import { startStdio } from '../programs/stdio.js'
+import type { KernelProcess } from '../process.js'
 
 interface Start {
   readonly name: string
@@ -101,7 +102,7 @@ async function spawn (call: Call, start: Spawn, resultPtr: number, attributes: S
     withinArgumentLimit(args, env)
     const loaded = await kernel.loadProgram(start.name, { cwd, searchPath: start.searchPath, args, call: scratch(call, fds, cwd).call })
     await fds.closeForExec()
-    const fresh = await kernel.withMemory(() => createMemory(loaded.program, kernel.options.wasm))
+    const fresh = await kernel.withMemory(() => createMemory(loaded.program, kernel.options.wasm), pagesOf(loaded.program))
     live(call)
     const child = kernel.startProcess({
       fresh,
@@ -116,6 +117,7 @@ async function spawn (call: Call, start: Spawn, resultPtr: number, attributes: S
         inheritSignals(call, made)
         spawnedSignals(made, start.ignored)
         if (attributes !== undefined) applySpawn(kernel, made, attributes)
+        takeOpenedTerminals(kernel, made, start.actions)
       }
     })
     call.memory.u32(resultPtr, child.pid)
@@ -186,7 +188,7 @@ async function join (call: Call, pidPtr: number, flags: number, statusPtr: numbe
   // The child is taken in the very check that finds it, so that no second wait finds it too.
   const ended = (): Process | 'none' | undefined => {
     const children = matching()
-    const child = children.find((one) => one.status !== undefined)
+    const child = children.find((one) => one.status !== undefined && !(one as KernelProcess).settling)
     if (child !== undefined) kernel.collect(child)
     return children.length === 0 ? 'none' : child
   }
@@ -265,7 +267,7 @@ export const processesCalls: CallFamily = {
       withinArgumentLimit(args, process.env)
       const loaded = await call.kernel.loadProgram(name, { cwd: stdio.cwd, args, call: scratch(call, stdio.fds, stdio.cwd).call })
       await stdio.fds.closeForExec()
-      const fresh = await call.kernel.withMemory(() => createMemory(loaded.program, call.kernel.options.wasm))
+      const fresh = await call.kernel.withMemory(() => createMemory(loaded.program, call.kernel.options.wasm), pagesOf(loaded.program))
       live(call)
       const child = call.kernel.startProcess({
         fresh, program: loaded.program, args: loaded.args, env: process.env, cwd: stdio.cwd, fds: stdio.fds, parent: process, ignoredSignals: ignoredNow(process)

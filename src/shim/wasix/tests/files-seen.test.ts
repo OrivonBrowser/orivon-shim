@@ -97,7 +97,8 @@ describe('a look that was made', () => {
     const names = await fs.readdir('d') as readonly string[]
     for (let round = 0; round < 5; round++) for (const name of names) await fs.stat(`d/${name}`)
     expect(names).toHaveLength(13)
-    expect(calls.paths).toEqual(['readdir d', ...names.map((name) => `stat d/${name}`)])
+    // Several are asked for at a time, in no order among themselves.
+    expect([calls.paths[0], ...calls.paths.slice(1).sort()]).toEqual(['readdir d', ...names.map((name) => `stat d/${name}`).sort()])
   })
 
   it('follows what the family itself does, by name and through a handle', async () => {

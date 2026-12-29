@@ -5,6 +5,7 @@
 // that port as they would cross the Worker's own `postMessage`. A thread asks its process's thread hub, or, where it
 // was made this way, its own *maker* port, which also ends what it asked for when it ends.
 
+import { hostLocks } from '../child-process/host-locks.js'
 import { runSpawnSync, type SpawnSyncRequest } from '../child-process/spawn-sync.js'
 import { spawn } from '../child-process/spawn.js'
 import { getOrivon } from '../orivon-global.js'
@@ -106,7 +107,7 @@ function hostThread (name: string, link: MessagePort): () => void {
         endThreads = serveMaker(port2)
         running.postMessage({ ...message.message as object, maker: port1 }, [...message.transfer, port1])
       } else running.postMessage(message.message, message.transfer)
-    } else if (message.type === 'serve') server = serveOrivon(message.port, getOrivon(), async (payload, registerChild) => await runSpawnSync(spawn, payload as SpawnSyncRequest, registerChild))
+    } else if (message.type === 'serve') server = serveOrivon(message.port, getOrivon(), async (payload, registerChild) => await runSpawnSync(spawn, payload as SpawnSyncRequest, registerChild), undefined, undefined, hostLocks)
     else end()
   }
   link.addEventListener('close', end)

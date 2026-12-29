@@ -29,6 +29,16 @@ export const SIZE_SECTION = 'orivon.size'
 /** The address of the word in the page `page`. */
 export const wordAt = (page: number): number => page * PAGE
 
+/** Beside it, the pages the memory may have for now, 0 where nobody has said (`memory.grow` past it fails as at the memory's own most). */
+export const MOST_WORD = 4
+
+/** Has the program's own `memory.grow` fail past `pages`; false where the program was not rewritten for it. */
+export function boundMemory (memory: WebAssembly.Memory, page: number | undefined, pages: number): boolean {
+  if (page === undefined) return false
+  Atomics.store(new Int32Array(memory.buffer, wordAt(page) + MOST_WORD, 1), 0, Math.min(Math.floor(pages), 65_536))
+  return true
+}
+
 /** Tells the other threads that the memory has `pages` now. Another may have grown it further meanwhile, and told so. */
 function tell (memory: WebAssembly.Memory, page: number, pages: number): void {
   const word = new Int32Array(memory.buffer, wordAt(page), 1)

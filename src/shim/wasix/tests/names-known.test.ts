@@ -130,7 +130,11 @@ describe('the names of a folder', () => {
     await other.changeRecord('m/a/index.js', { isFile: true, isDirectory: false, size: 8, mtimeMs: 0 }, (record) => ({ ...record, mode: 0o600 }))
     await other.flushRecords()
     // The kernel has to say what that one is from then on, and of the others it is told what it was.
-    await vi.waitFor(() => { expect(vfs.namesIn('/m/a', call, 100)?.names.find(({ name }) => name === 'index.js')).toEqual({ name: 'index.js', stat: undefined }) }, 5000)
+    await vi.waitFor(async () => {
+      // What was seen of a folder is kept for half a second, which a busy computer may have used up by now.
+      await whole(vfs, '/m/a/none')
+      expect(vfs.namesIn('/m/a', call, 100)?.names.find(({ name }) => name === 'index.js')).toEqual({ name: 'index.js', stat: undefined })
+    }, 5000)
     expect(vfs.namesIn('/m/a', call, 100)?.names.find(({ name }) => name === 'empty')).toBeDefined()
     expect(namesTurn.now).not.toBe(told)
     // A folder nobody may look into says nothing of its names, nor does one below it.

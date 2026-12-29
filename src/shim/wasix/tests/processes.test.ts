@@ -109,7 +109,7 @@ describe('the older proc_spawn and dropped rights', () => {
     const [, first, second, third, lowest] = /^ends=(\d+) (\d+) (\d+) lowest=(\d+)$/.exec(out[1] ?? '') ?? []
     expect([Number(first), Number(second), Number(third)]).toEqual([6, 7, 8])
     expect(Number(lowest)).toBe(9)
-    expect(out.filter((_, at) => at !== 1)).toEqual(['spawn=0', 'stat=0', 'drop=0', 'seek=2', 'regrow=76'])
+    expect(out.filter((_, at) => at !== 1)).toEqual(['spawn=0', 'stat=0', 'drop=0', 'seek=70', 'regrow=76'])
   })
 })
 

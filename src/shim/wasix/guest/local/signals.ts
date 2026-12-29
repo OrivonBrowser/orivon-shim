@@ -14,7 +14,7 @@
 
 import { unsigned } from '../../../wasi/memory.js'
 import type { CallName } from '../../abi.js'
-import { unwinding } from '../reentry.js'
+import { stackState, unwinding } from '../reentry.js'
 import type { Guest, ImportFunction, LocalFamily } from '../types.js'
 
 const SIGABRT = 6
@@ -75,6 +75,9 @@ export const signalsFunctions: LocalFamily = (guest: Guest) => {
   /** Changes when a handler without SA_RESTART ran, or stays undefined where the C library does not say. */
   const interrupting = (): unknown => exported('__orivon_interrupted')?.()
   const cancelDue = (): boolean => exported('__orivon_cancel_due')?.() === 1
+  /** What a call says of a handler that unwound out of it (HandlerFrame.goesOn), and what is asked once that has returned. */
+  const counted = (): number | null => (interrupting() as number | undefined) ?? null
+  guest.goesOn = (before) => counted() === before && !cancelDue()
   /** How many handlers have run, as the C library counts them; the signals taken where it does not say. */
   const caught = (): unknown => exported('__orivon_caught')?.() ?? taken
 
@@ -90,8 +93,13 @@ export const signalsFunctions: LocalFamily = (guest: Guest) => {
 
   const restarted = Object.fromEntries(RESTARTED.map((name): [CallName, ImportFunction] => [
     name, (...args: number[]) => {
-      const before = interrupting()
-      return insist(name, args, () => interrupting() === before && !cancelDue())
+      const before = counted()
+      const result = insist(name, args, () => counted() === before && !cancelDue())
+      if (result === INTR && unwinding(guest)) {
+        const frame = stackState(guest).handlers.at(-1)
+        if (frame !== undefined) frame.goesOn = before
+      }
+      return result
     }
   ]))
 

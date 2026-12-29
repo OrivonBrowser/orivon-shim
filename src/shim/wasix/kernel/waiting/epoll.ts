@@ -6,6 +6,7 @@ import { Filetype } from '../../../wasi/memory.js'
 import { E, fail } from '../errno.js'
 import { LOOK, type SharedReads } from '../../shared-reads.js'
 import { Place } from '../placed.js'
+import { DeviceFile } from '../vfs/devices.js'
 import type { OpenFile, Readiness } from '../types.js'
 import { IDLE, KernelFile, RIGHT } from './open-file.js'
 
@@ -90,7 +91,8 @@ export class Epoll extends KernelFile {
   }
 
   add (fd: number, file: OpenFile, events: number, data: EpollData, held: () => boolean): void {
-    if (file.kind === 'file' || file.kind === 'directory') throw fail(E.PERM)
+    // What cannot be polled on Linux: files, folders, and the devices that are always ready, /dev/random apart.
+    if (file.kind === 'file' || file.kind === 'directory' || (file instanceof DeviceFile && !file.pollable)) throw fail(E.PERM)
     if (file === this) throw fail(E.INVAL)
     if (file instanceof Epoll && (file.#reaches(this) || file.#depth() >= DEEPEST)) throw fail(E.LOOP)
     if (this.#interests.size >= this.#sweepAt) {
@@ -107,6 +109,7 @@ export class Epoll extends KernelFile {
       watched.interests.push(interest)
       for (const each of watched.interests) each.listed ||= bitsOf(each, file.readiness()) !== 0
     }
+    interest.listed ||= !(file instanceof Epoll) && bitsOf(interest, file.readiness()) !== 0
     this.#interests.add(interest)
     this.#due.add(interest)
     this.#stir()
@@ -158,7 +161,14 @@ export class Epoll extends KernelFile {
         }
         this.#due.add(interest)
       }
-    } else for (const interest of interests) this.#due.add(interest)
+    } else for (const interest of interests) {
+      // It waits among the others with nothing to tell: its place is that of its arrival, not of when it was added.
+      if (!interest.listed && this.#due.has(interest) && !(file instanceof Epoll) && bitsOf(interest, file.readiness()) !== 0) {
+        interest.listed = true
+        this.#due.delete(interest)
+      }
+      this.#due.add(interest)
+    }
     this.#stir()
   }
 
@@ -247,6 +257,7 @@ export class Epoll extends KernelFile {
       if (!consume) continue
       interest.fresh = false
       interest.reported = { input: now.inputEdge, output: now.outputEdge, state }
+      interest.listed = (interest.events & EPOLL.ET) === 0
       if ((interest.events & EPOLL.ONESHOT) !== 0) interest.disabled = true
       this.#due.delete(interest)
       this.#due.add(interest)
@@ -264,7 +275,8 @@ export function bitsOf ({ events, file }: { readonly events: number, readonly fi
   let bits = 0
   if (now.readable && !hollow) bits |= events & EPOLL.IN
   if (now.writable) bits |= events & EPOLL.OUT
-  if (now.readClosed === true) bits |= events & EPOLL.RDHUP
+  // RDHUP is a socket's: a pipe with no writer left says HUP alone.
+  if (now.readClosed === true && file.kind !== 'pipe') bits |= events & EPOLL.RDHUP
   if (now.priority === true) bits |= events & EPOLL.PRI
   if (now.hangup && !brokenPipe) bits |= EPOLL.HUP
   if (now.error !== 0) bits |= EPOLL.ERR

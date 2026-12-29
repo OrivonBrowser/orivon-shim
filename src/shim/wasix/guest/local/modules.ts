@@ -27,6 +27,7 @@ function runs (slots: readonly number[]): number[] {
 export const modulesFunctions: LocalFamily = (guest: Guest) => ({
   // Writes every record if they all fit, and answers the bytes they take either way.
   dl_modules: (buffer: number, length: number): number => {
+    guest.level()
     const session = librariesOf(guest)
     const table = tableOf(guest)
     const modules = session?.linker.modules() ?? [{ handle: MAIN_HANDLE, path: '', memoryBase: 0, memorySize: 0, tableBase: 1, tableSize: Math.max((table?.length ?? 1) - 1, 0), tlsBase: undefined }]
@@ -50,6 +51,7 @@ export const modulesFunctions: LocalFamily = (guest: Guest) => ({
   },
   // Writes the module's handle and the name's address to `out`, and the name to `name`. Answers 0 for an address in no module.
   dl_address: (address: number, limit: number, out: number, name: number, nameLength: number): number => {
+    guest.level()
     const session = librariesOf(guest)
     const table = tableOf(guest)
     const wanted = address >>> 0
@@ -70,8 +72,17 @@ export const modulesFunctions: LocalFamily = (guest: Guest) => ({
     room[bytes.length] = 0
     return 1
   },
+  // `dlclose`: 0, or -1 for what is no open library. `finalize` is the slot of the C library's function that runs what a library
+  // registered to be run at its end, given the handle.
+  dl_close: (handle: number, finalize: number): number => {
+    if (handle >>> 0 === MAIN_HANDLE) return 0
+    const session = librariesOf(guest)
+    const run = tableOf(guest)?.get(finalize >>> 0) as ((handle: number) => void) | null | undefined
+    return session?.close(handle >>> 0, (library) => { run?.(library) }) === true ? 0 : -1
+  },
   // `dlsym(RTLD_NEXT)`: `caller` is an address in the data of the module that asks.
   dl_next: (caller: number, namePtr: number, nameLength: number, symbolPtr: number): number => {
+    guest.level()
     const session = librariesOf(guest)
     if (session === undefined) return E.NOENT
     const name = guest.memory.string(namePtr, nameLength)
@@ -79,7 +90,7 @@ export const modulesFunctions: LocalFamily = (guest: Guest) => ({
     const next = session.linker.after(asking, name)
     if (next === undefined) return E.NOENT
     try {
-      guest.memory.u32(symbolPtr, session.symbol(next, name, namePtr, nameLength))
+      guest.memory.u32(symbolPtr, session.symbol(next, name))
     } catch (error) {
       if (!(error instanceof LinkError)) throw error
       return E.NOENT

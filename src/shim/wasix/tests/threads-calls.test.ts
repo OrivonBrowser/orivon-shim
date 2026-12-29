@@ -33,7 +33,7 @@ function fake (exports = [{ kind: 'function', name: 'wasi_thread_start' }]): Fak
   const call = {
     memory,
     thread: { tid: 1 },
-    process: { threads: state.threads, program: { info: { exports } } },
+    process: { threads: state.threads, attributes: { affinity: undefined }, program: { info: { exports } } },
     kernel: {
       startThread: (_process: unknown, entry: unknown) => {
         if (state.full) throw new PathError(E.AGAIN)

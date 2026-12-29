@@ -66,10 +66,11 @@ export const NULL_PAGE = 1024
 
 /**
  * Where the frames of a thread's stack may go. A thread's start struct names its stack; the first stack lies between the
- * data and the stack pointer's first value, and below the data when the program puts its stack first.
+ * data and the stack pointer's first value, and below the data when the program puts its stack first. `left` is where that
+ * stack stopped, when a handler runs on another: the pointer then says nothing of where the thread's own lies.
  */
-export function stackRoom (instance: WebAssembly.Instance, memory: GuestMemory, entry: Entry, linked?: LinkedStack): StackRoom {
-  const pointer = linked === undefined ? globalValue(instance, '__stack_pointer') ?? 0 : Number(linked.pointer.value) >>> 0
+export function stackRoom (instance: WebAssembly.Instance, memory: GuestMemory, entry: Entry, linked?: LinkedStack, left = 0): StackRoom {
+  const pointer = left !== 0 ? left : linked === undefined ? globalValue(instance, '__stack_pointer') ?? 0 : Number(linked.pointer.value) >>> 0
   let started = entry
   while (started.kind === 'rewind') started = started.entry
   if (started.kind === 'thread') {

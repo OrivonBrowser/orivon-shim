@@ -8,6 +8,7 @@ import { PathError } from '../../../wasi/fds.js'
 import { holdUntilReady } from '../early-signals.js'
 import { giveBack, lend } from '../lend.js'
 import { callerSignals, processSignals, threadSignals } from '../signal-state.js'
+import { catches } from '../signals.js'
 import type { Entry } from '../../messages.js'
 import { live } from '../call.js'
 import { E } from '../errno.js'
@@ -71,7 +72,7 @@ export function inheritSignals (call: Call, child: Process): void {
 
 /** A child with copies of the descriptors, folder, environment and ignored signals of the process that makes it. */
 function startChild (call: Call, start: { memory: WebAssembly.Memory, entry?: Entry, threadless?: boolean, prepare?: ((child: Process) => void) | undefined }): Process {
-  const { process, kernel } = call
+  const { process, kernel, thread } = call
   const fds = call.fds.copy()
   try {
     const child = kernel.startProcess({
@@ -82,8 +83,8 @@ function startChild (call: Call, start: { memory: WebAssembly.Memory, entry?: En
       fds,
       parent: process,
       ignoredSignals: process.signals.ignored,
-      // A borrowing child has no thread to give them to.
-      libraries: start.memory === process.rawMemory ? undefined : process.libraries,
+      // A borrowing child has no thread to give them to, and one that it forks has those of the thread it borrows.
+      libraries: start.memory === process.rawMemory ? undefined : thread.process.libraries,
       ...start,
       prepare: (made) => {
         inheritSignals(call, made)
@@ -104,11 +105,10 @@ function startChild (call: Call, start: { memory: WebAssembly.Memory, entry?: En
 /** vfork: the child shares the parent's memory, and the caller's thread answers as it until it leaves. */
 function borrow (call: Call, pidAt: number): number {
   const { thread, process } = call
-  if (thread.borrowed !== undefined) return Errno.NOTSUP
   call.memory.u32(pidAt, 0)
   const child = startChild(call, { memory: process.rawMemory, threadless: true })
   call.memory.u32(pidAt, child.pid)
-  if (process.signals.handled) holdUntilReady(child, true)
+  if (catches(process)) holdUntilReady(child, true)
   lend(call.kernel, thread, child)
   // A child with no thread of its own ends with the program that lends it one.
   const gone = (): void => { call.kernel.endProcess(child, PARENT_ENDED) }
@@ -149,7 +149,8 @@ export const forkCalls: CallFamily = {
     return Errno.SUCCESS
   },
 
-  // Only the calling thread goes on in the child: the others' stacks are copied with the memory and never run.
+  // Only the calling thread goes on in the child: the others' stacks are copied with the memory and never run. A vfork child
+  // may ask too: its number, folder and descriptors are its own, and what belongs to the memory is its parent's.
   $fork_copy: async (call, pidAt: number, from: number, length: number) => {
     const { process, thread } = call
     const saved = call.memory.bytes(from, length).slice()
@@ -157,12 +158,14 @@ export const forkCalls: CallFamily = {
     call.memory.u32(pidAt, 0)
     // Held before the child runs: its first call may be the registration that ends the holding.
     const prepare = (made: Process): void => {
-      if (process.signals.handled) holdUntilReady(made, false)
-      mappingsFor(call.kernel).fork(process, made)
-      process.followed?.fork(made, made.memory)
-      forkLibraries(process, made)
+      if (catches(process)) holdUntilReady(made, false)
+      const owner = thread.process
+      mappingsFor(call.kernel).fork(owner, made)
+      if (process !== owner) mappingsFor(call.kernel).fork(process, made)
+      owner.followed?.fork(made, made.memory)
+      forkLibraries(owner, made)
     }
-    const memory = await call.kernel.withMemory(() => copyMemory(call, process.program, process.rawMemory))
+    const memory = await call.kernel.withMemory(() => copyMemory(call, process.program, process.rawMemory), process.rawMemory.buffer.byteLength / PAGE)
     live(call)
     const child = startChild(call, { memory, entry: childEntry(thread.entry, saved), prepare })
     call.memory.u32(pidAt, child.pid)

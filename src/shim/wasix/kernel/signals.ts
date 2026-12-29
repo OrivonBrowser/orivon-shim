@@ -12,7 +12,7 @@ import { heldUntilReady } from './early-signals.js'
 import { stirSignalFiles } from './events/signal-file.js'
 import { RLIMIT } from './jobs/attributes.js'
 import { jobOf } from './jobs/groups.js'
-import { isLent } from './lend.js'
+import { isLent, lendsOn } from './lend.js'
 import type { KernelProcess } from './process.js'
 import { QUIET_SIGNALS, SIGSTOP, STOP_SIGNALS } from './jobs/state.js'
 import { isBlocked, isHandled, isIgnored, resume, SIGCONT, stop, hasStopped } from './jobs/stop.js'
@@ -142,7 +142,7 @@ function endsAtOnce (process: Process, signal: number, thread: Thread | undefine
 }
 
 /** A child of a program that handles signals catches them before it has said so itself. */
-const catches = (process: Process): boolean => process.signals.handled || processSignals(process).early !== undefined
+export const catches = (process: Process): boolean => process.signals.handled || processSignals(process).early !== undefined
 
 /** Whether the signal's own action leaves nothing to tell the program, which the kernel has then done itself. */
 function actedAlone (kernel: Kernel, process: Process, signal: number): boolean {
@@ -232,7 +232,7 @@ export function deliver (kernel: Kernel, process: Process, signal: number, threa
 // is sent to the parent meanwhile waits, as it does under Linux, until the parent has its own state back (lend.ts).
 const held = new WeakMap<Process, Array<() => void>>()
 
-const lends = (process: Process): boolean => [...process.threads.values()].some(isLent)
+const lends = (process: Process): boolean => lendsOn(process) || [...process.threads.values()].some(isLent)
 
 /** Delivers what waited while `process` lent its thread; the C library says when it has taken its state back. */
 export function deliverHeld (process: Process): void {
@@ -262,6 +262,13 @@ function takeBack (kernel: Kernel, thread: Thread, signal: number): void {
   for (const info of sent) enqueue(own.queue, info)
   process.changed()
   stirSignalFiles(kernel, signal)
+}
+
+/** Drops what is queued, for the process or one of its threads, of the signals `ignored` names. */
+export function discardPending (process: Process, ignored: (signal: number) => boolean): void {
+  for (const queue of [processSignals(process).queue, ...[...process.threads.values()].map((thread) => threadSignals(thread).queue)]) {
+    for (let i = queue.length - 1; i >= 0; i--) if (ignored((queue[i] as { signal: number }).signal)) queue.splice(i, 1)
+  }
 }
 
 /** A thread has ended: what was sent to the whole process and marked on it goes to another, as it stays pending on Linux. */

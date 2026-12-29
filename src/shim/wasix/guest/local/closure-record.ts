@@ -3,13 +3,14 @@
 
 import { Flag } from '../../channel.js'
 import type { AnyCallName } from '../../abi.js'
-import type { LinkEntry } from '../dynamic/log.js'
+import { entriesOf, type LinkEntry } from '../dynamic/log.js'
 import type { Guest } from '../types.js'
 import type { ScalarKind } from '../wasm-writer.js'
 import { tableOf } from './functions.js'
 import { VALUE_TYPES } from './value-types.js'
 
 const decoder = new TextDecoder()
+const encoder = new TextEncoder()
 
 export class ClosureRecord {
   readonly #guest: Guest
@@ -46,7 +47,7 @@ export class ClosureRecord {
 
   #apply (entries: readonly LinkEntry[]): void {
     for (const entry of entries) {
-      if (entry.op === 'slots') this.#owed += entry.count
+      if (entry.op === 'slots') this.#owed = Math.max(this.#owed, entry.base + entry.count - (tableOf(this.#guest)?.length ?? 0))
       else if (entry.op === 'closure') {
         this.reach(entry.slot + 1)
         this.#guest.onClosure?.(entry.slot, {
@@ -55,13 +56,14 @@ export class ClosureRecord {
           parameters: entry.parameters.map((code) => VALUE_TYPES[code] as ScalarKind),
           results: entry.results.map((code) => VALUE_TYPES[code] as ScalarKind)
         })
-      } else if (entry.op === 'free') this.#guest.onClosureFree?.(entry.slot)
+      } else if (entry.op === 'clear') this.#guest.onClosuresClear?.(entry.slots)
+      else if (entry.op === 'free') this.#guest.onClosureFree?.(entry.slot)
       else if (entry.op !== 'nothing') {
         // A library's slots come after all that were reserved before it.
         this.reach(Infinity)
         this.#guest.onLibrary?.(entry)
       }
-      this.#applied++
+      this.#applied += entriesOf(entry)
     }
   }
 
@@ -102,7 +104,7 @@ export class ClosureRecord {
       } catch (error) {
         if (!(error instanceof RangeError)) throw error
       }
-      if (base !== undefined) this.entry('$dl_slots', count)
+      if (base !== undefined) this.entry('$dl_slots', base, count)
       return base
     })
   }
@@ -111,12 +113,25 @@ export class ClosureRecord {
     return this.locked(() => this.entry(name, ...args))
   }
 
-  /** Records a change this thread already made, once every other thread that runs has repeated it. */
+  /** Closure slots this thread gives up; how long the record is with that. */
+  clear (slots: readonly number[]): number {
+    return this.locked(() => {
+      const errno = this.#guest.channel.tell('$dl_clear', encoder.encode(JSON.stringify(slots)))
+      this.#guest.attend()
+      if (errno === 0) this.#applied++
+      return this.#applied
+    })
+  }
+
+  /** Records a change this thread already made, for every other thread to repeat. */
   entry (name: AnyCallName, ...args: number[]): number {
     const errno = this.#guest.call(name, ...args)
     if (errno === 0) this.#applied++
     return errno
   }
+
+  /** An entry this thread recorded without `entry`. */
+  did (): void { this.#applied++ }
 
   /** Runs `work` while no other thread changes the record, with this thread level with it. */
   locked<T> (work: () => T): T {

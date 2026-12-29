@@ -4,7 +4,8 @@
 import { Buffer } from 'buffer'
 import type { ChildProcess } from '../child-process/child.js'
 import type { FromWorker, ToWorker, WorkerLike } from '../worker/protocol.js'
-import type { Input } from './pipe.js'
+import { signalName } from '../wasix/signal-names.js'
+import type { Input, Left } from './pipe.js'
 
 /** Starts one program of the app, or `node`, without a shell. */
 export type ProgramStarter = (name: string, args: readonly string[], options: { cwd: string, env: Record<string, string> }) => ChildProcess
@@ -34,6 +35,9 @@ export function shellWorker (request: ShellRequest, startProgram: ProgramStarter
   let reading = false
   let ended = false
   let exited = false
+  /** What the line left running. */
+  const left = new Set<Left>()
+  let held = true
   let sink: Sink | undefined
   let finished: ((input: Uint8Array) => void) | undefined
   const post = (message: FromWorker): void => {
@@ -55,10 +59,24 @@ export function shellWorker (request: ShellRequest, startProgram: ProgramStarter
         ended = true
         sink?.end()
         finished?.(Buffer.concat(chunks))
-      }
+      } else if (message.type === 'signal' && exited) for (const one of [...left]) one.kill(signalName(message.signal))
     },
     // After the exit, what still runs is a job with its output sent elsewhere, which goes on.
-    terminate (): void { if (!exited) controller.abort() }
+    terminate (): void {
+      if (exited) return
+      controller.abort()
+      for (const one of [...left]) one.kill('SIGKILL')
+    }
+  }
+  /** The end of the output once nothing left holds it, and of the line once nothing is left. */
+  const told = (): void => {
+    if (!exited) return
+    if (held && ![...left].some((one) => one.holds)) {
+      held = false
+      post({ type: 'output-end', stream: 'stdout' })
+      post({ type: 'output-end', stream: 'stderr' })
+    }
+    if (left.size === 0) post({ type: 'gone' })
   }
   const run = async (): Promise<void> => {
     post({ type: 'started' })
@@ -76,10 +94,15 @@ export function shellWorker (request: ShellRequest, startProgram: ProgramStarter
         if (ended) next.end()
       },
       signal: controller.signal,
+      leave: (one) => {
+        left.add(one)
+        void one.done.catch(() => {}).then(() => { left.delete(one); told() })
+      },
       startProgram
     })
     exited = true
-    post({ type: 'exit', ...status })
+    post({ type: 'exit', ...status, ...(left.size > 0 ? { orphans: true as const, heard: true as const } : {}) })
+    if (left.size > 0) told()
   }
   // After attach() has set onmessage and sent what was written before the worker existed.
   queueMicrotask(() => {

@@ -3,9 +3,10 @@
 
 import { castHint } from '../call-casts.js'
 import type { Entry, FromGuest, Run, RunMessage } from '../messages.js'
+import { withNames } from '../export-table.js'
 import { infoOfThread } from '../module-info.js'
 import { Flag } from '../channel.js'
-import { armCasts } from './casts.js'
+import { armCasts, levelledBy } from './casts.js'
 import { crashed } from './crash.js'
 import { instantiateDynamic } from './dynamic/index.js'
 import { invokesOf, uncaught } from './exceptions.js'
@@ -14,8 +15,11 @@ import { createLink, importObject } from './link.js'
 import { closureRecordOf, growsTable } from './local/closure-record.js'
 import { readyForLibraries } from './local/static-libraries.js'
 import { placeStaticExports } from './local/static-symbols.js'
+import { madeContexts } from './local/contexts.js'
+import { keptStacks } from './local/kept-stacks.js'
 import { tableOf } from './local/functions.js'
-import { armPreemption, LeftStack } from './local/preempt.js'
+import { armPreemption, enterAlone, LeftStack } from './local/preempt.js'
+import { stackState } from './reentry.js'
 import type { Guest } from './types.js'
 import { stamp } from '../stamp.js'
 
@@ -33,7 +37,7 @@ function entryCall (guest: Guest, entry: Entry): { readonly fn: EntryFunction, r
 }
 
 /** True when the program switches between stacks, which needs its entry entered through `WebAssembly.promising`. */
-function usesContexts (run: Run): boolean {
+function usesContexts (run: Pick<RunMessage, 'info'>): boolean {
   return run.info.imports.some((entry) => entry.kind === 'function' && entry.name.startsWith('context_'))
 }
 
@@ -55,7 +59,7 @@ async function runToEnd (guest: Guest, tell: Parameters<typeof crashed>[2]): Pro
   guest.onPlaced = invokes.bind
   const link = createLink(guest, invokes)
   guest.instance = run.info.dynamic === undefined
-    ? new wasm.Instance(run.module, importObject(guest, link))
+    ? withNames(new wasm.Instance(run.module, importObject(guest, link)), run.info)
     : await instantiateDynamic(guest, link)
   if (run.info.dynamic === undefined) {
     // Before the record: its slots come after these in every thread, in those that ran when they were reserved too.
@@ -64,6 +68,7 @@ async function runToEnd (guest: Guest, tell: Parameters<typeof crashed>[2]): Pro
     if (growsTable(guest)) closureRecordOf(guest).start(run.record)
   }
   invokes.bind()
+  levelledBy(tableOf(guest), guest.level)
   if (run.info.dynamic === undefined) armCasts(wasm, run.module, guest.instance, tableOf(guest))
   if (staged) stamp(`thread ${String(run.tid)} starts`)
   const elsewhere = run.entry.kind === 'rewind' ? guest.onRewind?.(run.entry) : undefined
@@ -77,11 +82,16 @@ async function runToEnd (guest: Guest, tell: Parameters<typeof crashed>[2]): Pro
   await elsewhere?.()
   for (;;) {
     armPreemption(guest)
+    const state = stackState(guest)
+    // A child whose stack is moved to one that ends at the thread's entry has left the handler it was forked in.
+    if (state.alone !== undefined && state.bottom !== state.alone.id) { state.alone = undefined; state.loops = [] }
     try {
-      await next.enter(...next.args)
+      if (state.alone !== undefined) enterAlone(guest, state.alone)
+      else await next.enter(...next.args)
     } catch (error) {
       const nobody = uncaught(guest, error)
       if (nobody !== undefined) {
+        state.bottom = 0
         // Entered like the program's own function: what it unwinds (a handler of SIGABRT) comes back here.
         next = { enter: suspendable(nobody.fn), args: nobody.args }
         continue
@@ -108,13 +118,20 @@ const hasLeft = (guest: Guest | undefined): boolean => guest?.left === true
 export async function runGuest (message: RunMessage, post: (message: FromGuest) => void, wasm: typeof WebAssembly): Promise<void> {
   let trap: { message: string, stack: string, signal?: number } | undefined
   let guest: Guest | undefined
+  const waits = usesContexts(message)
+  keptStacks.countIn(message.tab, message.stacks)
+  if (waits) keptStacks.enters()
   const tell: Parameters<typeof crashed>[2] = (fault) => { post({ type: 'fault', ...fault }) }
   try {
     // Inside: a guest that cannot be made (no memory) still has to say so, or its thread never ends.
-    const run: Run = { ...message, info: infoOfThread(message.info) }
+    const run: Run = { ...message, info: infoOfThread(message.info), libraries: message.libraries.map((library) => ({ ...library, info: infoOfThread(library.info) })) }
     guest = createGuest(run, run.ringByMessage === true ? () => { post({ type: 'call' }) } : () => {}, wasm)
     // A program may be over before a thread it started has a Worker: to make its instance would hold up those that go on.
-    if ((guest.channel.flags & Flag.END) !== 0) { post({ type: 'idle', unused: true }); return }
+    if ((guest.channel.flags & Flag.END) !== 0) {
+      if (waits) keptStacks.left()
+      post({ type: 'idle', unused: true })
+      return
+    }
     await runToEnd(guest, tell)
   } catch (error) {
     if (guest?.left !== true) {
@@ -132,5 +149,7 @@ export async function runGuest (message: RunMessage, post: (message: FromGuest) 
       if (hasLeft(guest)) trap = undefined
     }
   }
+  if (guest !== undefined) madeContexts(guest)?.leave()
+  if (waits) keptStacks.left()
   post(trap === undefined ? { type: 'idle' } : { type: 'idle', trap })
 }

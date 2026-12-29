@@ -118,6 +118,13 @@ describe.skipIf(!hasJspi)('runSpawn', () => {
     expect(parent.posts.at(-1)).toEqual({ type: 'exit', code: 5, signal: null })
   })
 
+  it('makes the tmpdir it was told of in $TMPDIR, as Node\'s always exists', async () => {
+    const parent = fakeParent()
+    const start = await spawnStart(failingProgram('', 0))
+    await runSpawn({ ...start, env: { TMPDIR: '/orivon/app/tmp' } }, parent, jspiWebAssembly)
+    expect((await disk?.orivon.fs.stat('tmp'))?.isDirectory).toBe(true)
+  })
+
   it('passes a program\'s own exit code and stderr through', async () => {
     const parent = fakeParent()
     await runSpawn(await spawnStart(failingProgram('bad input\n', 3)), parent, jspiWebAssembly)
@@ -126,9 +133,12 @@ describe.skipIf(!hasJspi)('runSpawn', () => {
   })
 
   it('reports a trap as a crash, SIGABRT with no exit code, as Node reports a crashed child', async () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const parent = fakeParent()
     await runSpawn(await spawnStart(trappingProgram()), parent, jspiWebAssembly)
-    expect(output(parent, 'stderr')).toMatch(/unreachable/)
+    expect(output(parent, 'stderr')).toBe('')
+    expect(warned).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/ended by SIGABRT after: .*unreachable/))
+    warned.mockRestore()
     expect(parent.posts.at(-1)).toEqual({ type: 'exit', code: null, signal: 'SIGABRT' })
   })
 

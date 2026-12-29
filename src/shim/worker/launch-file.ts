@@ -2,6 +2,7 @@
 // bundle (the plugin writes them), and the bundle holds only where they are, so a page that starts no child loads
 // neither. A Worker takes its script's address as it takes a blob:, and `worker-src 'self'` allows it.
 
+import { endsWhenOver } from './end-later.js'
 import { RUNTIME_FILE, WASIX_RUNTIME_FILE, WASIX_WINDOW_RUNTIME_FILE } from 'orivon-shim-worker-files'
 
 /** Where this bundle's own script was loaded from: the plugin injects it. */
@@ -18,7 +19,7 @@ export function childWorkerUrl (): string {
 
 export function createChildWorker (name: string, wasix = false, window = false): Worker {
   const address = addressOf(!wasix ? RUNTIME_FILE : window ? WASIX_WINDOW_RUNTIME_FILE : WASIX_RUNTIME_FILE)
-  const worker = new Worker(address, { type: 'module', name })
+  const worker = endsWhenOver(new Worker(address, { type: 'module', name }))
   // A script that does not load is an `error` with no message. This listener comes before any handler of the child's,
   // and gives the event the reason they report.
   worker.addEventListener('error', (event) => {

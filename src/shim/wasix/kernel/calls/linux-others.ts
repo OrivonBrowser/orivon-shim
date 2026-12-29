@@ -31,11 +31,21 @@ const ADJ_SINGLESHOT = 0x0001
 const ADJ_READONLY = 0x2000
 const ADJ_ADJTIME = 0x8000
 
+const TIMEX_SIZE = 144
+/** The clocks Linux knows and cannot adjust answer EOPNOTSUPP, any other number EINVAL. */
+const CLOCKS = 12
+
 /** `struct timex`: reading answers a clock that is not disciplined; setting is refused. */
 function adjtime (call: Call, at: number): number {
   const modes = call.memory.readU32(at)
   if ((modes & ADJ_ADJTIME) !== 0 && (modes & ADJ_SINGLESHOT) === 0) return -E.INVAL
   if (modes !== 0 && ((modes & ADJ_ADJTIME) === 0 || (modes & ADJ_READONLY) === 0)) return -E.PERM
+  // `struct timex` of this C library: the reading of an undisciplined clock, as Linux fills it (`STA_UNSYNC`).
+  const now = BigInt(Date.now())
+  call.memory.bytes(at + 4, TIMEX_SIZE - 4).fill(0)
+  for (const [offset, value] of [[12, 16_000_000], [16, 16_000_000], [20, 0x40], [24, 2], [28, 1], [32, 32_768_000], [56, 10_000]] as const) call.memory.u32(at + offset, value)
+  call.memory.u64(at + 40, now / 1000n)
+  call.memory.u64(at + 48, now % 1000n * 1000n)
   // TIME_ERROR, which is what an unsynchronised clock answers.
   return 5
 }
@@ -80,7 +90,7 @@ export const linuxOtherCalls: LinuxCalls = {
   },
   92: (call, persona) => personality(call, pointer(persona)),
   171: (call, at) => adjtime(call, pointer(at)),
-  266: (call, clock, at) => int(clock) === 0 ? adjtime(call, pointer(at)) : -E.INVAL,
+  266: (call, clock, at) => int(clock) === 0 ? adjtime(call, pointer(at)) : int(clock) > 0 && int(clock) < CLOCKS ? -E.NOTSUP : -E.INVAL,
   268: (call, fd) => { call.fds.need(int(fd)); return -E.INVAL },
   270: ownMemory(false),
   271: ownMemory(true),

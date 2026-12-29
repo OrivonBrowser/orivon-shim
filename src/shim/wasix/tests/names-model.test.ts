@@ -12,10 +12,10 @@ import { difference, here, type Model, onLinux } from './support/names-model.js'
 const TURNS = 60
 /** SHA-256 of the two logs one after the other, by seed, as Linux writes them: of a program and its child, and of two programs. */
 const LINUX: Readonly<Record<string, readonly [string, string]>> = {
-  2: ['af8cebdd1cb2bb7f9cb4eada9d087d96cce9ec90aaea4372ec7231c883d5ebc1', '03a76291490de2ba4ba85726be1278a93b37feaf31fca7d07bdefbc4384b05ae'],
-  9: ['4af0646e36e9ddf13682277230b788886443c5b1a97e383383c168b1df377b8a', '5df6eb84fa5a82cea929673e74d48b65f22a6eabbc3e225d3cce4100c6116a84'],
-  27: ['bd570d348eecab39378545af1256861b64ea95d24889550b231ba1b7ca98bbdb', '73446822cc50f57e039ef9b209ebacf2916a3ec267140085629a639d406e03bc'],
-  159: ['c68e1621b07bb83905f384a165e749cf558da59774c8a421a3535cecb6300e48', '7440d4aa1aabfe6d4efbd65647f32e76f7b7fc86b58fa0fe2a44b5eefb0f7807']
+  2: ['e449104d2b8603649a2d2cdac6f91447ab7eb90e4d86775cb5ad526f13bda8ca', '03a76291490de2ba4ba85726be1278a93b37feaf31fca7d07bdefbc4384b05ae'],
+  9: ['10afd5702309c4012911ada1bf3270d14ea554d03136b6425651de002b93c2d3', '5df6eb84fa5a82cea929673e74d48b65f22a6eabbc3e225d3cce4100c6116a84'],
+  27: ['15887fc8dadfdc2fc2bdbb7ad39d8283697f45a5f9ff852dfe545256b8d93727', '73446822cc50f57e039ef9b209ebacf2916a3ec267140085629a639d406e03bc'],
+  159: ['cdb3c017633dd7e77bb25f7e2ffce84b4c24c7940b84f975c2de7acd210426c5', '7440d4aa1aabfe6d4efbd65647f32e76f7b7fc86b58fa0fe2a44b5eefb0f7807']
 }
 const seeds = process.env['NAMES_SEEDS']?.split(',').flatMap((each) => { const [from, to = from] = each.split('-'); return Array.from({ length: Number(to) - Number(from) + 1 }, (_, n) => String(Number(from) + n)) }) ?? Object.keys(LINUX)
 const native = process.env['NAMES_MODEL']

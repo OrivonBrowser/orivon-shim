@@ -38,7 +38,13 @@ export interface LinkEntry {
 }
 
 /** What the store asks of orivon.fs, its lock and the root's index included. A host that names an fs of its own has all of it. */
-export type StoreFs = Pick<Orivon['fs'], 'open' | 'stat' | 'readdir' | 'readFile' | 'writeFile' | 'mkdir' | 'rm' | 'rename'> & Partial<Serves>
+export type StoreFs = Pick<Orivon['fs'], 'open' | 'stat' | 'readdir' | 'readFile' | 'writeFile' | 'mkdir' | 'rm' | 'rename'> & Partial<Serves> & Holds
+
+/** What a host that remembers what it read has of a small file, and what it is told of one. */
+export interface Holds {
+  readonly held?: (path: string) => Uint8Array | undefined
+  readonly hold?: (path: string, data: Uint8Array) => void
+}
 
 /** An fs that has files of the site's beside the app's own (worker/served-files-fs.ts): what it has at a path, which is never a link and never moved, whatever the store says of the app's file there. */
 export interface Serves {

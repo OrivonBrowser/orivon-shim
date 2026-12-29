@@ -15,7 +15,8 @@ additions says why this package). Durable: WebAssembly and the synchronous file 
 | `vfs.ts`, `files.ts`, `buffered-file.ts` | The SQLite VFS over the app's files, and the calls it makes |
 | `page-database-files.ts` | The files of a page's main thread (section On the page) |
 | `held.ts`, `held-esm.ts` | The engine's load, put before a program by the plugin |
-| `database-file.ts`, `lock-folder.ts`, `lock-timing.ts` | One database's shared handle and lock states, the lock folder between threads, and its times |
+| `database-file.ts`, `lock-times.ts`, `lock-timing.ts` | One database's shared handle and lock states, and the lock folder's times |
+| `lock-protocol.ts`, `lock-folder.ts`, `realm-lock.ts` | The lock folder between realms, written once for a realm whose file calls block and for the kernel of the site's programs; its use by the first; the names realms go by |
 | `database.ts`, `statement.ts` | `DatabaseSync`, `StatementSync` |
 | `errors.ts`, `constants.ts`, `index.ts` | Node's error shapes, `sqlite.constants`, the module |
 | `functions.ts` | Scalar SQL functions written in JavaScript: how values cross, and how an exception fails the call |
@@ -207,7 +208,7 @@ and exclusive states among themselves ([`database-file.ts`](database-file.ts)), 
 ([`tests/connections.test.ts`](tests/connections.test.ts)).
 
 **Between realms** (the page, threads, forked children) the same states live in the folder `<database>.lock`
-([`lock-folder.ts`](lock-folder.ts)). The protocol, for a page with or without the helper, a thread and a child alike:
+([`lock-protocol.ts`](lock-protocol.ts)). The protocol, for a page with or without the helper, a thread and a child alike:
 
 1. Each realm has a mark there, which only it writes: a thread's or a child's is a byte (`s-<name>`), a page's a folder
    (`p-<name>`, holding `1` while it reads), since a page's whole-file write would make again a mark another realm cleared.
@@ -235,6 +236,24 @@ program started again. [`tests/realm-stress.test.ts`](tests/realm-stress.test.ts
 two threads and two child processes write and read one database, killed at random, and
 [`tests/lock-stress.test.ts`](tests/lock-stress.test.ts) four reading threads and a writing one, on this module and on Node's
 (`STRESS_MS` sets the length of both).
+
+**Programs.** A program with SQLite of its own (a WASIX one, [`../wasix/`](../wasix/README.md)) locks bytes of the database file and
+of its `-shm`. The kernel it runs on follows the same protocol, one realm for all the programs it holds
+([`../wasix/kernel/database/`](../wasix/kernel/database/)), so either side keeps out what it keeps out on Linux, and sees
+what the other committed:
+
+- A lock of the shared bytes is the realm's mark, of the reserved byte `w` with RESERVED, of the pending byte `w`, and of all
+  the shared bytes for writing PENDING with no mark left. The folder has it before the program is granted the lock, and has
+  let it go before the unlock is answered.
+- In write-ahead mode the bytes of `-shm` stand for it: a read mark for the realm's mark, the writer's and the checkpointer's
+  for `w`, the first read mark for writing, or all the others, for PENDING. The index in `-shm` is the programs' own. Where
+  another realm wrote the log since, it is made void before the read lock is granted: SQLite compares it then, and reads the
+  log again. A program that starts the log anew has its file emptied before other realms may read.
+- The mark and `w` stay for up to 20 ms after they were last looked at or taken, so that a program that reads or commits without pause
+  asks the folder fifty times a second. A realm that finds `w` held with nothing written waits for it, 0.1 s at most.
+- A kernel that ended is known by a lock of its name, which another kernel asks for; a realm of `node:sqlite` in another
+  partition of the browser goes by the mark's age.
+- A program that locks any other bytes, or the file with `flock`, meets other programs only.
 
 What differs from Node:
 
@@ -316,8 +335,8 @@ holds the numbers):
 |---|---|---|
 | A `SELECT` on a warm cache | 4: the thread's byte (twice), `state`, the change counter | 0 |
 | A `SELECT` on a cold cache | 7 | 0 |
-| One committed `INSERT` (autocommit, default settings) | 20 | 5: `w` taken and given back, `readdir`, open and `rm` of the journal |
-| The same in write-ahead mode | 11 | 2: `w` taken and given back |
+| One committed `INSERT` (autocommit, default settings) | 18 | 5: `w` taken and given back, `readdir`, open and `rm` of the journal |
+| The same in write-ahead mode | 10 | 2: `w` taken and given back |
 | A `SELECT` on a warm cache in write-ahead mode | 3, and after another realm's commit the log, 256 KiB at a time | 0 |
 
 Calls that name a path draw on a much smaller budget of the host's (100 a second after a burst of 200), so a thread

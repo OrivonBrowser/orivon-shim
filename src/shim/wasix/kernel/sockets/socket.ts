@@ -1,6 +1,7 @@
 // What every socket the kernel makes is: an open file with readiness, options and one pending error, and the calls a
 // TCP or a UDP socket answers. A call a socket cannot make fails as POSIX says for that kind of socket.
 
+import { anonymousInode } from '../anonymous.js'
 import { writeInPieces } from '../pieces.js'
 import type { Filestat } from '../../../wasi/memory.js'
 import type { Call, Caller, OpenFile, Readiness, Waitable } from '../types.js'
@@ -176,7 +177,7 @@ export abstract class Socket implements OpenFile {
   }
 
   async stat (_call: Call): Promise<Filestat> {
-    return { ino: 0n, filetype: this.filetype, size: 0n, mtimNs: 0n }
+    return { ino: anonymousInode(this), filetype: this.filetype, size: 0n, mtimNs: 0n }
   }
 
   /** The option a program reads that is state rather than a setting. */

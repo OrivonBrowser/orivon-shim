@@ -20,7 +20,7 @@ vi.mock('../../worker/launch-wasix.js', async (original) => ({
 beforeAll(setUpSite, 60_000)
 afterAll(removeSite)
 beforeEach(async () => { await openPage() })
-/** The Worker of a program that is over closes itself, and the page ends it a second later (../../worker/end-later.ts). */
+/** The Worker of a program that is over closes itself, and the page ends one that does not (../../worker/end-later.ts). */
 const noneLeft = async (): Promise<void> => { await vi.waitFor(() => { expect(live).toBe(0) }, 10_000) }
 afterEach(async () => {
   await noneLeft()

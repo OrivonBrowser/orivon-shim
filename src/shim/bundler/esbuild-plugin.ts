@@ -28,7 +28,8 @@ import { registerNodeDefaultExport } from './node-default-export.ts'
 import { registerSourcePass } from './source-pass.ts'
 import { compiledAhead } from './precompiled.ts'
 import { escapeFilter, exactly, registerBareHooks } from './resolve-filters.ts'
-import { registerSyncHold } from './sync-agent.ts'
+import { needsOf, registerSyncHold } from './sync-agent.ts'
+import { adapted, helperFiles, withEnvironment } from './other-builds.ts'
 import { registerWorkerRuntimeFile } from './worker-runtime-file.ts'
 import { listPackaged, holdsChildProcess } from './packaged-programs.ts'
 import { replacedPackages } from './replace.ts'
@@ -505,6 +506,38 @@ export function startsPrograms (file: string): boolean {
   return holdsChildProcess(file)
 }
 
+/** The files a site that starts programs, or reads large files at once, serves at its root: the page's helper, what it runs a child with, and `node`. */
+export function siteHelpers (project: string): readonly { readonly name: string, readonly path: string }[] {
+  return helperFiles(PACKAGE_ROOT, project)
+}
+
+/** What a site's program needs before its first line (sync-agent.ts, `needsOf`); undefined where it needs nothing. */
+export async function siteNeeds (entry: string, follow: (specifier: string, file: string) => Promise<string | undefined>, given: (file: string) => string | undefined = () => undefined): Promise<{ readonly need: 'always' | 'large' | 'none', readonly spare: boolean, readonly database: boolean, readonly looks: boolean, readonly runsChild: boolean } | undefined> {
+  return await needsOf(entry, async (specifier, file) => {
+    const path = await follow(specifier, file)
+    return path === undefined || !existsSync(path) || isOwnFile(realpathSync(path)) ? undefined : path
+  }, given)
+}
+
+/** True for a file of this package, in a checkout or installed, or of a package it stands on. */
+function isOwnFile (file: string): boolean {
+  return /[\\/]node_modules[\\/]orivon-shim[\\/]/.test(file) || isShimTree(file)
+}
+
+/**
+ * A file of a site with its own name in the place of `__dirname`, `import.meta.filename` and the like, and the scripts it
+ * starts as a child or a thread registered at the address the expression `address` answers has (other-builds.ts).
+ * Undefined where the file asks for neither.
+ */
+export function adaptSource (source: string, file: string, root: string, address: (script: { readonly file: string, readonly output: string, readonly served: readonly string[] }) => string | undefined): string | undefined {
+  return isOwnFile(file) ? undefined : adapted(source, file, root, TABLE.virtualRoot, address)
+}
+
+/** For `orivon-shim/vite`: a file whose `process.env` is read as it runs (other-builds.ts). */
+export function liveEnvironment (source: string): string {
+  return withEnvironment(source)
+}
+
 // What `orivon-shim/vite` and `orivon-shim/webpack` (vite.js, webpack.js) rewrite a module with.
 export function carryMapped (source: string, options: { readonly carrier: string, readonly scripts?: 'require', readonly mappings?: string | undefined }): { readonly code: string, readonly mappings: string } | undefined {
   return mapped(source, options)
@@ -645,6 +678,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       registerSyncHold(build, {
         shared: options.modules === 'shared',
         skip: options.role === 'preload' || options.role === 'process',
+        child: options.shared !== undefined,
         isShimTree,
         apart,
         // The module the helper loads to run a synchronous child is built with the same plugin.

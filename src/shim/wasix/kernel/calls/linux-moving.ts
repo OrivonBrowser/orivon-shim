@@ -39,6 +39,12 @@ function fitting (target: OpenFile, data: Uint8Array): Uint8Array {
   return target.readiness().error !== 0 || target.room === 0 ? data : data.subarray(0, target.room)
 }
 
+/** Two ends of one pipe: it would be fed with what it holds. */
+function samePipe (source: OpenFile, target: OpenFile): boolean {
+  if (source instanceof PipeEnd) return target instanceof PipeEnd && source.joins(target)
+  return source instanceof FifoFile && target instanceof FifoFile && source.joins(target)
+}
+
 /** A regular file, the only thing with offsets to copy between. */
 function regular (file: OpenFile): Positioned {
   if (file instanceof DirectoryFile) fail('EISDIR')
@@ -73,6 +79,11 @@ const copyFileRange: LinuxHandler = async (call, fdIn, offIn, fdOut, offOut, len
   const to = call.fds.need(int(fdOut)).file
   if (int(flags) !== 0) return -E.INVAL
   const source = regular(from)
+  // An offset that wraps past the end of the unsigned range with the length is told as that, before its sign.
+  for (const pointerArg of [offIn, offOut]) {
+    const at = size(pointerArg) === 0 ? 0n : BigInt.asIntN(64, call.memory.readU64(size(pointerArg)))
+    if (at < 0n && at + BigInt(size(length)) >= 0n) return -E.OVERFLOW
+  }
   const target = regular(to)
   if (!source.readable || !target.writable || (target.flags & FDFLAG_APPEND) !== 0) return -E.BADF
   const input = cursor(call, source, offIn)
@@ -91,6 +102,8 @@ const copyFileRange: LinuxHandler = async (call, fdIn, offIn, fdOut, offOut, len
 const sendfile: LinuxHandler = async (call, fdOut, fdIn, offset, count) => {
   const target = call.fds.need(int(fdOut)).file
   const source = call.fds.need(int(fdIn)).file
+  // A socket into a pipe is what `splice` does; it has no offset to give.
+  if (size(offset) === 0 && source.kind === 'socket' && target.kind === 'pipe') return await splice(call, fdIn, 0n, fdOut, 0n, count, 0n)
   if (!(source instanceof Positioned) || source.kind !== 'file') return -E.INVAL
   if (!source.readable || (target.rights.base & 64n) === 0n) return -E.BADF
   if ((target.flags & FDFLAG_APPEND) !== 0 && target instanceof Positioned) return -E.INVAL
@@ -116,6 +129,8 @@ const sendfile: LinuxHandler = async (call, fdOut, fdIn, offset, count) => {
 }
 
 const splice: LinuxHandler = async (call, fdIn, offIn, fdOut, offOut, length, flagsArg) => {
+  // Linux answers for no bytes before it looks at anything else, here and in tee.
+  if (size(length) === 0) return 0
   const source = call.fds.need(int(fdIn)).file
   const target = call.fds.need(int(fdOut)).file
   const flags = int(flagsArg)
@@ -129,7 +144,9 @@ const splice: LinuxHandler = async (call, fdIn, offIn, fdOut, offOut, length, fl
   if (!toPipe && target instanceof Positioned && (target.flags & FDFLAG_APPEND) !== 0) return -E.INVAL
   // Neither a counter nor a set of descriptors takes or gives bytes this way: told now, not after a wait on the pipe.
   if ([source.kind, target.kind].some((kind) => kind === 'event' || kind === 'epoll')) return -E.INVAL
-  if (size(length) === 0) return 0
+  // The two ends of one pipe: told now, not after a wait on what only this call would write.
+  if (source instanceof PipeEnd && target instanceof PipeEnd && source.joins(target)) return -E.INVAL
+  if (samePipe(source, target)) return -E.INVAL
   if ((flags & SPLICE_F_NONBLOCK) !== 0) {
     if (fromPipe && !source.readiness().readable) return -E.AGAIN
     if (toPipe && !target.readiness().writable) return -E.AGAIN
@@ -174,14 +191,14 @@ const splice: LinuxHandler = async (call, fdIn, offIn, fdOut, offOut, length, fl
 }
 
 const tee: LinuxHandler = async (call, fdIn, fdOut, length, flagsArg) => {
+  if ((int(flagsArg) & ~SPLICE_FLAGS) === 0 && size(length) === 0) return 0
   const source = call.fds.need(int(fdIn)).file
   const target = call.fds.need(int(fdOut)).file
   const flags = int(flagsArg)
   if ((flags & ~SPLICE_FLAGS) !== 0) return -E.INVAL
   if (!peekable(source) || target.kind !== 'pipe' || (target.rights.base & 64n) === 0n) return -E.INVAL
   // The two ends of one pipe: it would be fed with what it holds.
-  if (source instanceof PipeEnd && target instanceof PipeEnd && source.joins(target)) return -E.INVAL
-  if (size(length) === 0) return 0
+  if (samePipe(source, target)) return -E.INVAL
   if ((flags & SPLICE_F_NONBLOCK) !== 0 && !target.readiness().writable) return -E.AGAIN
   const data = await source.peek(call, Math.min(size(length), 65_536), (flags & SPLICE_F_NONBLOCK) !== 0)
   if (data.length === 0) return 0

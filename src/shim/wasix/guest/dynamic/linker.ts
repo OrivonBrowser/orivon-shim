@@ -5,15 +5,19 @@
 
 import { ORIVON, PREVIEW1, THREADS, WASIX } from '../../abi.js'
 import { NULL_PAGE } from '../asyncify.js'
-import { armCasts } from '../casts.js'
+import { armCasts, convertedCall, disarmCasts } from '../casts.js'
 import { ARENA_IMPORT } from '../../arena/layout.js'
 import { dataOf, growMemory, STACK_SIZE } from '../../memory-size.js'
-import type { FunctionType, ImportInfo, ModuleInfo } from '../../module-info.js'
+import { withNames } from '../../export-table.js'
+import { BY_NAME, type FunctionType, goesByName, type ImportInfo, type ModuleInfo } from '../../module-info.js'
+import { INTERPOSED } from '../../interposed.js'
 import { isInvoke } from '../exceptions.js'
 import type { Link } from '../link.js'
 import { byName } from '../names.js'
 import { isScalar, lateBound } from '../trampoline.js'
-import { MAIN_HANDLE } from './log.js'
+import { type LoadPlan, MAIN_HANDLE, type Placed, type Planned, type TakenSlot } from './log.js'
+import { Ranges } from './ranges.js'
+import { type Opened, Scopes } from './scopes.js'
 import { ModuleSymbols, sameType, Symbol as Flags } from './module-symbols.js'
 import { HEADER_NAMES } from './header-names.js'
 
@@ -24,18 +28,24 @@ const HOST: ReadonlySet<string> = new Set([PREVIEW1, WASIX, THREADS, ORIVON])
 export class LinkError extends Error {}
 
 export interface LibrarySource {
-  readonly handle: number
-  readonly path: string
   readonly module: WebAssembly.Module
   readonly info: ModuleInfo
-  readonly preload?: boolean | undefined
 }
+
+/** A library to load, where it goes, and what its module is. */
+export type Loading<T = Planned | Placed> = T & LibrarySource
 
 /** Where a library was put; the loading thread chooses, every other one is told. */
 export interface Placement {
   readonly memoryBase: number
   readonly tableBase: number
 }
+
+/** What a thread loads: its own `dlopen`, for which it finds the places, or another's, which it repeats. */
+export type Group = Opened & { readonly needs?: readonly number[] | undefined } & (
+  | { readonly libraries: ReadonlyArray<Loading<Planned>>, readonly slots: LoadPlan['slots'], readonly tableEnd: number, readonly now?: boolean | undefined }
+  | { readonly libraries: ReadonlyArray<Loading<Placed>>, readonly slots?: undefined }
+)
 
 /** A thread started by the program: its stack and thread-local storage, from the block its creator filled in. */
 export interface ThreadStart {
@@ -51,6 +61,8 @@ interface Loaded {
   readonly memoryBase: number
   readonly tableBase: number
   tlsBase: number | undefined
+  /** Whether that is of this thread's `malloc`. */
+  tlsMade: boolean
 }
 
 /** A module as it sits in this thread: what a program may ask about it. */
@@ -76,10 +88,18 @@ interface Unresolved {
 }
 
 type Callable = (...args: unknown[]) => unknown
+interface Found { readonly from: Loaded, readonly value: unknown }
+
+const NO_TYPE: FunctionType = { parameters: ['ref'], results: ['ref'] }
+/** Itanium C++ names of what a function declares static, and of the guards of those. */
+const INLINE_STATIC = /^_Z(Z|GVZ)/
 
 /** What a group of libraries leaves to do once every thread may see where they are. */
 export interface Linked {
-  readonly placements: readonly Placement[]
+  /** Where each is, by handle. */
+  readonly placed: ReadonlyArray<readonly [handle: number, memoryBase: number, tableBase: number]>
+  /** The functions that were given slots. */
+  readonly taken: readonly TakenSlot[]
   /** Runs the constructors, in the loading thread only. */
   initialize (): void
 }
@@ -110,9 +130,11 @@ export interface LinkerOptions {
   /** What the program's and each library's imports of the host are answered with. */
   readonly link: Link
   /** Ends the program because a function it called has no definition anywhere. */
-  readonly missing: (name: string) => never
+  readonly missing: (name: string, library: string | undefined) => never
   /** Calls a library's constructors, which may unwind the stack (`setjmp`) and so be called again. */
   readonly construct: (fn: () => void) => void
+  /** Brings in what other threads opened, before a function is said to be missing. */
+  readonly level?: () => void
   /** Called once a module is among the loaded ones. */
   readonly placed?: () => void
 }
@@ -125,25 +147,37 @@ export class Linker {
   readonly #memory: WebAssembly.Memory
   readonly #arena: WebAssembly.Memory | undefined
   readonly #link: Link
-  readonly #missing: (name: string) => never
+  readonly #missing: LinkerOptions['missing']
   readonly #construct: (fn: () => void) => void
   readonly #placed: (() => void) | undefined
+  readonly #level: () => void
   /** Set while a copied program loads what it had: where each module's thread-local storage already is, by handle. */
   resumed: ReadonlyMap<number, number> | undefined
   readonly #main: { readonly module: WebAssembly.Module, readonly symbols: ModuleSymbols }
   readonly #loaded = new Map<number, Loaded>()
-  /** The names of the libraries each one was linked with, from before it is among the loaded. */
-  readonly #needed = new Map<number, readonly string[]>()
+  readonly #scopes = new Scopes()
+  /** The modules each one's names were found in: those stay as long as it does. */
+  readonly #uses = new Map<number, Set<number>>()
+  /** Slots that functions of modules yet to be loaded have, by module and export. */
+  readonly #promised = new Map<number, TakenSlot[]>()
+  /** What this thread found places for since `load` began, to tell the others. */
+  #taken: TakenSlot[] = []
+  /** The libraries of the group being loaded that are not in place yet. */
+  readonly #coming = new Map<number, ModuleSymbols>()
+  /** Slots free for the functions of the group being loaded. */
+  #free: Ranges | undefined
   readonly #slots = new Map<Callable, number>()
   /** Fills the cell of each import that had no definition yet; true once it has. */
-  #late: Array<() => boolean> = []
-  readonly #preloads: number[] = []
+  #late: Array<{ readonly handle: number, readonly name: string, readonly fill: () => boolean }> = []
   readonly #memoryBase: number
   readonly #stackLow: number
   readonly #stackHigh: number
   readonly #heapBase: number
   readonly #stackPointer: WebAssembly.Global
   readonly #tags: Readonly<Record<string, object>>
+
+  /** True while this thread puts in place what another did: that one compared the types, and they are nearly always right. */
+  #repeats = false
 
   readonly #static: StaticMain | undefined
   /** How many slots a program linked statically had as its first library came. */
@@ -157,6 +191,7 @@ export class Linker {
     this.#missing = options.missing
     this.#construct = options.construct
     this.#placed = options.placed
+    this.#level = options.level ?? (() => {})
     this.#main = { module, symbols: new ModuleSymbols(info) }
     const main = this.#static = options.main
     this.#staticSlots = main === undefined ? 0 : main.table.length - 1
@@ -168,7 +203,8 @@ export class Linker {
       this.#stackLow = this.#stackHigh = this.#memoryBase = this.#heapBase = 0
       this.table = main.table
       this.#stackPointer = main.stackPointer
-      this.#loaded.set(MAIN_HANDLE, { handle: MAIN_HANDLE, path: '', symbols: this.#main.symbols, instance: main.instance, memoryBase: 0, tableBase: 1, tlsBase: undefined })
+      this.#loaded.set(MAIN_HANDLE, { handle: MAIN_HANDLE, path: '', symbols: this.#main.symbols, instance: main.instance, memoryBase: 0, tableBase: 1, tlsBase: undefined, tlsMade: false })
+      this.#scopes.start([], [])
       return
     }
     const dynamic = info.dynamic
@@ -198,7 +234,7 @@ export class Linker {
   get cppTag (): object { return this.#tags.__cpp_exception as object }
 
   /** An export of a loaded module by name, the program first. */
-  anyExport (name: string): unknown { return this.#find(name)?.value }
+  anyExport (name: string): unknown { return this.#find(name, [...this.#scopes.global, ...this.#loaded.keys()])?.value }
 
   /** The lowest byte of the first thread's stack. */
   get stackLow (): number { return this.#stackLow }
@@ -232,16 +268,14 @@ export class Linker {
   }
 
   /**
-   * The module `dlsym(RTLD_NEXT, name)` looks in, asked by `handle`: the first placed after it that exports the name,
-   * else the program, which is where the C library is.
+   * The module `dlsym(RTLD_NEXT, name)` looks in, asked by `handle`: the first after it, where its own names are looked for, that
+   * exports the name, else the program, which is where the C library is.
    */
   after (handle: number, name: string): number | undefined {
-    const handles = [...this.#loaded.keys()]
-    // Each module by itself: the program's handle would else answer with what the asking library exports.
+    const order = this.#scopes.order(handle)
     const renamed = HEADER_NAMES.get(name)
-    const has = (module: number): boolean => this.#find(name, module) !== undefined || (renamed !== undefined && this.#find(renamed, module) !== undefined)
-    return [...handles.slice(handles.indexOf(handle) + 1), MAIN_HANDLE].find((next) => next !== handle && has(next)) ??
-      (has(MAIN_HANDLE) ? MAIN_HANDLE : undefined)
+    const has = (module: number): boolean => this.#exportOf(name, module) !== undefined || (renamed !== undefined && this.#exportOf(renamed, module) !== undefined)
+    return [...order.slice(order.indexOf(handle) + 1), MAIN_HANDLE].find(has)
   }
 
   get mainInstance (): WebAssembly.Instance {
@@ -257,18 +291,31 @@ export class Linker {
     return handle !== MAIN_HANDLE && this.#loaded.has(handle)
   }
 
-  /** Room for a memory of `size` bytes, or table slots, at the end of the memory and the table. */
-  #place (info: ModuleInfo): Placement {
+  /** Room for a library's data and table slots: where a closed one left it, else at the end of the memory and the table. */
+  #place ({ info, memoryBase = 0, tableBase = 0 }: Loading<Planned>): Placement {
     const dynamic = info.dynamic as NonNullable<ModuleInfo['dynamic']>
-    let memoryBase = 0
-    if (dynamic.memorySize > 0) {
+    // What a closed library had there is still written there, and the module takes its own to be zero.
+    if (memoryBase !== 0) new Uint8Array(this.#memory.buffer, memoryBase, Math.ceil(dynamic.memorySize / PAGE) * PAGE).fill(0)
+    else if (dynamic.memorySize > 0) {
+      const pages = Math.ceil(dynamic.memorySize / PAGE)
       try {
-        memoryBase = growMemory(this.#memory, Math.ceil(dynamic.memorySize / PAGE), this.#main.symbols.info.sizePage) * PAGE
+        memoryBase = growMemory(this.#memory, pages, this.#main.symbols.info.sizePage) * PAGE
       } catch (error) {
         throw error instanceof RangeError ? new LinkError('Cannot allocate memory') : error
       }
+      this.#grown.memory.push([memoryBase, pages * PAGE])
     }
-    return { memoryBase, tableBase: this.#placeSlots(dynamic.tableSize, 2 ** dynamic.tableAlignment) }
+    if (tableBase === 0) tableBase = this.#placeSlots(dynamic.tableSize, 2 ** dynamic.tableAlignment)
+    else this.#grow(tableBase + dynamic.tableSize)
+    return { memoryBase, tableBase }
+  }
+
+  /** What `load` took at the ends of the memory and the table. */
+  #grown: { memory: Array<[number, number]>, slots: Array<[number, number]> } = { memory: [], slots: [] }
+
+  /** What a `load` that failed took, which nobody uses now. */
+  given (): { readonly memory: ReadonlyArray<readonly [number, number]>, readonly slots: ReadonlyArray<readonly [number, number]> } {
+    return this.#grown
   }
 
   /** So many more slots at the table's end. */
@@ -284,30 +331,36 @@ export class Linker {
   #placeSlots (count: number, alignment: number): number {
     if (count === 0) return 0
     const base = align(this.table.length, alignment)
+    this.#grown.slots.push([this.table.length, base + count - this.table.length])
     this.#more(base + count - this.table.length)
     return base
   }
 
-  /** Takes `count` table slots, the same in every thread that applies the same entries. */
+  /** Takes `count` table slots at the end, the same in every thread that applies the same entries. */
   reserveSlots (count: number): number {
     // As the engine refuses it: whoever asks for slots answers that in its own words.
     return count === 0 ? 0 : this.table.grow(count)
   }
+
+  /** Makes the table as long as another thread's is. */
+  reach (length: number): void { this.#grow(length) }
 
   /**
    * The main module and the libraries it needs, in the order given, then what they took from each other. The first thread
    * (`thread` undefined) places them, applies their relocations and runs their constructors; a thread it started is told
    * where they are and gets thread-local storage of its own.
    */
-  start (needed: readonly LibrarySource[], placements: readonly Placement[] | undefined, thread: ThreadStart | undefined): Linked {
+  start (group: Group, thread: ThreadStart | undefined): Linked {
     if (this.#memory.buffer.byteLength < this.#heapBase) {
       this.#memory.grow(Math.ceil((this.#heapBase - this.#memory.buffer.byteLength) / PAGE))
     }
+    this.#scopes.start(group.libraries, group.needs ?? [])
     const unresolved: Unresolved[] = []
     const stack = thread?.stack ?? this.#stackHigh
     this.#stackPointer.value = stack
+    this.#repeats = thread !== undefined
     const instance = this.#instantiate(MAIN_HANDLE, this.#main.module, this.#main.symbols, { memoryBase: this.#memoryBase, tableBase: 1 }, unresolved)
-    const main: Loaded = { handle: MAIN_HANDLE, path: '', symbols: this.#main.symbols, instance, memoryBase: this.#memoryBase, tableBase: 1, tlsBase: undefined }
+    const main: Loaded = { handle: MAIN_HANDLE, path: '', symbols: this.#main.symbols, instance, memoryBase: this.#memoryBase, tableBase: 1, tlsBase: undefined, tlsMade: false }
     this.#loaded.set(MAIN_HANDLE, main)
     this.#placed?.()
     // Set before any library asks the main module to allocate its thread-local storage.
@@ -316,48 +369,148 @@ export class Linker {
       if (kept === undefined) setTls(instance, thread.tls)
       else this.#adoptTls(instance, kept)
     }
-    return this.#finishGroup(needed, placements, unresolved, thread === undefined ? 'first' : 'thread', true)
+    this.#keepPromises(MAIN_HANDLE)
+    return this.#finishGroup(group, unresolved, thread === undefined ? 'first' : 'thread', true)
   }
 
-  /** Libraries opened while the program runs. The loading thread passes no placements; the others pass what it chose. */
-  load (libraries: readonly LibrarySource[], placements: readonly Placement[] | undefined): Linked {
-    const [length, before, late] = [this.table.length, new Set(this.#loaded.keys()), this.#late.length]
+  /** Libraries opened while the program runs. */
+  load (group: Group): Linked {
+    const [before, late] = [new Set(this.#loaded.keys()), this.#late.length]
+    this.#grown = { memory: [], slots: [] }
+    this.#taken = []
     try {
-      return this.#finishGroup(libraries, placements, [], placements === undefined ? 'first' : 'thread', false)
+      this.#scopes.add(group.libraries, group)
+      if (group.slots !== undefined) {
+        const end = this.table.length
+        // Places another thread's table has and this one's does not are among the free ones.
+        if (group.tableEnd > end) this.#grow(group.tableEnd)
+        this.#free = new Ranges()
+        for (const [first, count] of group.slots) this.#free.give(first, count)
+        for (const { tableBase, info } of group.libraries) for (let slot = 0; tableBase !== undefined && slot < (info.dynamic?.tableSize ?? 0); slot++) this.#free.claim(tableBase + slot)
+      }
+      return this.#finishGroup(group, [], group.slots === undefined ? 'thread' : 'first', false)
     } catch (error) {
       // Nothing may resolve against a library that did not load, nor keep a table slot only this thread filled.
-      for (const handle of [...this.#loaded.keys()]) if (!before.has(handle)) this.#loaded.delete(handle)
-      for (const [fn, slot] of [...this.#slots]) if (slot >= length) this.#slots.delete(fn)
       this.#late.length = Math.min(this.#late.length, late)
+      for (const [slot] of this.#taken) this.#clear(slot)
+      this.#drop(new Set(group.libraries.map(({ handle }) => handle).filter((handle) => !before.has(handle))))
       throw error
+    } finally {
+      this.#free = undefined
+      this.#coming.clear()
     }
   }
 
-  #finishGroup (libraries: readonly LibrarySource[], placements: readonly Placement[] | undefined, unresolved: Unresolved[], role: 'first' | 'thread', initial: boolean): Linked {
-    const placed: Placement[] = []
+  /** The libraries in the order their constructors run. */
+  #constructed: number[] = []
+
+  /** What does not stay when only `roots` hold libraries, in the order to close it: the last constructed first. */
+  unheld (roots: Iterable<number>): number[] {
+    const kept = this.#scopes.kept(roots, (handle) => this.#uses.get(handle) ?? [])
+    const at = (handle: number): number => this.#constructed.indexOf(handle)
+    return [...this.#loaded.keys()].filter((handle) => !kept.has(handle)).sort((a, b) => at(b) - at(a))
+  }
+
+  /** Lets go of closed libraries: nothing of the program refers to them. */
+  unload (handles: ReadonlySet<number>, free: (address: number) => void): void {
+    const made = [...handles].flatMap((handle) => {
+      const entry = this.#loaded.get(handle)
+      return entry?.tlsMade === true && entry.tlsBase !== undefined ? [entry.tlsBase] : []
+    })
+    this.#drop(handles)
+    for (const address of made) free(address)
+  }
+
+  #drop (handles: ReadonlySet<number>): void {
+    const own = new Set<unknown>()
+    for (const handle of handles) {
+      this.#uses.delete(handle)
+      this.#promised.delete(handle)
+      const entry = this.#loaded.get(handle)
+      if (entry === undefined) continue
+      this.#loaded.delete(handle)
+      for (const value of Object.values(entry.instance.exports)) if (typeof value === 'function') own.add(value)
+      const { tableBase, symbols } = entry
+      const end = Math.min(this.table.length, tableBase + (symbols.info.dynamic?.tableSize ?? 0))
+      for (let slot = tableBase; slot < end; slot++) {
+        own.add(this.table.get(slot))
+        this.#clear(slot)
+      }
+      disarmCasts(entry.instance, this.table)
+    }
+    for (const [fn, slot] of [...this.#slots]) {
+      if (!own.has(fn)) continue
+      this.#slots.delete(fn)
+      this.#clear(slot)
+    }
+    this.#late = this.#late.filter(({ handle }) => !handles.has(handle))
+    this.#scopes.delete(handles)
+    this.#constructed = this.#constructed.filter((handle) => !handles.has(handle))
+  }
+
+  #clear (slot: number): void {
+    if (slot < this.table.length) this.table.set(slot, null)
+  }
+
+  /** Gives functions the slots another thread found for them; those of a library that is still to come wait for it. */
+  functions (slots: readonly TakenSlot[]): void {
+    for (const taken of slots) {
+      const [slot, handle] = taken
+      this.#grow(slot + 1)
+      const waiting = this.#promised.get(handle)
+      if (waiting === undefined) this.#promised.set(handle, [taken])
+      else waiting.push(taken)
+    }
+    for (const handle of new Set(slots.map(([, handle]) => handle))) if (this.#loaded.has(handle)) this.#keepPromises(handle)
+  }
+
+  #keepPromises (handle: number): void {
+    const from = this.#need(handle)
+    for (const [slot, , index] of this.#promised.get(handle) ?? []) {
+      const name = from.symbols.info.exports[index]?.name
+      const fn = name === undefined ? undefined : this.#exportOf(name, handle) as Callable | undefined
+      if (typeof fn !== 'function') continue
+      this.table.set(slot, fn as unknown as null)
+      this.#slots.set(fn, slot)
+    }
+    this.#promised.delete(handle)
+  }
+
+  #finishGroup (group: Group, unresolved: Unresolved[], role: 'first' | 'thread', initial: boolean): Linked {
+    this.#repeats = role === 'thread'
+    try {
+      return this.#linkGroup(group, unresolved, role, initial)
+    } finally { this.#repeats = false }
+  }
+
+  #linkGroup (group: Group, unresolved: Unresolved[], role: 'first' | 'thread', initial: boolean): Linked {
     const fresh: Loaded[] = []
-    libraries.forEach((library, index) => {
-      const symbols = new ModuleSymbols(library.info)
-      const given = placements?.[index]
-      const placement = given ?? this.#place(library.info)
+    this.#coming.clear()
+    for (const { handle, info } of group.libraries) this.#coming.set(handle, new ModuleSymbols(info))
+    for (const library of group.libraries) {
+      const symbols = this.#coming.get(library.handle) as ModuleSymbols
+      const placement = role === 'first' ? this.#place(library) : library as Loading<Placed>
       // A thread that is told the places grows its table as the loading thread did, so that both agree.
-      if (given !== undefined) this.#grow(given.tableBase + (library.info.dynamic?.tableSize ?? 0))
-      placed.push(placement)
+      if (role === 'thread') this.#grow(placement.tableBase + (library.info.dynamic?.tableSize ?? 0))
       const instance = this.#instantiate(library.handle, library.module, symbols, placement, unresolved)
-      const entry: Loaded = { handle: library.handle, path: library.path, symbols, instance, memoryBase: placement.memoryBase, tableBase: placement.tableBase, tlsBase: undefined }
+      const entry: Loaded = { handle: library.handle, path: library.path, symbols, instance, memoryBase: placement.memoryBase, tableBase: placement.tableBase, tlsBase: undefined, tlsMade: false }
       this.#loaded.set(library.handle, entry)
+      this.#coming.delete(library.handle)
+      this.#keepPromises(library.handle)
       this.#placed?.()
-      if (library.preload === true) this.#preloads.push(library.handle)
       fresh.push(entry)
       const kept = this.resumed?.get(library.handle)
       // A copy's storage is in its memory already, written to by the program: it is taken over, not made again.
       if (kept !== undefined) this.#adoptTls(instance, kept)
       entry.tlsBase = kept ?? (role === 'thread' ? this.#initTls(instance) : this.#tlsOf(instance))
-    })
+      entry.tlsMade = kept === undefined && role === 'thread' && hasTls(instance) && instance.exports.__wasix_init_tls !== undefined
+    }
 
+    for (const entry of fresh) this.#interpose(entry)
     this.#resolve(unresolved)
     // What a library imports from one loaded after it is there now.
-    this.#late = this.#late.filter((fill) => !fill())
+    this.#late = this.#late.filter(({ fill }) => !fill())
+    if (group.slots !== undefined && group.now === true && this.#static === undefined) this.#refuseMissing(new Set(fresh.map(({ handle }) => handle)))
 
     if (role === 'first') {
       const instances = [...(initial ? [this.mainInstance] : []), ...fresh.map((entry) => entry.instance)]
@@ -366,11 +519,14 @@ export class Linker {
         call(instance, '__wasm_apply_tls_relocs')
       }
     }
+    const order = this.#scopes.constructed(group.root).filter((handle) => handle !== MAIN_HANDLE && fresh.some((entry) => entry.handle === handle))
+    this.#constructed.push(...order)
     return {
-      placements: placed,
+      placed: fresh.map(({ handle, memoryBase, tableBase }) => [handle, memoryBase, tableBase] as const),
+      taken: this.#taken,
       initialize: () => {
         if (role !== 'first') return
-        for (const entry of fresh) this.#construct(() => { call(entry.instance, '__wasm_call_ctors') })
+        for (const handle of order) this.#construct(() => { call(this.#need(handle).instance, '__wasm_call_ctors') })
         if (initial) this.#construct(() => { call(this.mainInstance, '_initialize') })
       }
     }
@@ -402,7 +558,8 @@ export class Linker {
   /** A library's thread-local storage for a thread other than the one that loaded it. */
   #initTls (instance: WebAssembly.Instance): number | undefined {
     const init = instance.exports.__wasix_init_tls as (() => number) | undefined
-    return init === undefined ? this.#tlsOf(instance) : init() >>> 0
+    // It asks the program for memory, which one that has no such storage does not need.
+    return init === undefined || !hasTls(instance) ? this.#tlsOf(instance) : init() >>> 0
   }
 
   /**
@@ -418,13 +575,22 @@ export class Linker {
 
   #instantiate (handle: number, module: WebAssembly.Module, symbols: ModuleSymbols, placement: Placement, unresolved: Unresolved[]): WebAssembly.Instance {
     if (handle !== MAIN_HANDLE) this.#checkSwitcher(module)
-    this.#needed.set(handle, symbols.info.dynamic?.needed ?? [])
-    const imports = byName<Record<string, unknown>>()
-    for (const entry of symbols.info.imports) {
-      const from = imports[entry.module] ??= byName()
-      from[entry.name] = this.#importOf(handle, entry, symbols, placement, unresolved)
+    const make = (): WebAssembly.Instance => {
+      const imports = byName<Record<string, unknown>>()
+      for (const entry of symbols.info.imports) {
+        const from = imports[entry.module] ??= byName()
+        from[entry.name] = this.#importOf(handle, entry, symbols, placement, unresolved)
+      }
+      return withNames(new this.#wasm.Instance(module, imports as WebAssembly.Imports), symbols.info)
     }
-    const instance = new this.#wasm.Instance(module, imports as WebAssembly.Imports)
+    const repeats = this.#repeats; const seen = unresolved.length; const late = this.#late.length
+    let instance: WebAssembly.Instance
+    try { instance = make() } catch (error) {
+      // A thread that repeats does not compare types, and learns here that one has to be converted.
+      if (!repeats || !(error instanceof this.#wasm.LinkError)) throw error
+      unresolved.length = seen; this.#late.length = late; this.#repeats = false
+      try { instance = make() } finally { this.#repeats = repeats }
+    }
     armCasts(this.#wasm, module, instance, this.table)
     // What the module's own code takes the address of is in the table by now, and has that address for everyone.
     const count = symbols.info.dynamic?.tableSize ?? 0
@@ -471,36 +637,66 @@ export class Linker {
     return global
   }
 
-  /** The export of a loaded module with that name, the main module first. */
-  #find (name: string, only?: number): { readonly from: Loaded, readonly value: unknown } | undefined {
-    // What LD_PRELOAD named answers before the program, whose C library it is there to replace.
-    for (const from of only === undefined ? [...this.#preloads.flatMap((handle) => this.#loaded.get(handle) ?? []), ...this.#loaded.values()] : [this.#need(only)]) {
-      const value = from.handle === MAIN_HANDLE && this.#static !== undefined ? this.#static.named(name) : (from.instance.exports as Record<string, unknown>)[name]
-      if (value !== undefined) return { from, value }
+  /**
+   * RTLD_NOW: a library that calls a function nothing defines does not open. One of an earlier compiler was never refused for it,
+   * nor one of a program linked statically, which has what it says it has.
+   */
+  #refuseMissing (fresh: ReadonlySet<number>): void {
+    const missing = this.#late.find(({ handle, name }) => fresh.has(handle) && goesByName(this.#need(handle).symbols.info) && !this.#need(handle).symbols.isWeakImport('env', name))
+    if (missing !== undefined) throw new LinkError(`undefined symbol: ${missing.name}`)
+  }
+
+  /** Fills the table through which a library calls the functions that others define too (interposed.ts). */
+  #interpose ({ handle, symbols, instance }: Loaded): void {
+    const table = instance.exports[INTERPOSED] as WebAssembly.Table | undefined
+    symbols.info.interposed?.forEach((name, index) => {
+      const own = instance.exports[name] as Callable
+      const first = this.#seenBy(handle, name)
+      const same = first !== undefined && typeof first.value === 'function' && sameType(this.#typeOf(first, name) ?? NO_TYPE, symbols.functionType(name) as FunctionType)
+      table?.set(index, (same ? first.value : own) as unknown as null)
+    })
+  }
+
+  #typeOf ({ from, value }: Found, name: string): FunctionType | undefined {
+    return from.handle === MAIN_HANDLE && typeof value === 'function' && this.#static !== undefined ? this.#static.typeOf(value) : from.symbols.functionType(name)
+  }
+
+  #exportOf (name: string, handle: number): unknown {
+    if (handle === MAIN_HANDLE && this.#static !== undefined) return this.#static.named(name)
+    return (this.#loaded.get(handle)?.instance.exports as Record<string, unknown> | undefined)?.[name]
+  }
+
+  /** The first of these modules that exports the name. */
+  #find (name: string, among: Iterable<number>): Found | undefined {
+    for (const handle of among) {
+      const value = this.#exportOf(name, handle)
+      if (value !== undefined) return { from: this.#need(handle), value }
     }
     return undefined
   }
 
   /**
-   * What the import `name` of a library is answered with: as `#find`, but for what others opened without RTLD_GLOBAL. Two libraries
-   * may each have a function of one name, and each means its own.
+   * What the import `name` of a module is answered with. A variable of an inline function, and the guard of its first value, is one
+   * for the whole program, whoever opened its libraries and how: GNU's compiler marks those so.
    */
-  #seenBy (handle: number, name: string): { readonly from: Loaded, readonly value: unknown } | undefined {
-    const found = this.#find(name)
-    if (found === undefined || !this.#local.has(found.from.handle)) return found
-    const own = new Set<number>()
-    const add = (handle: number): void => {
-      if (own.has(handle)) return
-      own.add(handle)
-      const needed = this.#needed.get(handle) ?? []
-      for (const other of this.#loaded.values()) if (needed.some((name) => sameLibrary(name, other.path))) add(other.handle)
+  #seenBy (handle: number, name: string): Found | undefined {
+    if (name === BY_NAME) return this.#find(name, [handle])
+    const found = this.#find(name, INLINE_STATIC.test(name) ? this.#loaded.keys() : this.#scopes.order(handle))
+    if (found !== undefined && found.from.handle !== handle) {
+      const uses = this.#uses.get(handle)
+      if (uses === undefined) this.#uses.set(handle, new Set([found.from.handle]))
+      else uses.add(found.from.handle)
     }
-    add(handle)
-    for (const other of this.#loaded.keys()) {
-      const value = !this.#local.has(other) || own.has(other) ? this.#find(name, other) : undefined
-      if (value !== undefined) return value
+    return found
+  }
+
+  /** Whether the first module that defines what `handle` imports is not in place yet: itself, or one of its group. */
+  #comes (handle: number, name: string): boolean {
+    for (const other of this.#scopes.order(handle)) {
+      if (this.#coming.get(other)?.functionType(name) !== undefined) return true
+      if (this.#exportOf(name, other) !== undefined) return false
     }
-    return undefined
+    return false
   }
 
   #need (handle: number): Loaded {
@@ -511,33 +707,47 @@ export class Linker {
 
   #function (handle: number, entry: ImportInfo, symbols: ModuleSymbols): Callable {
     const wanted = symbols.typeOfImport(entry) as FunctionType
-    const lookup = (): Callable | undefined => {
+    const lookup = (trusted: boolean): Callable | undefined => {
+      // One that is still to come defines it before those that are there.
+      if (this.#coming.size > 0 && this.#comes(handle, entry.name)) return undefined
       const found = this.#seenBy(handle, entry.name)
       if (found === undefined) return undefined
-      const type = found.from.handle === MAIN_HANDLE && typeof found.value === 'function' && this.#static !== undefined ? this.#static.typeOf(found.value) : found.from.symbols.functionType(entry.name)
-      if (typeof found.value !== 'function' || type === undefined || !sameType(type, wanted)) {
-        throw new LinkError(`the import env.${entry.name} has another type than the export that answers it`)
-      }
-      return found.value as Callable
+      if (trusted && typeof found.value === 'function') return found.value as Callable
+      const type = this.#typeOf(found, entry.name)
+      if (typeof found.value !== 'function' || type === undefined) throw new LinkError(`the import env.${entry.name} is answered by what is no function`)
+      if (sameType(type, wanted)) return found.value as Callable
+      // The library declares the function otherwise than the one that defines it does: it runs, as on Linux.
+      const fitted = convertedCall(this.#wasm, found.value, type, wanted)
+      if (fitted === undefined) throw new LinkError(`the import env.${entry.name} has another type than the export that answers it, and no conversion makes one of the other`)
+      return fitted as Callable
     }
-    const now = lookup()
+    const missing = (): never => this.#missing(entry.name, goesByName(symbols.info) ? this.#loaded.get(handle)?.path : undefined)
+    const now = lookup(this.#repeats)
     if (now !== undefined) return now
     // Needed libraries are instantiated after the module that needs them, and a library may import what loads after
     // it: the name is looked up once the group is in place, and else when the function is first called.
     if (isScalar(wanted)) {
       const cell = new this.#wasm.Table({ element: 'anyfunc', initial: 1 })
       const fill = (): boolean => {
-        const found = lookup()
+        const found = lookup(false)
         if (found !== undefined) cell.set(0, found as unknown as null)
         return found !== undefined
       }
-      this.#late.push(fill)
-      return lateBound(this.#wasm, wanted, cell, () => { if (!fill()) this.#missing(entry.name) }) as Callable
+      this.#late.push({ handle, name: entry.name, fill })
+      return lateBound(this.#wasm, wanted, cell, () => {
+        if (fill()) return
+        this.#level()
+        if (!fill()) missing()
+      }) as Callable
     }
     let resolved: Callable | undefined
     return (...args: unknown[]) => {
-      resolved ??= lookup()
-      if (resolved === undefined) return this.#missing(entry.name)
+      resolved ??= lookup(false)
+      if (resolved === undefined) {
+        this.#level()
+        resolved = lookup(false)
+      }
+      if (resolved === undefined) return missing()
       return resolved(...args)
     }
   }
@@ -549,12 +759,16 @@ export class Linker {
   }
 
   /** The table slot of a function: one for each, in every module that takes its address. */
-  #slot (fn: Callable): number {
+  #slot ({ from, value }: Found, name: string, place = this.#free?.take(1)): number {
+    const fn = value as Callable
     let index = this.#slotOf(fn)
     if (index === undefined) {
-      index = this.table.length
-      this.#more(1, fn)
+      index = place ?? this.table.length
+      if (place === undefined) this.#grown.slots.push([index, 1])
+      this.#grow(index + 1)
+      this.table.set(index, fn as unknown as null)
       this.#slots.set(fn, index)
+      this.#taken.push([index, from.handle, from.symbols.info.exports.findIndex((entry) => entry.name === name)])
     }
     return index
   }
@@ -576,7 +790,7 @@ export class Linker {
       }
       if (kind === 'GOT.func') {
         if (typeof found.value !== 'function') throw new LinkError(`${name} is not a function`)
-        global.value = this.#slot(found.value as Callable)
+        global.value = this.#slot(found, name)
       } else {
         if (typeof found.value !== 'object') throw new LinkError(`${name} is not data`)
         global.value = this.#address(found.from, name, found.value as WebAssembly.Global)
@@ -584,32 +798,20 @@ export class Linker {
     }
   }
 
-  /** Libraries opened without RTLD_GLOBAL. */
-  readonly #local = new Set<number>()
+  /** A library opened without RTLD_GLOBAL is opened with it. */
+  open (handle: number): void { this.#scopes.open(handle) }
 
-  hide (handle: number): void {
-    this.#local.add(handle)
-  }
-
-  show (handle: number): void {
-    this.#local.delete(handle)
-  }
-
-  /** As `#find` for `dlsym`: the program's handle answers for the program and every library open to all. */
-  #asked (name: string, handle: number): { readonly from: Loaded, readonly value: unknown } | undefined {
-    const found = this.#find(name, handle === 0 ? undefined : handle)
-    if (found !== undefined || handle !== MAIN_HANDLE) return found
-    const open = [...this.#loaded.keys()].find((other) => !this.#local.has(other) && this.#find(name, other) !== undefined)
-    return open === undefined ? undefined : this.#find(name, open)
+  /** As `#find` for `dlsym`: a library's handle is it and all it needs, the program's (or 0) every one open to all. */
+  #asked (name: string, handle: number): Found | undefined {
+    return this.#find(name, handle === 0 || handle === MAIN_HANDLE ? this.#scopes.global : this.#scopes.group(this.#need(handle).handle))
   }
 
   /** The name the linker gave `name`: the compiler renames `main` after its parameters, the headers some functions. */
   #linkedName (handle: number, name: string): string {
-    const module = handle === 0 ? undefined : handle
     const renamed = HEADER_NAMES.get(name)
     if (renamed !== undefined && this.#asked(renamed, handle) !== undefined) return renamed
-    if (name !== 'main' || this.#find(name, module) !== undefined) return name
-    return ['__main_argc_argv', '__main_void'].find((renamed) => this.#find(renamed, module) !== undefined) ?? name
+    if (name !== 'main' || this.#asked(name, handle) !== undefined) return name
+    return ['__main_argc_argv', '__main_void'].find((renamed) => this.#asked(renamed, handle) !== undefined) ?? name
   }
 
   /** Whether `symbol` of `handle` (0: of any module) is one `dlsym` can give. */
@@ -627,21 +829,26 @@ export class Linker {
     return typeof found?.value === 'function' && this.#slotOf(found.value as Callable) === undefined
   }
 
-  /** `dlsym`: a function's table slot, or the address of data, of this thread's copy when it is thread-local. */
-  symbol (handle: number, asked: string): number {
+  /**
+   * `dlsym`: a function's table slot, or the address of data, of this thread's copy when it is thread-local. A function without a
+   * slot gets the free one at `place`, or a new one, and is told in `taken` for the other threads.
+   */
+  symbol (handle: number, asked: string, place?: number): { readonly address: number, readonly taken: readonly TakenSlot[] } {
     const name = this.#linkedName(handle, asked)
     const found = this.#asked(name, handle)
     if (found === undefined || (found.from.symbols.flags(name) & Flags.HIDDEN) !== 0) throw new LinkError(`symbol not found: ${name}`)
-    if (typeof found.value === 'function') return this.#slot(found.value as Callable)
+    if (typeof found.value === 'function') {
+      this.#taken = []
+      return { address: this.#slot(found, name, place), taken: this.#taken }
+    }
     if (typeof found.value !== 'object' || found.value === null) throw new LinkError(`${name} is neither a function nor data`)
-    return this.#address(found.from, name, found.value as WebAssembly.Global)
+    return { address: this.#address(found.from, name, found.value as WebAssembly.Global), taken: [] }
   }
 }
 
-/** Whether the library at `path` is the one another module needs as `name`: `x.so` may be there as `x.wasm`. */
-function sameLibrary (name: string, path: string): boolean {
-  const last = (of: string): string => of.slice(of.lastIndexOf('/') + 1).replace(/\.wasm$/, '.so')
-  return last(name) === last(path)
+function hasTls (instance: WebAssembly.Instance): boolean {
+  const size = instance.exports.__tls_size as WebAssembly.Global | undefined
+  return size === undefined || Number(size.value) > 0
 }
 
 function setTls (instance: WebAssembly.Instance, base: number): void {

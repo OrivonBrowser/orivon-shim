@@ -1,7 +1,7 @@
 // What whoever started a family hears of its TCP servers (../kernel/sockets/server-news.ts): one word for each place that is
 // listened on, however many sockets share it.
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { SocketNet } from '../../wasi-p2/addresses.js'
 import { Budget } from '../kernel/budget.js'
 import { E } from '../kernel/errno.js'
@@ -9,6 +9,7 @@ import { FamilyNet } from '../kernel/sockets/family.js'
 import { Option } from '../kernel/sockets/options.js'
 import type { NetNews } from '../kernel/sockets/server-news.js'
 import { TcpSocket } from '../kernel/sockets/tcp.js'
+import { UdpSocket } from '../kernel/sockets/udp.js'
 import { errnoOf, testCall } from './support/kernel-call.js'
 
 const call = testCall()
@@ -52,6 +53,24 @@ describe('news of a server', () => {
       { event: 'listening', at: { address: '::1', port: 8081, family: 'IPv6', outside: false } }
     ])
     server.release()
+  })
+
+  it('tells the developer once what to ask for, where a program may not listen or bind on every address', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const { family: of } = family(net(refusing('denied')))
+      for (let i = 0; i < 2; i++) {
+        const server = await bound(of, 8083, [0, 0, 0, 0])
+        expect(await errnoOf(async () => { await server.listen(call, 1) })).toBe(E.ACCES)
+        server.release()
+      }
+      const datagrams = new UdpSocket(of, 4)
+      expect(await errnoOf(async () => { await datagrams.bind(call, { address: { tag: 'ipv4', val: [0, 0, 0, 0] }, port: 5353 }) })).toBe(E.ACCES)
+      const said = warn.mock.calls.map(([line]) => String(line))
+      expect(said).toHaveLength(2)
+      expect(said[0]).toMatch(/tcp\.listen 0\.0\.0\.0:8083 refused, EACCES: the manifest needs capabilities\.net\.tcp\.listen\.network/)
+      expect(said[1]).toMatch(/udp\.bind 0\.0\.0\.0:5353 .*capabilities\.net\.udp\.bind\.network/)
+    } finally { warn.mockRestore() }
   })
 
   it('says that another program has the port, and nothing where a call only went wrong', async () => {

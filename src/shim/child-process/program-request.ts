@@ -15,6 +15,8 @@ import type { Stdio } from './stdio.js'
 export interface ProgramRequest {
   readonly command: string
   readonly args: readonly string[]
+  /** What the program is started with, its name first, where that is not what the caller asked for. */
+  readonly argv?: readonly string[]
   readonly options: SpawnOptions
   readonly cwd: string
   readonly stdio: Stdio
@@ -35,7 +37,8 @@ export async function programRequest (child: ChildProcess, { command, args, opti
     return undefined
   }
   // A folder of the app's source tree may be asked for before anything has made it: a program in a page has it made.
-  if (options.cwd !== undefined && !(options.inPage !== undefined && cwd.startsWith(`${VIRTUAL_ROOT}/`)) && await missingDirectory(cwd)) { child.fail(spawnError('ENOENT', command, args)); return undefined }
+  const wrong = options.cwd !== undefined && !(options.inPage !== undefined && cwd.startsWith(`${VIRTUAL_ROOT}/`)) ? await missingDirectory(cwd) : undefined
+  if (wrong !== undefined) { child.fail(spawnError(wrong, command, args)); return undefined }
   // Node's own variables for its channel. A program is handed JSON lines whatever `serialization` asks for the parent's side.
   const channel = stdio.ipc && stdio.ipcFd !== undefined ? { NODE_CHANNEL_FD: String(stdio.ipcFd), NODE_CHANNEL_SERIALIZATION_MODE: 'json' } : {}
   const env = { ...environmentOf(options.env), ...channel }

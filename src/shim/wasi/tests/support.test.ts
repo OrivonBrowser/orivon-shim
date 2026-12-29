@@ -12,6 +12,7 @@ import recorded from '../wasix-functions.json'
 import { localFunctions } from '../../wasix/guest/local/index.js'
 import type { Guest } from '../../wasix/guest/types.js'
 import { callTable } from '../../wasix/kernel/calls/index.js'
+import { DEFAULT_BUFFER } from '../../wasix/kernel/sockets/options.js'
 import { LIMITS, SIGNAL_GRACE_MS } from '../../wasix/kernel/limits.js'
 import { CAPACITY } from '../../wasix/kernel/waiting/conduit.js'
 import { createHostHarness, type HostHarness } from './support/host-harness.js'
@@ -102,6 +103,7 @@ describe('the table of WASIX', () => {
     expect(note('proc_signal')).toContain(`within ${SIGNAL_GRACE_MS / 1000} seconds`)
     expect(note('fd_pipe')).toContain(`holds ${CAPACITY / 1024} KiB`)
     expect(note('fd_pipe')).toContain(`share ${LIMITS.familyBufferBytes / 2 ** 20} MiB`)
+    expect(note('sock_pair')).toContain(`holds ${DEFAULT_BUFFER / 1024} KiB`)
   })
 })
 

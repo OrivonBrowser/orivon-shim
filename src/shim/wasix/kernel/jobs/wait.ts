@@ -34,6 +34,7 @@ function reportOf (child: Process, options: number): Report | undefined {
   const { status } = child
   const job = jobOf(child)
   if (status !== undefined) {
+    if ((child as KernelProcess).settling) return undefined
     if ((options & WEXITED) === 0) return undefined
     return 'signal' in status ? { child, kind: 'killed', value: status.signal, dumped: dumpsCore(child, status.signal) } : { child, kind: 'exited', value: status.code & 0xff }
   }
@@ -46,12 +47,15 @@ function reportOf (child: Process, options: number): Report | undefined {
 export async function waitForChild (call: Call, which: Which, options: number): Promise<Report | undefined> {
   const { process } = call
   const look = (): Report | 'none' | undefined => {
-    const children = [...process.children].filter(which)
+    // As Linux: a child that has ended is nothing to wait for where no end is asked about.
+    const children = [...process.children].filter((child) => which(child) && ((options & WEXITED) !== 0 || child.status === undefined))
     if (children.length === 0) return 'none'
     for (const child of children) {
       const report = reportOf(child, options)
       if (report === undefined) continue
       if ((options & WNOWAIT) === 0) take(call, report)
+      // A parent that has heard of a stop knows it has taken hold, whether or not it takes the report.
+      else if (report.kind === 'stopped') jobOf(child).stoppedAt = -Infinity
       return report
     }
     return undefined

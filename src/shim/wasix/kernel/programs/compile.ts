@@ -5,6 +5,7 @@ import { MalformedModule } from '../../module-info.js'
 import { E } from '../errno.js'
 import { LIMITS } from '../limits.js'
 import { withOwnBytes } from '../../shared-bytes.js'
+import { isNative } from './format.js'
 import { Recent } from './lru.js'
 import { type Compiled, compileRunnable, digestOf, type Prepared } from './prepare.js'
 
@@ -15,6 +16,13 @@ export function notAProgram (reason: string): PathError {
   const refused = new PathError(E.NOEXEC)
   refused.message = reason
   return refused
+}
+
+/** A developer who serves their computer's own build is told so, not that a section runs past the end. */
+function notWasm (bytes: Uint8Array): string | undefined {
+  if (bytes[0] === 0x00 && bytes[1] === 0x61 && bytes[2] === 0x73 && bytes[3] === 0x6d) return undefined
+  const what = isNative(bytes) ? 'this is a program for a computer\'s own processor, not a WebAssembly module' : 'these bytes are not a WebAssembly module'
+  return `${what}: build the program from its source with orivon-cc`
 }
 
 /** A program can write as many distinct modules as it likes, so only the last ones are kept. */
@@ -58,6 +66,9 @@ export class Compiler {
     return await compiled
   }
 
+  /** The digest of bytes that were compiled here. */
+  keyOf (bytes: Uint8Array): string | undefined { return this.#known.get(bytes) }
+
   /** The bytes a program of the family holds that are these: a compiler that starts itself again holds one copy. `bytes` have been compiled here. */
   held (bytes: Uint8Array): Uint8Array {
     const key = this.#known.get(bytes)
@@ -78,6 +89,8 @@ export class Compiler {
   }
 
   async #compileNew (bytes: Uint8Array, shares: boolean): Promise<Compiled> {
+    const other = notWasm(bytes)
+    if (other !== undefined) throw notAProgram(other)
     try {
       return await withOwnBytes(bytes, async (own) => await compileRunnable(own, this.#wasm, shares, this.#casts, this.#checks, this.#preempt))
     } catch (error) {

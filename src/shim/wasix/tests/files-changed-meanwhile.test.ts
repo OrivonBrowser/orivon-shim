@@ -68,7 +68,8 @@ describe('a create of a name another process makes a symbolic link meanwhile', (
     here = await site()
     const stop = gate()
     let armed = false
-    const vfs = await family(async (call) => { if (armed && call === 'open d/l w') { armed = false; stop.reach(); await stop.wait } })
+    // Where the disk folds names, a new file is made with the flag that makes it only if nothing is there.
+    const vfs = await family(async (call) => { if (armed && /^open d\/l wx?$/.test(call)) { armed = false; stop.reach(); await stop.wait } })
     await expect(vfs.stat('/', 'd/l', true, undefined)).rejects.toThrow()
     armed = true
     const opening = open(vfs, 'd/l', Oflags.CREAT | Oflags.TRUNC, 64n)

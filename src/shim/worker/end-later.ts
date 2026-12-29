@@ -1,9 +1,73 @@
-// How the page ends the Worker of a WASIX program that is over. That Worker closes itself once the Workers of its threads
-// are gone (runtime-spawn-wasix.ts): ended here at once, it would leave them running in the browser, each with the
-// program's memory.
+// How the Worker of a WASIX program that is over ends. A Worker that ends the Workers it made and then closes itself may never be ended by
+// the browser: it stays with them, each with the program's memory, and a later `terminate()` of the page changes nothing. So it does not
+// close itself: once its threads' Workers are gone it says that it is over (runtime-spawn-wasix.ts), and whoever made it ends it.
+// That is heard where it is made (`endsWhenOver`), so it holds for every start, whatever became of the program or of who asked for it.
 
-const ENDED_WORKER_MS = 1000
+import type { Resources } from '../wasix/kernel/limits.js'
+import { ends, letGo, type Tab } from '../wasix/tab-share.js'
 
-export function endLater (worker: { terminate: () => void } | undefined): void {
-  setTimeout(() => { worker?.terminate() }, ENDED_WORKER_MS)
+/** How long a Worker waits to be ended by its maker, which may be gone or an older build, before it closes itself after all. */
+const CLOSE_MS = 5000
+/** It is over within two minutes of its program's end, mostly in one second (runtime-spawn-wasix.ts); this is for one that never says so. */
+export const ENDED_WORKER_MS = 125_000
+
+/** `worker`, ended once it says that it is over. */
+export function endsWhenOver<T extends Pick<Worker, 'addEventListener' | 'terminate'>> (worker: T): T {
+  worker.addEventListener('message', ({ data }: MessageEvent<{ readonly type?: unknown } | undefined>) => { if (data?.type === 'over') worker.terminate() })
+  return worker
+}
+
+/** In the Worker: everything it had to do is done. */
+export function sayOver (scope: { postMessage: (message: { type: 'over' }, transfer: Transferable[]) => void, close: () => void }): void {
+  scope.postMessage({ type: 'over' }, [])
+  setTimeout(() => { scope.close() }, CLOSE_MS)
+}
+
+/** What a start counted for the page goes with its Worker, which says so itself unless it was ended first. */
+export function rowEnds (resources: Pick<Resources, 'tab'> | undefined): void {
+  const tab = resources?.tab
+  if (tab === undefined) return
+  ends(tab)
+  setTimeout(() => { letGo(tab) }, ENDED_WORKER_MS)
+}
+
+/** How long the Worker of a forked child or of a thread takes to be gone once it was ended, with those it made. */
+const REALM_ENDS_MS = 3000
+
+/** What a forked child or a thread was counted for, and all it started, goes a moment after its Worker was ended. */
+export function realmEnds (tab: Tab | undefined): void {
+  if (tab === undefined) return
+  ends(tab)
+  setTimeout(() => { letGo(tab) }, REALM_ENDS_MS)
+}
+
+/** A start that has no Worker, or has one no more, holds nothing. */
+export function rowUnused (resources: Pick<Resources, 'tab'> | undefined): void {
+  if (resources?.tab !== undefined) letGo(resources.tab, false)
+}
+
+/** The same for one whose program was killed and that has not answered within a second. */
+export const KILLED_WORKER_MS = 60_000
+
+/**
+ * Has a program's Worker leave whatever its start has come to: it is killed if it runs, and never runs if it does not. The Worker is
+ * ended at its own word, a moment later, as after any program: ended from outside while those it made still load, it may stay for good.
+ */
+export function leaves (worker: Pick<Worker, 'terminate'> & { postMessage: (message: { readonly type: 'leave' }) => void }): void {
+  worker.postMessage({ type: 'leave' })
+  endLater(worker, KILLED_WORKER_MS)
+}
+
+/** The same for one that was told of no program: nobody but the page knows that `tab` was counted for it. */
+export function leavesUnused (worker: Worker, tab: Tab | undefined): void {
+  const gone = (): void => { if (tab !== undefined) letGo(tab) }
+  worker.addEventListener('message', ({ data }: MessageEvent<{ readonly type?: unknown } | undefined>) => { if (data?.type === 'over') gone() })
+  leaves(worker)
+  if (tab !== undefined) ends(tab)
+  setTimeout(gone, KILLED_WORKER_MS)
+}
+
+/** Ends a program's Worker that should be over by then, where it is not. Ended before its threads' are gone it may leave them for good. */
+export function endLater (worker: { terminate: () => void } | undefined, most: number = ENDED_WORKER_MS): void {
+  setTimeout(() => { worker?.terminate() }, most)
 }

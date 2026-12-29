@@ -23,6 +23,32 @@ them in development, and `orivon-shim/webpack` emits them. A site fetches one on
 Where the output folder is not the site's root, or with no plugin, copy the folder to the site and name it:
 `spawn(program, args, { programs: '/assets/orivon-programs/' })`.
 
+## Vite and webpack
+
+[`vite.js`](vite.js) and [`webpack.js`](webpack.js) give those two what a site needs most of this plugin, over the
+compiled modules of `dist/`; [`other-builds.ts`](other-builds.ts) is what they take from its steps. A site with either:
+
+- starts its program once the page's helper, the threads it waits on or the SQLite engine is up, by the same reading of
+  names as here (`needsOf` in [`sync-agent.ts`](sync-agent.ts)). Vite loads each module script of a page through one that
+  waits (`?orivon-hold`), whose styles and scripts the page still asks for as it loads; webpack puts the wait before its
+  entries. A page another tool writes, which names no script in an HTML file of Vite's, is not held in its dev server;
+- has a bundle under `orivon-child/` for each child and thread `forkTargets` finds. Vite's share chunks with the page,
+  webpack's are one file each, since a child's Worker is a module and loads no chunk of webpack's;
+- reads `process.env` as the program runs in a build of Vite's, which writes `{}` for it otherwise;
+- serves the helper's files, `orivon-node.js` and `orivon-programs/` from its root, in Vite's dev server too.
+
+`scripts/tests/fixtures/bundled-site/` is one site that all of them build; `scripts/tests/support/build-sites.mjs` builds it.
+What this plugin does and those two do not:
+
+| Only with esbuild | With Vite or webpack |
+|---|---|
+| The words that bring a module in (below): `getBuiltinModule`, `dlopen`, `loadEnvFile`, `process.binding`, `getEventListeners` | the member works only where the page imports what serves it |
+| `import()` of a name made at run time, `node:` names among them, `require.resolve`, `require.cache` | the bundler's own rules |
+| `process.argv[1]`, `require.main`, `import.meta.main` | not the program's |
+| A child holds the program's other scripts, for a pool's worker (`piscina`, `workerpool`), and a pino transport's `target` is found in a package | a pool of a package needs its worker's file served |
+| `replace`, `deferAddons`, `apart`, `standIns`, `forks`, `workerRuntime: 'file'` | the bundler's own aliases; the Worker runtime is in the bundle |
+| A module missing from the shim fails the build by name | left to the bundler |
+
 ## Using it from a port
 
 ```js

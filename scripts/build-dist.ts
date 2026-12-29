@@ -18,6 +18,10 @@
 //   start of the engine node/sqlite.js uses, which is one module of the same build. ES only, with its types: a
 //   require() cannot wait.
 // - node/programs.js: `setProgram` (src/shim/programs.ts), which says what program of the site a name stands for.
+// - node/hold/*.js: what `orivon-shim/vite` and `/webpack` put before a site's program (src/shim/bundler/site-build.js); no site
+//   imports them itself.
+// - orivon-shim-sync-run.js: the module the page's helper loads to run a synchronous child, which those two lay in a site.
+// - node/better-sqlite3.js: the npm package `better-sqlite3` over node:sqlite, a name aliases.json maps too.
 // - electron/index.js: the Electron module, in the same build as node/ so the code they share is shared.
 // - electron/remote-main.js: `@electron/remote/main`, which is not the Electron module: main and the page share a
 //   realm, so its `initialize` and `enable` do nothing, as in a bundle the plugin builds.
@@ -57,6 +61,17 @@ const SQLITE_READY_SPECIFIER = 'orivon-node-shim/sqlite-ready'
 /** `setProgram`, which is no module of Node's: `orivon-shim/node/programs`. */
 const PROGRAMS = 'node/programs'
 const PROGRAMS_SPECIFIER = 'orivon-node-shim/programs'
+/** The npm package the shim answers in a module of its own. */
+const BETTER_SQLITE3 = 'better-sqlite3'
+/** The parts of the hold before a site's program, each a file so that a site bundles only those it needs. */
+const HOLD_PARTS = {
+  'node/hold/start': 'src/shim/fs/sync-hold.ts',
+  'node/hold/sync': 'src/shim/fs/sync-agent.ts',
+  'node/hold/spare': 'src/shim/worker/spare-slot.ts',
+  'node/hold/sqlite': 'src/shim/sqlite/held.ts',
+  'node/hold/child': 'src/shim/child-signals-install.ts'
+} as const
+const SYNC_RUN = { out: 'orivon-shim-sync-run.js', source: 'src/shim/child-process/sync-run.ts' } as const
 const NODE_EXPORTS = 'src/shim/node-builtin-exports.generated.json'
 const SUPPORT_TABLE = 'src/shim/support.json'
 
@@ -340,6 +355,9 @@ const PROGRAMS_TYPES = [
   ''
 ].join('\n')
 
+/** The package's own types are `@types/better-sqlite3`'s, which a site that uses it already has. */
+const BETTER_SQLITE3_TYPES = 'declare const Database: any\nexport default Database\nexport declare const SqliteError: any\n'
+
 /**
  * The types of a Node module entry: `@types/node`'s, which a site's own TypeScript already has. They sit in types/, a
  * CommonJS folder, so a module declared with `export =` gives a default and its names under every module resolution.
@@ -372,6 +390,7 @@ export function aliasesFor (rows: readonly AliasRow[], missing: readonly string[
     if (row.prefixOnly !== true) modules[row.specifier] = target
     modules[`node:${row.specifier}`] = target
   }
+  if (modules['node:sqlite'] !== undefined) modules[BETTER_SQLITE3] = `${PACKAGE}/node/${BETTER_SQLITE3}`
   const unmapped = [...new Set(missing)].filter((name) => modules[name] === undefined && modules[`node:${name}`] === undefined).sort()
   return { schema: 1, modules, unmapped }
 }
@@ -425,6 +444,8 @@ export async function buildDist (outDir: string = join(ROOT, 'dist')): Promise<D
   }
   sources.set(SQLITE_READY, `import ${JSON.stringify(SQLITE_READY_SPECIFIER)}\n`)
   sources.set(PROGRAMS, `export { setProgram } from ${JSON.stringify(PROGRAMS_SPECIFIER)}\n`)
+  sources.set(`node/${BETTER_SQLITE3}`, `export * from ${JSON.stringify(BETTER_SQLITE3)}\nexport { default } from ${JSON.stringify(BETTER_SQLITE3)}\n`)
+  for (const [out, source] of Object.entries(HOLD_PARTS)) sources.set(out, `export * from ${JSON.stringify(join(ROOT, source))}\n`)
   sources.set('electron/index', 'export * from "electron"\nexport { default } from "electron"\n')
   // The plugin answers the specifier with its own CommonJS module, whose names an ES module reads off it.
   const remoteMain = JSON.stringify(REMOTE_MAIN.specifier)
@@ -457,6 +478,8 @@ export async function buildDist (outDir: string = join(ROOT, 'dist')): Promise<D
     const row = rows.find((candidate) => `node/${candidate.specifier}` === out)!
     write(outDir, `types/${row.specifier}.d.ts`, nodeTypes(row), written)
   }
+  write(outDir, `cjs/${BETTER_SQLITE3}.cjs`, cjsWrapper(join(outDir, 'cjs'), join(outDir, `node/${BETTER_SQLITE3}.js`)), written)
+  for (const out of [...Object.keys(HOLD_PARTS), `node/${BETTER_SQLITE3}`]) write(outDir, `types/${out.slice('node/'.length)}.d.ts`, out.endsWith(BETTER_SQLITE3) ? BETTER_SQLITE3_TYPES : 'export {}\n', written)
   write(outDir, `types/${SQLITE_READY.slice('node/'.length)}.d.ts`, 'export {}\n', written)
   write(outDir, `types/${PROGRAMS.slice('node/'.length)}.d.ts`, PROGRAMS_TYPES, written)
   write(outDir, 'ssr/electron.cjs', ssrStub((exportsOf['electron/index'] ?? []).filter((name) => name !== 'default')), written)
@@ -478,6 +501,12 @@ export async function buildDist (outDir: string = join(ROOT, 'dist')): Promise<D
     })
     written.push(entry.out)
   }
+
+  await build({
+    entryPoints: [join(ROOT, SYNC_RUN.source)], outfile: join(outDir, SYNC_RUN.out), absWorkingDir: ROOT, bundle: true, format: 'esm',
+    platform: 'browser', minify: true, legalComments: 'eof', logLevel: 'silent', plugins: [orivonShimPlugin()]
+  })
+  written.push(SYNC_RUN.out)
 
   // The Worker of the program an app starts first, as a file of its own: the runtime script above carries the same script packed (src/shim/worker/launch.ts) for a build that places none.
   write(outDir, 'electron/program-kernel.js', inflateRawSync(Buffer.from(readJson<{ packed: string }>('src/shim/worker/runtime-wasix.generated.json').packed, 'base64')).toString(), written)

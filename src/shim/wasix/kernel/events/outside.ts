@@ -3,6 +3,7 @@
 
 import type { Kernel } from '../types.js'
 import { statIfPresent } from '../vfs/host.js'
+import { changed } from '../vfs/nodes.js'
 import { vfsFor } from '../vfs/index.js'
 import { heardOutside } from '../vfs/seen.js'
 import { placeOf, eventPath } from '../vfs/places.js'
@@ -24,7 +25,7 @@ export function hearOutside (kernel: Kernel): void {
         if (place.kind !== 'files' || name === undefined) return
         const stat = place.key === '.' ? undefined : await statIfPresent(vfs.fs, place.key)
         const node = vfs.nodes.find(place.key)
-        if (node !== undefined) node.changes++
+        if (node !== undefined) changed(node)
         vfs.fresh.heard()
         heardOutside()
         vfs.events.outside(name, kind, stat)

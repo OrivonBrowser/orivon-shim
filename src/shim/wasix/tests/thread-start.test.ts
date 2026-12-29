@@ -84,7 +84,7 @@ describe('the type of a function in the table', () => {
     const view = new GuestMemory()
     view.bind(memory)
     const counting = { ...wasm, Module: class { constructor (bytes: BufferSource) { compiled++; return new wasm.Module(bytes) } }, Instance: wasm.Instance }
-    const guest = { wasm: counting, memory: view, table, run: { memory, libraries: [], info }, instance: { exports: {} } } as unknown as Guest
+    const guest = { wasm: counting, level: () => {}, memory: view, table, run: { memory, libraries: [], info }, instance: { exports: {} } } as unknown as Guest
     return { guest, compiled: () => compiled }
   }
 
@@ -127,10 +127,17 @@ describe('what a thread is sent of its program', () => {
     expect(sent.functions).toEqual([])
   })
 
-  it('is all of it for one that loads libraries', () => {
+  it('is all of it for one that loads libraries, its names as bytes the threads share', () => {
     const info = { ...readModuleInfo(fixture('thread-side')), dynamic: {} } as unknown as ModuleInfo
-    expect(infoForThread(info)).toBe(info)
-    expect(infoOfThread(info)).toBe(info)
+    const sent = infoForThread(info)
+    expect(infoForThread(info)).toBe(sent)
+    expect(sent.listed).toBeInstanceOf(SharedArrayBuffer)
+    expect([sent.exports, sent.functions]).toEqual([[], []])
+    const got = infoOfThread(structuredClone(sent))
+    expect(got.exports).toEqual(info.exports)
+    expect(got.functions).toEqual(info.functions)
+    expect(got.types).toEqual(info.types)
+    expect(got.imports).toEqual(info.imports)
   })
 })
 

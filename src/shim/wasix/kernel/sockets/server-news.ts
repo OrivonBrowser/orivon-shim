@@ -2,7 +2,7 @@
 // listen or a connect that the site's permissions, or another program of the computer, refused. A page that shows what a
 // program serves needs no connection of its own to see whether it is up, and so no permission to make one.
 
-import { formatAddress, type IpAddress } from '../../../wasi-p2/addresses.js'
+import { formatAddress, type IpAddress, isLoopback } from '../../../wasi-p2/addresses.js'
 import { E } from '../../errno.js'
 import { type Endpoint, familyOf, unmapped } from './address.js'
 
@@ -16,6 +16,9 @@ export type NetNews =
   | { readonly event: 'listening' | 'unlistening', readonly at: ServerAt }
   | { readonly event: 'refused', readonly what: NetRefusal }
 
+/** Ports a developer is told of: a program that tries one after another says it with the first. */
+const MOST_SAID = 16
+
 /** As Node writes it: `::1`, not every group of it. */
 const written = (address: IpAddress): string => address.tag === 'ipv4' ? formatAddress(address) : new URL(`http://[${formatAddress(address)}]`).hostname.slice(1, -1)
 
@@ -24,6 +27,8 @@ const CODES = new Map<number, NetRefusal['code']>([[E.ACCES as number, 'EACCES']
 export class NetTold {
   /** The sockets that listen at each place: those that share a port are one server to whoever hears. */
   readonly #servers = new Map<string, number>()
+
+  readonly #said = new Set<string>()
 
   constructor (private readonly tell: ((news: NetNews) => void) | undefined) {}
 
@@ -45,6 +50,18 @@ export class NetTold {
       this.#servers.delete(key)
       tell({ event: 'unlistening', at })
     }
+  }
+
+  /**
+   * A program was refused the port it asked for: all it hears is EACCES, which on Linux no such port gives, so the developer is
+   * told what the site has to ask for, once for each port.
+   */
+  mayNot (kind: 'tcp.listen' | 'udp.bind', address: IpAddress, port: number): void {
+    const place = `${kind} ${String(port)}`
+    if (this.#said.has(place) || this.#said.size >= MOST_SAID) return
+    this.#said.add(place)
+    const scope = isLoopback(unmapped(address)) ? 'local' : 'network'
+    console.warn(`orivon WASIX host: ${kind} ${written(address)}:${String(port)} refused, EACCES: the manifest needs capabilities.net.${kind}.${scope}`)
   }
 
   /** A call that failed with `errno`: told where it was refused, and not where it only went wrong. */

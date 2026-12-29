@@ -12,14 +12,19 @@ afterAll(() => { delete (globalThis as { orivon?: unknown }).orivon })
 
 describe(`threads of two tabs on the same links, killed at random, for ${String(DURATION)} ms`, () => {
   it('lose no byte and no name, and give a new name to one of those who go for it', async () => {
-    const { wrong, killed, did } = await runStress(DURATION, async () => {
-      vi.resetModules()
-      return await import('../fs.js')
-    })
-    expect(wrong).toEqual([])
-    expect(killed).toBeGreaterThan(0)
-    for (const what of ['lines', 'claims', 'link ok', 'link EEXIST', 'unlink ok', 'rename ok', 'whole ok', 'lock ok']) expect([what, (did[what] ?? 0) > 0]).toEqual([what, true])
-  }, DURATION + 60_000)
+    const wanted = new Set(['lines', 'claims', 'link ok', 'link EEXIST', 'unlink ok', 'rename ok', 'whole ok', 'lock ok'])
+    // On a busy computer one run may see no thread come to one of these, so there are more runs, up to four, until each was seen.
+    for (let run = 1; run === 1 || (wanted.size > 0 && run <= 4); run++) {
+      const { wrong, killed, did } = await runStress(DURATION, async () => {
+        vi.resetModules()
+        return await import('../fs.js')
+      })
+      expect(wrong).toEqual([])
+      expect(killed).toBeGreaterThan(0)
+      for (const what of wanted) if ((did[what] ?? 0) > 0) wanted.delete(what)
+    }
+    expect([...wanted]).toEqual([])
+  }, 4 * DURATION + 90_000)
 
   it.each([
     { tab: 0, where: 'one tab' }, { tab: 1, where: 'one tab whose page has no fs' }, { tab: 'both', where: 'both tabs' }

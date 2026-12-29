@@ -115,6 +115,8 @@ async function map (call: Call, fd: number, length: number, offset: number, flag
   const write = (prot & PROT_WRITE) !== 0
   if (!file.readable || (write && !file.writable)) return -E.ACCES
   if (write && file.writeSealed) return -E.PERM
+  // It has that part in its own memory, at a fixed address of its choice: one that is stored in cannot be here as well.
+  if (ownerOf(call.process).followed?.shows(file.node, offset, pagesOf(length) * PAGE, write) === true) return -E.NOMEM
   return await fileRegion(mappings, file.node, file, offset + pagesOf(length) * PAGE, write, (region) => {
     // The program ended while the file loaded: its mappings have gone already.
     if (call.thread.ended || call.process.status !== undefined) {

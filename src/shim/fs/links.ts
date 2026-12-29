@@ -12,7 +12,7 @@
 
 import { normalize } from 'path/posix'
 import { listenStore, onStore } from './notices.js'
-import { kept } from './outside.js'
+import { arrived as arrivedFromOutside, kept, onTold } from './outside.js'
 import { noteListed } from './records.js'
 import { dataIdOf, dataKeyOf, hardNames, keyOf, under } from './store-keys.js'
 import type { FileStat } from '../../contracts/handles.js'
@@ -87,6 +87,13 @@ export function heardOf (state: State): void {
   lockIsThere()
   shared ||= state.hard
 }
+
+/**
+ * The store is asked at the next path, though these tables are what was last heard of it: a program had its turn from another realm's, whose last links may
+ * not have been told of yet, or this realm heard from a child, or made a link that is to be written out before its files are looked at (link-changes.ts, `completing`).
+ */
+export function askNext (): void { if (shared) behind = true }
+onTold(askNext)
 
 /** What this realm tells the Workers it serves, with each answer, and the realm that serves it, with each call. */
 ;(globalThis as SharesNames)[STORE_SHARED] = isShared
@@ -176,6 +183,21 @@ export function advance (state: State): boolean {
   shared ||= state.hard
   behind = false
   return true
+}
+
+/** Whether these tables hold what a notice of another realm tells of. */
+export const isKnown = ({ gen, seq }: Pick<State, 'gen' | 'seq'>): boolean => known !== undefined && known.gen === gen && known.seq >= seq
+
+/** The paths whose names or bytes changed between what these tables hold and `state`; undefined where the store's list of changes does not say. */
+export function changedBefore (state: State): string[] | undefined {
+  if (known === undefined || state.gen !== known.gen || state.seq < known.seq) return undefined
+  const { seq } = known
+  const missed = state.log.filter(([at]) => at > seq)
+  if (missed.length !== state.seq - seq) return undefined
+  return missed.flatMap(([, { path, hard }]) => {
+    const id = hard ?? sharedId(entries.get(path) ?? dead.get(path))
+    return id === undefined ? [path] : [path, dataKeyOf(id)]
+  })
 }
 
 /** Another realm made this one's change and left the store in `state`; `false` when the entries have to be read again. */
@@ -315,8 +337,11 @@ async function catchUp (): Promise<void> {
     const names = await listStore()
     noteListed(names)
     if (names.includes(LOCK_NAME) || names.filter(isEntryName).length !== entries.size + dead.size) await load()
-  } else if (!advance(await stateNow())) {
-    await load()
+  } else {
+    const state = await stateNow()
+    // Somebody else changed the links: what they did before that is there to be seen too.
+    if (!isKnown(state)) arrivedFromOutside()
+    if (!advance(state)) await load()
   }
 }
 

@@ -21,7 +21,7 @@ function clockMs (call: Call, clock: number): number {
   const set = offsetMs(call.process.clockOffsets, clock)
   const { cpu } = call.process
   const processor = clock === Clock.PROCESS_CPU || clock === Clock.THREAD_CPU
-  return (processor ? cpu.total() : clockReadsMs(clock)) + set
+  return (processor ? cpu.total() : clockReadsMs(clock, call.process.clockOffsets)) + set
 }
 
 /** A `timespec` in milliseconds, or undefined where Linux answers EINVAL. */

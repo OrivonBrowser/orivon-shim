@@ -15,8 +15,8 @@
 // used of it, so that half a gigabyte reserved, given back and reserved again would else be half a gigabyte.
 
 import { Moved } from './code-metadata.js'
-import { readModuleInfo, Reader } from './module-info.js'
-import { firstPages, SIZE_SECTION, wordAt } from './memory-size.js'
+import { type ModuleInfo, readModuleInfo, Reader } from './module-info.js'
+import { firstPages, MOST_WORD, SIZE_SECTION, wordAt } from './memory-size.js'
 import { type Access, type Bulk, BULK, constant, extended, FUNC_TYPE, HEADER_BYTES, importedFunctions, instruction, joined, leb, pastPlain, type MemoryInstruction, PREFIX, ATOMIC_FENCE, I32, importKind, SECTION, type Section, sections, typeCount, blockType, Unknown, Writer } from './wasm-code.js'
 
 /** A fill below this is done as it is: looking first costs a small one more than it can save. */
@@ -153,12 +153,18 @@ function sizeHelper (page: number): Uint8Array {
   return joined([leb(code.length), code])
 }
 
-/** `memory.grow`, and the word made to say what the memory has now where it says less. */
+/** `memory.grow`, which fails past the most the host allows now, and the word made to say what the memory has where it says less. */
 function growHelper (page: number): Uint8Array {
   const [pages, before, now, told] = [0, 1, 2, 3]
   const word = [2, 0]
   const code = [
     1, 3, I32,
+    0x02, VOID,
+    ...get(pages), 0x45, 0x0d, 0,
+    ...number(wordAt(page) + MOST_WORD), I32_LOAD, ...word, 0x22, told, 0x45, 0x0d, 0,
+    MEMORY_SIZE, 0, ...get(pages), 0x6a, ...get(told), 0x4d, 0x0d, 0,
+    ...number(-1), 0x0f,
+    END,
     ...get(pages), MEMORY_GROW, 0, ...set(before),
     0x02, VOID,
     ...get(before), ...number(-1), 0x46, 0x0d, 0,
@@ -325,11 +331,17 @@ export function followMemoryGrowth (bytes: Uint8Array, page?: number): Uint8Arra
   }
 }
 
-/** The same for the program itself, which gets the page where it has something to look there for. */
+const isLibrary = (info: ModuleInfo): boolean => info.dynamic !== undefined && !info.exports.some(({ name }) => name === '_start')
+
+/**
+ * The same for the program itself, which gets the page where it has something to look there for. A library that is rewritten
+ * ahead comes here too and gets none: where the page lies is its program's to say, and any other address is that program's data.
+ * It learns of the page when it is loaded.
+ */
 export function followOwnGrowth (bytes: Uint8Array): Uint8Array {
   try {
     const info = readModuleInfo(bytes)
-    const page = firstPages(info)
+    const page = isLibrary(info) ? undefined : firstPages(info)
     if (page !== undefined) {
       const { bytes: made, learns } = rewrite(bytes, page)
       if (learns || info.dynamic !== undefined) return withPage(made, page)

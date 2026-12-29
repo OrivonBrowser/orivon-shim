@@ -15,7 +15,8 @@ import type { Call, Readiness } from '../types.js'
 import { type Endpoint, anyAddress, familyOf, isAny, isHere, isStandIn, loopbackAddress, mapped, sameAddress, seenBy, unmapped } from './address.js'
 import { E, fail, failWith, socketErrno } from './errnos.js'
 import type { FamilyNet, Target } from './family.js'
-import { DEFAULT_TTL, Option, SocketOptions } from './options.js'
+import { DEFAULT_TTL, Option, SocketOptions, MULTICAST_CARD } from './options.js'
+import { cards } from './netif.js'
 import { isElsewhere, isOwn, localAddresses } from './local-addresses.js'
 import { joinParts } from './held-output.js'
 import { type Change, broadcastsTo, changeGroups, joinedBeforeBind, sourceOf } from './udp-groups.js'
@@ -122,6 +123,13 @@ export class UdpSocket extends Socket {
 
   async isOwn (address: IpAddress): Promise<boolean> { return await isOwn(this.net, address) }
 
+  /** The IPv4 address of the card of this index, the loopback's for card 1; undefined where there is none. */
+  async cardAddress (index: number): Promise<Uint8Array | undefined> {
+    const card = (await cards(this.net)).find((c) => c.index === index)
+    const found = card?.addresses.find((a) => a.address.tag === 'ipv4')?.address
+    return found === undefined ? undefined : Uint8Array.from(found.val)
+  }
+
   /** `IP_ADD_MEMBERSHIP` and its kind. */
   async membership (change: Change): Promise<void> {
     this.errorIfReleased()
@@ -155,7 +163,7 @@ export class UdpSocket extends Socket {
     this.errorIfReleased()
     const family = this.#ip()
     if (this.#local !== undefined || this.#binding !== undefined) fail('INVAL')
-    if (familyOf(at.address) !== family) fail('INVAL')
+    if (familyOf(at.address) !== family) fail('AFNOSUPPORT')
     if (family === 6 && this.options.flag(Option.ONLY_V6) && unmapped(at.address).tag === 'ipv4') fail('INVAL')
     // Linux binds a datagram socket to a group or to a broadcast address too.
     if (!isMulticast(at.address) && !await broadcastsTo(this.net, at.address) && !await isOwn(this.net, at.address)) fail('ADDRNOTAVAIL')
@@ -209,12 +217,20 @@ export class UdpSocket extends Socket {
         if (real.tag === 'ipv4' && !many && !this.options.onLoopbackDevice) address = seenBy(this.#ip(), addressGot(real, outside.handle.localAddress))
       } catch (error) {
         const absent = noIPv6(error)
-        if (absent !== undefined) { release?.(); fail(absent) }
-        const errno = socketErrno(error)
-        // A port the program asked for and may not have is its error; one it did not ask for stays in the family.
-        // Port 0 takes one of the granted ports outside; with all in use the socket has none, where Linux would still find one.
-        if (errno === E.ADDRINUSE && at.port === 0) refused = E.ACCES as number
-        else if (errno !== E.ACCES || (!automatic && !isLoopback(unmapped(at.address)))) { release?.(); failWith(errno) } else refused = errno
+        // As a listener: without IPv6 outside, a socket for IPv6 alone is the family's.
+        if (absent !== undefined && ip === 'ipv6') refused = E.NETUNREACH
+        else {
+          if (absent !== undefined) { release?.(); fail(absent) }
+          const errno = socketErrno(error)
+          // A port the program asked for and may not have is its error; one it did not ask for stays in the family.
+          // Port 0 takes one of the granted ports outside; with all in use the socket has none, where Linux would still find one.
+          if (errno === E.ADDRINUSE && at.port === 0) refused = E.ACCES as number
+          else if (errno !== E.ACCES || (!automatic && !isLoopback(unmapped(at.address)))) {
+            release?.()
+            if (errno === E.ACCES) this.net.told.mayNot('udp.bind', at.address, at.port)
+            failWith(errno)
+          } else refused = errno
+        }
       }
     }
     if (port === 0) port = this.net.virtualPort('udp')
@@ -411,24 +427,32 @@ export class UdpSocket extends Socket {
       const from = isAny(local.address) ? loopbackAddress(familyOf(to.address)) : unmapped(local.address)
       const packet = {
         at: Date.now(), to: isUnspecified(to.address) ? loopbackAddress(familyOf(to.address)) : to.address,
-        ttl: ttl ?? Number(DEFAULT_TTL), tos: flags.tos ?? Number(this.options.kept.get('0:1') ?? 0)
+        ttl: ttl ?? Number(DEFAULT_TTL), tos: flags.tos ?? this.#classFor(to.address)
       }
       for (const datagram of datagrams) own.deliver(datagram, { address: from, port: local.port }, packet)
       return data.length
     }
-    // A datagram to ::1 where nobody of the family listens is lost, as on Linux, where nothing IPv6 goes outside.
-    if (to.address.tag === 'ipv6' && !this.#sixOutside && isHere(to.address)) return data.length
+    // A datagram to ::1 where nobody of the family listens is lost, as on Linux, where nothing IPv6 goes outside; a connected socket is told so by its next call.
+    if (to.address.tag === 'ipv6' && !this.#sixOutside && isHere(to.address)) {
+      if (this.#peer !== undefined) this.#fault(E.CONNREFUSED as number)
+      return data.length
+    }
     if (this.#ip() === 6 && to.address.tag === 'ipv6' && !this.#sixOutside) fail('NETUNREACH')
     if (this.options.onLoopbackDevice && await isElsewhere(this.net, to.address)) fail('NETUNREACH')
     // The socket behind it may be one that others of the family opened on every address.
     if (this.#fromLoopback && await isElsewhere(this.net, to.address)) fail('INVAL')
     if (this.#outside === undefined) return failWith(this.#refused !== 0 ? this.#refused : E.NETUNREACH)
     const host = formatAddress(isHere(to.address) ? loopbackAddress(familyOf(to.address)) : to.address)
-    if (this.#outside?.refused.has(`${host}:${to.port}`) === true) fail('ACCES')
+    if (this.#outside?.refuses(host, to.port) === true) fail('ACCES')
     await this.#room(call, flags)
     if (ttl !== undefined && !this.#takesTtl) warn('IP_TTL on a datagram', 'this browser sends it with the usual one')
     for (const datagram of datagrams) this.#hand({ data: datagram.slice(), address: host, port: to.port, family: to.address.tag === 'ipv4' ? 'IPv4' : 'IPv6', ...(ttl === undefined ? {} : { ttl }) })
     return data.length
+  }
+
+  /** The class byte a datagram to `to` carries: IPV6_TCLASS on IPv6, IP_TOS on IPv4, a mapped address included. */
+  #classFor (to: IpAddress): number {
+    return Number(this.options.kept.get(to.tag === 'ipv6' ? '41:67' : '0:1') ?? 0)
   }
 
   async #room (call: Call, flags: SendFlags): Promise<void> {
@@ -445,14 +469,14 @@ export class UdpSocket extends Socket {
     if (!group && !this.options.flag(Option.BROADCAST)) fail('ACCES')
     const local = this.#local as Endpoint
     const hops = group ? flags.ttl ?? Number(this.options.sizes.get(Option.MULTICAST_TTL_V4) ?? 1n) : ttl
-    const sent = await sourceOf(this.net, this.options.kept.get(to.address.tag === 'ipv6' ? '41:17' : '0:32'), unmapped(local.address), to.address)
+    const sent = await sourceOf(this.net, to.address.tag === 'ipv6' ? this.options.kept.get('41:17') : this.options.kept.get(MULTICAST_CARD) ?? this.options.kept.get('0:32'), unmapped(local.address), to.address)
     // The loopback card gives back what it is handed whatever IP_MULTICAST_LOOP says.
     const loop = !group || sent.loopback || this.options.flag(to.address.tag === 'ipv4' ? Option.MULTICAST_LOOP_V4 : Option.MULTICAST_LOOP_V6)
     const joined = this.net.all<Reachable>('udp', to.port).some((t) => t.groups.has(to.address, sent.index))
     const heard = loop
       ? this.net.all<Reachable>('udp', to.port).filter((t) => hears(t, to.address, sent.from, group, sent.index, joined))
       : []
-    const packet = { at: Date.now(), to: to.address, ttl: hops ?? Number(DEFAULT_TTL), tos: flags.tos ?? Number(this.options.kept.get('0:1') ?? 0) }
+    const packet = { at: Date.now(), to: to.address, ttl: hops ?? Number(DEFAULT_TTL), tos: flags.tos ?? this.#classFor(to.address) }
     for (const datagram of datagrams) for (const socket of heard) socket.deliver(datagram, { address: sent.from, port: local.port }, packet)
     const outside = this.#outside
     // A hop limit of zero stays on this computer, as does a send by the loopback card or from a socket kept to it.
@@ -462,7 +486,7 @@ export class UdpSocket extends Socket {
       return
     }
     const host = formatAddress(to.address)
-    if (this.#outside?.refused.has(`${host}:${to.port}`) === true) fail('ACCES')
+    if (this.#outside?.refuses(host, to.port) === true) fail('ACCES')
     await this.#room(call, flags)
     for (const datagram of datagrams) {
       this.#hand({ data: datagram.slice(), address: host, port: to.port, family: to.address.tag === 'ipv4' ? 'IPv4' : 'IPv6', ...(hops === undefined ? {} : { ttl: hops }) }, { own: sent.own, ...(group ? { group: { card: sent.card, loop } } : {}) })

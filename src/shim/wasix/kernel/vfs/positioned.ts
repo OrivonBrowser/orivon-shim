@@ -67,21 +67,37 @@ export abstract class Positioned implements OpenFile {
   /** The place of this open file in `reads`, where the program's threads may read it by themselves; undefined for any other. */
   sharedIn (reads: SharedReads): number | undefined {
     if (this.#shared !== undefined) return this.#shared.reads === reads ? this.#shared.slot : undefined
-    const file = this.sharedFile
-    if (file === undefined || !this.readable || this.writable) return undefined
-    const slot = reads.open(file)
+    if (!this.readable || this.writable || this.#position > 0xffffffff) return undefined
+    const copy = this.sharedFile === undefined && this.mayBeCopied && this.node?.copy?.reads === reads && !this.node.copy.doubted ? this.node.copy : undefined
+    const file = this.sharedFile ?? copy?.part
+    const slot = file === undefined ? undefined : reads.open(file)
     if (slot === undefined) return undefined
     reads.move(slot, reads.now(slot), this.#position)
     this.#shared = { reads, slot }
+    copy?.users.add(this)
     return slot
   }
 
-  /** The file is released: its place is another's. */
-  protected leaveShared (): void {
+  /** Whether threads may read it from a copy (thread-copies.ts). */
+  get mayBeCopied (): boolean { return false }
+
+  /** Whether a thread read it from its copy since this was last asked. */
+  readByThreads (): boolean { return this.#shared !== undefined && this.#shared.reads.wasRead(this.#shared.slot) }
+
+  /** The threads ask the kernel for its next read; its copy, where it has one, stays. */
+  askKernel (): void {
     if (this.#shared === undefined) return
-    this.#position = this.position
-    this.#shared.reads.close(this.#shared.slot)
+    const { reads, slot } = this.#shared
     this.#shared = undefined
+    reads.forget(slot)
+    this.#position = reads.close(slot)
+  }
+
+  /** The threads read it by themselves no more: the file is released, or its copy is given up. */
+  leaveShared (): void {
+    this.askKernel()
+    const copy = this.node?.copy
+    if (copy?.users.delete(this) === true && copy.users.size === 0) copy.giveUp()
   }
 
   get readable (): boolean { return (this.rights.base & Right.FD_READ) !== 0n }

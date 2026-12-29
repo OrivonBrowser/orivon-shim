@@ -8,7 +8,7 @@ import { beginRewind, beginUnwind, endUnwind, framesEnd, restoreGlobals, saveGlo
 import { growMemory } from '../../memory-size.js'
 import type { SavedStack } from '../../messages.js'
 import { restoreContexts, saveContexts, type SavedContexts } from './context-fork.js'
-import { linkedStack, stackRoomNow } from './contexts.js'
+import { linkedStack, madeContexts, stackRoomNow } from './contexts.js'
 import { deliverSignals, stackState, switcher } from '../reentry.js'
 import { sessionOf } from '../dynamic/index.js'
 import { decodeState, encodeState } from '../saved.js'
@@ -28,10 +28,14 @@ const PAGE = 65536
 const save = (guest: Guest): Globals => saveGlobals(guest.instance, guest.run.info, linkedStack(guest))
 const restore = (guest: Guest, globals: Globals): void => { restoreGlobals(guest.instance, globals, linkedStack(guest)) }
 
-/** Unwinds the program and runs `then` with the frames; false when the stack has no room even to begin. */
-function unwind (guest: Guest, asyncify: Asyncify, then: (frames: Uint8Array, room: StackRoom) => void | Promise<void>): boolean {
+/** Where the running stack ends: at the innermost handler entered from a loop, else (0) at the thread's entry. */
+const bottomNow = (guest: Guest): number => stackState(guest).loops.at(-1)?.id ?? 0
+
+/** Unwinds the program and runs `then` with the frames; false when the stack has no room even to begin. The stack put back ends at `bottom`. */
+function unwind (guest: Guest, asyncify: Asyncify, then: (frames: Uint8Array, room: StackRoom) => void | Promise<void>, bottom = bottomNow(guest)): boolean {
   const at = stackRoomNow(guest)
   if (!beginUnwind(asyncify, guest.memory, at)) return false
+  stackState(guest).bottom = bottom
   guest.onUnwound = () => then(endUnwind(asyncify, guest.memory, at), at)
   return true
 }
@@ -74,6 +78,10 @@ export function resumeStack (guest: Guest, stack: SavedStack, value: number): ((
   state.handlers = [...saved.handlers]
   state.snapshots = saved.snapshots
   state.answer = BigInt(value)
+  state.loopsMade = saved.loopsMade ?? 0
+  state.alone = saved.alone
+  state.loops = saved.alone === undefined ? [] : [saved.alone]
+  state.bottom = saved.alone?.id ?? 0
   const start = saved.contexts === undefined ? undefined : restoreContexts(guest, saved.contexts)
   restore(guest, saved.globals)
   relocateThreadLocals(guest)
@@ -96,9 +104,8 @@ export const stackFunctions: LocalFamily = (guest) => {
     }
     // A jmp_buf outside memory is a fault before any frame moves.
     guest.memory.readU8((at >>> 0) + SNAPSHOT_STRUCT - 1)
-    if (state.preempted > 0) return Errno.NOTSUP
     const started = unwind(guest, asyncify, (frames) => {
-      const snapshot = { frames, globals: save(guest), handlers: [...state.handlers] }
+      const snapshot = { frames, globals: save(guest), handlers: [...state.handlers], loop: state.bottom }
       const kept = state.snapshots.take(guest.memory, at >>> 0, valueAt >>> 0, snapshot)
       state.answer = 0n
       if (!kept) guest.call('proc_exit', NOMEM)
@@ -110,19 +117,22 @@ export const stackFunctions: LocalFamily = (guest) => {
   const stackRestore = (at: number, value: bigint): void => {
     const asyncify = switcher(guest)
     const snapshot = state.snapshots.find(guest.memory, at >>> 0)
-    if (asyncify === undefined || snapshot === undefined) {
+    // The frames of a handler entered from a loop go when it returns.
+    const gone = snapshot === undefined || (snapshot.loop !== 0 && !state.loops.some(({ id }) => id === snapshot.loop))
+    if (asyncify === undefined || gone) {
       guest.call('proc_exit', asyncify === undefined ? NOEXEC : UNKNOWN_SNAPSHOT)
       return
     }
+    const from = bottomNow(guest)
     unwind(guest, asyncify, () => {
       // The stack the jump leaves is dropped, the handlers that ran on it with it. What they had not yet handled stays pending.
-      const left = state.handlers.length - snapshot.handlers.length
+      const left = state.handlers.length - (snapshot.loop === from ? snapshot.handlers.length : 0)
       for (const frame of state.handlers.slice(0, Math.max(0, left))) guest.channel.giveBack(frame.signals.slice(1))
       state.handlers = [...snapshot.handlers]
       state.answer = value
       restore(guest, snapshot.globals)
       return rewind(guest, asyncify, snapshot.frames)
-    })
+    }, snapshot.loop)
   }
 
   let spare: { readonly at: number, readonly size: number } | undefined
@@ -148,7 +158,7 @@ export const stackFunctions: LocalFamily = (guest) => {
       const globals = save(guest)
       const send = (contexts: SavedContexts | undefined): void => {
         const copy = (tls: Array<[number, number]>): number => {
-          const saved = encodeState({ frames, globals, handlers: state.handlers, snapshots: state.snapshots, tls, contexts })
+          const saved = encodeState({ frames, globals, handlers: state.handlers, snapshots: state.snapshots, tls, contexts, alone: state.loops.at(-1), loopsMade: state.loopsMade })
           // The child's memory is a copy of this one, so the stack travels in it.
           const from = roomFor(at, frames, saved.length)
           if (from === undefined) return NOMEM
@@ -183,7 +193,7 @@ export const stackFunctions: LocalFamily = (guest) => {
       if (errno === Errno.SUCCESS) {
         const pid = guest.memory.readU32(pidAt)
         guest.memory.u32(pidAt, 0)
-        state.borrowed = { frames, globals, handlers: [...state.handlers], pidAt, pid }
+        state.borrowed = { frames, globals, handlers: [...state.handlers], pidAt, pid, loop: state.bottom, outer: state.borrowed }
       }
       state.answer = BigInt(errno)
       return rewind(guest, asyncify, frames)
@@ -198,8 +208,12 @@ export const stackFunctions: LocalFamily = (guest) => {
       landed(guest, asyncify)
       return Number(state.answer)
     }
-    if (guest.constructing > 0 || state.borrowed !== undefined || state.preempted > 0) return Errno.NOTSUP
-    // The thread is started again over the same memory with the arena: only a refusal comes back.
+    if (guest.constructing > 0) return Errno.NOTSUP
+    // From a loop the frames below the handler stay where they are: the thread cannot start again, nor wait for its contexts to be saved.
+    if (state.loops.length > 0 && (copyMemory === SHARE_MEMORY || madeContexts(guest) !== undefined)) return Errno.NOTSUP
+    // The thread is started again over the same memory with the arena: only a refusal comes back. Not under a vfork's child,
+    // whose parent's stack would be lost.
+    if (copyMemory === SHARE_MEMORY && state.borrowed !== undefined) return Errno.NOTSUP
     if (copyMemory === SHARE_MEMORY) return handOver(asyncify, (from, length) => guest.call('$share_memory', from, length))
     if (copyMemory === 0) return forkBorrow(asyncify, pidAt >>> 0)
     return handOver(asyncify, (from, length) => guest.call('$fork_copy', pidAt >>> 0, from, length))
@@ -211,13 +225,13 @@ export const stackFunctions: LocalFamily = (guest) => {
     const borrowed = state.borrowed
     if (asyncify === undefined || borrowed === undefined) return
     unwind(guest, asyncify, () => {
-      state.borrowed = undefined
+      state.borrowed = borrowed.outer
       state.handlers = [...borrowed.handlers]
       state.answer = 0n
       restore(guest, borrowed.globals)
       guest.memory.u32(borrowed.pidAt, borrowed.pid)
       return rewind(guest, asyncify, borrowed.frames)
-    })
+    }, borrowed.loop)
   }
 
   /** An exit that `abort` made of a signal ends the program by that signal. */

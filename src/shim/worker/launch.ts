@@ -8,6 +8,7 @@ import runtime from './runtime.generated.json'
 // The licence notices of the code inside the packed scripts, which a reader of a bundle must still find.
 import './runtime-notices.generated.js'
 import { createChildWorker as createWasixWorker, loadChildRuntime as loadWasixRuntime } from './launch-wasix.js'
+import { endsWhenOver } from './end-later.js'
 import { loaded, type Script, urlOf } from './packed-script.js'
 
 const full: Script = { packed: () => [runtime.packed] }
@@ -27,7 +28,7 @@ export function childWorkerUrl (): string {
 
 /** `wasix`: the Worker takes nothing but a WASIX program's spawn. `window`: it needs the window part. */
 export function createChildWorker (name: string, wasix = false, window = false): Worker {
-  return wasix ? createWasixWorker(name, true, window) : new Worker(urlOf(full), { type: 'module', name })
+  return wasix ? createWasixWorker(name, true, window) : endsWhenOver(new Worker(urlOf(full), { type: 'module', name }))
 }
 
 /** What says why a Worker did not load, where the browser does not: nothing here, the script is in the bundle. */

@@ -16,10 +16,14 @@ import type { FromWorker, LaterFile, ServedArchive, ServedFile, ToWorker, WireEr
 import { type Arrived, type Digest, digestHere, fileIn, joined, keptOnce, programBytes, type ProgramFrom, servedPathOf, siteBytes } from '../worker/site-bytes.js'
 import { needsWindowPart } from '../worker/window-part.js'
 import { sameEnv } from '../worker/same-env.js'
+import { leavesUnused, rowEnds, rowUnused } from '../worker/end-later.js'
+import { computerStarted } from '../worker/computer-start.js'
 import { familyResources } from '../wasix/kernel/family-resources.js'
+import type { Resources } from '../wasix/kernel/limits.js'
 import type { Prepared } from '../wasix/kernel/programs/prepare.js'
 import { isShared } from '../wasix/shared-bytes.js'
 import { isRunnable } from '../wasix/kernel/programs/runnable.js'
+import { catchesAll } from '../wasix/catch-all.js'
 import { placedFunctions } from '../wasix/casts-table.js'
 import type { ChildProcess } from './child.js'
 import { originOf, type SiteAddress } from './in-page-checks.js'
@@ -38,9 +42,9 @@ class Refusal extends Error {
   constructor (readonly why: string, readonly orivonCode?: string) { super(why) }
 }
 
-const startError = (request: ProgramRequest, cause: unknown): Error => {
+const startError = (request: ProgramRequest, cause: unknown, code: 'ENOENT' | 'ENOMEM' = 'ENOENT'): Error => {
   const { why, orivonCode } = cause instanceof Refusal ? cause : { why: String((cause as Error | undefined)?.message ?? cause), orivonCode: (cause as { code?: unknown } | undefined)?.code }
-  return Object.assign(spawnError('ENOENT', request.command, request.args, why), typeof orivonCode === 'string' ? { orivonCode } : {})
+  return Object.assign(spawnError(code, request.command, request.args, why), typeof orivonCode === 'string' ? { orivonCode } : {})
 }
 
 // ---- The site's files, each read once for the page and held once, in memory its programs' Workers share
@@ -153,7 +157,7 @@ async function wasixBytes (from: Omit<ProgramFrom, 'seen'>, command: string, kep
   if (info === undefined) throw new Refusal(`${command} ${NOT_WASIX}`)
   const module = await streamed
   if (module !== undefined) {
-    kept.prepared = { key: checkedBy(from), module, info: { ...info, table: placedFunctions(bytes, info) }, casts: true, checksLoops: false }
+    kept.prepared = { key: checkedBy(from), module, info: { ...info, table: placedFunctions(bytes, info), catchesAll: catchesAll(bytes, info) }, casts: true, checksLoops: false }
   }
   return keptOnce(bytes)
 }
@@ -175,7 +179,7 @@ const filesKey = (files: Said['files']): string => JSON.stringify(files.map(({ p
 const facts = (): EarlyFacts | undefined => (globalThis as unknown as RealmGlobal)[RUNTIME_GLOBAL]?.env.early
 
 /** A Worker taken from the boot. `failed`: its script failed before `watched` had it, so it runs nothing. */
-interface Taken { readonly worker: Worker, failed: boolean }
+interface Taken { readonly worker: Worker, failed: boolean, readonly resources: Resources | undefined }
 
 /** The boot's Worker, where it was told of exactly this start: it is this start's then, and nobody else's, and is heard. */
 function takeEarly (said: Said): Taken | undefined {
@@ -187,7 +191,7 @@ function takeEarly (said: Said): Taken | undefined {
     held.preopens['.'] === said.cwd && sameEnv(held.env, said.env) && JSON.stringify(held.pipes ?? []) === JSON.stringify(said.pipes) &&
     filesKey(files) === filesKey(said.files)
   if (!same) return undefined
-  const taken = { worker: early.worker, failed: false }
+  const taken = { worker: early.worker, failed: false, resources: held.resources }
   delete early.worker
   // The boot's listener leaves a Worker that was taken alone, so from here on the start hears it.
   taken.worker.onerror = (event) => {
@@ -200,13 +204,13 @@ function takeEarly (said: Said): Taken | undefined {
 // ---- The Worker's messages
 
 /** `kernel` as `ChildProcess` reads it, with a refused start said as Node says it and what the Worker compiled kept. */
-function watched (kernel: Worker, refused: (why: string, code?: string) => WireError, kept: (prepared: Prepared) => void): Worker {
+function watched (kernel: Worker, refused: (why: string, code?: string) => WireError, kept: (prepared: Prepared) => void, ended: () => void): Worker {
   let running = false
   const made = {
     onmessage: null as ((event: { data: FromWorker }) => void) | null,
     onerror: null as ((event: ErrorEvent) => void) | null,
     postMessage: (message: ToWorker, transfer: Transferable[] = []) => { kernel.postMessage(message, transfer) },
-    terminate: () => { kernel.terminate() }
+    terminate: () => { kernel.terminate(); ended() }
   }
   kernel.onmessage = ({ data }: MessageEvent<FromWorker>) => {
     if (data.type === 'started') {
@@ -328,9 +332,10 @@ async function start (child: ChildProcess, { sha256, sums, url, path: placed, fi
   const kept = keptOf(urls, { sha256, sums })
 
   const refused = (why: string, code?: string): WireError => {
-    const error = startError(request, new Refusal(why, code === 'ENOMEM' ? 'limit' : 'unavailable'))
+    const full = code === 'ENOMEM'
+    const error = startError(request, new Refusal(why, full ? 'limit' : 'unavailable'), full ? code : 'ENOENT')
     const { message, orivonCode, errno, syscall } = error as Error & { orivonCode: string, errno: number, syscall: string }
-    return { name: 'Error', message, code: 'ENOENT', errno, syscall, path: command, spawnargs: args, orivonCode }
+    return { name: 'Error', message, code: full ? code : 'ENOENT', errno, syscall, path: command, spawnargs: args, orivonCode }
   }
 
   /** Not Node's: what of the start's files this page has read by now, for one that shows it. Nothing is told of what it holds already. */
@@ -369,6 +374,8 @@ async function start (child: ChildProcess, { sha256, sums, url, path: placed, fi
   }
 
   let used = false
+  /** What was counted for this start, or will have been. */
+  let counted: Promise<Resources> | undefined
   /** What was read for this start, until its Worker is told of it. */
   let own: Awaited<ReturnType<typeof read>> | undefined
   const letGo = (): void => { own = undefined }
@@ -402,9 +409,11 @@ async function start (child: ChildProcess, { sha256, sums, url, path: placed, fi
           digester = made
           kernel = made
         }
-        const loading = kernel === undefined ? load().catch(() => {}) : undefined
+        // Once the page has room for it.
+        counted = familyResources(orivon)
+        const loading = kernel === undefined ? counted.then(load).catch(() => {}) : undefined
         let reads = early === undefined && !byWorker
-        const [resources] = await Promise.all([familyResources(orivon), reads ? read().then((all) => { own = all }) : undefined]).finally(async () => { await loading })
+        const [resources, started] = await Promise.all([counted, computerStarted(), reads ? read().then((all) => { own = all }) : undefined]).finally(async () => { await loading })
         // The app's source tree is virtual, so its folder is made before the program stands in it. A site with no grant
         // of its files starts all the same, and its file calls say so.
         if (cwd.startsWith(`${VIRTUAL_ROOT}/`)) await appFs().mkdir(cwd.slice(VIRTUAL_ROOT.length + 1), { recursive: true }).catch(() => {})
@@ -413,6 +422,7 @@ async function start (child: ChildProcess, { sha256, sums, url, path: placed, fi
         // A taken Worker whose script has failed would never answer: this start goes anew, in a Worker of its own.
         if (early?.failed === true) {
           kernel?.terminate()
+          rowUnused(early.resources)
           kernel = undefined
           reads = true
         }
@@ -444,6 +454,7 @@ async function start (child: ChildProcess, { sha256, sums, url, path: placed, fi
           preopens,
           ...extra,
           resources,
+          started,
           ...(later.length === 0 ? {} : { later, ...(carriers.size === 0 ? {} : { packs: [...carriers.values()] }), ...(list === undefined ? {} : { ahead: list.map(servedPathOf) }) }),
           returnPrepared: prepared === undefined,
           files: given,
@@ -453,6 +464,7 @@ async function start (child: ChildProcess, { sha256, sums, url, path: placed, fi
           ...(taken ? { filesAhead: true as const } : {})
         }
       } catch (error) {
+        if ((error as { code?: unknown } | undefined)?.code === 'ENOMEM') throw startError(request, new Refusal((error as Error).message, 'limit'), 'ENOMEM')
         throw startError(request, error)
       }
     },
@@ -460,7 +472,7 @@ async function start (child: ChildProcess, { sha256, sums, url, path: placed, fi
       extraTransfer: [...(sockets ?? []), ...(devices ?? [])].map(({ port }) => port),
       createWorker: () => {
         used = true
-        return watched(kernel as Worker, refused, (prepared) => { kept.prepared = prepared })
+        return watched(kernel as Worker, refused, (prepared) => { kept.prepared = prepared }, () => { rowUnused(early?.resources) })
       },
       readsPipe: true
     }
@@ -469,7 +481,15 @@ async function start (child: ChildProcess, { sha256, sums, url, path: placed, fi
   letGo()
   // Ended before it was asked to run, or refused: a Worker that has the program would run on.
   if (!used) {
-    kernel?.terminate()
     digestsHere()
+    // It may not have been counted yet where a file was refused first.
+    const resources = await counted?.catch(() => undefined)
+    if (kernel === undefined) rowUnused(resources)
+    else if (early !== undefined && kernel === early.worker) {
+      // It has the program running already, which ends with it.
+      kernel.terminate()
+      rowUnused(resources)
+      rowEnds(early.resources)
+    } else leavesUnused(kernel, resources?.tab)
   }
 }

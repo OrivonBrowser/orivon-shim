@@ -6,6 +6,7 @@
 
 import { Oflags } from '../../../wasi/preview1/flags.js'
 import type { Call } from '../types.js'
+import { askNext } from '../../../fs/links.js'
 import { othersExist } from '../../../fs/notices.js'
 import { heardOutside, LIFE_MS, MAX_AGE_MS, namesTurn, news, newsSoFar, othersWere, shippedOver } from './seen.js'
 
@@ -21,6 +22,8 @@ export interface Stamp {
 
 export class Freshness {
   #heard = 0
+  /** Told as a program takes its turn with other writers (`takesTurn`), before the call that took it is answered. */
+  onTurn: (() => void) | undefined
 
   /** Something from outside what a file already holds reached a program. */
   heard (): void { this.#heard++ }
@@ -111,8 +114,8 @@ const NAMES_STAY: ReadonlySet<string> = new Set([
   'fd_fdflags_set', 'fd_filestat_get', 'fd_prestat_get', 'fd_prestat_dir_name', 'fd_event', 'fd_pipe', 'epoll_create', 'epoll_ctl', 'environ_get', 'environ_sizes_get', 'args_get', 'args_sizes_get',
   'clock_time_get', 'clock_res_get', 'random_get', 'proc_id', 'proc_parent', 'thread_id', 'thread-spawn', 'thread_exit', 'callback_signal'
 ])
-/** `readlinkat`, `newfstatat`, `fstat`, `statx`, `faccessat2`, `prlimit64`, the ids, what a thread sets of its signals, name and processors, and the look at what the host has. */
-const NAMES_STAY_NUMBERS: ReadonlySet<number> = new Set([78, 79, 80, 291, 439, 261, 172, 173, 174, 175, 176, 177, 178, 122, 123, 134, 135, 167, 10002, 10003, 10006, 10200, 1000000])
+/** `readlinkat`, `newfstatat`, `fstat`, `statx`, `faccessat2`, `prlimit64`, the ids, what a thread sets of its signals, name and processors, a line for the console, and the look at what the host has. */
+const NAMES_STAY_NUMBERS: ReadonlySet<number> = new Set([78, 79, 80, 291, 439, 261, 172, 173, 174, 175, 176, 177, 178, 122, 123, 134, 135, 167, 10002, 10003, 10006, 10200, 0x4f01, 1000000])
 
 function namesStay (name: string, args: readonly unknown[]): boolean {
   if (name === 'syscall') return NAMES_STAY_NUMBERS.has(Number(args[0]))
@@ -132,7 +135,12 @@ export function answered (fresh: Freshness, call: Call, name: string, args: read
     if (!fromFamily(call, name, args)) shippedOver()
   }
   // Its turn may have come by what another program did last, and what that one made or took away before is to be found from here on.
-  else if (takesTurn(name, args, errno)) { if (othersExist()) othersWere(); else news() }
+  else if (takesTurn(name, args, errno)) {
+    const others = othersExist()
+    if (others) othersWere(); else news()
+    if (others && name === 'syscall') askNext()
+    if (others || name === 'syscall') fresh.onTurn?.()
+  }
   // An open that succeeds tells the others itself (open.ts), and keeps what it saw; one that fails is news too.
   if (QUIET.has(name) || (errno === 0 && (name === 'path_open' || name === 'path_open2'))) return
   if ((name === 'fd_read' || name === 'fd_pread') && call.fds.get(args[0] as number)?.file.kind === 'file') return

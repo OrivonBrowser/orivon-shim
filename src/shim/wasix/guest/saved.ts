@@ -2,7 +2,7 @@
 // the memory is copied, and read back by the child, so the kernel only moves it.
 
 import type { Globals } from './asyncify.js'
-import type { HandlerFrame } from './reentry.js'
+import type { HandlerFrame, LoopEntry } from './reentry.js'
 import type { SavedContext, SavedContexts } from './local/context-fork.js'
 import { Snapshots, type Snapshot } from './snapshots.js'
 
@@ -14,6 +14,9 @@ export interface SavedState {
   /** Where each loaded module's thread-local storage is, by handle; empty for a program without libraries. */
   readonly tls?: ReadonlyArray<readonly [number, number]> | undefined
   readonly contexts?: SavedContexts | undefined
+  /** The handler entered from a loop that `frames` belong to, and how many such entries there were. */
+  readonly alone?: LoopEntry | undefined
+  readonly loopsMade?: number
 }
 
 /** A context without its frames, and how long they are. */
@@ -26,7 +29,9 @@ interface Header {
   readonly frames: number
   readonly tag: readonly [number, number]
   readonly next: number
-  readonly snapshots: ReadonlyArray<readonly [number, Header['globals'], readonly HandlerFrame[], number]>
+  readonly snapshots: ReadonlyArray<readonly [number, Header['globals'], readonly HandlerFrame[], number, number]>
+  readonly alone?: LoopEntry | undefined
+  readonly loopsMade: number
   readonly contexts?: Omit<SavedContexts, 'all'> & { readonly all: readonly ContextHeader[] }
 }
 
@@ -38,7 +43,7 @@ function typed (globals: Header['globals']): Globals {
   return Object.fromEntries(Object.entries(globals).map(([name, value]) => [name, typeof value === 'object' ? BigInt(value.big) : value]))
 }
 
-export function encodeState ({ frames, globals, handlers, snapshots, tls = [], contexts }: SavedState): Uint8Array {
+export function encodeState ({ frames, globals, handlers, snapshots, tls = [], contexts, alone, loopsMade = 0 }: SavedState): Uint8Array {
   const kept = [...snapshots.kept]
   const header: Header = {
     tls,
@@ -47,7 +52,9 @@ export function encodeState ({ frames, globals, handlers, snapshots, tls = [], c
     frames: frames.length,
     tag: snapshots.tag,
     next: snapshots.next,
-    snapshots: kept.map(([id, snapshot]) => [id, plain(snapshot.globals), snapshot.handlers, snapshot.frames.length]),
+    snapshots: kept.map(([id, snapshot]) => [id, plain(snapshot.globals), snapshot.handlers, snapshot.frames.length, snapshot.loop]),
+    alone,
+    loopsMade,
     ...contexts === undefined ? {} : { contexts: { ...contexts, all: contexts.all.map(({ frames: its, ...rest }) => ({ ...rest, ...its === undefined ? {} : { length: its.length } })) } }
   }
   const json = new TextEncoder().encode(JSON.stringify(header, (_key, value: unknown) => typeof value === 'bigint' ? { big: String(value) } : value))
@@ -71,8 +78,8 @@ export function decodeState (bytes: Uint8Array): SavedState {
   let at = 4 + length
   const take = (size: number): Uint8Array => bytes.slice(at, at += size)
   const frames = take(header.frames)
-  const kept = header.snapshots.map(([id, globals, handlers, size]): [number, Snapshot] => [id, { globals: typed(globals), handlers, frames: take(size) }])
+  const kept = header.snapshots.map(([id, globals, handlers, size, loop]): [number, Snapshot] => [id, { globals: typed(globals), handlers, frames: take(size), loop }])
   const snapshots = new Snapshots(header.tag, kept, header.next)
   const contexts = header.contexts === undefined ? undefined : { ...header.contexts, all: header.contexts.all.map(({ length: size, ...rest }) => ({ ...rest, frames: size === undefined ? undefined : take(size) })) }
-  return { frames, globals: typed(header.globals), handlers: header.handlers, snapshots, tls: header.tls, contexts }
+  return { frames, globals: typed(header.globals), handlers: header.handlers, snapshots, tls: header.tls, contexts, alone: header.alone, loopsMade: header.loopsMade }
 }

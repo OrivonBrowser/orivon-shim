@@ -16,6 +16,7 @@ import { pageFs, type PageMail, whileWaiting } from './page-wait.js'
 import { decode, Mailbox } from './port-mailbox.js'
 import { type WireError, toWireError } from './protocol.js'
 import { servePicked } from './served-picks.js'
+import { serveFarLocks, type FarLocks } from './far-locks.js'
 import type { PickCalls } from './symbols.js'
 import { isWritableDescriptor, relayWritable, type Relayed, type WritableDescriptor, type Written } from './relayed-writable.js'
 import { pageLane } from './datagram-lane.js'
@@ -89,6 +90,8 @@ export interface HandleDescriptor {
   readonly code?: true
   /** A UDP socket's `readable` and `writable`, on a port of their own (datagram-lane.ts); `writable` is the number `written` names. */
   readonly datagrams?: { readonly port: MessagePort, readonly writable: number }
+  /** It has no `closed` in the page, as a file has none: it is over once a `close` was answered, and no message says so. */
+  readonly untold?: true
   /** Names of the handle's Promise-valued properties (a payment's `done`): not in `data`, each rebuilt in the Worker as one call that settles when the page's promise does. */
   readonly awaited?: readonly string[]
 }
@@ -265,7 +268,7 @@ function channelOf (buffer: unknown): ReplyWriter | undefined {
   }
 }
 
-export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: RunSpawnSync, mail?: PageMail, picks?: PickCalls): OrivonServer {
+export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: RunSpawnSync, mail?: PageMail, picks?: PickCalls, locks?: FarLocks): OrivonServer {
   const handles = new Map<number, LiveHandle>()
   /** The number a code handle was given, by its code and function names: a handle's functions only ask the page for that code's function, so one stands for every later handle that looks the same, and a Worker that asks again and again adds nothing. */
   const codeHandles = new Map<string, number>()
@@ -345,7 +348,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
       () => { handles.delete(id); post({ closed: id }) },
       (error: unknown) => { handles.delete(id); post({ closed: id, error: wireErrorOf(error) }) }
     )
-    return { __orivonHandle: id, methods, data, pumped, ...(datagrams === undefined ? {} : { datagrams }), ...(promises.size === 0 ? {} : { awaited: [...promises.keys()] }) }
+    return { __orivonHandle: id, methods, data, pumped, ...(closed === undefined ? { untold: true } : {}), ...(datagrams === undefined ? {} : { datagrams }), ...(promises.size === 0 ? {} : { awaited: [...promises.keys()] }) }
   }
 
   const describeCode = (handle: Record<string, unknown>): HandleDescriptor => {
@@ -378,6 +381,15 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
       readers.delete(id)
       post({ stream: id, error: wireErrorOf(error) })
     }
+  }
+
+  /** A closed handle that has no `closed` to say so, as a file's: one Worker may open and close millions before it ends. */
+  const forget = (id: number): void => {
+    const live = handles.get(id)
+    if (live === undefined || live.code === true || live.handle.closed !== undefined) return
+    handles.delete(id)
+    awaiting.delete(id)
+    blockingFiles.delete(id)
   }
 
   /** What a Worker's `awaited` call waits on: a promise recorded when its handle was described, taken once, and nothing it merely names. */
@@ -469,14 +481,21 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
       } else if ('awaited' in request) {
         if (sync) throw notSynchronous()
         value = await awaitedOf(request.handle, request.awaited)
+      } else if ('method' in request && request.method === 'close' && !handles.has(request.handle)) {
+        // Closed already: a second close does nothing.
+        value = undefined
       } else if ('storeChange' in request) {
         value = await (globalThis as { [STORE_CHANGE]?: (order: unknown) => Promise<unknown> })[STORE_CHANGE]?.(request.storeChange)
       } else {
+        // Opened while the page waited, a file others write too is held as any other from here on.
+        if ('handle' in request && !waiting && blockingFiles.get(request.handle)?.named === true) handleFor(request.handle)
         const before = 'sent' in request ? request.sent?.flatMap(([id, count]) => writables.get(id)?.written(count) ?? []) ?? [] : []
         if (before.length > 0) await Promise.all(before)
         const { fn, self } = 'path' in request && request.path[0] === 'picked'
           ? { fn: async (...args: unknown[]) => await servePicked(orivon, request.path[1] ?? '', args, picks), self: undefined }
-          : target(request)
+          : 'path' in request && request.path[0] === 'locks'
+            ? { fn: async (...args: unknown[]) => await serveFarLocks(orivon, request.path[1] ?? '', args, locks), self: undefined }
+            : target(request)
         // The one member of orivon that is a value: a Worker reads it by calling it.
         const held = 'path' in request && request.path.join('.') === 'app.undeclaredResources' && typeof fn === 'object' && fn !== null
         if (!held && typeof fn !== 'function') throw new TypeError(`orivon has no method ${'path' in request ? request.path.join('.') : request.method}`)
@@ -498,6 +517,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
           abandoning.delete(request.id)
         }
         countNames(request, false)
+        if ('method' in request && request.method === 'close') forget(request.handle)
       }
       // A Worker's port carries no async iterator: the stream is ended at once, so the page that answers it is not left waiting for reads.
       if (isCodeStream(value)) {
@@ -572,8 +592,9 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
     }
     // A thread's file is opened through the page's blocking `fs` where the page may wait on the thread: a file opened
     // the other way needs the event loop for every later write and close, which a waiting page holds (`thread-stream`
-    // ends its thread from the program's `exit`, and waits for the file to close).
-    else if (!(queue !== undefined && 'path' in request && request.path[0] === 'fs' && request.path[1] === 'open' && answerNow(request))) void call(request)
+    // ends its thread from the program's `exit`, and waits for the file to close). One of a known name is not: a page that waits makes the
+    // call on its name, and with no helper the page's own files are written whole, which a program or a child would read half of.
+    else if (!(queue !== undefined && request.byName !== true && 'path' in request && request.path[0] === 'fs' && request.path[1] === 'open' && answerNow(request))) void call(request)
   }
 
   // ---- while the page waits (page-wait.ts) ----------------------------
@@ -582,7 +603,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
   queue?.attach()
   if (mail !== undefined) replies = channelOf(mail.replies)
   /** Files opened where the page may wait, and as what: their methods are called at once, with no turn of the event loop. */
-  const blockingFiles = new Map<number, { readonly path: string, readonly flags: string }>()
+  const blockingFiles = new Map<number, { readonly path: string, readonly flags: string, readonly named: boolean }>()
   /** The page waits now, so that nothing that needs its event loop is answered. */
   let waiting = false
 
@@ -590,9 +611,12 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
    * A handle in the place of a blocking file that has grown past what the page's channel carries. Every call from here on
    * is made on it, in the order they come. False for any other handle, and while the page waits.
    */
-  const outgrown = (id: number, error: unknown): boolean => {
+  const outgrown = (id: number, error: unknown): boolean => isTooLarge(error) && !waiting && handleFor(id)
+
+  /** A handle in the place of a blocking file, for every call from here on. */
+  const handleFor = (id: number): boolean => {
     const opened = blockingFiles.get(id)
-    if (waiting || opened === undefined || !isTooLarge(error)) return false
+    if (opened === undefined) return false
     blockingFiles.delete(id)
     // Writes back what it holds.
     ;(handles.get(id)?.handle as BlockingFile).close!()
@@ -611,7 +635,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
         post({ closed: id })
       }
     }
-    handles.set(id, { handle: members })
+    handles.set(id, { handle: members, ...(opened.named ? { named: { path, flags: flags === 'r' ? 'r' : 'r+' } } : {}) })
     return true
   }
   /** Synchronous calls that change nothing, asked before the page waited and not answered yet: a wait makes them again. */
@@ -668,7 +692,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
         const file = value as BlockingFile
         const make = 'path' in request && request.byName === true ? exactly : (each: BlockingFile, method: string, args: unknown[]) => each[method]!(...args)
         handles.set(id, { handle: Object.fromEntries(BLOCKING_HANDLE.map((method) => [method, (...args: unknown[]) => make(file, method, args)])) })
-        blockingFiles.set(id, { path: String(request.args[0]), flags: String(request.args[1] ?? 'r') })
+        blockingFiles.set(id, { path: String(request.args[0]), flags: String(request.args[1] ?? 'r'), named: 'path' in request && request.byName === true })
         value = { __orivonHandle: id, methods: BLOCKING_HANDLE, data: {}, pumped: {} } satisfies HandleDescriptor
       }
       reply = { id: request.id, ok: true, value }

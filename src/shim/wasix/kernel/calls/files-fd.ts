@@ -4,6 +4,7 @@
 import { IN } from '../events/masks.js'
 import { keepSiteTimes } from '../meta/record.js'
 import { flushRecords } from '../../../fs/records.js'
+import { E } from '../errno.js'
 import { fileRoom } from '../jobs/limits.js'
 import { inodeFor } from '../../../wasi/fds.js'
 import { Filetype, encodeDirent, unsigned } from '../../../wasi/memory.js'
@@ -18,8 +19,9 @@ import { PathDirectory } from '../vfs/path-file.js'
 import { MemoryFile } from '../vfs/memory.js'
 import { timesOf } from '../vfs/nodes.js'
 import { Positioned, Right } from '../vfs/positioned.js'
+import { Rights } from '../../../wasi/preview1/flags.js'
 import { timesAsked, type Vfs } from '../vfs/vfs.js'
-import { fileOf, iovecsOf, offsetOf } from './files-args.js'
+import { devicesOwn, fileOf, iovecsOf, needRight, offsetOf } from './files-args.js'
 import { countRead, countWrite } from './io.js'
 import { bytesOfText } from '../../../fs/name-bytes.js'
 
@@ -76,12 +78,14 @@ const LISTED_SOCKET = 5
 const listedType = (filetype: number): number => filetype === 0 ? DT_FIFO : filetype === DT_FIFO ? LISTED_SOCKET : filetype
 
 async function readDirectory (call: Call, fd: number, bufPtr: number, bufLen: number, cookie: bigint, usedPtr: number): Promise<number> {
+  needRight(call, fd, Rights.FD_READDIR)
   const directory = fileOf(call, fd)
   if (!(directory instanceof DirectoryFile)) fail('ENOTDIR')
   if (directory instanceof PathDirectory) fail('EBADF')
   const vfs = vfsFor(call.kernel)
   if (cookie === 0n || directory.listing === undefined) {
-    directory.listing = await vfs.list(directory.base(), call)
+    // One that was removed holds nothing, not even its own two names.
+    directory.listing = directory.path === undefined ? [] : await vfs.list(directory.path, call)
     vfs.events.used(directory, IN.ACCESS)
   }
   const listing = directory.listing
@@ -115,23 +119,19 @@ async function readDirectory (call: Call, fd: number, bufPtr: number, bufLen: nu
   return SUCCESS
 }
 
-/** What `fd_fdstat_set_rights` took from this descriptor is refused, as Wasmer refuses it. */
-function refuseDropped (call: Call, fd: number, right: bigint): void {
-  const { rights } = call.fds.need(fd)
-  if (rights !== undefined && (rights.base & right) === 0n) fail('EACCES')
-}
-
 /** A size past RLIMIT_FSIZE is refused whole, not cut short. */
-function wholeSize (call: Call, size: number): void {
+export function wholeSize (call: Call, size: number): void {
   if (fileRoom(call, 0, size) < size) fileRoom(call, size, 1)
 }
 
 export const fileDescriptorCalls: CallFamily = {
   async fd_filestat_get (call: Call, fd: number, ptr: number) {
+    needRight(call, fd, Rights.FD_FILESTAT_GET)
     writeFilestat(call.memory, ptr, await fileOf(call, fd).stat(call))
     return SUCCESS
   },
   async fd_filestat_set_size (call: Call, fd: number, size: bigint) {
+    needRight(call, fd, Rights.FD_FILESTAT_SET_SIZE)
     const file = fileOf(call, fd)
     // As Linux: a folder, or a file not opened for writing, is no descriptor to change the size of.
     if (!(file instanceof Positioned) || !file.writable) fail('EINVAL')
@@ -140,6 +140,7 @@ export const fileDescriptorCalls: CallFamily = {
     return SUCCESS
   },
   async fd_filestat_set_times (call: Call, fd: number, atim: bigint, mtim: bigint, flags: number) {
+    needRight(call, fd, Rights.FD_FILESTAT_SET_TIMES)
     const file = fileOf(call, fd)
     const set = { atim: BigInt.asUintN(64, atim), mtim: BigInt.asUintN(64, mtim), flags }
     if (file instanceof RegularFile) {
@@ -148,7 +149,7 @@ export const fileDescriptorCalls: CallFamily = {
       const { key } = file.node
       if (key === undefined) file.node.set = { ...asked, size: stat.size, hostMtimeMs: stat.mtimeMs }
       // 1 and 2 set atime (to a value, or now), 4 and 8 mtime.
-      else await keepSiteTimes(key, stat, (flags & 3) !== 0 ? asked.atimNs : undefined, (flags & 12) !== 0 ? asked.mtimNs : undefined)
+      else await keepSiteTimes(key, stat, (flags & 3) !== 0 ? asked.atimNs : undefined, (flags & 12) !== 0 ? asked.mtimNs : undefined, asked.ctimNs)
       vfsFor(call.kernel).events.used(file, IN.ATTRIB)
     } else if (file instanceof MemoryFile) {
       file.node.times = timesAsked(file.node.times, set)
@@ -161,12 +162,12 @@ export const fileDescriptorCalls: CallFamily = {
     return SUCCESS
   },
   async fd_seek (call: Call, fd: number, offset: bigint, whence: number, ptr: number) {
-    refuseDropped(call, fd, Right.FD_SEEK)
+    needRight(call, fd, Rights.FD_SEEK)
     call.memory.u64(ptr, BigInt(await seek(call, fd, offset, whence)))
     return SUCCESS
   },
   fd_tell (call: Call, fd: number, ptr: number) {
-    refuseDropped(call, fd, Right.FD_TELL)
+    needRight(call, fd, Rights.FD_TELL)
     const file = fileOf(call, fd)
     if (file instanceof Positioned) call.memory.u64(ptr, BigInt(file.tell()))
     else if (file instanceof DirectoryFile) call.memory.u64(ptr, BigInt(file.position))
@@ -174,34 +175,49 @@ export const fileDescriptorCalls: CallFamily = {
     return SUCCESS
   },
   async fd_pread (call: Call, fd: number, iovsPtr: number, iovsLen: number, offset: bigint, nreadPtr: number) {
+    needRight(call, fd, Rights.FD_READ)
+    needRight(call, fd, Rights.FD_SEEK)
     const file = positioned(call, fd)
     // Wasmer refuses this one with EACCES, which is what a C library's `mmap` of a write-only file answers with.
     if (!file.readable) fail('EACCES')
     const iovecs = iovecsOf(call.memory, iovsPtr, iovsLen)
     const { copies } = call.process
     await copies?.reading(fd)
-    const data = await file.readAt(offsetOf(offset), iovecs.reduce((sum, iov) => sum + iov.len, 0))
+    const at = devicesOwn(file, offset)
+    const data = await file.readAt(at, iovecs.reduce((sum, iov) => sum + iov.len, 0))
     countRead(call, data.length)
     call.memory.u32(nreadPtr, call.memory.scatter(iovecs, data))
-    copies?.read(call.thread, fd, offsetOf(offset), iovecs, data)
+    copies?.read(call.thread, fd, at, iovecs, data)
+    if (file instanceof RegularFile) await vfsFor(call.kernel).copies.read(call.fds, file)
     return SUCCESS
   },
   async fd_pwrite (call: Call, fd: number, iovsPtr: number, iovsLen: number, offset: bigint, nwrittenPtr: number) {
+    needRight(call, fd, Rights.FD_WRITE)
+    needRight(call, fd, Rights.FD_SEEK)
     const iovecs = iovecsOf(call.memory, iovsPtr, iovsLen)
     copiesAround(call.process)?.writing(call.thread, fd, iovecs)
     const file = positioned(call, fd)
     const data = call.memory.gather(iovecs)
-    const at = offsetOf(offset)
+    const at = devicesOwn(file, offset)
     const written = await file.writeAt(at, data.subarray(0, fileRoom(call, at, data.length)))
     countWrite(call, written)
     call.memory.u32(nwrittenPtr, written)
     return SUCCESS
   },
-  async fd_sync (call: Call, fd: number) { return await sync(call, fd) },
-  async fd_datasync (call: Call, fd: number) { return await sync(call, fd) },
+  async fd_sync (call: Call, fd: number) {
+    needRight(call, fd, Rights.FD_SYNC)
+    return await sync(call, fd)
+  },
+  async fd_datasync (call: Call, fd: number) {
+    needRight(call, fd, Rights.FD_DATASYNC)
+    return await sync(call, fd)
+  },
   async fd_allocate (call: Call, fd: number, offset: bigint, len: bigint) {
+    needRight(call, fd, Rights.FD_ALLOCATE)
     const file = fileOf(call, fd)
-    if (!(file instanceof Positioned)) fail('EBADF')
+    // As Linux's fallocate: a pipe's writing end has no position, a socket no space.
+    if (file.kind === 'socket') return E.NODEV
+    if (!(file instanceof Positioned)) fail(file.kind === 'pipe' && (file.rights.base & Right.FD_WRITE) !== 0n ? 'ESPIPE' : 'EBADF')
     if (!file.writable) fail('EACCES')
     if (len <= 0n) fail('EINVAL')
     const end = offsetOf(offsetOf(offset) === 0 ? len : offset + len)
@@ -214,6 +230,7 @@ export const fileDescriptorCalls: CallFamily = {
     return SUCCESS
   },
   fd_advise (call: Call, fd: number, offset: bigint, len: bigint, advice: number) {
+    needRight(call, fd, Rights.FD_ADVISE)
     const file = fileOf(call, fd)
     if (!(file instanceof Positioned) && !(file instanceof DirectoryFile)) fail('ESPIPE')
     if (advice < 0 || advice > MAX_ADVICE || offset < 0n || len < 0n) fail('EINVAL')

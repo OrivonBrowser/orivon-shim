@@ -27,7 +27,9 @@ import { listenViaRealSocket } from '../../../tests/support/real-tcp-listen.js'
 import { bindViaRealUdp } from '../../../tests/support/real-udp-bridge.js'
 import { InputQueue } from '../../kernel/input.js'
 import { createKernel, type RunningKernel } from '../../kernel/kernel.js'
-import { programOf, readFromItsPath } from '../../kernel/programs/index.js'
+import { Brought } from '../../kernel/vfs/made/brought.js'
+import { servedFilesFs } from '../../../worker/served-files-fs.js'
+import { keepProgram, programOf, readFromItsPath } from '../../kernel/programs/index.js'
 import type { Prepared } from '../../kernel/programs/prepare.js'
 import type { FromGuest, GuestWorker, ToGuest } from '../../messages.js'
 import type { ExitStatus, InputSource, KernelOptions, TerminalSize } from '../../kernel/types.js'
@@ -145,6 +147,8 @@ export interface RunOptions {
   readonly unmarked?: boolean
   /** A folder `loadProgram` reads from, as the site's own files; `dir` by default. */
   readonly serve?: string
+  /** Files the site serves with the program, by path: below `/usr/` its own, any other among the app's (child-process/in-page-option.ts). */
+  readonly ship?: Readonly<Record<string, Uint8Array>>
   readonly stdin?: string | Uint8Array | InputSource
   readonly stdout?: (data: Uint8Array) => void | Promise<void>
   readonly stderr?: (data: Uint8Array) => void | Promise<void>
@@ -167,6 +171,7 @@ export interface RunOptions {
   readonly socketNet?: SocketNet
   readonly trace?: (line: string) => void
   readonly counted?: (name: string) => void
+  readonly stalled?: KernelOptions['stalled']
   /** The Web Locks the kernel holds file locks under; this process's own otherwise. */
   readonly locks?: KernelOptions['locks']
   /** Gives the program a stream to the caller at descriptor 3: `kernel.ipc` in `onStart`. */
@@ -250,11 +255,15 @@ export async function runProgram (bytes: Uint8Array, options: RunOptions): Promi
   const sink = (name: 'stdout' | 'stderr') => options[name] ?? ((data: Uint8Array) => { written[name].push(data) })
   const disk = options.folds === undefined ? await createRealDiskFs(root, true, options.quickDisk) : foldingBrowser(options.folds, root)
   // The store's listing is read once for a realm, which a page keeps to one site and a test file does not.
-  const fs = options.over?.(disk.orivon.fs) ?? disk.orivon.fs
+  const own = options.over?.(disk.orivon.fs) ?? disk.orivon.fs
+  const shipped = Object.entries(options.ship ?? {}).map(([path, bytes]) => ({ path, bytes }))
+  const inApp = shipped.filter(({ path }) => !path.startsWith('/'))
+  const fs = inApp.length === 0 ? own : servedFilesFs(own as unknown as Parameters<typeof servedFilesFs>[0], inApp, (options.cwd ?? '/').replace(/^\//, '') || '.') as unknown as Orivon['fs']
   useLinkFs(fs)
   await refresh()
   const kernel = createKernel({
     fs,
+    ...(options.ship === undefined ? {} : { brought: new Brought(shipped.filter(({ path }) => path.startsWith('/'))) }),
     ...(options.sockets === undefined ? {} : { sockets: options.sockets }),
     ...(options.devices === undefined ? {} : { devices: options.devices }),
     net: options.net === false ? undefined : options.socketNet ?? (options.members === true ? memberNet({ realNames: options.realNames === true }) : realNet()),
@@ -283,6 +292,7 @@ export async function runProgram (bytes: Uint8Array, options: RunOptions): Promi
     preempt: asksForPreemption(options.env ?? [], options.terminal !== undefined),
     ...(options.trace === undefined ? {} : { trace: options.trace }),
     ...(options.counted === undefined ? {} : { counted: options.counted }),
+    ...(options.stalled === undefined ? {} : { stalled: options.stalled }),
     ...(options.locks === undefined ? {} : { locks: options.locks }),
     ...(options.watch === undefined ? {} : { watch: options.watch }),
     ...(options.machine === undefined ? {} : { machine: options.machine }),
@@ -291,6 +301,7 @@ export async function runProgram (bytes: Uint8Array, options: RunOptions): Promi
   })
   try {
     const program = await programOf(kernel, options.path ?? '/program.wasm', bytes, options.prepared)
+    keepProgram(kernel, program.path, bytes)
     if (options.readFrom !== undefined && isSameFile(options.readFrom, join(root, program.path))) await readFromItsPath(kernel, program)
     const first = kernel.run(program, options.args ?? ['program.wasm'], options.env ?? [], options.cwd ?? '/')
     options.standardTypes?.forEach((filetype, fd) => {

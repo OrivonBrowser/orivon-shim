@@ -10,6 +10,8 @@ export class Changes implements Waitable {
     return () => { this.#listeners.delete(listener) }
   }
 
+  get hasListeners (): boolean { return this.#listeners.size > 0 }
+
   /** Calls every listener there is now; one added while doing so hears the next change. */
   changed (): void {
     for (const listener of [...this.#listeners]) listener()

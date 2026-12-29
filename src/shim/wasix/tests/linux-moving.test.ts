@@ -5,7 +5,10 @@ import esbuild from 'esbuild'
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { vfsFor } from '../kernel/vfs/index.js'
+import { removeLeft } from '../kernel/vfs/unnamed-left.js'
+import { fakeLocks } from './support/fake-locks.js'
 import { fixture } from './support/fixture.js'
 import { buildGuest } from './support/guest-bundle.mjs'
 import { runProgram, type RunResult } from './support/run-program.js'
@@ -122,6 +125,34 @@ unknown EINVAL
       const { stdout } = await runProgram(fixture('linux-moving'), { guestSource, dir, args: ['linux-moving.wasm', 'opens'] })
       expect(stdout).toContain('tmpfile ok\n')
       expect(readdirSync(join(dir, 'tmp/opens')).filter((name) => name.startsWith('.#'))).toEqual(['.#orivon-tmp-new'])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  it('removes the unnamed files of a family that was ended, at the next start, and none of one that lives', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'orivon-unnamed-'))
+    try {
+      const locks = fakeLocks()
+      mkdirSync(join(dir, '.orivon-shim-unnamed'))
+      mkdirSync(join(dir, 'a/b'), { recursive: true })
+      for (const family of ['dead', 'live']) {
+        writeFileSync(join(dir, '.orivon-shim-unnamed', family), JSON.stringify(['a', 'a/b', 'gone']))
+        for (const folder of ['a', 'a/b']) writeFileSync(join(dir, folder, `.#orivon-tmp-${family}-1`), 'x')
+      }
+      let end = (): void => {}
+      const living = locks.manager.request('orivon.wasix.lock:.orivon-shim-unnamed/live', {}, async () => { await new Promise<void>((resolve) => { end = resolve }) })
+      let left: Promise<void> | undefined
+      await runProgram(fixture('linux-moving'), { guestSource, dir, locks: locks.manager, args: ['linux-moving.wasm', 'opens'], onStart: (kernel) => { left = removeLeft(kernel, vfsFor(kernel)) } })
+      await left
+      const hidden = (folder: string): string[] => readdirSync(join(dir, folder)).filter((name) => name.startsWith('.#'))
+      expect(hidden('a')).toEqual(['.#orivon-tmp-live-1'])
+      expect(hidden('a/b')).toEqual(['.#orivon-tmp-live-1'])
+      expect(readdirSync(join(dir, '.orivon-shim-unnamed'))).toContain('live')
+      expect(readdirSync(join(dir, '.orivon-shim-unnamed'))).not.toContain('dead')
+      end()
+      await living
+      await vi.waitFor(() => { expect(locks.held()).toEqual([]) })
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

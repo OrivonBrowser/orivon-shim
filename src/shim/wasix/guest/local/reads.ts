@@ -1,11 +1,11 @@
-// Reads and seeks of the files the site ships, the look at a socket or an epoll that holds nothing, and small writes the kernel has
+// Reads and seeks of the files the site ships and of copies of the program's own, the look at a socket or an epoll that holds nothing, and small writes the kernel has
 // room for, answered by the thread itself (shared-reads.ts). Whatever is not plainly one of those, a bad pointer or an odd argument
 // included, goes to the kernel, which knows how to refuse it.
 
 import { Errno } from '../../../wasi/errno.js'
 import { E } from '../../errno.js'
 import type { Iovec } from '../../../wasi/memory.js'
-import { type Ahead, aheadIn, LOOK, PostedWrites, positionOf, sameFile, SharedReads } from '../../shared-reads.js'
+import { type Ahead, aheadIn, COPY, LOOK, PostedWrites, positionOf, sameFile, SharedReads } from '../../shared-reads.js'
 import type { Guest, ImportFunction } from '../types.js'
 import { namesOver } from './names.js'
 
@@ -20,7 +20,7 @@ const MOST_IOVECS = 1024
 /** A position is one word. */
 const MOST = 0xffffffff
 
-/** A shipped file as a descriptor has it at one moment: the bytes it lies in, its part of them, and the place where it is read next. */
+/** A shipped file, or a copy, as a descriptor has it at one moment: the bytes it lies in, its part of them, and the place where it is read next. */
 interface FileNow { readonly file: Uint8Array, readonly begins: number, readonly size: number, readonly slot: number, readonly now: bigint }
 
 type Answer = (...args: Array<number | bigint>) => number
@@ -28,7 +28,7 @@ type Answer = (...args: Array<number | bigint>) => number
 /** Puts them in `table` before what is there, which has every call that is not theirs. */
 export function readsOver (guest: Guest, table: Map<string, ImportFunction | object>): void {
   namesOver(guest, table)
-  const { reads, writes, files } = guest.run
+  const { reads, writes, files = [], copies } = guest.run
   if (reads === undefined) return
   const posts = new PostedWrites(writes)
   const open = new SharedReads(reads, false, posts)
@@ -113,7 +113,9 @@ export function readsOver (guest: Guest, table: Map<string, ImportFunction | obj
   }
   table.set('fd_read', read)
 
-  if (files === undefined) return
+  if (files.length === 0 && copies === undefined) return
+  // Without a length, so that it reaches as far as the memory has grown.
+  const copied = copies === undefined ? undefined : new Uint8Array(copies)
   const [readAt, seek] = [otherwise('fd_pread'), otherwise('fd_seek')]
   const copy = ({ file, begins }: FileNow, from: number, iovecs: readonly Iovec[], length: number): void => {
     let done = 0
@@ -129,7 +131,9 @@ export function readsOver (guest: Guest, table: Map<string, ImportFunction | obj
     const slot = guest.channel.lent ? -1 : open.slotOf(fd)
     if (slot < 0) return undefined
     const now = open.now(slot)
-    const file = files[open.fileOf(slot)]
+    const number = open.fileOf(slot)
+    const file = number === COPY ? copied : files[number]
+    if (number === COPY) open.reading(slot)
     const [begins, size] = [open.beginsAt(slot), open.sizeOf(slot)]
     // Looked at again: closed meanwhile, the place may be another file's by now, or was while its words were read.
     return file === undefined || open.slotOf(fd) !== slot || !sameFile(open.now(slot), now) ? undefined : { file, begins, size, slot, now }
@@ -143,8 +147,9 @@ export function readsOver (guest: Guest, table: Map<string, ImportFunction | obj
         if (at === undefined || into === undefined) return read(fd, iovsPtr, count, readPtr)
         const from = positionOf(at.now)
         const length = Math.max(0, Math.min(into.total, at.size - from))
-        if (!open.move(at.slot, at.now, from + length)) continue
+        // The bytes first: the place of a copy given back meanwhile, which moves no more, may hold another's by now.
         copy(at, from, into.iovecs, length)
+        if (!open.move(at.slot, at.now, from + length)) continue
         memory.u32(readPtr >>> 0, length)
         guest.attend()
         return Errno.SUCCESS
@@ -157,6 +162,7 @@ export function readsOver (guest: Guest, table: Map<string, ImportFunction | obj
       const from = offset > BigInt(file.size) ? file.size : Number(offset)
       const length = Math.min(into.total, file.size - from)
       copy(file, from, into.iovecs, length)
+      if (!sameFile(open.now(file.slot), file.now)) return readAt(fd, iovsPtr, count, offset, readPtr)
       memory.u32(readPtr >>> 0, length)
       guest.attend()
       return Errno.SUCCESS

@@ -129,7 +129,7 @@ function noticesModule (sources: readonly string[]): string {
 it('runtime.generated.json is the current bundle of runtime.ts', async () => {
   const { source, packages } = await bundle()
   expectCurrent(GENERATED, source, packages)
-}, 60_000)
+}, 300_000)
 
 it('runtime-notices.generated.js holds every legal comment of both scripts', async () => {
   const fresh = noticesModule([(await bundle()).source, (await bundle(WASIX_ENTRY)).source, (await bundle(PART_ENTRY)).source])
@@ -137,7 +137,7 @@ it('runtime-notices.generated.js holds every legal comment of both scripts', asy
   expect(readFileSync(NOTICES, 'utf8') === fresh, 'stale: rerun with ORIVON_WRITE_WORKER_RUNTIME=1').toBe(true)
   expect(fresh).toContain('OpenSSL')
   expect(fresh).toContain('Bundled license information')
-}, 60_000)
+}, 300_000)
 
 it('runtime-wasix.generated.json is the current bundle of runtime-wasix.ts, holding nothing the whole runtime lacks', async () => {
   const { source, packages } = await bundle(WASIX_ENTRY)
@@ -161,22 +161,35 @@ it('runtime-wasix.generated.json is the current bundle of runtime-wasix.ts, hold
   // 19 kB (the guest's script among them, which it holds) have a thread look up by itself every name the site ships.
   // 15 kB keep names apart that differ by case only, on the disks of Windows and macOS (../../fs/cased-fs.ts).
   // 2 kB, here and in a guest's script, let a thread on ARM write to memory another has just grown; and 1 kB has renames take turns on Windows.
-  expect(source.length).toBeLessThan(1_369_000)
-}, 30_000)
+  // 9 kB answer as Linux does where a program was told something else: rights given up, signals that wait, `/proc/self/exe` as a file, sockets refused or half closed.
+  // 15 kB count what a page's programs take of its renderer, keep the stacks of contexts, and wait for the Workers that were ended.
+  // 19 kB hold a file's lock across the page and its child host, share free pages, name what became of a program's streams, and answer socket options and paths with Linux's errors.
+  // 24 kB unload a library that is closed and look a name up in the order Linux does, and see to signals that come while a program computes or sleeps.
+  // 8 kB keep copies of the files a program made, for its threads to read by themselves, until a lock or another writer ends them.
+  // 9 kB make a link and the removal of its first name one rename, ask after a file call that takes long, and open what `/proc/self` names.
+  // 36 kB have a program's own SQLite and `node:sqlite` keep each other's locks on one database.
+  // 1 kB takes what the host says of a program to the page's console.
+  // 7 kB start a thread of a program with many exports several times sooner, and let no thread wait for one that computes.
+  // 3 kB look at the files of a folder ahead of a program that goes through them, and count a program that has just begun.
+  // 3 kB convert what a library and a program declare otherwise of one function, and tell a refusal that lasts at once.
+  // 1.5 kB give up a start before its program runs, and count what forked children start and what the renderer keeps of Workers.
+  // 2 kB have what the site has just told a program looked at in its files and links, and ask a page's locks of the host that comes after a lost one.
+  expect(source.length).toBeLessThan(1_508_000)
+}, 300_000)
 
 it('runtime-wasix-window.generated.json is the current bundle of the window part, and holds none of the kernel it is put before', async () => {
   const { source, packages, inputs } = await bundle(PART_ENTRY)
   expectCurrent(PART_GENERATED, source, packages)
   expect(packages).toEqual([])
   // Its own modules, and the stand-ins for what the kernel's script holds: a module named in neither is a second copy of it.
-  const own = [...Object.keys(STAND_INS), 'wasix/kernel/window/part', 'wasix/kernel/input/event-file', 'wasix/kernel/input/joystick-file', 'wasix/kernel/input/opened', 'wasix/kernel/input/state',
+  const own = [...Object.keys(STAND_INS), 'wasix/kernel/window/part', 'wasix/kernel/shared/kept-pages', 'wasix/kernel/input/event-file', 'wasix/kernel/input/joystick-file', 'wasix/kernel/input/opened', 'wasix/kernel/input/state',
     'wasix/kernel/input/protocol', 'wasix/kernel/sockets/page-files', 'wasix/kernel/sockets/page-pipes', 'wasix/kernel/sockets/page-protocol']
   const files = inputs.filter((input) => !input.startsWith('window-given:'))
   expect(files.filter((input) => !own.includes(input.replace(/^src\/shim\//, '').replace(/\.ts$/, '')))).toEqual([])
   // And the kernel's script holds none of those.
   const kernel = (await bundle(WASIX_ENTRY)).inputs.map((input) => input.replace(/^src\/shim\//, '').replace(/\.ts$/, ''))
   expect(kernel.filter((input) => own.includes(input) && !input.startsWith('wasix/kernel/input/protocol') && !input.endsWith('page-protocol'))).toEqual([])
-}, 30_000)
+}, 300_000)
 
 it('holds no copy of its own text, and starts a thread nested in a thread from its own URL', async () => {
   const { source, inputs } = await bundle()

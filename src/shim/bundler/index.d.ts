@@ -72,6 +72,31 @@ export declare function packagedPrograms(): readonly {
     readonly path: string;
 }[];
 export declare function startsPrograms(file: string): boolean;
+/** The files a site that starts programs, or reads large files at once, serves at its root: the page's helper, what it runs a child with, and `node`. */
+export declare function siteHelpers(project: string): readonly {
+    readonly name: string;
+    readonly path: string;
+}[];
+/** What a site's program needs before its first line (sync-agent.ts, `needsOf`); undefined where it needs nothing. */
+export declare function siteNeeds(entry: string, follow: (specifier: string, file: string) => Promise<string | undefined>, given?: (file: string) => string | undefined): Promise<{
+    readonly need: 'always' | 'large' | 'none';
+    readonly spare: boolean;
+    readonly database: boolean;
+    readonly looks: boolean;
+    readonly runsChild: boolean;
+} | undefined>;
+/**
+ * A file of a site with its own name in the place of `__dirname`, `import.meta.filename` and the like, and the scripts it
+ * starts as a child or a thread registered at the address the expression `address` answers has (other-builds.ts).
+ * Undefined where the file asks for neither.
+ */
+export declare function adaptSource(source: string, file: string, root: string, address: (script: {
+    readonly file: string;
+    readonly output: string;
+    readonly served: readonly string[];
+}) => string | undefined): string | undefined;
+/** For `orivon-shim/vite`: a file whose `process.env` is read as it runs (other-builds.ts). */
+export declare function liveEnvironment(source: string): string;
 export declare function carryMapped(source: string, options: {
     readonly carrier: string;
     readonly scripts?: 'require';

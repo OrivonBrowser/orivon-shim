@@ -24,6 +24,12 @@ export const CASTS_LINES = 'orivon.casts'
 export const CASTS_TYPE_OF = '__orivon_casts_type_of'
 export const CASTS_ADAPTERS = '__orivon_casts_adapters'
 
+/** Exported where a call through a slot this thread has yet to fill asks the host first, which looks at what other threads did. */
+export const CASTS_FETCH = '__orivon_casts_fetch'
+
+/** Whether no thread of such a program has to be waited for when another one gives a table slot a function. */
+export const fetchesSlots = (info: ModuleInfo): boolean => info.exports.some((entry) => entry.name === CASTS_FETCH)
+
 export const allowsCasts = (info: ModuleInfo): boolean => info.exports.some((entry) => entry.name === CASTS_MARK)
 
 /** A tiny module of an array type: what the cache is made of, which an engine without WebAssembly GC refuses. */
@@ -166,8 +172,8 @@ function rewrite (bytes: Uint8Array): Uint8Array {
         named = { index: type, type: wanted, number: list.length + unheld.push(wanted) - 1 }
       }
       const others = candidates(list, named)
-      // Nothing else in the table could be meant: the call stays as it is.
-      if (others.length === 0) return undefined
+      // Nothing else in the table could be meant, nor filled later: the call stays as it is.
+      if (others.length === 0 && held !== undefined) return undefined
       made = { ordinal: stubbed.size, wanted: { ...named, index: type }, others }
       stubbed.set(nameOf(wanted), made)
     }
@@ -254,7 +260,8 @@ function rewrite (bytes: Uint8Array): Uint8Array {
   const hooks = [0x70, 1, 2, 2]
   const adapters = [0x70, 0, 0]
   const exported = [[...named(CASTS_MARK), 0, 0], [...named(CASTS_FORGET), 0, ...leb(forget)], [...named(CASTS_HOOK), 1, ...leb(cache.hookTable)],
-    [...named(CASTS_ADAPTERS), 1, ...leb(cache.hookTable + 1)], [...named(CASTS_TYPE_OF), 0, ...leb(typeOf)]]
+    [...named(CASTS_ADAPTERS), 1, ...leb(cache.hookTable + 1)], [...named(CASTS_TYPE_OF), 0, ...leb(typeOf)],
+    ...(held === undefined ? [[...named(CASTS_FETCH), 0, ...leb(resolve)]] : [])]
   const empty = (id: number): Section => ({ id, start: 0, body: 0, end: 0 })
   const grown = (id: number, items: ReadonlyArray<Uint8Array | readonly number[]>): Uint8Array => {
     const found = find(id)

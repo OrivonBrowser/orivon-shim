@@ -8,6 +8,7 @@ import { getOrivon } from '../orivon-global.js'
 import { appFs } from './disk-names.js'
 import { guarded } from './paths.js'
 import { fsError, pathText, type FsCall } from './errors.js'
+import { isUnnamed } from './shim-folders.js'
 import { onWindows } from './host-system.js'
 import { guardedSync, syncFs } from './sync-orivon.js'
 import type { PickedTarget } from './picked.js'
@@ -43,16 +44,19 @@ export function listedFrom (answer: Answer): Listed {
   return { names: entries.map((entry) => entry.name), kinds: new Map(entries.map((entry) => [entry.name, entry])) }
 }
 
+/** Without the files a program has open that have no name. */
+const named = (listed: Listed): Listed => listed.names.some(isUnnamed) ? { ...listed, names: listed.names.filter((name) => !isUnnamed(name)) } : listed
+
 type ReaddirKinds = (path: string | undefined, opts: { kinds: true }) => Promise<Answer>
 
 /** The listing of the folder at `at`, the app's own, with its kinds. */
 export async function listKinds (at: string, call: FsCall): Promise<Listed> {
-  return listedFrom(await guarded(async () => await (appFs().readdir as unknown as ReaddirKinds)(at, { kinds: true }), call))
+  return named(listedFrom(await guarded(async () => await (appFs().readdir as unknown as ReaddirKinds)(at, { kinds: true }), call)))
 }
 
 export function listKindsSync (at: string, call: FsCall, api: string): Listed {
   const fs = syncFs(api)
-  return listedFrom(guardedSync(() => (fs.readdir as unknown as (path: string, opts: { kinds: true }) => Answer)(at, { kinds: true }), call))
+  return named(listedFrom(guardedSync(() => (fs.readdir as unknown as (path: string, opts: { kinds: true }) => Answer)(at, { kinds: true }), call)))
 }
 
 /** `rootListing`'s answer read: only one that says kinds comes from a browser that lists its root. */

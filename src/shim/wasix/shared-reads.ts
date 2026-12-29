@@ -1,8 +1,9 @@
-// Reading what the site ships without a call to the kernel. Those files never change and their bytes lie in shared memory, so
+// Reading a file without a call to the kernel. The files the site ships never change and their bytes lie in shared memory, so
 // a thread that has one open copies from it by itself: a large program reads its archives and its library some ten thousand times
 // while it starts, a few bytes at a time, and where the computer is busy each call waits for the kernel's thread and then for
-// its own. A block shared by the kernel and the program's threads says which descriptors these are and where each file is
-// read next; the kernel writes the first, both move the second.
+// its own. A file the program made is read the same way from a copy the kernel keeps while it is open (kernel/vfs/thread-copies.ts).
+// A block shared by the kernel and the program's threads says which descriptors these are and where each file is read next;
+// the kernel writes the first, both move the second.
 //
 // It also has a place for each connected socket, writing end of a pipe, event counter and epoll, which says what a thread may do
 // with it by itself. One is the look that must not wait and finds nothing: an HTTP client asks so of each connection before it sends
@@ -20,6 +21,8 @@ const DESCRIPTORS = 1024
 /** Open files at once; each has a word for which file it is, and two for its position. */
 const OPEN_FILES = 512
 const FREE = -1
+/** In place of the number of a file of the list: it lies in the copies. */
+export const COPY = -2
 /** Where the positions begin, in units of 8 bytes. */
 const POSITIONS = (DESCRIPTORS + OPEN_FILES) / 2
 /** Places the block has; files past them are the kernel's to answer. */
@@ -42,7 +45,17 @@ const COUNTED = 8
 const TURNS = 2_000_000
 /** Of each open file: where it begins in the bytes it lies in, and how long it is. */
 const PARTS_AT = PLACES_AT + PLACES * PLACE_WORDS
-const WORDS = PARTS_AT + OPEN_FILES * 2
+/** Of each copy: whether a thread read it since the kernel last looked. */
+const READ_AT = PARTS_AT + OPEN_FILES * 2
+const WORDS = READ_AT + OPEN_FILES
+/** The most the copies of one program take together. */
+export const COPIES_MOST = 1 << 26
+
+/** Memory for the copies, which grows as they need it and every thread sees grow; undefined where the browser has none that does. */
+function roomForCopies (): SharedArrayBuffer | undefined {
+  if (!('grow' in SharedArrayBuffer.prototype)) return undefined
+  return new (SharedArrayBuffer as unknown as new (length: number, options: { maxByteLength: number }) => SharedArrayBuffer)(0, { maxByteLength: COPIES_MOST })
+}
 /** Of the posted writes: the number the next one takes, how many were posted, how many are done; and whether none may be posted. */
 const WRITES = { NEXT: 0, POSTED: 1, DONE: 2, HELD: 3 } as const
 /** The largest write a thread posts: a larger one takes longer to copy once more than to wait for. */
@@ -96,8 +109,9 @@ export const LEAST_BYTES = 1 << 15
 
 /**
  * Where an open file is read next, as it was at one moment: its lower half is the position, and its upper half counts the
- * files that have had the place. A thread may be in the middle of a read while its file is closed and the place given to
- * another: `move` then finds another count and moves nothing, where it would else have taken bytes from the new file's reader.
+ * times the place was taken and given back. A thread may be in the middle of a read while its file is closed and the place given to
+ * another: `move` then finds another count and moves nothing, where it would else have taken bytes from the new file's reader, and
+ * `sameFile` says that what was copied may be another file's.
  */
 export type PlaceNow = bigint
 /** Whether a place is still the same open file's, wherever it is read next. */
@@ -152,7 +166,7 @@ export class SharedReads {
   onRead: ((bytes: number) => void) | undefined
 
   /** `ships`: the program's threads have the bytes of the files the site ships. */
-  constructor (readonly buffer: SharedArrayBuffer = new SharedArrayBuffer(WORDS * 4), fresh = false, readonly writes = new PostedWrites(), readonly ships = true) {
+  constructor (readonly buffer: SharedArrayBuffer = new SharedArrayBuffer(WORDS * 4), fresh = false, readonly writes = new PostedWrites(), readonly ships = true, readonly copies: SharedArrayBuffer | undefined = fresh ? roomForCopies() : undefined) {
     this.#words = new Int32Array(buffer)
     this.#positions = new BigUint64Array(buffer)
     if (fresh) for (let slot = 0; slot < OPEN_FILES; slot++) this.#words[DESCRIPTORS + slot] = FREE
@@ -167,14 +181,36 @@ export class SharedReads {
       // The file before the count: who sees the new count sees the new file.
       Atomics.store(this.#words, PARTS_AT + slot * 2, from)
       Atomics.store(this.#words, PARTS_AT + slot * 2 + 1, size)
+      Atomics.store(this.#words, READ_AT + slot, 0)
       Atomics.store(this.#words, DESCRIPTORS + slot, file)
-      Atomics.store(this.#positions, POSITIONS + slot, ((this.now(slot) >> 32n) + 1n) << 32n)
+      this.#counted(slot)
       return slot
     }
     return undefined
   }
 
-  close (slot: number): void { Atomics.store(this.#words, DESCRIPTORS + slot, FREE) }
+  /** Gives the place back, and answers where the file was read next. No thread moves it, or takes what it copied for the file's, from now on. */
+  close (slot: number): number {
+    // Before the count: who sees the new count sees that nothing is there.
+    Atomics.store(this.#words, DESCRIPTORS + slot, FREE)
+    return this.#counted(slot)
+  }
+
+  /** The count is raised and the position 0; answers the position there was. */
+  #counted (slot: number): number {
+    for (;;) {
+      const now = this.now(slot)
+      if (Atomics.compareExchange(this.#positions, POSITIONS + slot, now, BigInt.asUintN(64, ((now >> 32n) + 1n) << 32n)) === now) return positionOf(now)
+    }
+  }
+
+  /** No descriptor names the place any more. */
+  forget (slot: number): void {
+    for (let fd = 0; fd < DESCRIPTORS; fd++) if (this.#words[fd] === slot + 1) Atomics.store(this.#words, fd, 0)
+  }
+
+  /** Whether a thread read the copy there since this was last asked. */
+  wasRead (slot: number): boolean { return Atomics.exchange(this.#words, READ_AT + slot, 0) !== 0 }
 
   /** What `fd` is from now on: an open file in its place, or nothing a thread may read by itself. */
   put (fd: number, slot: number | undefined): void {
@@ -307,7 +343,10 @@ export class SharedReads {
   /** The place of the open file `fd` is, or -1. */
   slotOf (fd: number): number { return fd >= 0 && fd < DESCRIPTORS ? Atomics.load(this.#words, fd) - 1 : -1 }
 
-  /** Which file of the list is open there, or lies in it, or -1; and which part of it that is. */
+  /** The copy there is being read. */
+  reading (slot: number): void { if (Atomics.load(this.#words, READ_AT + slot) === 0) Atomics.store(this.#words, READ_AT + slot, 1) }
+
+  /** Which file of the list is open there, or lies in it, `COPY`, or -1; and which part of it that is. */
   fileOf (slot: number): number { return Atomics.load(this.#words, DESCRIPTORS + slot) }
   beginsAt (slot: number): number { return Atomics.load(this.#words, PARTS_AT + slot * 2) >>> 0 }
   sizeOf (slot: number): number { return Atomics.load(this.#words, PARTS_AT + slot * 2 + 1) >>> 0 }

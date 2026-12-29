@@ -77,12 +77,20 @@ describe('programs beside the line', () => {
     expect(killed).toEqual(['server SIGTERM'])
   })
 
-  it('waits for a job that still writes into the pipe, until the child is killed', async () => {
+  it('ends before a job that still writes into the pipe, which is then told apart, and killed by the signal of the group', async () => {
     const run = start('server & client')
-    await vi.waitFor(() => { expect(run.out()).toBe('listening\ngot\n') })
+    expect(await run.exit).toEqual({ code: 0, signal: null })
+    expect(run.out()).toBe('listening\ngot\n')
     expect(running).toEqual(new Set(['server']))
+    const after: string[] = []
+    const heard = run.worker.onmessage
+    run.worker.onmessage = (event) => { after.push(event.data.type); heard?.(event) }
+    // Its end is told: what goes on is no part of what a terminate ends.
     run.worker.terminate()
+    expect(killed).toEqual([])
+    run.worker.postMessage({ type: 'signal', signal: 15, group: true })
     expect(killed).toEqual(['server SIGTERM'])
+    await vi.waitFor(() => { expect(after).toEqual(['output-end', 'output-end', 'gone']) })
   })
 
   it('ends without a job whose output goes elsewhere, which goes on', async () => {

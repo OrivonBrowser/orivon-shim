@@ -1,11 +1,12 @@
 // A file's metadata, by Linux's numbers: stat, chmod, chown, access, the times, and the mode of what is about to be made.
 
+import { nowFor } from '../vfs/vfs.js'
 import { USER } from '../../../user.js'
 import { E, refuse } from '../errno.js'
 import { allows, MAY, modeOf } from '../meta/access.js'
 import { willCreate } from '../meta/create.js'
 import { tellNames } from '../meta/tell-names.js'
-import { NO_TYPE, typesAsked, writeStat, writeStatx } from '../meta/statbuf.js'
+import { NO_TYPE, group, typesAsked, writeStat, writeStatx } from '../meta/statbuf.js'
 import { fdSubject, pathSubject, type Subject } from '../meta/subject.js'
 import type { Call } from '../types.js'
 import { Filetypes, type FullFilestat } from '../vfs/filestat.js'
@@ -92,7 +93,6 @@ async function subjectOf (call: Call, dirfd: bigint, pathPtr: bigint, flags: num
 const owns = (subject: Subject): boolean => (subject.stat.uid ?? USER.uid) === USER.uid
 
 async function chmod (subject: Subject, mode: number): Promise<number> {
-  if (subject.readOnly === true) return -E.ROFS
   if (subject.stat.filetype === Filetypes.SYMBOLIC_LINK) return -E.NOTSUP
   if (!owns(subject) || subject.setMode === undefined) return -E.PERM
   await subject.setMode(mode & 0o7777)
@@ -101,9 +101,8 @@ async function chmod (subject: Subject, mode: number): Promise<number> {
 
 async function chown (call: Call, subject: Subject, uid: number, gid: number): Promise<number> {
   if (uid === -1 && gid === -1) return 0
-  if (subject.readOnly === true) return -E.ROFS
   const { groups, egid } = call.process.credentials
-  if (!owns(subject) || (uid !== -1 && uid !== USER.uid) || (gid !== -1 && gid !== egid && gid !== USER.gid && !groups.includes(gid))) return -E.PERM
+  if (!owns(subject) || (uid !== -1 && uid !== USER.uid) || (gid !== -1 && gid !== group(subject.stat) && gid !== egid && gid !== USER.gid && !groups.includes(gid))) return -E.PERM
   const mode = modeOf(subject.stat)
   // A new owner, even the same one, takes the set-id bits from a file.
   const cleared = mode & ~(S_ISUID | ((mode & 0o010) !== 0 ? S_ISGID : 0))
@@ -115,7 +114,6 @@ async function chown (call: Call, subject: Subject, uid: number, gid: number): P
 async function access (call: Call, dirfd: bigint, pathPtr: bigint, wanted: number, flags: number): Promise<number> {
   if ((wanted & ~7) !== 0 || (flags & ~(AT.NOFOLLOW | AT.EMPTY_PATH)) !== 0) return -E.INVAL
   const stat = await statOf(call, dirfd, pathPtr, flags).finally(() => { if (pointer(pathPtr) !== 0) vfsFor(call.kernel).learn(pathAt(call, pathPtr)) })
-  if ((wanted & MAY.WRITE) !== 0 && stat.readOnly === true) return -E.ROFS
   return allows(stat, wanted) ? 0 : -E.ACCES
 }
 
@@ -124,7 +122,7 @@ interface AskedTime { readonly ns: bigint | undefined, readonly now: boolean }
 function timeAt (call: Call, at: number): AskedTime | undefined {
   const seconds = BigInt.asIntN(64, call.memory.readU64(at))
   const nanos = call.memory.readU32(at + 8) | 0
-  if (nanos === UTIME_NOW) return { ns: BigInt(Date.now()) * 1_000_000n, now: true }
+  if (nanos === UTIME_NOW) return { ns: undefined, now: true }
   if (nanos === UTIME_OMIT) return { ns: undefined, now: false }
   if (nanos < 0 || nanos > 999_999_999) return undefined
   return { ns: seconds * 1_000_000_000n + BigInt(nanos), now: false }
@@ -133,7 +131,7 @@ function timeAt (call: Call, at: number): AskedTime | undefined {
 const utimensat: LinuxHandler = async (call, dirfd, pathPtr, times, flags) => {
   if ((int(flags) & ~(AT.NOFOLLOW | AT.EMPTY_PATH)) !== 0) return -E.INVAL
   const at = pointer(times)
-  const now = { ns: BigInt(Date.now()) * 1_000_000n, now: true }
+  const now = { ns: undefined, now: true }
   const atime = at === 0 ? now : timeAt(call, at)
   const mtime = at === 0 ? now : timeAt(call, at + 16)
   if (atime === undefined || mtime === undefined) return -E.INVAL
@@ -142,11 +140,11 @@ const utimensat: LinuxHandler = async (call, dirfd, pathPtr, times, flags) => {
   const subject = pointer(pathPtr) === 0
     ? await fdSubject(call, int(dirfd))
     : await subjectOf(call, dirfd, pathPtr, int(flags))
-  if (atime.ns === undefined && mtime.ns === undefined) return 0
-  if (subject.readOnly === true) return -E.ROFS
+  if (atime.ns === undefined && !atime.now && mtime.ns === undefined && !mtime.now) return 0
   // Only the owner sets a time of their choosing.
   if (!owns(subject) && !((atime.now && mtime.now) && allows(subject.stat, MAY.WRITE))) return atime.now && mtime.now ? -E.ACCES : -E.PERM
-  await subject.setTimes(atime.ns, mtime.ns)
+  const instant = nowFor(subject.stat.mtimNs)
+  await subject.setTimes(atime.now ? instant : atime.ns, mtime.now ? instant : mtime.ns, instant)
   return 0
 }
 

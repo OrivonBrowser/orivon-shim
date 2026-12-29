@@ -23,7 +23,7 @@ export class SignalFile extends KernelFile {
   #edge = 0
 
   constructor (private readonly kernel: Kernel, private readonly maker: Process, public mask: bigint, nonBlocking: boolean) {
-    super(RIGHT.FD_READ | RIGHT.POLL | RIGHT.FDSTAT_SET_FLAGS, nonBlocking ? NONBLOCK : 0)
+    super(RIGHT.FD_READ | RIGHT.FD_WRITE | RIGHT.POLL | RIGHT.FDSTAT_SET_FLAGS, nonBlocking ? NONBLOCK : 0)
     let all = files.get(kernel)
     if (all === undefined) files.set(kernel, all = new Set())
     all.add(this)
@@ -67,7 +67,9 @@ export class SignalFile extends KernelFile {
         view.setInt32(at + 8, info.code, true)
         view.setUint32(at + 12, info.pid ?? 0, true)
         view.setUint32(at + 16, info.uid ?? 0, true)
+        view.setInt32(at + 20, info.fd ?? 0, true)
         view.setUint32(at + 24, info.timer ?? 0, true)
+        view.setUint32(at + 28, info.band ?? 0, true)
         view.setUint32(at + 32, info.overrun ?? 0, true)
         // SIGCHLD's value is `ssi_status`; a queued signal's is `ssi_int` and `ssi_ptr`.
         if (info.signal === SIGCHLD) view.setInt32(at + 40, info.value ?? 0, true)

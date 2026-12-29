@@ -12,7 +12,7 @@ import { abortError } from '../node-errors.js'
 import { childDirectory } from './directory.js'
 import { USER } from '../user.js'
 import { PARENT_PID } from './parent-pid.js'
-import { argsAndOptions, validateArguments, validateCommand, validateSpawnOptions, checkArgumentSize } from './validate.js'
+import { argsAndOptions, validateArguments, validateCommand, validateSpawnOptions, checkArgumentSize, checkCommandLength } from './validate.js'
 
 export { validateCommand }
 export { applyLifetime, checkUser, environmentOf } from './spawn-options.js'
@@ -25,10 +25,11 @@ import type { LinkedWorker } from '../worker/linked-worker.js'
 import { serveOrivon } from '../worker/orivon-server.js'
 import { createPageMail, pageWaits, type PageMail } from '../worker/page-wait.js'
 import type { ToWorker } from '../worker/protocol.js'
-import type { HostStart } from '../worker/host-protocol.js'
+import type { HostChildStart } from '../worker/host-protocol.js'
 import { ChildProcess, type StdioMode } from './child.js'
 import { nodeCommand, parseNodeArguments } from './node-program.js'
 import { readStdio } from './stdio.js'
+import { refuseClosed, refuseFolder } from './start-refusals.js'
 import { leadsGroup } from './pids.js'
 import { shellStart } from './shell.js'
 import { applyLifetime, checkUser, environmentOf, programsOption, terminalOption } from './spawn-options.js'
@@ -110,7 +111,7 @@ export interface SpawnOptions {
 export async function launchChild (
   child: ChildProcess,
   name: string,
-  hostStart: HostStart,
+  hostStart: HostChildStart,
   localStart: () => Promise<Omit<ToWorker, 'orivon'>> | Omit<ToWorker, 'orivon'>,
   extraTransfer: readonly Transferable[] = [],
   viaHost = true,
@@ -156,6 +157,8 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
   const inPage = inPageOption(options.inPage)
   const cwd = childDirectory(options.cwd)
   const stdio = readStdio(options.stdio)
+  refuseClosed(stdio)
+  if (options.cwd !== undefined) refuseFolder(cwd)
   const set = inPage === undefined && (options.shell === undefined || options.shell === false || options.shell === '') ? setCommand(command, texts) : undefined
   let shell = inPage === undefined && set === undefined ? shellStart(command, texts, options.shell) : undefined
   // `sh -c` with no name after the script has `argv0` for `$0`.
@@ -166,6 +169,7 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
     ? [options.argv0 ?? shell.spelled, '-c', shell.script]
     : [options.argv0 ?? command, ...texts]
   checkArgumentSize(spawnargs, environmentOf(options.env))
+  if (shell === undefined && node === undefined && set === undefined) checkCommandLength(command)
   const child = new ChildProcess({ spawnfile: shell === undefined ? command : shell.spelled, spawnargs, stdio: stdio.modes, redirects: stdio.redirects, extra: stdio.extra, stdioLength: stdio.length, ipc: stdio.ipc, serialization: options.serialization ?? 'json' })
   if (stdio.refusal !== undefined) {
     child.fail(refuseShim('child_process.spawn options.stdio', 'not-applicable', stdio.refusal))

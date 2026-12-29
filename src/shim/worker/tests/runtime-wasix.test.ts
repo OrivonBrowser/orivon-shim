@@ -37,6 +37,8 @@ describe("a WASIX program's Worker", () => {
     send({ type: 'signal', signal: 15 })
     expect(handled).toEqual([{ type: 'signal', signal: 15 }])
     ended()
-    await vi.waitFor(() => { expect(close).toHaveBeenCalled() })
+    // One that closes itself may stay for good with the Workers it made: its maker is told, and ends it.
+    await vi.waitFor(() => { expect(posted.at(-1)).toEqual({ type: 'over' }) })
+    expect(close).not.toHaveBeenCalled()
   })
 })

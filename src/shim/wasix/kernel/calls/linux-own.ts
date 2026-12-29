@@ -19,7 +19,9 @@ export const OWN_BITS = {
   /** The calls 10025 to 10029: the host follows the files a program maps in its own memory (shared/followed.ts). */
   mappedFiles: 32,
   /** 10200, a file the site ships read whole by its path: guest/local/shipped.ts */
-  wholeFiles: 64
+  wholeFiles: 64,
+  /** `dl_close`, which lets go of a library: guest/local/modules.ts */
+  unloads: 128
 } as const
 
 const HAS = Object.values(OWN_BITS).reduce((all, bit) => all | bit, 0)

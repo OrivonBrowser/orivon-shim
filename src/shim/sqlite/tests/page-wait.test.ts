@@ -155,3 +155,15 @@ describe.each([['with the helper', true], ['without the helper', false]] as cons
     expect(rows()).toEqual(['first', 'held'])
   })
 })
+
+describe('a database a thread of the page has open', () => {
+  it('is never written whole, which a program or a child would find empty for a moment', async () => {
+    const { holder } = await beside(false, 'its own thread', 10)
+    const calls = (page as Page).calls
+    calls.length = 0
+    await holder.hold()
+    await vi.waitFor(() => { expect(holder.said).toContain('let go') }, 5000)
+    expect(calls).not.toContain('writeFile')
+    expect(rows()).toEqual(['first', 'held'])
+  })
+})

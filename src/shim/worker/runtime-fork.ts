@@ -26,6 +26,7 @@ import { createOrivonClient } from './orivon-client.js'
 import { messageStdin, pipeStdin, publishStdin } from './stdin-stream.js'
 import type { PageMail } from './page-wait.js'
 import { type RealmsKnown, setRealmsKnown } from './realm-views.js'
+import { notesToParent } from './notes.js'
 import type { ParentChannel } from './parent.js'
 import { FORK_LIVENESS_SYMBOL } from './symbols.js'
 import { isInternalMessage, type ForkStart, type StreamName, type ToWorker } from './protocol.js'
@@ -146,9 +147,12 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
     if (exited) return
     exited = true
     const pids = start.type === 'fork' && signal === null
-      ? (scope as unknown as Record<symbol, { abandon?: (done: () => void) => boolean } | undefined>)[Symbol.for('orivon.process.pids')]
+      ? (scope as unknown as Record<symbol, { abandon?: (done: () => void) => false | readonly ('stdout' | 'stderr')[] } | undefined>)[Symbol.for('orivon.process.pids')]
       : undefined
-    const orphans = pids?.abandon?.(() => { parent.post({ type: 'gone' }); scope.close() }) === true
+    const free = pids?.abandon?.(() => { parent.post({ type: 'gone' }); scope.close() }) ?? false
+    const orphans = free !== false
+    // What nothing left behind writes into ends now, so the parent's 'close' does not wait for a daemon.
+    for (const stream of free === false ? [] : free) parent.post({ type: 'output-end', stream })
     parent.post({ type: 'exit', code, signal, ...(orphans ? { orphans } : {}) })
     if (!orphans) scope.close()
   }
@@ -272,6 +276,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
     return
   }
   routeConsole(scope.console, baseProc)
+  notesToParent((message) => { parent.post(message) })
   const proc = baseProc as ForkProcess
   if (start.threadMaker !== undefined) useMaker(start.threadMaker)
   ;(scope as unknown as Record<symbol, Liveness>)[FORK_LIVENESS_SYMBOL] = liveness

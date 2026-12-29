@@ -3,6 +3,7 @@
 
 import { unsigned } from '../../../wasi/memory.js'
 import { ARENA } from '../../arena/layout.js'
+import { SHORT_WAIT_MS } from '../../channel.js'
 import { E } from '../../errno.js'
 import { unwinding } from '../reentry.js'
 import type { Guest, LocalFamily } from '../types.js'
@@ -11,6 +12,10 @@ import type { Guest, LocalFamily } from '../types.js'
 const TIMEOUT_BYTES = 16
 const TIMEOUT_VALUE = 8
 const SOME = 1
+/** A wait that ends this long after its time was ended by a clock of coarse steps, or beside a very busy computer. */
+const LATE_MS = 4
+/** Some 31 years. The engine adds the time to its clock in nanoseconds: one near 292 years passes the end, and is over at once. */
+const FOR_EVER_MS = 1e12
 
 /**
  * The program's memory at least `end` bytes long, or undefined. Another thread may have grown it since this one last
@@ -59,12 +64,13 @@ export const futexFunctions: LocalFamily = (guest) => ({
     const [held, offset] = placed(guest, at)
     const words = bufferTo(held, offset + 4)
     // Both are read before the wait: a flag that could not be written must be told before the thread sleeps.
-    const limit = within(() => {
+    const asked = within(() => {
       guest.memory.bytes(flagAt, 1)
       guest.memory.bytes(timeout, TIMEOUT_BYTES)
       return guest.memory.readU8(timeout) === SOME ? Number(guest.memory.readU64(timeout + TIMEOUT_VALUE)) / 1e6 : Infinity
     })
-    if (words === undefined || limit === undefined) return E.FAULT
+    if (words === undefined || asked === undefined) return E.FAULT
+    const limit = asked > FOR_EVER_MS ? Infinity : asked
     const word = new Int32Array(words, offset, 1)
     if (Atomics.load(word, 0) !== (expected | 0)) {
       // A thread that only retries a futex makes no other call: what is flagged is taken here too.
@@ -82,15 +88,20 @@ export const futexFunctions: LocalFamily = (guest) => ({
     const cancelled = guest.instance?.exports.__orivon_cancel_due
     // An interrupted wait is a spurious wake: "not woken" would read as a timeout to the C library.
     let woken = true
+    let late = false
     const stay = typeof cancelled === 'function' && (cancelled as () => number)() === 1
     if (guest.channel.flags === 0 && !stay) {
       guest.cpu.blocks(guest.run.cpuSlot)
+      const due = limit < SHORT_WAIT_MS ? performance.now() + limit : Infinity
       woken = Atomics.wait(word, 0, expected | 0, limit) !== 'timed-out'
       guest.cpu.wakes(guest.run.cpuSlot)
+      late = !woken && performance.now() - due > LATE_MS
     }
     guest.channel.waitingOn(undefined)
     const result = writeFlag(guest, flagAt, woken)
-    guest.attend()
+    // The next one is to end in time; the call attends too.
+    if (late) guest.call('$clock')
+    else guest.attend()
     return result
   },
 

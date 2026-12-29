@@ -32,6 +32,7 @@ function fakeGuest (dynamic: boolean) {
     run: { memory, libraries: [], info: { types: [], imports: [], dynamic: dynamic ? {} : undefined } },
     instance: { exports: {} },
     attend: () => {},
+    level: () => {},
     channel: {},
     onSignals: () => {}
   } as unknown as Guest

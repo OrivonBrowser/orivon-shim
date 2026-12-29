@@ -133,15 +133,45 @@ function atNameSync<T> (path: string, run: (at: string, again: boolean) => T, is
   }
 }
 
+/** What an open file is read ahead by before its first read: most small files whole. */
+export const FIRST_READ = 1 << 14
+/** How long an answer that was asked for ahead is as good as one asked for now. */
+const PRIMED_MS = 20
+
+/**
+ * Whether the file just opened to be read holds nothing. Who opens a file to read it asks what it is and for its first bytes next: both are asked for here,
+ * the bytes first, and the next such calls are answered with them.
+ */
+async function isEmptyPrimed (handle: FileHandle): Promise<boolean> {
+  const [read, stat] = [handle.read.bind(handle), handle.stat.bind(handle)]
+  const at = performance.now()
+  const good = (): boolean => performance.now() - at < PRIMED_MS
+  const data = read({ position: 0, length: FIRST_READ })
+  data.catch(() => {})
+  const about = stat()
+  Object.assign(handle, {
+    read: async (opts: Parameters<FileHandle['read']>[0]) => {
+      Object.assign(handle, { read })
+      return await (opts.position === 0 && opts.length === FIRST_READ && good() ? data : read(opts))
+    },
+    stat: async () => {
+      Object.assign(handle, { stat })
+      return await (good() ? about : stat())
+    }
+  })
+  return (await about).size === 0
+}
+
 /** Whether the store has nothing to say of `path`: there is none, or the path is in what the person picked, which is not the site's. */
 const plain = (path: string): boolean => !hasStore() || isPickedPath(keyOf(path))
 
-/** `fs`, the app's own orivon.fs, with the names of hard links followed. */
-export function namedFs (fs: NamedFs): NamedFs {
+/** `fs`, the app's own orivon.fs, with the names of hard links followed. `readsNext`: a file opened to be read is asked what it is and for its first `FIRST_READ` bytes next. */
+export function namedFs (fs: NamedFs, readsNext = false): NamedFs {
   const served = (path: string): boolean => ['file', 'folder'].includes(fs.serves?.(path) as string)
   return {
     open: async (path, flags) => isPickedPath(keyOf(path)) ? await fs.open(path, flags) : await atName<FileHandle>(path, async (at, again) => await fs.open(at, again ? againFlags(flags) : flags),
-      async (handle) => (await handle.stat()).size === 0,
+      // One that this call made or emptied holds nothing.
+      async (handle) => /^w/.test(flags) || await (flags === 'r' && readsNext ? isEmptyPrimed(handle) : handle.stat().then(({ size }) => size === 0)),
       async (handle, at) => {
         await handle.close().catch(() => {})
         if (isAbandoned(at)) await fs.rm(at).catch(() => {})

@@ -2,6 +2,7 @@
 // running beside the line that started it; its process id is made up, as there is no process.
 
 import type { ShellResult } from './engine.js'
+import type { Left } from './pipe.js'
 
 export const SIGNALS: Readonly<Record<string, number>> = { HUP: 1, INT: 2, QUIT: 3, ABRT: 6, KILL: 9, USR1: 10, USR2: 12, PIPE: 13, ALRM: 14, TERM: 15 }
 
@@ -28,6 +29,8 @@ export interface Running {
   status: number | undefined
   readonly done: Promise<number>
   kill: (signal: string) => void
+  /** What ends the shell ends this job no more. */
+  part: () => void
 }
 
 export class Jobs {
@@ -52,7 +55,8 @@ export class Jobs {
         job.status = controller.signal.aborted ? 128 + (SIGNALS[String(controller.signal.reason).replace(/^SIG/, '')] ?? 15) : status
         return job.status
       }),
-      kill: (signal) => { controller.abort(`SIG${signal}`) }
+      kill: (signal) => { controller.abort(`SIG${signal}`) },
+      part: () => { outer.removeEventListener('abort', forward) }
     }
     this.#all.push(job)
     return job
@@ -63,6 +67,16 @@ export class Jobs {
     if (spec === '%%' || spec === '%+' || spec === '%') return this.#all.at(-1)
     if (spec === '%-') return this.#all.at(-2)
     return spec.startsWith('%') ? this.#all.find((job) => job.id === Number(spec.slice(1))) : this.#all.find((job) => job.pid === Number(spec))
+  }
+
+  /** Hands over every job that runs still. */
+  leave (to: (left: Left) => void): void {
+    for (const job of this.#all) {
+      if (job.status !== undefined) continue
+      // The engine ends what a command of a line started by aborting it, once that command is through.
+      job.part()
+      to({ holds: job.holds, done: job.done, kill: (signal) => { job.kill(signal.replace(/^SIG/, '')) } })
+    }
   }
 
   /** Every job whose output is the caller's has ended. */

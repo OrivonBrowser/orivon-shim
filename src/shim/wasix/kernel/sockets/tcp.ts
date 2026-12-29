@@ -22,6 +22,7 @@ import { HeldOutput } from './held-output.js'
 import { E, fail, failWith, socketErrno } from './errnos.js'
 import type { FamilyNet, Target } from './family.js'
 import { LinkEnd } from './link.js'
+import { SIGPIPE } from '../signals.js'
 import { Option, SocketOptions } from './options.js'
 import { isElsewhere, isOwn } from './local-addresses.js'
 import { type ReceiveFlags, type Received, type SendFlags, NONBLOCK, SOCKET_STREAM, STATUS, Socket } from './socket.js'
@@ -74,6 +75,8 @@ export class TcpSocket extends Socket implements TakesPosted {
   #failed = false
   /** A failed attempt was collected: the socket polls as closed until another attempt. */
   #spent = false
+  /** A `connect` that answered EINPROGRESS has not been answered again: the next one answers 0 once, as on Linux. */
+  #unanswered = false
   /** Where it says that it has nothing to read, and room for a small write (../../shared-reads.ts). */
   readonly #place = new Place(() => {
     // Whatever is told of ends the offer.
@@ -208,9 +211,13 @@ export class TcpSocket extends Socket implements TakesPosted {
     if (this.#state !== 'connected') return 7
     const connection = this.#connection as Connection | LinkEnd
     if (connection.broken) return 7
-    if (connection.writeShut) return connection.ended ? 9 : 4
+    // What was sent is acknowledged by the computer at once: a shut writer waits for the peer's end (FIN_WAIT2), and after both ends it is closed.
+    if (connection.writeShut) return connection.ended ? 7 : 5
     return connection.ended ? 8 : 1
   }
+
+  /** Whether a connection was made, which stays so after either end is shut. */
+  get madeConnection (): boolean { return this.#state === 'connected' }
 
   status (): number {
     if (this.#failed || this.#spent) return STATUS.FAILED
@@ -222,7 +229,7 @@ export class TcpSocket extends Socket implements TakesPosted {
     this.errorIfReleased()
     const family = this.#ip()
     if (this.#state !== 'idle' || this.#binding !== undefined) fail('INVAL')
-    if (familyOf(at.address) !== family) fail('INVAL')
+    if (familyOf(at.address) !== family) fail('AFNOSUPPORT')
     if (family === 6 && this.options.flag(Option.ONLY_V6) && unmapped(at.address).tag === 'ipv4') fail('INVAL')
     if (!await isOwn(this.net, at.address)) fail('ADDRNOTAVAIL')
     await this.#exclusive(async () => {
@@ -316,7 +323,8 @@ export class TcpSocket extends Socket implements TakesPosted {
       server = await openAtScope((s) => listenOn(net, at.port, s, ip, s === 'local' && scope === 'network' ? {} : where), scope)
     } catch (error) {
       const absent = noIPv6(error)
-      if (absent !== undefined) fail(absent)
+      // Without IPv6 nobody outside could reach it, and the family's own ::1 is there whatever the computer has.
+      if (absent !== undefined) return ip === 'ipv6' ? undefined : fail(absent)
       const errno = socketErrno(error)
       // The computer opens one of the two alone: they share it, and each still hears only what its own address is sent.
       const beside = errno === E.ADDRINUSE ? ports.get(at.port, ip, (each) => each.used) : undefined
@@ -354,7 +362,11 @@ export class TcpSocket extends Socket implements TakesPosted {
     const other = this.net.find<Listener>('tcp', { address: local.address, port: local.port })
     if (other !== undefined && other.fallback !== true && !(other.reusePort && this.options.flag(Option.REUSE_PORT))) fail('ADDRINUSE')
     // A listener only the family reaches stands for a loopback one; a server meant for others must be told no.
-    if (this.#outside === undefined && this.#refused !== 0 && !isLoopback(unmapped(local.address))) fail(this.#refused === E.ACCES ? 'ACCES' : 'NETUNREACH')
+    if (this.#outside === undefined && this.#refused !== 0 && !isLoopback(unmapped(local.address))) {
+      if (this.#refused !== E.ACCES) fail('NETUNREACH')
+      this.net.told.mayNot('tcp.listen', asked.address, asked.port)
+      fail('ACCES')
+    }
     if (this.#outside === undefined && this.#refused !== 0) this.net.tellOfOwnReach(local.port)
     const queue = new AcceptQueue(() => { this.newInput() })
     queue.backlog = backlog
@@ -406,7 +418,11 @@ export class TcpSocket extends Socket implements TakesPosted {
     while (this.#binding !== undefined) await this.#binding.catch(() => {})
     this.errorIfReleased()
     const family = this.#ip()
-    if (this.#state === 'connected') fail('ISCONN')
+    if (this.#state === 'connected') {
+      if (!this.#unanswered) fail('ISCONN')
+      this.#unanswered = false
+      return
+    }
     if (this.#state === 'connecting') fail('ALREADY')
     if (this.#state === 'listening') fail('ISCONN')
     if (familyOf(to.address) !== family) fail('AFNOSUPPORT')
@@ -446,7 +462,8 @@ export class TcpSocket extends Socket implements TakesPosted {
       this.pending = dialing.signal.aborted ? E.TIMEDOUT : socketErrno(error)
       this.notify()
     }).finally(() => { if (this.#dialing === dialing) this.#dialing = undefined })
-    if ((this.flags & NONBLOCK) !== 0) fail('INPROGRESS')
+    this.#unanswered = (this.flags & NONBLOCK) !== 0
+    if (this.#unanswered) fail('INPROGRESS')
     const timeout = this.options.milliseconds(Option.CONNECT_TIMEOUT) ?? this.options.milliseconds(Option.SEND_TIMEOUT)
     try {
       await this.waitFor(call, () => this.#state === 'connecting' ? undefined : true, { timeoutMs: timeout }, 'TIMEDOUT')
@@ -508,9 +525,9 @@ export class TcpSocket extends Socket implements TakesPosted {
   async recv (call: Call, max: number, flags: ReceiveFlags): Promise<Received> {
     this.errorIfReleased()
     const connection = await this.#established(call, flags.dontWait)
-    if (max === 0) return { data: new Uint8Array(0) }
-    const whole = flags.waitAll === true && flags.dontWait !== true && flags.peek !== true && (this.flags & NONBLOCK) === 0
-    const wanted = whole ? max : Math.min(max, this.#least)
+    const whole = max > 0 && flags.waitAll === true && flags.dontWait !== true && flags.peek !== true && (this.flags & NONBLOCK) === 0
+    // As on Linux a receive of no bytes waits for one all the same, and leaves it.
+    const wanted = whole ? max : Math.max(1, Math.min(max, this.#least))
     const timeoutMs = this.options.milliseconds(Option.RECV_TIMEOUT)
     const parts: Uint8Array[] = []
     let got = 0
@@ -614,6 +631,22 @@ export class TcpSocket extends Socket implements TakesPosted {
       }
     } while (sent < data.length && (blocking || connection.error !== 0 || connection.writeShut))
     return sent
+  }
+
+  /** `read` of no bytes answers at once, whatever the socket: only `recv` waits for something then. */
+  override async read (call: Call, max: number): Promise<Uint8Array> {
+    this.errorIfReleased()
+    return max === 0 ? new Uint8Array(0) : await super.read(call, max)
+  }
+
+  /** `write` is told of a broken pipe by SIGPIPE, as `send` is: `send` raises it where the flags are known. */
+  override async write (call: Call, data: Uint8Array): Promise<number> {
+    try {
+      return await this.send(call, data, {})
+    } catch (error) {
+      if ((error as { errno?: number }).errno === E.PIPE) call.kernel.sendSignal(call.process, SIGPIPE, call.thread)
+      throw error
+    }
   }
 
   /** `TCP_CORK` taken out: what it held goes now. */

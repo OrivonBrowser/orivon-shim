@@ -54,7 +54,7 @@ class PipeReader extends PipeEnd {
 
   readiness (): Readiness {
     const { conduit } = this
-    return { ...IDLE, readable: conduit.hasInput, hangup: conduit.ended, readClosed: conduit.ended, available: conduit.bytes, inputEdge: conduit.inputEdge }
+    return { ...IDLE, readable: conduit.hasInput, hangup: conduit.ended, available: conduit.bytes, inputEdge: conduit.inputEdge }
   }
 
   async read (call: Call, max: number): Promise<Uint8Array> {
@@ -106,6 +106,8 @@ class PipeWriter extends PipeEnd implements TakesPosted {
   }
 
   async write (call: Call, data: Uint8Array): Promise<number> {
+    // Nothing to write is no write: it does not ask whether anyone reads.
+    if (data.length === 0) return 0
     return await this.conduit.send(call, data, { dontWait: this.nonBlocking })
   }
 

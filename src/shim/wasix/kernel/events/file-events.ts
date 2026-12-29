@@ -3,6 +3,7 @@
 // while an open file holds it after its name is gone. A path is named by the store it is in and its key there, so that
 // every spelling of it is one record.
 
+import { isUnnamed } from '../../../fs/shim-folders.js'
 import { onReleased } from '../descriptors.js'
 import type { OpenFile } from '../types.js'
 import { type Inotify, type Watch } from './inotify.js'
@@ -26,7 +27,7 @@ const under = (path: string, folder: string): boolean => path === folder || path
 
 export class FileEvents {
   readonly #entries = new Map<string, Entry>()
-  readonly #open = new Map<OpenFile, { entry: Entry, readonly written: boolean }>()
+  readonly #open = new Map<OpenFile, { entry: Entry, readonly written: boolean, readonly silent: boolean, /** Opened with no name, which it has kept for the folder's watches: they hear nothing of it. */ readonly nameless: boolean }>()
   readonly #folders = new Map<string, Set<FolderListener>>()
   #watches = 0
   #cookie = 0
@@ -35,6 +36,16 @@ export class FileEvents {
   #stopListening: (() => void) | undefined
   /** Hears of each open, for the leases. */
   onOpen: ((file: OpenFile, path: string, written: boolean) => void) | undefined
+
+  /** Set once something has asked to be told of reads (`IN_ACCESS`, `F_NOTIFY`), and what is told of it then: threads that read by themselves tell nobody. */
+  readsWatched = false
+  onReadsWatched: (() => void) | undefined
+
+  #watchesReads (): void {
+    if (this.readsWatched) return
+    this.readsWatched = true
+    this.onReadsWatched?.()
+  }
 
   /** True while something watches: what would cost a call to the store is asked only then. */
   get watching (): boolean {
@@ -55,6 +66,7 @@ export class FileEvents {
   // ---- Watches ------------------------------------------------------------------------------------------------------
 
   watch (instance: Inotify, path: string, isDirectory: boolean, mask: number): { wd: number, added: boolean } | 'exists' {
+    if ((mask & IN.ACCESS) !== 0) this.#watchesReads()
     const entry = this.#entry(path, isDirectory)
     for (const watch of entry.watches) {
       if (watch.owner !== instance) continue
@@ -87,6 +99,7 @@ export class FileEvents {
   }
 
   folder (path: string, listener: FolderListener): () => void {
+    this.#watchesReads()
     let listeners = this.#folders.get(path)
     if (listeners === undefined) this.#folders.set(path, listeners = new Set())
     listeners.add(listener)
@@ -114,10 +127,10 @@ export class FileEvents {
   }
 
   /** An event of a file or folder itself: its folder hears it with the name, then its own watches without. */
-  #touch (entry: Entry, mask: number): void {
+  #touch (entry: Entry, mask: number, nameless = false): void {
     const bits = entry.isDirectory ? mask | IN.ISDIR : mask
     const parent = parentOf(entry.path)
-    if (parent !== undefined) this.#tellFolder(parent, bits, 0, nameOf(entry.path), !entry.linked)
+    if (parent !== undefined && !nameless) this.#tellFolder(parent, bits, 0, nameOf(entry.path), !entry.linked)
     for (const watch of [...entry.watches]) this.#tell(watch, bits, 0, '')
   }
 
@@ -130,7 +143,13 @@ export class FileEvents {
     if (this.watching) this.#touch(this.#at(path, isDirectory), mask)
   }
 
+  /** ATTRIB of the file alone: its folder does not hear of a new link count. */
+  linked (path: string): void {
+    for (const watch of [...this.#entries.get(path)?.watches ?? []]) this.#tell(watch, IN.ATTRIB, 0, '')
+  }
+
   created (path: string, isDirectory: boolean): void {
+    if (isUnnamed(path)) return
     const parent = parentOf(path)
     if (this.watching && parent !== undefined) this.#tellFolder(parent, isDirectory ? IN.CREATE | IN.ISDIR : IN.CREATE, 0, nameOf(path))
   }
@@ -154,7 +173,7 @@ export class FileEvents {
     }
     // What nothing holds open is gone before its folder is told, as Linux orders them.
     if (entry !== undefined && !linksLeft && (isDirectory || entry.opens === 0)) this.#gone(entry)
-    if (parent !== undefined) this.#tellFolder(parent, IN.DELETE | bit, 0, nameOf(path))
+    if (parent !== undefined && !isUnnamed(path)) this.#tellFolder(parent, IN.DELETE | bit, 0, nameOf(path))
   }
 
   /** `from` is now `to`; `replaced` when there was something at `to`. */
@@ -163,10 +182,11 @@ export class FileEvents {
     const target = this.#entries.get(to)
     const bit = isDirectory ? IN.ISDIR : 0
     const cookie = ++this.#cookie
-    const fromParent = parentOf(from)
+    // A file that had no name until now is a new one to its folder.
+    const fromParent = isUnnamed(from) ? undefined : parentOf(from)
     const toParent = parentOf(to)
     if (fromParent !== undefined) this.#tellFolder(fromParent, IN.MOVED_FROM | bit, cookie, nameOf(from))
-    if (toParent !== undefined) this.#tellFolder(toParent, IN.MOVED_TO | bit, cookie, nameOf(to))
+    if (toParent !== undefined) this.#tellFolder(toParent, (isUnnamed(from) ? IN.CREATE : IN.MOVED_TO) | bit, isUnnamed(from) ? 0 : cookie, nameOf(to))
     if (replaced && target !== undefined) {
       this.#entries.delete(to)
       target.linked = false
@@ -179,20 +199,20 @@ export class FileEvents {
       inside.path = `${to}${path.slice(from.length)}`
       this.#entries.set(inside.path, inside)
     }
-    if (entry !== undefined) for (const watch of [...entry.watches]) this.#tell(watch, IN.MOVE_SELF, 0, '')
+    if (entry !== undefined && !isUnnamed(from)) for (const watch of [...entry.watches]) this.#tell(watch, IN.MOVE_SELF, 0, '')
   }
 
   // ---- Open files ---------------------------------------------------------------------------------------------------
 
-  /** `file` was opened at `path`; what it reads, writes and its close are told of from here on. */
-  opened (file: OpenFile, path: string, isDirectory: boolean, written: boolean): void {
+  /** `file` was opened at `path`; what it reads, writes and its close are told of from here on. `silent`: no program opened it, and neither that nor its close is told. */
+  opened (file: OpenFile, path: string, isDirectory: boolean, written: boolean, silent = false): void {
     if (this.#open.has(file)) return
     const entry = this.#entry(path, isDirectory)
     entry.opens++
-    this.#open.set(file, { entry, written })
+    this.#open.set(file, { entry, written, silent, nameless: isUnnamed(path) })
     onReleased(file, () => { this.#closed(file) })
     this.onOpen?.(file, entry.path, written)
-    if (this.watching) this.#touch(entry, IN.OPEN)
+    if (this.watching && !silent) this.#touch(entry, IN.OPEN, isUnnamed(path))
   }
 
   /** The other open files of what `file` is open on. */
@@ -201,11 +221,17 @@ export class FileEvents {
     return own === undefined ? [] : [...this.#open].flatMap(([other, open]) => other !== file && open.entry === own.entry ? [open] : [])
   }
 
+  /** Whether the file whose record is `node` is open to be written. */
+  writes (node: object): boolean {
+    for (const [file, { written }] of this.#open) if (written && (file as OpenFile & { readonly node?: object }).node === node) return true
+    return false
+  }
+
   /** ACCESS or MODIFY through an open file. */
   used (file: OpenFile, mask: number): void {
     if (!this.watching) return
     const open = this.#open.get(file)
-    if (open !== undefined) this.#touch(open.entry, mask)
+    if (open !== undefined) this.#touch(open.entry, mask, open.nameless)
   }
 
   /** Answers where what `file` is open on is now, renames followed; undefined where it was not told of. */
@@ -222,23 +248,24 @@ export class FileEvents {
     const open = this.#open.get(file)
     if (open === undefined) return
     this.#open.delete(file)
-    const { entry, written } = open
-    if (this.watching) this.#touch(entry, written ? IN.CLOSE_WRITE : IN.CLOSE_NOWRITE)
+    const { entry, written, silent, nameless } = open
+    if (this.watching && !silent) this.#touch(entry, written ? IN.CLOSE_WRITE : IN.CLOSE_NOWRITE, nameless)
     entry.opens--
     if (!entry.linked && entry.opens === 0) this.#gone(entry)
     this.#forget(entry)
   }
 
   /**
-   * A change another part of the site made: `rename` is a name that came or went, `change` new content. `there` is what
+   * A change another part of the site made: `rename` is a name that came or went, `change` new content, `attrib` a mode, a date or an attribute. `there` is what
    * is at the path now. A writer outside is not seen to open and close, so new content is told as written and closed.
    */
-  outside (path: string, kind: 'rename' | 'change', there: { readonly isDirectory: boolean } | undefined): void {
+  outside (path: string, kind: 'rename' | 'change' | 'attrib', there: { readonly isDirectory: boolean } | undefined): void {
     if (there === undefined) {
       if (kind === 'rename') this.removed(path, this.#entries.get(path)?.isDirectory === true)
       return
     }
     if (kind === 'rename') this.created(path, there.isDirectory)
+    else if (kind === 'attrib') this.happened(path, there.isDirectory, IN.ATTRIB)
     else if (!there.isDirectory) {
       this.happened(path, false, IN.MODIFY)
       this.happened(path, false, IN.CLOSE_WRITE)

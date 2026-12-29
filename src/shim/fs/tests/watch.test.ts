@@ -76,6 +76,24 @@ afterEach(() => {
 })
 
 describe('subscribeToOthers', () => {
+  it('hears of a name another realm made once, as a name, and who remembers files hears of it before', async () => {
+    vi.resetModules()
+    const mine = await import('../notices.js')
+    vi.resetModules()
+    const theirs = await import('../notices.js')
+    const heard: string[] = []
+    const asked: string[] = []
+    const stops = [mine.subscribeToOthers((path, kind) => { heard.push(`${kind} ${path}`) }), mine.subscribeToRemember((path, kind, _others, _family, quiet) => { asked.push(`${kind} ${path}${quiet === true ? ' quietly' : ''}`) })]
+    theirs.tellOthers('f/new', true)
+    theirs.announce('f/new', 'rename')
+    theirs.tellOthers('f/new')
+    theirs.announce('f/.#orivon-tmp-x', 'rename')
+    await vi.waitFor(() => { expect(asked).toHaveLength(3) })
+    expect(asked).toEqual(['change f/new quietly', 'rename f/new', 'change f/new'])
+    expect(heard).toEqual(['rename f/new', 'change f/new'])
+    for (const stop of stops) stop()
+  })
+
   it('hears what another part of the site changed, and not what this one did', async () => {
     const mine = await import('../notices.js')
     vi.resetModules()

@@ -83,6 +83,12 @@ export class LineDiscipline {
     const is = (index: number): boolean => byte === cc[index] && byte !== 0
     if (this.#literal) {
       this.#literal = false
+      // A newline taken as it is shows as the control character it is, where control characters are shown.
+      const both = LFLAG.ECHO | LFLAG.ECHOCTL
+      if (byte === NEWLINE && (lflag & both) === both) {
+        echo.push(0x5e, 0x4a)
+        return this.#add(byte, echo, false)
+      }
       return this.#add(byte, echo)
     }
     if ((iflag & IFLAG.IXON) !== 0) {
@@ -144,12 +150,12 @@ export class LineDiscipline {
     return this.#add(byte, echo)
   }
 
-  #add (byte: number, echo: number[]): boolean {
+  #add (byte: number, echo: number[], shown = true): boolean {
     if (this.canonical) {
       if (this.#line.length >= LINE_MOST) return false
       if (this.#line.length === 0) this.#start = this.output.column
     } else if (this.full) return false
-    if ((this.modes.lflag & LFLAG.ECHO) !== 0) this.#show(byte, echo)
+    if (shown && (this.modes.lflag & LFLAG.ECHO) !== 0) this.#show(byte, echo)
     if (this.canonical) { this.#line.push(byte); return false }
     this.#push(new Uint8Array([byte]))
     return true

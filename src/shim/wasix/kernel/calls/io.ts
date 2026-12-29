@@ -8,10 +8,13 @@ import { LIMITS } from '../limits.js'
 import { RIGHT_FD_READ, RIGHT_FD_WRITE } from '../stream.js'
 import type { KernelProcess } from '../process.js'
 import type { Call, CallFamily, Descriptor } from '../types.js'
+import { RegularFile } from '../vfs/file.js'
+import { vfsFor } from '../vfs/index.js'
 import { MAX_READ, Positioned } from '../vfs/positioned.js'
 import { pieceRead } from '../bytes.js'
 import { gatherAt } from '../pieces.js'
-import { ownedIovecs } from './files-args.js'
+import { needRight, ownedIovecs } from './files-args.js'
+import { Rights } from '../../../wasi/preview1/flags.js'
 
 /** preview1's fdflags, and `O_ASYNC` (0x20 in the C library's headers), which `SIGIO` is sent for. */
 const FDSTAT_FLAGS = 0x3f
@@ -67,9 +70,9 @@ async function duplicate (call: Call, fd: number, minimum: number, closeOnExec: 
   return E.SUCCESS
 }
 
-/** EBADF for a file that was not opened for it, as on Linux; EACCES where `fd_fdstat_set_rights` took the right. */
+/** EBADF for a file that was not opened for it, as on Linux; ENOTCAPABLE where `fd_fdstat_set_rights` took the right. */
 function refused (descriptor: Descriptor, right: bigint): number {
-  return (descriptor.file.rights.base & right) === 0n ? E.BADF : E.ACCES
+  return (descriptor.file.rights.base & right) === 0n ? E.BADF : E.NOTCAPABLE
 }
 
 /** Counts a read of `moved` bytes, as `/proc/<pid>/io` tells it. */
@@ -115,6 +118,7 @@ async function read (call: Call, fd: number, iovsPtr: number, count: number, rea
   countRead(call, data.length)
   call.memory.u32(readPtr, call.memory.scatter(iovecs, data))
   if (file.kind === 'socket' || file.kind === 'pipe') pieceRead(data)
+  if (file instanceof RegularFile) await vfsFor(call.kernel).copies.read(call.fds, file)
   return E.SUCCESS
 }
 
@@ -181,9 +185,10 @@ export const ioCalls: CallFamily = {
     return E.SUCCESS
   },
   fd_fdstat_set_flags: (call, fd: number, flags: number) => {
+    needRight(call, fd, Rights.FD_FDSTAT_SET_FLAGS)
     const { file } = call.fds.need(fd)
     file.flags = flags & FDSTAT_FLAGS
-    asyncChanged(call.kernel, file)
+    asyncChanged(call.kernel, file, fd)
     return E.SUCCESS
   },
   // Rights only ever shrink.

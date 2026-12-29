@@ -24,6 +24,8 @@ export const CHILD_FOLDER = 'orivon-child'
 const CALL = /(?<![\w$.]|function\s)fork\s*\(\s*|\b(?:child_process|childProcess|cp)\s*\.\s*fork\s*\(\s*/g
 /** `new Worker(`, where the file asks for `worker_threads` or the `threads` package: elsewhere `Worker` is the page's own. */
 const WORKER_CALL = /\bnew\s+(?:[A-Za-z_$][\w$]*\s*\.\s*)?Worker\s*\(\s*/g
+/** Node's `Worker` taken under another name, which leaves `Worker` the page's own. */
+const WORKER_AS = /[{,]\s*Worker\s*(?:\bas\b|:)\s*([A-Za-z_$][\w$]*)\s*[^{}]*\}\s*(?:from|=\s*(?:await\s+import|require)\s*\()\s*['"](?:node:)?worker_threads['"]/
 /** `spawn` and `execFile` of Node itself, whose script is the first entry of the argument list: up to its `[`. */
 const NODE_CALL = /(?<![\w$]|function\s)(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*(?:(?:[A-Za-z_$][\w$]*\s*\.\s*)*execPath|'node'|"node")\s*,\s*\[\s*/g
 const LITERAL = String.raw`(?:'[^'\\\n]*'|"[^"\\\n]*"|` + '`[^`\\\\$\\n]*`' + ')'
@@ -213,7 +215,10 @@ export function forkTargets (source: string, file: string, root: string, virtual
   const taken: Array<readonly [number, number]> = []
   // The mask blanks strings, so `'node'` is matched in the source and checked to be code.
   const spawned = [...source.matchAll(NODE_CALL)].filter((call) => isCode(call.index))
-  const workers = threads || fromFolder ? [...mask.matchAll(WORKER_CALL)] : []
+  const as = WORKER_AS.exec(source)?.[1]
+  const workers = as !== undefined
+    ? [...mask.matchAll(new RegExp(`\\bnew\\s+${as.replaceAll('$', '\\$')}\\s*\\(\\s*`, 'g'))]
+    : threads || fromFolder ? [...mask.matchAll(WORKER_CALL)] : []
   for (const call of [...(forks ? mask.matchAll(CALL) : []), ...workers, ...spawned]) {
     const from = call.index + call[0].length
     const written = argument(source, mask, from)
@@ -270,7 +275,7 @@ export function forkTargets (source: string, file: string, root: string, virtual
       if (path === undefined) continue
       taken.push([start, end])
       const before = mask.slice(0, start)
-      const kept = form.replaced === 'url' && (PAGE_LOADS.test(before) || (!threads && !fromFolder && PAGE_WORKER.test(before)) || !(runsNode || AS_PATH.test(before)))
+      const kept = form.replaced === 'url' && (PAGE_LOADS.test(before) || (((!threads && !fromFolder) || as !== undefined) && PAGE_WORKER.test(before)) || !(runsNode || AS_PATH.test(before)))
       // What pino's files and a file using pino name this way is loaded by path inside the transport's thread.
       const inThread = logs ? { held: true as const } : {}
       // A `require.resolve` of one CommonJS file by another is left as written: the module goes into the bundle with the
@@ -282,6 +287,18 @@ export function forkTargets (source: string, file: string, root: string, virtual
     }
   }
   return found
+}
+
+/** `source` with the served path in the place of each script it names by a text that has no value at run time. */
+export function withServed (source: string, found: readonly ForkTarget[], servedPath: (path: string) => string): string {
+  let text = source
+  // From the last, so that the earlier places stay where they are.
+  for (const { path, span, as, prefix } of [...found].sort((a, b) => (b.span?.[0] ?? 0) - (a.span?.[0] ?? 0))) {
+    if (span === undefined) continue
+    const written = as === 'url' ? `new URL(${JSON.stringify(`file://${encodeURI(servedPath(path))}`)})` : JSON.stringify(servedPath(path))
+    text = `${text.slice(0, span[0])}${prefix ?? ''}${written}${text.slice(span[1])}`
+  }
+  return text
 }
 
 interface Child { readonly path: string, readonly file: string, guessed: boolean, held?: boolean }
@@ -304,7 +321,7 @@ function isFile (path: string): boolean {
 }
 
 /** The address, below the main output, that the child bundle of the file the program names `path` is written to. */
-function outputName (path: string, root: string): string {
+export function outputName (path: string, root: string): string {
   const file = fileAt(path) ?? path
   const stem = file.replace(SCRIPT_EXTENSION, '')
   // Two files that differ only in their extension are two programs: each keeps its own in the name.
@@ -427,13 +444,7 @@ export function registerChildModules (build: PluginBuild, options: ShimPluginOpt
         const found = forkTargets(source, file, root, virtualRoot).filter(({ path, guessed, held }) => add(path, guessed, held) !== undefined)
         const all = [...new Set([...found.map(({ path }) => path), ...listed])]
         if (all.length === 0) return undefined
-        let text = source
-        // From the last, so that the earlier places stay where they are.
-        for (const { path, span, as, prefix } of [...found].sort((a, b) => (b.span?.[0] ?? 0) - (a.span?.[0] ?? 0))) {
-          if (span === undefined) continue
-          const written = as === 'url' ? `new URL(${JSON.stringify(`file://${encodeURI(servedPath(path))}`)})` : served(path)
-          text = `${text.slice(0, span[0])}${prefix ?? ''}${written}${text.slice(span[1])}`
-        }
+        const text = withServed(source, found, servedPath)
         return afterPrologue(text, entries(all) + found.map(({ path, link }) => link === undefined ? '' : linked(link, path)).join(''))
       }
     }

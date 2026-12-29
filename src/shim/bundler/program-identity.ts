@@ -144,7 +144,7 @@ const META_URL = 'import\\.meta\\.url(?![\\w$])'
 const RUN_AS = '(?:pathToFileURL|process\\s*\\.\\s*argv)'
 
 /** The places where `import.meta.url` is read as the module's own file. */
-function fileUrlReads (source: string, mask: string): number[] {
+export function fileUrlReads (source: string, mask: string): number[] {
   const found = new Set<number>()
   const add = (pattern: RegExp): void => {
     for (const match of matches(mask, pattern)) found.add(match.index + match[0].indexOf('import.meta.url'))

@@ -3,9 +3,14 @@
 
 import { deliver, SIGALRM } from './signals.js'
 import { processSignals, SI_TIMER, threadSignals } from './signal-state.js'
+import type { KernelProcess } from './process.js'
 import type { Kernel, Process, Thread } from './types.js'
 
 const LONGEST_TIMER_MS = 0x7fffffff
+/** The shortest wait before a processor clock is read again: it may stand still while the program is blocked. */
+const CPU_LOOK_MS = 10
+/** `CLOCK_PROCESS_CPUTIME_ID` and `CLOCK_THREAD_CPUTIME_ID`: a timer on either counts the program's processor time. */
+const PROCESSOR_CLOCKS = [2, 3]
 /** The signals of ITIMER_REAL, ITIMER_VIRTUAL and ITIMER_PROF. */
 const ITIMER_SIGNALS = [SIGALRM, 26, 27] as const
 /** The most POSIX timers one process holds at once. */
@@ -16,30 +21,32 @@ export const Notify = { SIGNAL: 0, NONE: 1, THREAD: 2, THREAD_ID: 4 } as const
 /** Milliseconds, on the steady clock a program's monotonic one is read from: what a delay is counted on. */
 export const nowMs = (): number => performance.timeOrigin + performance.now()
 
-/** One delay that may repeat: armed while `due` is set. */
+/** One delay that may repeat: armed while `due` is set. With `used` it counts processor time, not time gone by. */
 export class Countdown {
   due: number | undefined
   interval = 0
   #timer: ReturnType<typeof setTimeout> | undefined
 
-  constructor (readonly expired: (times: number) => void) {}
+  constructor (readonly expired: (times: number) => void, readonly used?: () => number) {}
+
+  #now (): number { return this.used === undefined ? nowMs() : this.used() }
 
   set (delayMs: number | undefined, intervalMs: number): void {
     clearTimeout(this.#timer)
     this.interval = delayMs === undefined ? 0 : intervalMs
-    this.due = delayMs === undefined ? undefined : nowMs() + delayMs
+    this.due = delayMs === undefined ? undefined : this.#now() + delayMs
     if (this.due !== undefined) this.#arm()
   }
 
   /** Milliseconds to the next expiry, 0 when not armed. */
   get left (): number {
-    return this.due === undefined ? 0 : Math.max(0.001, this.due - nowMs())
+    return this.due === undefined ? 0 : Math.max(0.001, this.due - this.#now())
   }
 
   #arm (): void {
-    const left = (this.due as number) - nowMs()
+    const left = (this.due as number) - this.#now()
     this.#timer = setTimeout(() => {
-      const late = nowMs() - (this.due as number)
+      const late = this.#now() - (this.due as number)
       if (late < 0) { this.#arm(); return }
       let times = 1
       if (this.interval > 0) {
@@ -50,7 +57,7 @@ export class Countdown {
         this.due = undefined
       }
       this.expired(times)
-    }, Math.min(Math.max(0, Math.ceil(left)), LONGEST_TIMER_MS))
+    }, Math.min(Math.max(this.used === undefined ? 0 : CPU_LOOK_MS, Math.ceil(left)), LONGEST_TIMER_MS))
   }
 }
 
@@ -73,14 +80,17 @@ export interface Timers {
 
 const held = new WeakMap<Process, Timers>()
 
+const processorTime = (process: Process) => (): number => (process as KernelProcess).cpu.total()
+
 export function timersOf (kernel: Kernel, process: Process): Timers {
   let own = held.get(process)
   if (own === undefined) {
     own = {
-      itimers: ITIMER_SIGNALS.map((signal) => new Countdown(() => {
+      // ITIMER_REAL counts time gone by; ITIMER_VIRTUAL and ITIMER_PROF the program's processor time.
+      itimers: ITIMER_SIGNALS.map((signal, which) => new Countdown(() => {
         // The program asked for this one itself: nobody waits for it to be gone.
         deliver(kernel, process, signal, undefined, false)
-      })),
+      }, which === 0 ? undefined : processorTime(process))),
       posix: new Map(),
       next: 0
     }
@@ -107,16 +117,15 @@ export function createTimer (kernel: Kernel, process: Process, made: Omit<PosixT
     countdown: new Countdown((times) => {
       if (timer.notify === Notify.NONE) return
       if (untaken(process, timer)) { timer.overrun += times; return }
-      const overrun = times - 1
-      timer.overrun = overrun
+      timer.overrun = times - 1
       let thread: Thread | undefined
       if ((timer.notify & Notify.THREAD_ID) !== 0) {
         thread = process.threads.get(timer.thread)
         if (thread === undefined) return
       }
       deliver(kernel, process, timer.signal, thread, false,
-        { signal: timer.signal, code: SI_TIMER, value: timer.value, timer: id, overrun })
-    })
+        { signal: timer.signal, code: SI_TIMER, value: timer.value, timer: id, overrun: timer.overrun })
+    }, PROCESSOR_CLOCKS.includes(made.clock) ? processorTime(process) : undefined)
   }
   own.posix.set(id, timer)
   return timer

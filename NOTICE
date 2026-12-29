@@ -951,8 +951,9 @@ Covers:
 Source: https://codeload.github.com/landley/toybox/tar.gz/refs/tags/0.8.12
 
 It holds the utilities commands.json beside it names, compiled as dash is, with the same C library linked in (section
-26). Two things in its source differ: env and which search /usr/local/bin:/bin:/usr/bin when PATH is not set, and three
-signal and exit handlers (dd.c, ps.c, lib/lib.c) are declared with the signal's number they are called with. Its text:
+26). Three things in its source differ: env and which search /usr/local/bin:/bin:/usr/bin when PATH is not set, three
+signal and exit handlers (dd.c, ps.c, lib/lib.c) are declared with the signal's number they are called with, and --help
+and --version (main.c) end with 0 for every command. Its text:
 
 Copyright (C) 2006, 2019 by Rob Landley <rob@landley.net>
 

@@ -99,6 +99,8 @@ export class Seen {
   readonly #said = new Map<string, boolean>()
   /** The slots of the names in a folder, for each folder above a slot of the maps: a tree is forgotten without looking through all that was seen. */
   readonly #inside = new Map<string, Set<string>>()
+  /** How many names went in it since it was empty. */
+  #indexed = 0
 
   bytes (key: string): Uint8Array | undefined {
     const held = this.#read.get(fold(key))
@@ -123,14 +125,15 @@ export class Seen {
   /** The slot of `key`, for what is about to be kept there. */
   #slot (key: string): string {
     const slot = fold(key)
-    // Names that came and went stay in the index, which is bounded as the maps are.
-    if (this.#inside.size >= 4 * LIMITS.seenPaths) this.forgetAll()
+    // Names that came and went stay in the index: a program that makes and removes files for days would fill it, in one folder too.
+    if (this.#indexed >= 4 * LIMITS.seenPaths) this.forgetAll()
     for (let at = slot; at !== '.' && at !== '';) {
       const folder = parentKey(at)
       let names = this.#inside.get(folder)
       if (names?.has(at) === true) break
       if (names === undefined) this.#inside.set(folder, names = new Set())
       names.add(at)
+      this.#indexed++
       at = folder
     }
     return slot
@@ -340,6 +343,7 @@ export class Seen {
     this.#read.clear()
     this.#said.clear()
     this.#inside.clear()
+    this.#indexed = 0
   }
 }
 

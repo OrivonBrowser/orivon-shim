@@ -17,6 +17,7 @@ import { EX, MSG, SCM, SOL_SOCKET } from '../sockets/linux-numbers.js'
 import { type Address, addressOut, readAddress, writeAddressTo, type AddressOut } from '../sockets/sockaddr.js'
 import { IP, IP6, IPO, IPV6, SO } from '../sockets/sockopt.js'
 import { NONBLOCK, type Received, type SendFlags, Socket, SOCKET_STREAM } from '../sockets/socket.js'
+import { TcpSocket } from '../sockets/tcp.js'
 import { UdpSocket } from '../sockets/udp.js'
 import { UnixSocket } from '../sockets/unix.js'
 import { NetlinkSocket } from '../sockets/netlink.js'
@@ -236,7 +237,7 @@ async function receive (call: Call, fd: number, inc: Incoming): Promise<Outcome>
   })
   const data = got.data.subarray(Math.min(offset, got.data.length), offset + buffers.total)
   if (socket.peekOffset >= 0) socket.peekOffset = peek ? offset + data.length : Math.max(0, socket.peekOffset - data.length)
-  const written = call.memory.scatter(buffers.iovecs, data)
+  const written = socket instanceof TcpSocket && (flags & MSG.TRUNC) !== 0 ? data.length : call.memory.scatter(buffers.iovecs, data)
   const truncated = got.truncated === true
   const writer = new ControlWriter(call, inc.control.ptr, inc.control.length)
   // The files are dropped whether or not there is room to say so.
@@ -247,7 +248,8 @@ async function receive (call: Call, fd: number, inc: Incoming): Promise<Outcome>
     if (from === undefined) call.memory.u32(inc.name.lengthPtr, 0)
     else writeAddressTo(call, inc.name, from)
   }
-  let out = 0
+  // Linux hands MSG_CMSG_CLOEXEC back in msg_flags.
+  let out = flags & MSG.CMSG_CLOEXEC
   if (truncated) out |= MSG.TRUNC
   if (writer.truncated) out |= MSG.CTRUNC
   return { bytes: truncated && (flags & MSG.TRUNC) !== 0 ? got.length as number : written, flags: out, controlLength: writer.used }

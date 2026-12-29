@@ -139,7 +139,11 @@ export const codeFunctions: LocalFamily = (guest: Guest) => {
   }
 
   /** Gives this thread's table the slots below `length` that were reserved: a thread has them once it uses them. */
-  const reach = (length: number): boolean => guest.run.info.dynamic === undefined && closureRecordOf(guest).reach(length)
+  const reach = (length: number): boolean => {
+    // Another thread may have reserved them a moment ago.
+    if (length > (tableOf(guest)?.length ?? 0)) guest.level()
+    return guest.run.info.dynamic === undefined && closureRecordOf(guest).reach(length)
+  }
 
   const slots = (count: number): number => {
     guest.attend()
@@ -209,6 +213,7 @@ export const codeFunctions: LocalFamily = (guest: Guest) => {
     // Neither inherits anything: `constructor` of an ordinary object is a function of the page's, which made code would call.
     const from = { __proto__: null, [FROM]: imports, get [BY_NAME] () { return names() } } as unknown as Record<string, Record<string, unknown>>
     if (arena !== undefined) from[ARENA_IMPORT.module] = Object.assign(byName(), { [ARENA_IMPORT.name]: arena })
+    guest.modules = (guest.modules ?? 1) + 1
     const state = stackState(guest)
     // A start function runs below this JavaScript frame, which no stack can be switched from: a switch there says so.
     state.inHandlers++
@@ -245,6 +250,7 @@ export const codeFunctions: LocalFamily = (guest: Guest) => {
       const imports = Object.assign(byName(), { m: guest.run.memory, t: table }) as Record<string, unknown>
       for (let index = 0; index < from.length; index++) {
         const slot = from[index] as number
+        if (slot >= table.length || table.get(slot) === null) guest.level()
         const fn = slot < table.length ? table.get(slot) as Function | null : null
         if (fn === null) throw new Refused(`its import "${index}" is table slot ${slot}, which holds nothing in this thread`)
         imports[index] = fn

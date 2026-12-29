@@ -12,6 +12,8 @@
 // in the same Worker, where the two share what this realm holds of the site's links (../fs/links.ts): so what the held one waits for is
 // answered in every case, also where it is let go.
 
+import { type FarLocks, locksAtHome } from './far-locks.js'
+import { FAR_LOCKS } from './symbols.js'
 import type { Orivon } from '../../contracts/capability-api.js'
 import { servedFilesFs, type Later } from './served-files-fs.js'
 import type { StoreFs } from '../fs/link-store.js'
@@ -136,6 +138,7 @@ export class Held {
   readonly #fs: Late<StoreFs>
   readonly #net: Late<SocketNet>
   readonly #files: readonly ServedFile[]
+  readonly #meetLocks: (locks: FarLocks) => void
 
   /** Undefined for a program that cannot be held. */
   static async start (start: HeldStart, { bytes, made }: Ready, files: readonly ServedFile[], wasm: typeof WebAssembly): Promise<Held | undefined> {
@@ -155,7 +158,9 @@ export class Held {
     const bytesAt = file === undefined ? undefined : descriptors.get(file)
     if (name === undefined || file === undefined || bytesAt === undefined) return undefined
     const family = new Family({ ...start, env }, parent)
-    const kernel = family.open({ fs: fs.members, net: net.members, input }, wasm)
+    let meet!: (locks: FarLocks) => void
+    const met = new Promise<FarLocks>((resolve) => { meet = resolve })
+    const kernel = family.open({ fs: fs.members, net: net.members, input, early: true, farLocks: { isHome: async () => await (await met).isHome(), take: async (name, wait) => await (await met).take(name, wait), yields: async (name) => await (await met).yields(name) } }, wasm)
     try {
       const program = await programOf(kernel, start.path, bytes, made)
       let answer!: (order: Uint8Array) => void
@@ -165,14 +170,14 @@ export class Held {
       void first.fds.set(ORDER_FD, order)
       for (const [at, given] of files.entries()) void first.fds.set(ORDER_FD + 1 + at, new BytesFile(given.bytes, BigInt(at + 2), 0, Right.FD_READ))
       stamp('held')
-      return new Held(family, kernel, first, parent, input, order, answer, fs, net, files)
+      return new Held(family, kernel, first, parent, input, order, answer, fs, net, files, meet)
     } catch (error) {
       kernel.close()
       throw error
     }
   }
 
-  private constructor (family: Family, kernel: RunningKernel, first: Process, parent: LateParent, input: LateInput, order: LateFile, answer: (order: Uint8Array) => void, fs: Late<StoreFs>, net: Late<SocketNet>, files: readonly ServedFile[]) {
+  private constructor (family: Family, kernel: RunningKernel, first: Process, parent: LateParent, input: LateInput, order: LateFile, answer: (order: Uint8Array) => void, fs: Late<StoreFs>, net: Late<SocketNet>, files: readonly ServedFile[], meetLocks: (locks: FarLocks) => void) {
     this.#family = family
     this.#kernel = kernel
     this.#first = first
@@ -183,6 +188,7 @@ export class Held {
     this.#fs = fs
     this.#net = net
     this.#files = files
+    this.#meetLocks = meetLocks
   }
 
   /** From here on the page answers what it asks, and what it has asked. */
@@ -190,6 +196,7 @@ export class Held {
     if (resources !== undefined) this.#kernel.allow(resources)
     this.#fs.attach(servedFilesFs(fs, [...files ?? [], ...this.#files], folder, later))
     this.#net.attach(orivon.net as unknown as SocketNet)
+    this.#meetLocks((orivon as { [FAR_LOCKS]?: FarLocks })[FAR_LOCKS] ?? locksAtHome)
   }
 
   /** Ends it for a `start` that asks for something else. */
@@ -209,6 +216,7 @@ export class Held {
     }
     if (page.input !== undefined) this.#input.attach(page.input)
     this.#parent.listen(parent)
+    await this.#family.tmpdir
     this.#answer(new TextEncoder().encode(JSON.stringify(start.args)))
     const goesOn = await Promise.race([this.#order.readOut.then(() => true), this.#kernel.ended.then(() => false)])
     if (!goesOn) {

@@ -13,7 +13,7 @@ import { RegularFile } from '../vfs/file.js'
 import { Filetypes, type FullFilestat } from '../vfs/filestat.js'
 import { vfsFor } from '../vfs/index.js'
 import { MemoryFile, type MemoryNode } from '../vfs/memory.js'
-import { holdTimes, type Node } from '../vfs/nodes.js'
+import { holdTimes } from '../vfs/nodes.js'
 import { modeOf } from './access.js'
 import { eventPath, type Place } from '../vfs/places.js'
 import { changeRecord, type FileRecord, keepSiteTimes, recordFor } from './record.js'
@@ -25,14 +25,12 @@ export interface Attributes {
 
 export interface Subject {
   readonly stat: FullFilestat
-  /** Where the file is one the site serves and no program may change. */
-  readonly readOnly?: true
   /** Undefined where nothing keeps a mode, so only a refusal is possible. */
   readonly setMode?: (mode: number) => Promise<void>
   /** Moves the change time. */
   touch (): Promise<void>
-  /** An undefined time stays what it is. */
-  setTimes (atimeNs: bigint | undefined, mtimeNs: bigint | undefined): Promise<void>
+  /** An undefined time stays what it is. The change time is `changedNs`. */
+  setTimes (atimeNs: bigint | undefined, mtimeNs: bigint | undefined, changedNs: bigint): Promise<void>
   readonly attributes?: Attributes
   /** On a disk that keeps no extended attributes. */
   readonly noAttributes?: true
@@ -48,6 +46,11 @@ function unkept (stat: FullFilestat, setMode?: (mode: number) => Promise<void>):
   return { stat, ...(setMode === undefined ? {} : { setMode }), async touch () {}, async setTimes () {} }
 }
 
+/** A file whose name another program took away during the call: it takes the change and keeps nothing. */
+function unfound (stat: FullFilestat): Subject {
+  return unkept(stat, async () => {})
+}
+
 function memorySubject (stat: FullFilestat, node: MemoryNode, told: () => void): Subject {
   const touch = (): void => { node.times.ctimNs = nowNs(); told() }
   if (stat.uid === 0) return unkept(stat)
@@ -55,10 +58,11 @@ function memorySubject (stat: FullFilestat, node: MemoryNode, told: () => void):
     stat,
     async setMode (mode) { node.mode = mode; touch() },
     async touch () { touch() },
-    async setTimes (atimeNs, mtimeNs) {
+    async setTimes (atimeNs, mtimeNs, changedNs) {
       node.times.atimNs = atimeNs ?? node.times.atimNs
       node.times.mtimNs = mtimeNs ?? node.times.mtimNs
-      touch()
+      node.times.ctimNs = changedNs
+      told()
     },
     attributes: {
       async read () { return node.xattrs ?? new Map() },
@@ -75,13 +79,18 @@ function fifoSubject (node: FifoNode): Subject {
 }
 
 /** A file whose name is gone: what the node holds. */
-function orphanSubject (stat: FullFilestat, node: Node, told: () => void): Subject {
+function orphanSubject (stat: FullFilestat, file: RegularFile, told: () => void): Subject {
+  const node = file.node
   const keep = (patch: FileRecord): void => {
     node.kept = { ...node.kept, ...patch }
     told()
   }
   return {
     ...unkept(stat, async (mode) => { keep({ mode }) }),
+    async setTimes (atimeNs, mtimeNs) {
+      holdTimes(node, await file.current(), atimeNs, mtimeNs)
+      told()
+    },
     attributes: {
       async read () { return new Map(Object.entries(node.kept?.xattrs ?? {}).map(([name, value]) => [name, decode(value)])) },
       async write (next) { keep({ xattrs: Object.fromEntries([...next].map(([name, value]) => [name, encode(value)])) }) }
@@ -93,7 +102,7 @@ function orphanSubject (stat: FullFilestat, node: Node, told: () => void): Subje
 async function pickedSubject (call: Call, stat: FullFilestat, key: string, told: () => void): Promise<Subject> {
   const vfs = vfsFor(call.kernel)
   const host = await statIfPresent(vfs.fs, key)
-  if (host === undefined) return { ...unkept(stat), readOnly: true }
+  if (host === undefined) return unfound(stat)
   return {
     stat,
     noAttributes: true,
@@ -110,7 +119,7 @@ async function pickedSubject (call: Call, stat: FullFilestat, key: string, told:
 async function siteSubject (call: Call, stat: FullFilestat, key: string, told: () => void): Promise<Subject> {
   const vfs = vfsFor(call.kernel)
   const host = await statIfPresent(vfs.fs, key)
-  if (host === undefined) return { ...unkept(stat), readOnly: true }
+  if (host === undefined) return unfound(stat)
   const change = async (patch: (record: FileRecord) => FileRecord): Promise<void> => {
     await changeRecord(key, host, patch)
     told()
@@ -119,8 +128,8 @@ async function siteSubject (call: Call, stat: FullFilestat, key: string, told: (
     stat,
     async setMode (mode) { await change((record) => ({ ...record, mode })) },
     async touch () { await change((record) => record) },
-    async setTimes (atimeNs, mtimeNs) {
-      await keepSiteTimes(key, host, atimeNs, mtimeNs)
+    async setTimes (atimeNs, mtimeNs, changedNs) {
+      await keepSiteTimes(key, host, atimeNs, mtimeNs, changedNs)
       told()
     },
     attributes: {
@@ -165,7 +174,7 @@ export async function fdSubject (call: Call, fd: number): Promise<Subject> {
   if (file instanceof RegularFile) {
     const { key } = file.node
     const told = (): void => { vfs.events.used(file, IN.ATTRIB) }
-    if (key === undefined) return orphanSubject(stat, file.node, told)
+    if (key === undefined) return orphanSubject(stat, file, told)
     return await (isPickedPath(key) ? pickedSubject : siteSubject)(call, stat, key, told)
   }
   if (file instanceof MemoryFile) return memorySubject(stat, file.node, () => { vfs.events.used(file, IN.ATTRIB) })

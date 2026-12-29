@@ -23,6 +23,8 @@ const BY_PLATFORM: Readonly<Record<string, keyof typeof E>> = {
   EADDRINUSE: 'ADDRINUSE',
   EADDRNOTAVAIL: 'ADDRNOTAVAIL',
   EAFNOSUPPORT: 'AFNOSUPPORT',
+  // A lookup no name server answered: the C library says EAI_AGAIN of it.
+  EAI_AGAIN: 'AGAIN',
   EHOSTUNREACH: 'HOSTUNREACH',
   ENETUNREACH: 'NETUNREACH',
   ENETDOWN: 'NETDOWN',

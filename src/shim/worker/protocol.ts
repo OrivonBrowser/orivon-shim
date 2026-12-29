@@ -3,6 +3,8 @@
 // MessagePort that carries the Worker's orivon.* calls to the page
 // (orivon-server.ts, orivon-client.ts).
 
+import type { Resources } from '../wasix/kernel/limits.js'
+import type { Tab } from '../wasix/tab-share.js'
 import type { PickedAnswer, PickedAsk } from './picked-link.js'
 import type { OriginCarried, OriginStart } from './origin-link.js'
 import type { PickedCall, PickedReply } from './picked-protocol.js'
@@ -66,7 +68,9 @@ export interface SpawnStart {
   /** The folder of the site that holds the programs this package carries (../wasix/programs/). */
   readonly programs?: string
   /** What the site's `resources` grant lets a WASIX family hold, read by the page (../wasix/kernel/limits.ts). */
-  readonly resources?: { readonly programs: number, readonly threads: number, readonly sharedMemoryBytes: number }
+  readonly resources?: Resources
+  /** When the computer is taken to have started (computer-start.ts), which a WASIX family's steady clocks count from. */
+  readonly started?: number
   /** The page answers what a WASIX family asks of the person's picks (../child-process/picked-serve.ts). Unsaid, `orivon.fs` answers for them itself. */
   readonly picks?: true
   /** Set when the page shows the program in a terminal. */
@@ -100,7 +104,7 @@ export interface AheadFile { readonly url: string | readonly string[], readonly 
 export interface AheadArchive { readonly url: string | readonly string[], readonly sha256: string, readonly files: ServedArchive['files'], readonly gzip?: true }
 
 /** What a program is started as before the page asks for it (wasix-held.ts): what the `spawn` it is for will say, but for its command line. */
-export interface HeldStart extends Pick<SpawnStart, 'env' | 'preopens' | 'pid' | 'ppid' | 'pipes'> {
+export interface HeldStart extends Pick<SpawnStart, 'env' | 'preopens' | 'pid' | 'ppid' | 'pipes' | 'started' | 'resources'> {
   /** The program's own, as `SpawnProgram` has them: another is not started. */
   readonly path: string
   readonly key: string
@@ -136,6 +140,8 @@ export interface ForkStart {
   readonly realms?: RealmsKnown
   /** The child's maker port (child-threads.ts). */
   readonly threadMaker?: MessagePort
+  /** Where what it starts is counted (../wasix/tab-share.ts). */
+  readonly tab?: Tab
 }
 
 /** The four limits Node reports a running thread under (`worker_threads.resourceLimits`). */
@@ -165,6 +171,8 @@ export interface ThreadStart {
   readonly orivon: MessagePort
   /** Memory beside `orivon` for a thread of a page that may wait on it (page-wait.ts). */
   readonly orivonMail?: PageMail
+  /** Where what it starts is counted (../wasix/tab-share.ts). */
+  readonly tab?: Tab
   /** Whether the matching `Worker` option was set: false routes that stream to the parent's own instead of piping it. */
   readonly stdin: boolean
   readonly stdout: boolean
@@ -217,12 +225,16 @@ export type ToWorker =
   | { readonly type: 'stdin-end' }
   /** The page has taken the last chunk of `stream`: the Worker may send the next. */
   | { readonly type: 'ack', readonly stream: StreamName }
+  /** The page reads no more of `stream` of a WASIX program, whose next write there fails. */
+  | { readonly type: 'output-closed', readonly stream: StreamName }
   | { readonly type: 'ipc', readonly message: unknown }
   /** This package's own message on a fork's channel (a handle, its acknowledgement, a signal): the app's messages are all `ipc`, so none can be taken for one. */
   | { readonly type: 'ipc-shim', readonly message: unknown }
   | { readonly type: 'disconnect' }
   /** A signal for a WASIX program, and a new size of the terminal it is shown in. */
   | { readonly type: 'signal', readonly signal: number, readonly group?: true }
+  /** The start is given up, or its program is to be killed with all it started: the Worker says `over` when that is done. */
+  | { readonly type: 'leave' }
   | { readonly type: 'resize', readonly columns: number, readonly rows: number }
   | PipeMessage
   | OriginCarried
@@ -256,6 +268,9 @@ export interface WireError {
   readonly spawnargs?: readonly string[]
 }
 
+/** A console's methods that say a line. */
+export type NoteLevel = 'error' | 'warn' | 'info' | 'log' | 'debug'
+
 export type FromWorker =
   /** Without a `sha256` the Worker could not make it: there was no memory for a copy. */
   | { readonly type: 'digest', readonly id: number, readonly sha256?: string }
@@ -264,13 +279,21 @@ export type FromWorker =
   /** `ownSignals`: the child's runtime reports what it listens for as `ipc-shim`, and takes a signal there. */
   | { readonly type: 'started', readonly takesSignals?: boolean, readonly ownSignals?: boolean, readonly prepared?: Prepared }
   | { readonly type: 'output', readonly stream: StreamName, readonly data: Uint8Array }
+  /** No program of a WASIX family, or of a shell's, holds `stream` any more: the last of its output came before. */
+  | { readonly type: 'output-end', readonly stream: StreamName }
+  /** Nor its descriptor 0: what is written to it from now on fails. */
+  | { readonly type: 'stdin-closed' }
   /** The child has read `bytes` of its `stdin` messages; sent first with `0`, so the parent knows to wait. */
   | { readonly type: 'stdin-ack', readonly bytes: number }
   /** `signal` is set when the child did not end by returning or calling exit. */
   /** `endMarked`: a thread's runtime posted its end mark, so its last message is still on the way if it has not arrived. */
-  /** `orphans`: the child left children running, so its Worker stays until it says `gone`. */
-  | { readonly type: 'exit', readonly code: number | null, readonly signal: string | null, readonly endMarked?: true, readonly orphans?: true }
+  /** `orphans`: the child left children running, so its Worker stays until it says `gone`. `heard`: what those write is still told. */
+  | { readonly type: 'exit', readonly code: number | null, readonly signal: string | null, readonly endMarked?: true, readonly orphans?: true, readonly heard?: true }
   | { readonly type: 'gone' }
+  /** A line for the console of the page that started the program (notes.ts). */
+  | { readonly type: 'note', readonly level: NoteLevel, readonly text: string }
+  /** The Worker of a WASIX program has nothing left to do: whoever made it ends it (end-later.ts). */
+  | { readonly type: 'over' }
   /** A WASIX program's servers, and what of its network was refused. */
   | { readonly type: 'net-news', readonly news: NetNews }
   | { readonly type: 'failed', readonly error: WireError }

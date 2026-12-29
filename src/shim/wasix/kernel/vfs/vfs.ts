@@ -11,10 +11,13 @@ import type { WasiFs } from '../../../wasi/context.js'
 import { inodeFor } from '../../../wasi/fds.js'
 import { msToNs } from '../../../wasi/time.js'
 import { needSearch } from '../meta/permission.js'
-import { hasRecords, keepSiteTimes, passable, recordAt, recordedFields, recordFor } from '../meta/record.js'
+import { hasRecords, keepSiteTimes, modeSaid, passable, recordAt, recordedFields, recordFor, type StatWithMode } from '../meta/record.js'
 import { PLAIN_PATH } from '../../names-known.js'
+import { SHIPPED_MS } from '../programs/format.js'
 import { programFolders, type Served } from '../programs/served.js'
 import type { Call } from '../types.js'
+import type { KernelProcess } from '../process.js'
+import { USER } from '../../../user.js'
 import { hasPty, ptyNumbers, ptyTty } from '../pty/registry.js'
 import { deviceStat } from './devices.js'
 import { DirectoryFile, type ListingEntry } from './directory.js'
@@ -41,12 +44,14 @@ import { ABOVE_ROOT, DEVICE_LINKS, DEVICE_NAMES, eventPath, EXPECTED_FOLDERS, ME
 import { type Remembered, remembered } from './remember.js'
 import { RootNames } from './root-names.js'
 import { isSocketFile, mayBeSocket } from './socket-files.js'
+import { ThreadCopies } from './thread-copies.js'
 import { MAX_PATH, type Walked, walk } from './walk.js'
 import { bytesOfText, hasLongName } from '../../../fs/name-bytes.js'
+import { parentKey } from './seen.js'
 import { VIRTUAL_ROOT } from '../../../virtual-root.js'
 import { recordedPaths } from '../../../fs/records.js'
 import { deadEntries, hasEntry, hasLinks, liveEntries, linksAreRead, linksIn } from '../../../fs/links.js'
-import { isShimFolder } from '../../../fs/shim-folders.js'
+import { isShimFolder, UNNAMED_PREFIX } from '../../../fs/shim-folders.js'
 import type { DirectoryEntry } from '../browser-members.js'
 
 export interface Found extends Walked {
@@ -62,12 +67,21 @@ export interface NewTimes {
   readonly flags: number
 }
 
+/**
+ * The instant "now" is for a file last written at `mtimNs`. The clock here counts whole milliseconds and the disk finer:
+ * never before the file's own last write, so that a touched file is not older than it was and its times stay one instant.
+ */
+export function nowFor (mtimNs: bigint): bigint {
+  const clock = BigInt(Date.now()) * 1_000_000n
+  return mtimNs > clock && mtimNs - clock < 1_000_000n ? mtimNs : clock
+}
+
 /** The times `set` asks for, on a file that has `current`. */
 export function timesAsked (current: Times, set: NewTimes): Times {
   const { flags } = set
   if ((flags & Fst.ATIM) !== 0 && (flags & Fst.ATIM_NOW) !== 0) fail('EINVAL')
   if ((flags & Fst.MTIM) !== 0 && (flags & Fst.MTIM_NOW) !== 0) fail('EINVAL')
-  const now = BigInt(Date.now()) * 1_000_000n
+  const now = nowFor(current.mtimNs)
   return {
     atimNs: (flags & Fst.ATIM) !== 0 ? set.atim : (flags & Fst.ATIM_NOW) !== 0 ? now : current.atimNs,
     mtimNs: (flags & Fst.MTIM) !== 0 ? set.mtim : (flags & Fst.MTIM_NOW) !== 0 ? now : current.mtimNs,
@@ -102,7 +116,7 @@ function refuseLinkIntoPicked (followed: ReadonlySet<string>, written: string, l
 }
 
 /** What a file made with no name is called until it is linked (anonymous.ts): no listing shows it. */
-export const HIDDEN_PREFIX = '.#orivon-tmp-'
+export const HIDDEN_PREFIX = UNNAMED_PREFIX
 const shown = (name: string): boolean => !name.startsWith(HIDDEN_PREFIX)
 
 /** A device, or a descriptor by its path: on the way to one there is no file of the site's, so no link of its either. */
@@ -119,6 +133,8 @@ export class Vfs {
   readonly fresh = new Freshness()
   readonly late = new LateWrites()
   readonly events = new FileEvents()
+  /** What the program's threads read by themselves of the files it made. */
+  readonly copies = new ThreadCopies(this.nodes, this.events, this.fresh)
   readonly handles: Handles
   readonly links: Links
   readonly rootNames: RootNames
@@ -132,6 +148,9 @@ export class Vfs {
 
   /** The family's POSIX message queues, once it has made one: what `/dev/mqueue` lists. */
   queues: { names: () => string[], status: (name: string) => Uint8Array | undefined, remove: (name: string) => boolean } | undefined
+
+  /** The databases locked as SQLite does, which have a folder of the kernel's beside them (../database/). */
+  databases: { hides (key: string): boolean, leaveIn (folder: string): Promise<void> } | undefined
 
   /** Told when a rename moved a folder of the site, so that working folders follow it. */
   onMoved: (moved: (path: string) => string) => void = () => {}
@@ -162,13 +181,14 @@ export class Vfs {
   readonly shippedBytes: Remembered['bytesOf']
   /** Whether nothing was at `key` when it was last seen, and nothing has been heard of since. */
   readonly absent: (key: string) => boolean
+  readonly present: (key: string) => boolean
 
   constructor (given: StoreFs, served?: Served) {
     const site = remembered(diskNames(given), given)
     this.linkPicked = (given as (StoreFs & { linkPicked?: (from: string, to: string) => Promise<void> }) | undefined)?.linkPicked
     this.#entries = site.entries
     this.#servedAtRoot = () => site.servedAtRoot?.() ?? []
-    this.release = site.release
+    this.release = () => { this.copies.release(); site.release() }
     this.sharedFiles = () => {
       const shared = site.shared?.()
       // A host whose files are still to come answers every call later (worker/wasix-held.ts).
@@ -176,6 +196,7 @@ export class Vfs {
     }
     this.forget = site.forget
     this.absent = site.absent
+    this.present = site.present
     this.#glance = site.glance
     this.#namesIn = site.namesIn
     this.#learn = site.learn
@@ -183,7 +204,7 @@ export class Vfs {
     this.shippedBytes = site.bytesOf
     this.knownFolder = site.knownFolder
     linksOver(site)
-    const fs = withLinuxNames(namedFs(site))
+    const fs = withLinuxNames(namedFs(site, true))
     this.#isMissing = fs.isMissing
     this.removeFolder = async (key) => { try { return await site.removeFolder(key) } finally { fs.folderGone?.() } }
     this.served = served
@@ -232,15 +253,25 @@ export class Vfs {
     for (let end = key.indexOf('/'); end !== -1; end = key.indexOf('/', end + 1)) if (this.absent(key.slice(0, end)) || await statIfPresent(this.fs, key.slice(0, end)) === undefined) return
   }
 
-  /** Whether what is at `path` is a file or a folder the program brought, with nothing of the site's over it: it is read, and nothing changes it or takes its name. */
-  async isBrought (path: string, key: string): Promise<boolean> {
-    return this.brought?.has(path) === true && await statIfPresent(this.fs, key) === undefined
+  /**
+   * Whether what is at `path` is a file or a folder the site serves the program outside the files it keeps for it, with nothing of
+   * those over it: it is read, and nothing changes it or takes its name.
+   */
+  async isBrought (path: string, key: string, call: Call | undefined): Promise<boolean> {
+    if (this.brought?.has(path) === true || this.served?.has(key) === true) return await statIfPresent(this.fs, key) === undefined
+    if (await this.servedAt(path, key, call) === undefined) return false
+    // A program this package carries gives way to one the app puts in a folder of its own.
+    return this.served?.has(key) === true || await statIfPresent(this.fs, parentKey(key)) === undefined
   }
+
+  /** Whether there are files the site serves in the folder at `path`, or further in: it is there, whoever made it, and stays. */
+  holdsServed (path: string, key: string): boolean { return this.brought?.isFolder(path) === true || this.served?.isFolder(key) === true }
 
   /** A program the site serves in a folder programs are looked for in, where the site's files hold nothing. */
   async servedAt (path: string, key: string, call: Call | undefined, carried = true): Promise<Uint8Array | undefined> {
     if (call === undefined || this.served === undefined) return undefined
-    if (!programFolders(call.process).has(parentOf(path))) return undefined
+    if (!programFolders(call.process).has(parentOf(path)) && !this.served.has(key)) return undefined
+    if (this.served.isFolder(key)) return undefined
     const found = await this.served.find(path) ?? (carried ? await this.served.packaged(path) : undefined)
     if (found === undefined || await statIfPresent(this.fs, key) !== undefined) return undefined
     return found.bytes
@@ -298,7 +329,7 @@ export class Vfs {
     for (const path of folders) {
       const place = placeOf(path)
       if (place.kind === 'none') fail('ENOENT')
-      if (place.kind === 'device' || place.kind === 'exe' || place.kind === 'pty' || (place.kind === 'mqueue' && place.name !== '')) fail('ENOTDIR')
+      if (place.kind === 'device' || place.kind === 'pty' || (place.kind === 'mqueue' && place.name !== '')) fail('ENOTDIR')
       if (place.kind === 'memory' && this.memory(place).need(place.key).kind !== 'directory') fail('ENOTDIR')
       if (place.kind === 'made' && call !== undefined) {
         const node = await findMade(call, path) ?? fail('ENOENT')
@@ -307,7 +338,7 @@ export class Vfs {
       if (place.kind !== 'files' || place.key === '.' || this.knownFolder(place.key)) continue
       const stat = await statIfPresent(this.fs, place.key)
       if (stat === undefined) {
-        if (place.expected === true) continue
+        if (place.expected === true || this.served?.isFolder(place.key) === true) continue
         const made = call !== undefined && hasFallback(path) ? await findMade(call, path) : undefined
         if (made === undefined) fail('ENOENT')
         if (made.kind === 'file') fail('ENOTDIR')
@@ -365,7 +396,13 @@ export class Vfs {
   /** `stat`, or with `follow` false `lstat`. `call` answers for the descriptors and the program behind `/dev` and `/proc`. */
   async stat (base: string, path: string, follow: boolean, call: Call | undefined, storedOnly = false): Promise<FullFilestat> {
     return await this.at(base, path, follow, async (found) => {
-      const stat = onItsDevice(found.place.kind === 'files' ? found.place.key : undefined, await this.#statFound(found, follow, call, storedOnly))
+      const process = call?.process as KernelProcess | undefined
+      const about = this.#statFound(found, follow, call, storedOnly).catch((error: unknown) => {
+        // A working folder that was removed is still there for who stands in it and asks from there: it has no name.
+        if (found.lastPart !== '.' || process?.cwdRemoved !== found.path || !isErrno(error, 'ENOENT')) throw error
+        return { ...virtualStat(found.path), uid: USER.uid, nlink: 0n }
+      })
+      const stat = onItsDevice(found.place.kind === 'files' ? found.place.key : undefined, await about)
       if (stat === undefined) return await this.stat(base, path, follow, call, storedOnly)
       if (found.trailingSlash && stat.filetype !== Filetypes.DIRECTORY) fail('ENOTDIR')
       return stat
@@ -396,12 +433,12 @@ export class Vfs {
         if (linkAt(at) !== undefined || !passable(at)) return undefined
       }
     }
-    if (found === null) return hasFallback(whole) || this.#programFolders(call.process).has(parentOf(whole)) || this.#isMissing?.(key, this.#knownAbove) === false ? undefined : null
+    if (found === null) return hasFallback(whole) || (whole !== path && (call.process as KernelProcess).cwdRemoved === whole) || this.served?.has(key) === true || this.#programFolders(call.process).has(parentOf(whole)) || this.#isMissing?.(key, this.#knownAbove) === false ? undefined : null
     const node = this.nodes.find(key)
     if (node?.socket === true) return undefined
     this.rootNames.meet(key)
     if (found.isDirectory) return this.#folderStat(key, found, {})
-    return fileStatOf(node, this.nodes.inoOf(key), found, BigInt(linkCount(fileAt(key))), found.mode === undefined ? {} : { mode: found.mode })
+    return fileStatOf(node, this.nodes.inoOf(key), found, BigInt(linkCount(fileAt(key))), modeSaid(found))
   }
 
   /** Whether a folder is at `key`, null for nothing there, by what is known without a call. */
@@ -420,7 +457,7 @@ export class Vfs {
     // A file system in memory that is mounted there is none of the store's names.
     if (MEMORY_MOUNTS.some((mount) => parentOf(mount) === path) || !PLAIN_PATH.test(path) || hasFallback(path) || !linksAreRead() || !this.fifos.empty) return undefined
     const place = placeOf(path)
-    if (place.kind !== 'files' || place.key === '.' || isPickedPath(place.key) || linksIn(place.key) || !this.#plainWay(place.key) || this.#programFolders(call.process).has(path)) return undefined
+    if (place.kind !== 'files' || place.key === '.' || isPickedPath(place.key) || linksIn(place.key) || !this.#plainWay(place.key) || this.#programFolders(call.process).has(path) || this.served?.isFolder(place.key) === true) return undefined
     const known = this.#namesIn(place.key)
     if (known === undefined) return undefined
     const { names, age } = known
@@ -457,6 +494,7 @@ export class Vfs {
     if (recorded === undefined) { names.off(); return }
     for (const [path, mode] of recorded) names.ask(path, mode)
     for (const links of [liveEntries(), deadEntries()]) for (const path of links.keys()) names.ask(path)
+    this.served?.onFound((key) => { names.also(key) })
     names.ready()
   }
 
@@ -489,11 +527,6 @@ export class Vfs {
         if (call === undefined || !hasPty(call.kernel, place.number)) fail('ENOENT')
         return { ...deviceStat(path), mode: ptyTty(call.kernel, place.number)?.mode ?? 0o620 }
       }
-      case 'exe': {
-        if (!follow) return await madeStatOf(call, path, false) ?? fail('ENOENT')
-        const bytes = call?.process.program.bytes ?? fail('ENOENT')
-        return { dev: FILES_DEVICE, ino: inodeFor(path), filetype: Filetypes.REGULAR_FILE, size: BigInt(bytes.length), mtimNs: 0n, mode: 0o755 }
-      }
       case 'descriptor': {
         if (!follow && path.startsWith('/proc/')) return await madeStatOf(call, path, false) ?? fail('ENOENT')
         const descriptor = call?.fds.get(place.fd) ?? fail('ENOENT')
@@ -516,10 +549,9 @@ export class Vfs {
     const stat = this.brought?.has(path) === true && this.absent(key) ? undefined : await statIfPresent(this.fs, key)
     if (stat === undefined) {
       const served = storedOnly ? undefined : await this.servedAt(path, key, call)
-      // What the site serves may be run and read, and never written.
-      if (served !== undefined) return { dev: FILES_DEVICE, ino: inodeFor(path), filetype: Filetypes.REGULAR_FILE, size: BigInt(served.length), mtimNs: 0n, mode: 0o555, readOnly: true }
+      if (served !== undefined) return { dev: FILES_DEVICE, ino: inodeFor(path), filetype: Filetypes.REGULAR_FILE, size: BigInt(served.length), mtimNs: msToNs(SHIPPED_MS), mode: 0o755, uid: 0 }
       const made = hasFallback(path) ? await madeStatOf(call, path, follow) : undefined
-      return made ?? (place.expected === true ? virtualStat(path) : fail('ENOENT'))
+      return made ?? (place.expected === true || this.served?.isFolder(key) === true ? virtualStat(path) : fail('ENOENT'))
     }
     this.rootNames.meet(key)
     if (stat.isDirectory) return this.#directoryStat(key, stat)
@@ -544,7 +576,9 @@ export class Vfs {
   }
 
   async #directoryStat (key: string, stat: FileStat): Promise<FullFilestat> {
-    return this.#folderStat(key, stat, key === '.' ? {} : await recordedFields(key, stat))
+    const { mode: _made, ...unsaid } = stat as StatWithMode
+    // What the disk says of `/tmp` is the mode it was made with there, not one a program set.
+    return this.#folderStat(key, stat, key === '.' ? {} : await recordedFields(key, key === 'tmp' ? unsaid : stat))
   }
 
   #folderStat (key: string, stat: FileStat, recorded: Partial<FullFilestat>): FullFilestat {
@@ -571,11 +605,12 @@ export class Vfs {
     return await this.at(base, path, false, async ({ place, path: at }) => {
       const led = DEVICE_LINKS.get(at)
       if (led !== undefined) return led
+      // The kernel holds a FIFO: the site's files know no such name.
+      if (this.fifos.at(place) !== undefined) fail('EINVAL')
       if (place.kind === 'made' || (place.kind === 'descriptor' && at.startsWith('/proc/'))) {
         const node = await findMade(call, at) ?? fail('ENOENT')
         return node.kind === 'link' ? node.target(call) : fail('EINVAL')
       }
-      if (place.kind === 'exe') return call.process.program.exe ?? call.process.program.path
       if (place.kind === 'none') fail('ENOENT')
       if (place.kind === 'memory') {
         const node = this.memory(place).need(place.key)
@@ -586,7 +621,7 @@ export class Vfs {
       if (stat === undefined) {
         const made = hasFallback(at) ? await findMade(call, at) : undefined
         if (made?.kind === 'link') return made.target(call)
-        fail(place.expected === true || made !== undefined ? 'EINVAL' : 'ENOENT')
+        fail(place.expected === true || made !== undefined || this.served?.has(place.key) === true ? 'EINVAL' : 'ENOENT')
       }
       return await this.links.targetOf(place.key, stat) ?? fail('EINVAL')
     }, call)
@@ -608,13 +643,14 @@ export class Vfs {
         if (place.expected !== true) fail('ENOENT')
         return
       }
+      if (this.#serves(place.key) === 'file') fail('EACCES')
       if (follow && await this.links.targetOf(place.key, stat) !== undefined) return await this.setTimes(base, path, follow, set, call)
-      const { atimNs, mtimNs } = timesAsked(timesOf(undefined, stat), set)
+      const { atimNs, mtimNs, ctimNs } = timesAsked(timesOf(undefined, stat), set)
       const asked = (bit: number): boolean => (set.flags & bit) !== 0
       const atime = asked(Fst.ATIM | Fst.ATIM_NOW) ? atimNs : undefined
       const mtime = asked(Fst.MTIM | Fst.MTIM_NOW) ? mtimNs : undefined
       if (isPickedPath(place.key)) holdTimes(this.nodes.of(place.key), stat, atime, mtime)
-      else await keepSiteTimes(place.key, stat, atime, mtime)
+      else await keepSiteTimes(place.key, stat, atime, mtime, ctimNs)
       this.events.happened(eventPath(place) as string, stat.isDirectory, IN.ATTRIB)
     }, call)
   }
@@ -636,13 +672,13 @@ export class Vfs {
       await this.lookAbove(path, place.key)
       const made = hasFallback(path) ? await madeEntries(call, path) : []
       const listed = await ask(async () => await this.#entries(place.key)).catch(async (error: unknown) => {
-        const there = place.expected === true || (hasFallback(path) && (await findMade(call, path))?.kind === 'dir')
-        if (there && isErrno(error, 'ENOENT')) return { names: [] as readonly string[], kinds: undefined }
+        const there = place.expected === true || this.served?.isFolder(place.key) === true || (hasFallback(path) && (await findMade(call, path))?.kind === 'dir')
+        if (there && isErrno(error, 'ENOENT')) return { names: [], kinds: undefined }
         throw error
       })
       const { names } = listed
-      const served = programFolders(call.process).has(path) ? this.served?.names(path) ?? [] : []
-      const own = [...new Set([...names, ...served, ...this.fifos.namesIn(place)])].filter(shown)
+      const served = [...this.served?.inside(place.key) ?? [], ...programFolders(call.process).has(path) ? this.served?.names(path) ?? [] : []]
+      const own = [...new Set([...names, ...served, ...this.fifos.namesIn(place)])].filter((name) => shown(name) && this.databases?.hides(`${place.key}/${name}`) !== true)
       const known = await this.#known(place.key, listed.kinds)
       return [...dots, ...own.map((name) => known(entry(name))), ...made.filter((each) => !own.includes(each.name))]
     }
@@ -652,7 +688,7 @@ export class Vfs {
     // The virtual root is this folder again, so it is not listed: a walk of the tree would meet itself.
     if (path === '/') for (const name of ['dev', 'proc', 'sys', 'usr', 'var', 'run', ...EXPECTED_FOLDERS]) names.add(name)
     const known = await this.#known('.', listed.kinds)
-    return [...dots, ...[...names].filter(shown).map((name) => known(entry(name)))]
+    return [...dots, ...[...names].filter((name) => shown(name) && this.databases?.hides(name) !== true).map((name) => known(entry(name)))]
   }
 
   /** The top folder's names: the browser's own list, else the ones the shim keeps marks of. */

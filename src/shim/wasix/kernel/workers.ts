@@ -4,6 +4,7 @@
 
 import type { FromGuest, GuestWorker } from '../messages.js'
 import type { ModuleInfo } from '../module-info.js'
+import { STACK, TabShare, WORKER } from '../tab-share.js'
 import { LIMITS } from './limits.js'
 
 const THREADS: ReadonlySet<string> = new Set(['thread-spawn', 'thread_spawn', 'thread_spawn_v2'])
@@ -32,6 +33,8 @@ export class WorkerPool {
   readonly #create: () => GuestWorker
   readonly #idle: GuestWorker[] = []
   readonly #all = new Set<GuestWorker>()
+  /** How many stacks of the page's count each Worker holds, which it writes there itself. */
+  readonly #stacks = new Map<GuestWorker, Int32Array>()
   #closed = false
   /** How many are kept ready while threads start; it only rises. */
   #wanted = 0
@@ -50,17 +53,28 @@ export class WorkerPool {
   #resting = false
 
   readonly #dropped: (worker: GuestWorker) => void
+  /** The page's count, which each Worker is in from when it is made until it is gone. */
+  share = new TabShare()
 
-  constructor (create: () => GuestWorker, dropped: (worker: GuestWorker) => void = () => {}) {
+  constructor (create: () => GuestWorker, dropped: (worker: GuestWorker) => void = () => {}, share?: TabShare) {
     this.#create = create
     this.#dropped = dropped
-    // For the first program, while it is compiled.
-    this.#idle.push(this.#make())
+    if (share !== undefined) this.share = share
+    // For the first program, while it is compiled. Where the page is full, its start says so.
+    try { this.#idle.push(this.#make()) } catch (error) { if (!this.share.bounded) throw error }
   }
 
   #make (): GuestWorker {
-    const worker = this.#create()
+    if (!this.share.take(WORKER)) throw new RangeError('this page has no room for another thread')
+    let worker: GuestWorker
+    try {
+      worker = this.#create()
+    } catch (error) {
+      this.share.give(WORKER, 1, false)
+      throw error
+    }
     this.#all.add(worker)
+    this.#stacks.set(worker, new Int32Array(new SharedArrayBuffer(4)))
     // A Worker that fails while it waits would take the next thread's `run` and say nothing: it is dropped instead.
     worker.onerror = (event) => { event.preventDefault?.(); this.drop(worker) }
     return worker
@@ -155,6 +169,11 @@ export class WorkerPool {
     ;(this.#trim as { unref?: () => void }).unref?.()
   }
 
+  /** Where a Worker of the pool writes how many stacks it holds. */
+  stacksOf (worker: GuestWorker): SharedArrayBuffer | undefined {
+    return this.#stacks.get(worker)?.buffer as SharedArrayBuffer | undefined
+  }
+
   /** `beside` says that it is for a thread beside a program's first. */
   take (onmessage: (message: FromGuest) => void, onerror: (message: string) => void, beside = false): GuestWorker {
     const worker = this.#idle.pop() ?? this.#make()
@@ -192,10 +211,20 @@ export class WorkerPool {
     this.#all.delete(worker)
     this.#threads.delete(worker)
     this.#dropped(worker)
+    const stacks = this.#stacks.get(worker)
+    this.#stacks.delete(worker)
     const at = this.#idle.indexOf(worker)
     if (at !== -1) this.#idle.splice(at, 1)
     if (worker === this.#loading) this.#loading = undefined
     worker.terminate()
+    if (stacks === undefined) return
+    const gone = (): void => {
+      this.share.give(WORKER)
+      this.share.give(STACK, Atomics.load(stacks, 0))
+    }
+    if (worker.ended === undefined) { gone(); return }
+    this.share.ending(1)
+    void worker.ended.then(() => { gone(); this.share.ending(-1) })
   }
 
   close (): void {

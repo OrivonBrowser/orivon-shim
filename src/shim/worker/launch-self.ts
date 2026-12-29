@@ -3,12 +3,14 @@
 // runtime cannot hold a copy of; a thread started from inside a thread (the `worker_threads` and `child_process`
 // modules a run-time `require` returns there) starts from the URL this runtime was started from.
 
+import { endsWhenOver } from './end-later.js'
+
 export function childWorkerUrl (): string {
   return self.location.href
 }
 
 export function createChildWorker (name: string): Worker {
-  return new Worker(childWorkerUrl(), { type: 'module', name })
+  return endsWhenOver(new Worker(childWorkerUrl(), { type: 'module', name }))
 }
 
 /** The script is already loaded: nothing to wait for. */

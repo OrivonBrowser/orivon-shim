@@ -8,6 +8,7 @@ import { fsError } from '../fs/errors.js'
 import { ownBytes } from '../fs/own-bytes.js'
 import { confineSync } from '../fs/paths.js'
 import { guardedSync, syncFsForFiles, syncFsHasOpen, type SyncFileHandleWire } from '../fs/sync-orivon.js'
+import { isUnanswered } from './unanswered.js'
 import { VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { openedByName } from '../worker/by-name.js'
 import { pageSqliteFiles } from './page-database-files.js'
@@ -17,9 +18,6 @@ const API = 'sqlite.DatabaseSync'
 const CREATE_ATTEMPTS = 10
 
 export type SqliteOpenMode = 'read' | 'readwrite' | 'create' | 'create-exclusive'
-
-/** Whether the host did not carry a call out: the site has no calls left, asked again for as long as a caller may wait, or it came too late. Nothing is known of the file then. */
-export const isUnanswered = (error: unknown): boolean => ['limit', 'timeout'].includes(String((error as { orivonCode?: unknown } | null)?.orivonCode))
 
 export interface SqliteFile {
   read (position: number, length: number): Uint8Array

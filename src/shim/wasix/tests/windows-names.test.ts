@@ -10,6 +10,7 @@ import { servedFilesFs } from '../../worker/served-files-fs.js'
 import { Oflags } from '../../wasi/preview1/flags.js'
 import type { Call, OpenFile } from '../kernel/types.js'
 import { errnoIn, errnoOf, type ErrnoName } from '../kernel/vfs/errno.js'
+import { modeOf } from '../kernel/meta/access.js'
 import { withLinuxNames } from '../kernel/vfs/linux-names.js'
 import { makeDirectory, removeDirectory, renamePath } from '../kernel/vfs/names.js'
 import { openPath } from '../kernel/vfs/open.js'
@@ -198,5 +199,29 @@ describe('names on a disk of Windows', () => {
     await file.write(noCall, new TextEncoder().encode(' it'))
     await file.release()
     expect(await read(vfs, '/e/f')).toBe('in it')
+  })
+
+  it('a file and a folder have the mode they were made with, whatever the disk answers of every one', async () => {
+    disk = await createRealDiskFs()
+    vi.stubGlobal('navigator', { platform: 'Win32', locks: navigator.locks })
+    const windows = windowsDisk(disk.orivon.fs)
+    const stat: WasiFs['stat'] = async (path) => {
+      const found = await windows.stat(path)
+      return { ...found, mode: found.isDirectory ? 0o777 : 0o666 }
+    }
+    const vfs = new Vfs(servedFilesFs({ ...disk.orivon.fs, ...windows, stat }, [{ path: 'shipped/run', bytes: new Uint8Array(1), mode: 0o755 }], '.'))
+    const call = { process: { env: [], cwd: '/' } } as unknown as Call
+    const modes = async (path: string): Promise<string[]> => {
+      const asked = await vfs.stat('/', path, true, undefined)
+      const glanced = vfs.glance('/', path, call)
+      return [asked, ...(glanced === undefined || glanced === null ? [] : [glanced])].map((each) => modeOf(each).toString(8))
+    }
+    await put(vfs, '/f', 'x')
+    await makeDirectory(vfs, undefined, '/', '/d')
+    // As a program finds what an earlier one left: nothing of it is remembered.
+    heardChange()
+    expect(await modes('/f')).toEqual(['644', '644'])
+    expect(await modes('/d')).toEqual(['755', '755'])
+    expect((await modes('/shipped/run'))[0]).toBe('755')
   })
 })

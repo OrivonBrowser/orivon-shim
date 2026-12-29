@@ -156,6 +156,8 @@ export interface UdpMember {
 const FENCE_MS = 250
 /** Destinations the site may not send to that are remembered, so a later send says so. */
 const MOST_REFUSED = 64
+/** How long one is remembered: the person may allow it at any time, and only a datagram sent again learns that. */
+const REFUSED_MS = 1000
 /** How long a datagram this family sent to a group is known when it comes back: its sockets heard it inside already. */
 const ECHO_MS = 2000
 const MOST_ECHOES = 64
@@ -172,7 +174,8 @@ export interface ToMany {
 
 export class UdpOutside {
   readonly writer: WritableStreamDefaultWriter<Datagram>
-  readonly refused = new Set<string>()
+  /** Destinations refused, each with the time it is forgotten. */
+  readonly #refused = new Map<string, number>()
   readonly #members: UdpMember[] = []
   /** How many of the members joined each group, which is joined on the socket once, and that join, which those who come while it is under way wait for. */
   readonly #joins = new Map<string, { count: number, readonly joined: Promise<void> }>()
@@ -185,6 +188,16 @@ export class UdpOutside {
   #loop = true
   #changing: Promise<void> | undefined
   #receiving = false
+
+  /** Whether the site was refused this destination a moment ago. */
+  refuses (host: string, port: number): boolean {
+    const key = `${host}:${port}`
+    const until = this.#refused.get(key)
+    if (until === undefined) return false
+    if (Date.now() < until) return true
+    this.#refused.delete(key)
+    return false
+  }
 
   /** Whether a socket that asks for `place` shares this one. */
   serves (place: string): boolean { return this.place === place }
@@ -340,7 +353,10 @@ export class UdpOutside {
           continue
         }
         const errno = socketErrno(asked.report)
-        if (errno === E.ACCES && this.refused.size < MOST_REFUSED) this.refused.add(`${asked.report.address}:${asked.report.port}`)
+        if (errno === E.ACCES) {
+          if (this.#refused.size >= MOST_REFUSED) this.#refused.delete(this.#refused.keys().next().value as string)
+          this.#refused.set(`${asked.report.address}:${asked.report.port}`, Date.now() + REFUSED_MS)
+        }
         for (const each of [...this.#members]) each.fault(errno)
       }
     } catch {}

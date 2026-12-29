@@ -20,7 +20,7 @@ export interface Model { readonly seed: string, readonly turns: number, readonly
 const argsOf = ({ seed, turns, ways }: Model): string[][] => ways === undefined ? [[seed, String(turns)]] : [0, 1].map((me) => [seed, String(turns), `files:${String(me)}:${String(ways)}`])
 const logs = (root: string): string => readFileSync(join(root, 'log.0'), 'latin1') + readFileSync(join(root, 'log.1'), 'latin1')
 
-/** What Linux answers, to a user that a mode can refuse. */
+/** What Linux answers, to a user that a mode can refuse. What the site ships is another user's there too, which takes root to make. */
 export async function onLinux (program: string, model: Model): Promise<string> {
   // A folder of its own inside that: a link the program moves up may lead out of the folder it works in.
   const above = mkdtempSync(join(tmpdir(), 'orivon-names-linux-'))
@@ -28,9 +28,10 @@ export async function onLinux (program: string, model: Model): Promise<string> {
   try {
     const asRoot = process.getuid?.() === 0
     for (const file of FILES) { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), textOf(file)); utimesSync(join(root, file), SHIPPED_MS / 1000, SHIPPED_MS / 1000) }
-    if (asRoot) for (const each of ['..', '.', 'm', 'm/a', 'm/b', 'm/a/lib', ...FILES]) chownSync(join(root, each), NOBODY, NOBODY)
+    if (asRoot) for (const each of ['..', '.', 'm', 'm/a', 'm/b', 'm/a/lib']) chownSync(join(root, each), NOBODY, NOBODY)
     await Promise.all(argsOf(model).map(async (args) => await promisify(execFile)(program, args, { cwd: root, ...(asRoot ? { uid: NOBODY, gid: NOBODY } : {}) })))
-    return logs(root)
+    // The one errno the program writes as a number, EPERM, has another in WASI.
+    return logs(root).replace(/ e1$/gm, ' e63')
   } finally { rmSync(above, { recursive: true }) }
 }
 

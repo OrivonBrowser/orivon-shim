@@ -110,19 +110,46 @@ describe('createChildHost', () => {
     vi.unstubAllGlobals()
   })
 
-  it('ends a child\'s Worker once the child is over, but not while it has children running', async () => {
+  /** The Worker of a spawn that is `program` once it is loaded. */
+  async function spawned (program: unknown): Promise<{ worker: FakeWorker, childPage: MessagePort }> {
     const host = createChildHost({} as never)
     const { page, hostSide } = pagePortPair()
     host.addPage(hostSide)
-    nextProgram.value = { kind: 'threaded' }
-    const { message } = startChildMessage({ type: 'spawn', command: '/bin/x.wasm', args: ['x'], env: {}, preopens: {} } as never)
+    nextProgram.value = program
+    const { message, childPage } = startChildMessage({ type: 'spawn', command: '/bin/x.wasm', args: ['x'], env: {}, preopens: {} } as never)
     page.postMessage(message, [message.port])
     await waitFor(() => createdWorkers[0]?.posted.length === 1, 'the start message')
-    const worker = createdWorkers[0] as FakeWorker
+    return { worker: createdWorkers[0] as FakeWorker, childPage }
+  }
+
+  it('ends a child\'s Worker once the child is over, but not while it has children running', async () => {
+    const { worker } = await spawned({ kind: 'command' })
     worker.emit({ type: 'exit', code: 0, signal: null, orphans: true })
     expect(worker.terminated).toBe(false)
     worker.emit({ type: 'gone' })
     expect(worker.terminated).toBe(true)
+  })
+
+  it('ends a child\'s Worker whose start failed, though the page may be gone', async () => {
+    const { worker, childPage } = await spawned({ kind: 'command' })
+    childPage.close()
+    worker.emit({ type: 'failed', error: { name: 'Error', message: 'no' } })
+    expect(worker.terminated).toBe(true)
+  })
+
+  it('leaves the end of a WASIX program\'s Worker to it, and has it leave where the page ends it or it fails', async () => {
+    const { worker, childPage } = await spawned({ kind: 'threaded' })
+    childPage.postMessage({ type: 'terminate' })
+    await waitFor(() => worker.posted.length === 2, 'the word to leave')
+    expect([worker.posted[1]?.message, worker.terminated]).toEqual([{ type: 'leave' }, false])
+    createdWorkers.length = 0
+    const { worker: other } = await spawned({ kind: 'threaded' })
+    other.onerror?.({ preventDefault: () => {}, message: 'thrown' })
+    expect([other.posted[1]?.message, other.terminated]).toEqual([{ type: 'leave' }, false])
+    createdWorkers.length = 0
+    const { worker: ended } = await spawned({ kind: 'threaded' })
+    ended.emit({ type: 'exit', code: 0, signal: null })
+    expect(ended.terminated).toBe(false)
   })
 
   it('starts a fork, relays its FromWorker messages back to the page', async () => {

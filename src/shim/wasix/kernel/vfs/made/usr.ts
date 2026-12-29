@@ -30,7 +30,7 @@ export function terminfo (): MadeDirectory {
     child: (letter) => {
       const own = names.filter((name) => name[0] === letter)
       if (own.length === 0) return undefined
-      return folder(Object.fromEntries(own.map((name) => [name, sized(() => Uint8Array.from(atob(TERMINFO[name]!), (c) => c.charCodeAt(0)))])))
+      return folder(Object.fromEntries(own.map((name) => [name, sized(() => Uint8Array.from(atob(TERMINFO[name]!.replace(/\*(\d+)\*/g, (_, run) => '/'.repeat(+run))), (c) => c.charCodeAt(0)))])))
     }
   }
 }

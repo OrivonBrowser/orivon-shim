@@ -15,6 +15,9 @@ const MOST_REMEMBERED = 512
 
 export const DEFAULT_PATH = '/usr/local/bin:/bin:/usr/bin'
 
+/** Where the program a page starts by a bare name is a file of that name. */
+const OWN_FOLDER = '/usr/bin'
+
 /** The PATH a process searches. */
 export function searchPathOf (process: Process): string {
   const entry = process.env.findLast((variable) => variable.startsWith('PATH='))
@@ -52,6 +55,15 @@ export class Served {
   /** `null` where the site serves no program. */
   readonly #answers = new Recent<Promise<Uint8Array | null>>(MOST_REMEMBERED)
 
+  /** The same by folder, a path being its place in the site's files: a program that runs is a file in a folder, as those who look beside it expect. */
+  readonly #within = new Map<string, Set<string>>()
+  /** Those found by a name that leaves out their `.wasm`, by the whole one. */
+  readonly #whole = new Set<string>()
+  /** The name the page gave the program it started, as the path a program that starts itself by it looks at, and where that program is. */
+  #named: { readonly at: string, readonly program: ServedProgram } | undefined
+  /** Told of each program found, and of those found before it was set. */
+  #told: (key: string) => void = () => {}
+
   readonly #options: KernelOptions | undefined
 
   constructor (fetch: (path: string) => Promise<Uint8Array | undefined>, options?: KernelOptions) {
@@ -75,14 +87,67 @@ export class Served {
   /** The program the kernel was started with, which the site may serve packed alone: asked for again, it is these bytes. */
   keep (path: string, bytes: Uint8Array): void {
     this.#answers.set(confined(path), Promise.resolve(bytes))
+    this.#place(confined(path))
+  }
+
+  /**
+   * `argv0` finds the program at `path`, wherever the site keeps it: by PATH, as a shell on Linux found it, or as the path it
+   * is. Programs start themselves again by it, and look for it to say where they are.
+   */
+  name (argv0 = '', cwd: string, path: string, bytes: Uint8Array): void {
+    const at = resolve(argv0.includes('/') ? cwd : OWN_FOLDER, argv0)
+    if (argv0 === '' || at === path || confined(at) === '.') return
+    this.#named = { at, program: { path, bytes } }
+    this.#place(confined(at))
+  }
+
+  /** `key` is where a program is, by which the folders above it are there too. */
+  #place (key: string): void {
+    if (this.#within.size >= MOST_REMEMBERED || this.has(key)) return
+    for (let at = key; at !== '.';) {
+      const slash = at.lastIndexOf('/')
+      const folder = slash === -1 ? '.' : at.slice(0, slash)
+      const names = this.#within.get(folder)
+      if (names === undefined) this.#within.set(folder, new Set([at.slice(slash + 1)]))
+      else names.add(at.slice(slash + 1))
+      at = folder
+    }
+    this.#told(key)
+  }
+
+  /** Whether a program was found at `key`, or below it. */
+  has (key: string): boolean {
+    if (this.#whole.has(key)) return true
+    const slash = key.lastIndexOf('/')
+    return this.#within.get(slash === -1 ? '.' : key.slice(0, slash))?.has(key.slice(slash + 1)) === true
+  }
+
+  /** Whether `key` is a folder that a program was found in. */
+  isFolder (key: string): boolean { return key !== '.' && this.#within.has(key) }
+
+  /** What was found in the folder at `key`: programs, and folders on the way to one. */
+  inside (key: string): readonly string[] { return [...this.#within.get(key) ?? []] }
+
+  onFound (told: (key: string) => void): void {
+    this.#told = told
+    for (const [folder, names] of this.#within) {
+      for (const name of names) {
+        const key = folder === '.' ? name : `${folder}/${name}`
+        if (!this.#within.has(key)) told(key)
+      }
+    }
   }
 
   /** What is served at `path`, or at `path` with `.wasm`. */
   async find (path: string): Promise<ServedProgram | undefined> {
+    if (path === this.#named?.at) return this.#named.program
     for (const name of path.endsWith('.wasm') ? [path] : [path, `${path}.wasm`]) {
       const bytes = await this.#at(name)
       if (bytes !== null) {
         if (this.#seen.size < MOST_REMEMBERED) this.#seen.add(path)
+        this.#place(confined(path))
+        // It is started as the file it is, which a listing names once.
+        if (name !== path && this.#whole.size < MOST_REMEMBERED) this.#whole.add(confined(name))
         return { path: name, bytes }
       }
     }

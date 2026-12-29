@@ -2,11 +2,12 @@
 // positions. It goes on working after the file is renamed or removed, as a descriptor does.
 
 import type { FileHandle, FileStat } from '../../../../contracts/handles.js'
+import { FIRST_READ } from '../../../fs/named-fs.js'
 import { ownBytes } from '../../../fs/own-bytes.js'
 import { Fdflags, SYNC_FDFLAGS } from '../../../wasi/preview1/flags.js'
 import { msToNs } from '../../../wasi/time.js'
 import { IN } from '../events/masks.js'
-import { recordedFields } from '../meta/record.js'
+import { recordedFields, type StatWithMode } from '../meta/record.js'
 import { onItsDevice } from '../picked/place.js'
 import type { Call } from '../types.js'
 import { fail } from './errno.js'
@@ -18,14 +19,14 @@ import { ask } from './host.js'
 import { linkCount } from './links.js'
 import { type LateWrites, SMALL } from './late-writes.js'
 import { inOrder, toldResized, toldWritten } from './mapped.js'
-import { type Node, timesOf, type Nodes } from './nodes.js'
+import { changed, type Node, timesOf, type Nodes } from './nodes.js'
 import { Positioned } from './positioned.js'
 import { appendingAlone, appendsWhereTold } from './system.js'
 
 export function fileStatOf (node: Node | undefined, ino: bigint, stat: FileStat, nlink = 1n, recorded: Partial<FullFilestat> = {}): FullFilestat {
   const times = timesOf(node, stat)
   const socket = node?.socket === true
-  return { dev: FILES_DEVICE, ino, filetype: socket ? Filetypes.SOCKET : Filetypes.REGULAR_FILE, nlink, size: socket ? 0n : BigInt(stat.size), ...times, ...recorded }
+  return { dev: FILES_DEVICE, ino, filetype: socket ? Filetypes.SOCKET : Filetypes.REGULAR_FILE, nlink, size: socket ? 0n : BigInt(stat.size), ...times, ...((stat as StatWithMode).uid === 0 ? { uid: 0 } : {}), ...recorded }
 }
 
 /**
@@ -37,8 +38,7 @@ export const READ_AHEAD = 1 << 16
 /** Two small writes further apart than this are not one stream: the second goes to the store as it is. */
 const SMALL_APART_MS = 50
 
-/** What an open file is read ahead by before its first read: most small files whole. */
-export const FIRST_READ = 1 << 14
+export { FIRST_READ }
 
 /** The first bytes of a file, asked for as it was opened; undefined where they could not be read, which the read itself then says. */
 export interface First {
@@ -88,6 +88,8 @@ export class RegularFile extends Positioned {
   /** The writes of the family that wait to go together (late-writes.ts). */
   readonly #late: LateWrites | undefined
   #first: First | undefined
+  /** How many calls read it, for what is worth a copy its program's threads read (thread-copies.ts). */
+  asked = 0
   /** When the last write came, where it was a small one: the next may wait for others. */
   #small = -Infinity
 
@@ -101,7 +103,27 @@ export class RegularFile extends Positioned {
     this.#first = first
   }
 
+  /** Another open file on the same handle, which closes with the last of them. */
+  again (flags: number, rightsBase: bigint): RegularFile {
+    const handle = this.#handle as OpenHandle & Partial<Pick<PooledHandle, 'share'>>
+    handle.share?.()
+    return new RegularFile(handle, this.node, flags, rightsBase, this.#fresh, undefined, this.#late)
+  }
+
+  /** Whether what threads read by themselves would be what the kernel answers: nobody asked for the store's own copy, writes through this or maps the file, and no database's lock is asked of each read. */
+  override get mayBeCopied (): boolean {
+    const { node } = this
+    return this.readable && !this.writable && (this.flags & SYNC_FDFLAGS) === 0 && this.#handle.givenBack !== true && node.mapped === undefined && node.copies === undefined && node.lockedBy === undefined
+  }
+
   protected async fetch (offset: number, max: number): Promise<Uint8Array> {
+    const data = await this.#fetched(offset, max)
+    // What came after the lock was another's may be half of what that one wrote.
+    if (this.node.lockedBy?.fresh === false) await this.node.lockedBy.holds()
+    return data
+  }
+
+  async #fetched (offset: number, max: number): Promise<Uint8Array> {
     if (this.#late?.pending === true) await this.#late.flush()
     const held = this.#heldFrom(offset, max)
     if (held !== undefined) {
@@ -120,7 +142,9 @@ export class RegularFile extends Positioned {
       }
     }
     const undisturbed = this.#last === undefined || this.#fresh.unbroken(this.#last, this.node.changes)
-    const length = offset === this.#next && undisturbed && max < READ_AHEAD ? READ_AHEAD : max
+    // A read that starts inside what was just read goes on too, as a program that skips from line to line does.
+    const near = this.#ahead !== undefined && offset >= this.#ahead.start && offset <= this.#ahead.start + this.#ahead.data.length
+    const length = (offset === this.#next || near) && undisturbed && max < READ_AHEAD ? READ_AHEAD : max
     const left = this.#fresh.stamp(this.node.changes)
     const data = await ask(async () => await this.#handle.read({ position: offset, length }))
     // Bytes that nobody here wrote may be how a program is told of what else was made.
@@ -173,22 +197,24 @@ export class RegularFile extends Positioned {
       try {
         // Without the one before it, this one would be a later moment's.
         if (node.refused !== undefined) return
-        const written = await this.#sendAll(at, joined)
-        if (written < joined.length) fail('EIO')
+        const cut: { error?: unknown } = {}
+        const written = await this.#sendAll(at, joined, false, cut) ?? 0
+        if (written < joined.length) { if (cut.error !== undefined) throw cut.error; fail('EIO') }
       } catch (error) {
         node.refused = error
         console.error('orivon WASIX host: bytes a program wrote to a file could not be stored', error)
       } finally {
-        node.changes++
+        changed(node)
         node.writes.end()
       }
     }, () => { node.writes.begin() })) return false
-    node.changes++
+    changed(node)
     return true
   }
 
   protected async store (offset: number, data: Uint8Array, append: boolean): Promise<{ written: number, end: number }> {
     if (this.node.refused !== undefined) await this.#refusal()
+    if (this.node.lockedBy?.fresh === false) await this.node.lockedBy.holds()
     if (!append && this.#waits(offset, data) && this.#later(this.#late as LateWrites, offset, data)) return { written: data.length, end: offset + data.length }
     if (this.#late?.pending === true) await this.#late.flush()
     if (!append) return await this.#put(offset, data)
@@ -230,22 +256,30 @@ export class RegularFile extends Positioned {
   async #send (offset: number, data: Uint8Array): Promise<number>
   async #send (offset: number, data: Uint8Array, append: boolean): Promise<number | undefined>
   async #send (offset: number, data: Uint8Array, append = false): Promise<number | undefined> {
-    this.node.changes++
+    changed(this.node)
     const written = await this.#sendAll(offset, data, append)
     // Again, for a read that was on its way while this wrote.
-    this.node.changes++
+    changed(this.node)
     return written
   }
 
   async #sendAll (offset: number, data: Uint8Array): Promise<number>
-  async #sendAll (offset: number, data: Uint8Array, append: boolean): Promise<number | undefined>
-  async #sendAll (offset: number, data: Uint8Array, append = false): Promise<number | undefined> {
+  async #sendAll (offset: number, data: Uint8Array, append: boolean, cut?: { error?: unknown }): Promise<number | undefined>
+  /** `cut` is told why a write stopped part way: the count answered then is what is in the file, as Linux answers it. */
+  async #sendAll (offset: number, data: Uint8Array, append = false, cut?: { error?: unknown }): Promise<number | undefined> {
     const handle = this.#handle
     if (append && handle.writeAs === undefined) return undefined
     let written = 0
     while (written < data.length) {
       const piece = { position: offset + written, data: ownBytes(data.subarray(written)) }
-      const wrote = await ask(async () => (handle.writeAs === undefined ? await handle.write(piece) : await handle.writeAs(append, piece)))
+      let wrote: number | undefined
+      try {
+        wrote = await ask(async () => (handle.writeAs === undefined ? await handle.write(piece) : await handle.writeAs(append, piece)))
+      } catch (error) {
+        if (written === 0) throw error
+        if (cut !== undefined) cut.error = error
+        break
+      }
       // Its name went between two pieces: the rest goes where the first ended up, by the caller's next call.
       if (wrote === undefined) return written === 0 ? undefined : written
       if (wrote <= 0) break
@@ -312,10 +346,11 @@ export class RegularFile extends Positioned {
   async setSize (length: number): Promise<void> {
     if (this.#late?.pending === true) await this.#late.flush()
     await this.#refusal()
+    if (this.node.lockedBy?.fresh === false) await this.node.lockedBy.holds()
     await this.calling(inOrder(this.node, async () => {
-      this.node.changes++
+      changed(this.node)
       await ask(async () => { await this.#handle.truncate(length) })
-      this.node.changes++
+      changed(this.node)
       toldResized(this.node, length)
     }))
     this.onUse?.(IN.MODIFY)
@@ -340,6 +375,12 @@ export class RegularFile extends Positioned {
   async current (): Promise<FileStat> {
     return await ask(async () => await this.#handle.stat())
   }
+
+  /** The first `length` bytes as the store has them now, whatever was read of them before. */
+  async fromStore (length: number): Promise<Uint8Array> {
+    if (this.#late?.pending === true) await this.#late.flush()
+    return await this.calling(ask(async () => await this.#handle.read({ position: 0, length })))
+  }
 }
 
 /** A file the site ships in its folder, only read: its bytes are at hand and never change, so what most programs ask of one is answered in the same turn. */
@@ -347,7 +388,7 @@ export class ShippedFile extends RegularFile {
   readonly #bytes: Uint8Array
   readonly #letGo: () => void
 
-  constructor (bytes: Uint8Array, stat: FileStat, node: Node, nodes: Nodes, flags: number, rightsBase: bigint, fresh: Freshness, late: LateWrites) {
+  constructor (bytes: Uint8Array, stat: StatWithMode, node: Node, nodes: Nodes, flags: number, rightsBase: bigint, fresh: Freshness, late: LateWrites) {
     const refuse = async (): Promise<never> => fail('EBADF')
     super({ read: async ({ position, length }) => bytes.slice(position, position + length), stat: async () => stat, close: async () => {}, sync: async () => {}, write: refuse, truncate: refuse },
       node, flags, rightsBase, fresh, { stat, stamp: fresh.stamp(node.changes) }, late)
@@ -405,7 +446,8 @@ export class BytesFile extends Positioned {
   readonly #bytes: Uint8Array
   readonly #ino: bigint
 
-  constructor (bytes: Uint8Array, ino: bigint, flags: number, rightsBase: bigint) {
+  /** `about` is what `stat` of its path says, where it has one. */
+  constructor (bytes: Uint8Array, ino: bigint, flags: number, rightsBase: bigint, readonly about?: () => Promise<FullFilestat>) {
     super(flags, rightsBase)
     this.#bytes = bytes
     this.#ino = ino
@@ -424,7 +466,8 @@ export class BytesFile extends Positioned {
   async sync (): Promise<void> {}
   release (): void {}
 
-  async stat (): Promise<FullFilestat> {
+  async stat (_call?: Call): Promise<FullFilestat> {
+    if (this.about !== undefined) return await this.about()
     const zero = msToNs(0)
     return { dev: FILES_DEVICE, ino: this.#ino, filetype: this.filetype, size: BigInt(this.#bytes.length), mtimNs: zero }
   }

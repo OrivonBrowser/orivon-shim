@@ -11,7 +11,7 @@ import { encode, Mailbox, PLATFORM } from './port-mailbox.js'
 import type { CallBody, HandleDescriptor, Request, ServerMessage } from './orivon-server.js'
 import type { WireError } from './protocol.js'
 import { opensByName } from './by-name.js'
-import { PICKS } from './symbols.js'
+import { FAR_LOCKS, PICKS } from './symbols.js'
 import { callDeadline } from './call-deadline.js'
 import { NAMES_OF, nameClockIfAny, nameClockOver } from './name-clock.js'
 import { workerLane } from './datagram-lane.js'
@@ -174,7 +174,9 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
     for (const method of descriptor.methods) {
       handle[method] = async (...args: unknown[]) => {
         const sent = method === 'close' ? writing.flatMap((id) => { const count = writables.get(id)?.sent() ?? 0; return count > 0 ? [[id, count] as const] : [] }) : []
-        return await call({ handle: descriptor.__orivonHandle, method, args, ...(sent.length > 0 ? { sent } : {}) }, undefined, isFile)
+        const answer = await call({ handle: descriptor.__orivonHandle, method, args, ...(sent.length > 0 ? { sent } : {}) }, undefined, isFile)
+        if (method === 'close' && descriptor.untold === true) over(descriptor.__orivonHandle)
+        return answer
       }
     }
     for (const [name, id] of Object.entries(descriptor.pumped)) handle[name] = pumpedStream(id)
@@ -187,14 +189,18 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
     return handle
   }
 
+  const over = (id: number, error?: WireError): void => {
+    const waiter = closedHandles.get(id)
+    closedHandles.delete(id)
+    if (error === undefined) waiter?.resolve()
+    else waiter?.reject(toError(error))
+  }
+
   port.onmessage = (event: MessageEvent<ServerMessage>) => {
     const message = event.data
-    if (!('id' in message) || quiet.delete(message.id) === false) arrived()
+    if (!('id' in message) || !quiet.delete(message.id)) arrived()
     if ('closed' in message) {
-      const waiter = closedHandles.get(message.closed)
-      closedHandles.delete(message.closed)
-      if (message.error === undefined) waiter?.resolve()
-      else waiter?.reject(toError(message.error))
+      over(message.closed, message.error)
     } else if ('written' in message) {
       const sending = writables.get(message.written)
       writables.delete(message.written)
@@ -255,9 +261,12 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
   callables.set('fetch', async () => { throw toError({ name: 'OrivonError', message: 'orivon.fetch is not available in a Worker or a forked child: call it from the page', code: 'unavailable' }) })
 
   const storeChange: StoreChanger = {
-    ask: async (order) => await call({ storeChange: order }),
+    // Whether it tells of anybody else is for who asked to say, from the state it brings (../fs/link-changes.ts).
+    ask: async (order) => await call({ storeChange: order }, undefined, true),
     block: hasSharedMemory() ? (order) => callSync({ storeChange: order }) : undefined
   }
+
+  const farLocks = Object.fromEntries(['isHome', 'take', 'yields'].map((member) => [member, async (...args: unknown[]) => await call({ path: ['locks', member], args }, undefined, true)]))
 
   return namespaces((name, member) => {
     if (name === 'fs' && member === 'readFileSync') return synchronous === undefined ? syncUnavailable : (path: string) => callSync({ path: ['fs', 'readFile'], args: [path] })
@@ -265,7 +274,9 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
     return async (...args: unknown[]) => await call({ path: [name, member], args })
   }, new Map<symbol, () => unknown>([
     [SYNCHRONOUS, () => synchronous], [SPAWN_SYNC, () => spawnSync], [CALL_BY, () => callBy], [NAMES_OF, () => callFor], [STORE_CHANGE, () => storeChange], [STORE_SHARED, () => shared],
-    [PICKS, () => (id: string, member: string, args: readonly unknown[]) => call({ path: ['picked', member], args: [id, ...args] })]
+    [PICKS, () => (id: string, member: string, args: readonly unknown[]) => call({ path: ['picked', member], args: [id, ...args] })],
+    // What it answers says nothing of the files: the call that took the lock does (../wasix/kernel/vfs/fresh.ts).
+    [FAR_LOCKS, () => farLocks]
   ]), (name) => callables.get(name))
 }
 

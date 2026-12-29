@@ -11,6 +11,8 @@ import { blockType, extended, I32, importedFunctions, instruction, joined, leb, 
 export const PREEMPT_ENV = 'ORIVON_PREEMPT'
 /** The library's function that takes what is pending, unless the thread is inside a lock of the library's own. */
 const POINT = '__orivon_preempt'
+/** What the compiler calls in each block of a function that holds a `setjmp`: such a function asks for itself. */
+const OWN_POINT = '__orivon_jump_point'
 /** The global the rewritten module exports: where the thread's word lies, set by the guest. */
 export const WORD_AT = '__orivon_preempt_at'
 const GLOBAL = 6
@@ -190,6 +192,9 @@ function rewrite (bytes: Uint8Array): Uint8Array {
   const state = asyncifyState(bytes, bodies, functions.get('asyncify_get_state'), imported)
   // What the point itself calls must not ask again.
   const left = new Set([point, ...[...functions].filter(([name]) => name.startsWith('asyncify_')).map(([, index]) => index)])
+  // A handler may leave such a function's loop by a jump back into the function itself, which only a call the compiler knew of can.
+  const own = functions.get(OWN_POINT)
+  if (own !== undefined) bodies.forEach((body, index) => { if (index + imported === own || body.calls.includes(own)) left.add(index + imported) })
   const word = importedGlobals(bytes, imports) + new Reader(bytes, globals.body, globals.end).unsigned()
   const ask = question(word, point, state)
   const cycles = recursive(bodies, imported)

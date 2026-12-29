@@ -14,11 +14,13 @@ import { getOrivon } from '../orivon-global.js'
 import { refuseShim } from '../errors.js'
 import { pinNames } from '../pin-names.js'
 import { nodeModule } from '../polyfills/module-proxy.js'
+import { invalidOption } from '../arg-errors.js'
 import { childDirectory } from './directory.js'
 import { validateArguments, validateSpawnOptions } from './validate.js'
 import { spawnSyncOnPage } from './sync-page.js'
 import { DEFAULT_MAX_BUFFER } from './exec.js'
 import { checkUser, environmentOf, validateCommand, type SpawnOptions } from './spawn.js'
+import { refuseClosed, refuseFolder } from './start-refusals.js'
 import { readStdio, writeTo, type Redirect, type Stdio } from './stdio.js'
 import { readSync, writeSync } from '../fs/fs.js'
 import { doubtNames } from '../fs/name-lists.js'
@@ -100,12 +102,15 @@ function errorOf (wire: SpawnSyncWireError): Error & { code?: string, errno?: nu
 function decodeOutput (bytes: Uint8Array | null, encoding: SpawnSyncOptions['encoding']): Output | null {
   if (bytes === null) return null
   const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  return encoding === 'buffer' || encoding === null || encoding === undefined ? Buffer.from(buffer) : buffer.toString(encoding)
+  return !encoding || encoding === 'buffer' ? Buffer.from(buffer) : buffer.toString(encoding)
 }
 
-function inputBytes (input: SpawnSyncOptions['input']): Uint8Array | undefined {
-  if (input === undefined) return undefined
-  return typeof input === 'string' ? new Uint8Array(Buffer.from(input, 'utf8')) : new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+/** `input` as bytes: a string in the call's `encoding`, as Node reads it. */
+function inputBytes (input: unknown, encoding: SpawnSyncOptions['encoding']): Uint8Array | undefined {
+  if (input === undefined || input === null) return undefined
+  if (typeof input === 'string') return new Uint8Array(Buffer.from(input, !encoding || encoding === 'buffer' ? 'utf8' : encoding))
+  if (!ArrayBuffer.isView(input)) throw invalidOption('stdio[0]', 'of type string or an instance of Buffer, TypedArray, or DataView', input)
+  return new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
 }
 
 /** What is left of the file a descriptor names, as a child reading it gets. */
@@ -122,19 +127,31 @@ function spawnSyncCore (
   validateCommand(command)
   validateArguments(args)
   validateSpawnOptions(options)
-  checkUser(options)
+  let read: ReturnType<typeof syncStdio>
+  const cwd = childDirectory(options.cwd)
+  try {
+    checkUser(options)
+    read = syncStdio(options.stdio)
+    refuseClosed(read)
+    if (options.cwd !== undefined) refuseFolder(cwd)
+  } catch (error) {
+    const { code, errno, syscall } = error as { code?: string, errno?: number, syscall?: string }
+    if (syscall !== 'spawn') throw error
+    // As Node's: another user, a closed descriptor or a file for a folder is a failed start of the result, not a throw.
+    return { pid: 0, output: null, stdout: undefined, stderr: undefined, status: null, signal: null, error: Object.assign(new Error(`spawnSync ${command} ${code}`), { code, errno, syscall: `spawnSync ${command}`, path: command, spawnargs: [...args] }) } as unknown as SpawnSyncReturns
+  }
   if ((options as { inPage?: unknown }).inPage !== undefined) throw refuseShim(`${api} options.inPage`, 'not-applicable', `a program in the page answers in turns the page takes, which a synchronous call holds: use ${asyncApi}`)
   const set = setCommand(command, args)
   if (set !== undefined) throw refuseShim(`${api} of ${set.program.name}`, 'not-applicable', `the page has set ${set.program.name} to a program that runs in it, which answers in turns the page takes and a synchronous call holds: use ${asyncApi}`)
-  const stdio = syncStdio(options.stdio)
+  const stdio = read
   const request = spawnSyncRequest(api, asyncApi)
   const from = stdio.redirects[0]
-  const input = inputBytes(options.input) ?? (from?.kind === 'fd' ? readDescriptor(from.fd) : undefined)
+  const input = inputBytes(options.input, options.encoding) ?? (from?.kind === 'fd' ? readDescriptor(from.fd) : undefined)
   const wire = request({
     command,
     args,
     ...(typeof options.argv0 === 'string' ? { argv0: options.argv0 } : {}),
-    cwd: childDirectory(options.cwd),
+    cwd,
     ppid: (globalThis as { process?: { pid?: number } }).process?.pid ?? 1,
     env: environmentOf(options.env),
     ...(options.timeout === undefined ? {} : { timeout: options.timeout }),
@@ -145,6 +162,8 @@ function spawnSyncCore (
     forwardStderr: forwardStderr && options.stdio == null
   })
   doubtNames()
+  // A child that never started has no output, as Node's has none.
+  if (wire.unstarted === true) return { pid: wire.pid, output: null, stdout: undefined, stderr: undefined, status: null, signal: null, error: errorOf(wire.error!) } as unknown as SpawnSyncReturns
   const stdout = decodeOutput(deliver(wire.stdout, 1, stdio), options.encoding)
   const stderr = decodeOutput(deliver(wire.stderr, 2, stdio), options.encoding)
   return {

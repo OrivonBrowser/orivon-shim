@@ -54,8 +54,8 @@ function startsWith (bytes: Uint8Array, magic: readonly number[]): boolean {
   return magic.every((byte, index) => bytes[index] === byte)
 }
 
-export function spawnError (code: 'ENOENT' | 'ENOEXEC' | 'EACCES', file: string, args: readonly string[], detail?: string): SpawnError {
-  const errno = { ENOENT: -2, ENOEXEC: -8, EACCES: -13 }[code]
+export function spawnError (code: 'ENOENT' | 'ENOEXEC' | 'EACCES' | 'ENOTDIR' | 'ENOMEM', file: string, args: readonly string[], detail?: string): SpawnError {
+  const errno = { ENOENT: -2, ENOEXEC: -8, EACCES: -13, ENOTDIR: -20, ENOMEM: -12 }[code]
   const message = `spawn ${file} ${code}${detail === undefined ? '' : `: ${detail}`}`
   return Object.assign(new Error(message), { code, errno, syscall: `spawn ${file}`, path: file, spawnargs: args })
 }

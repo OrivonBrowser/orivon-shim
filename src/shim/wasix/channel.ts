@@ -29,7 +29,11 @@ const WORD = {
   FUTEX_LIMIT: 11,
   FUTEX_SINCE: 12,
   /** Whether the thread answers as a vfork child, whose descriptors are not its program's. */
-  LENT: 13
+  LENT: 13,
+  /** Whether the thread's Worker has begun to run it. */
+  BEGUN: 14,
+  /** Rises with each short wait on a futex (SHORT_WAIT_MS). */
+  SHORT_WAITS: 15
 } as const
 const ANSWERED = 0
 const CALLING = 1
@@ -43,6 +47,9 @@ export const Flag = {
   /** Another thread opened or closed a library: bring this thread's instance level before going on. */
   LINK: 4
 } as const
+
+/** The waits a system's clock may end late, by a step of up to 16 ms: those for less than two of them. */
+export const SHORT_WAIT_MS = 32
 
 const ARGUMENTS_AT = 64
 const MAX_ARGUMENTS = 16
@@ -127,6 +134,7 @@ export class GuestChannel extends Ends {
   constructor (buffer: SharedArrayBuffer, ring: () => void) {
     super(buffer)
     this.#ring = ring
+    Atomics.store(this.words, WORD.BEGUN, 1)
   }
 
   get flags (): number {
@@ -150,6 +158,13 @@ export class GuestChannel extends Ends {
     this.#rings()
     this.#wait(number)
     return words[WORD.RESULT] as number
+  }
+
+  /** As `call`, with bytes for the kernel, DATA_BYTES at the most: their number is the call's first argument. */
+  tell (name: AnyCallName, bytes: Uint8Array, ...args: number[]): number {
+    this.settle()
+    this.data.set(bytes)
+    return this.call(name, [bytes.length, ...args])
   }
 
   /**
@@ -236,6 +251,7 @@ export class GuestChannel extends Ends {
   /** Says which futex the thread is about to wait on, so the kernel can wake it for a flag; `undefined` once it is awake. */
   waitingOn (address: number | undefined, expected = 0, limit = Infinity): void {
     if (address !== undefined) {
+      if (limit < SHORT_WAIT_MS) this.words[WORD.SHORT_WAITS] = (this.words[WORD.SHORT_WAITS] as number + 1) | 0
       // Only what a report of a stalled program reads (kernel/stall/report.ts).
       this.words[WORD.FUTEX_EXPECTED] = expected
       this.words[WORD.FUTEX_LIMIT] = Number.isFinite(limit) ? Math.min(Math.ceil(limit), 0x7fffffff) : -1
@@ -264,6 +280,9 @@ export class KernelChannel extends Ends {
   #begun = false
   /** Hears that a call was answered: the thread may write its next one. */
   answered: (() => void) | undefined
+
+  /** A copy of the bytes that came with the call the thread waits in. */
+  told (length: number): Uint8Array { return this.data.slice(0, length) }
 
   /** The write the thread has posted and nobody has begun. */
   posted (): PostedWrite | undefined {
@@ -300,6 +319,9 @@ export class KernelChannel extends Ends {
   get bell (): number {
     return Atomics.load(this.words, WORD.BELL)
   }
+
+  /** Whether the thread runs: its Worker had to load, and to be given a processor. */
+  get running (): boolean { return Atomics.load(this.words, WORD.BEGUN) !== 0 }
 
   /** Whether its call is begun and not answered. */
   get begun (): boolean { return this.#begun }
@@ -381,6 +403,8 @@ export class KernelChannel extends Ends {
     const word = Atomics.load(this.words, WORD.PREEMPT) >>> 0
     return word === 0 ? undefined : word - 1
   }
+
+  get shortWaits (): number { return this.words[WORD.SHORT_WAITS] as number }
 
   get futexWait (): { readonly expected: number, readonly limit: number, readonly since: number } {
     return { expected: this.words[WORD.FUTEX_EXPECTED] as number, limit: this.words[WORD.FUTEX_LIMIT] as number, since: this.words[WORD.FUTEX_SINCE] as number }

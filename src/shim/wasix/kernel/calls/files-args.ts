@@ -28,6 +28,12 @@ export function writeText (memory: GuestMemory, ptr: number, room: number, text:
   return bytes.length
 }
 
+/** What `fd_fdstat_set_rights` took from this descriptor is refused. A number that is no descriptor is left to the call. */
+export function needRight (call: Call, fd: number, right: bigint): void {
+  const rights = call.fds.get(fd)?.rights
+  if (rights !== undefined && (rights.base & right) === 0n) throw failNumber(E.NOTCAPABLE)
+}
+
 export function fileOf (call: Call, fd: number): OpenFile {
   return call.fds.need(fd).file
 }
@@ -72,4 +78,9 @@ export function offsetOf (value: bigint): number {
   if (value < 0n) fail('EINVAL')
   if (value > BigInt(Number.MAX_SAFE_INTEGER)) fail('EFBIG')
   return Number(value)
+}
+
+/** The offset `pread` and `pwrite` pass on: a device has none, so any that is not negative is as good as 0. */
+export function devicesOwn (file: { readonly kind: string }, offset: bigint): number {
+  return file.kind === 'device' && offset >= 0n ? 0 : offsetOf(offset)
 }

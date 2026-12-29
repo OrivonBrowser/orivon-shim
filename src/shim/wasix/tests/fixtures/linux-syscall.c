@@ -52,16 +52,17 @@ static long ms_since(const struct timespec *start) {
 }
 
 // Until the thread or the program a /proc stat file is of sleeps: a wake counts those asleep, and how long one takes
-// to get there is the computer's affair.
+// to get there is the computer's affair. Seen many times over: the host says so a moment before it is, and on a busy
+// computer that moment lasts until the sleeper gets a processor, which it has had once this program had as many turns.
 static void asleep(const char *stat) {
-  for (;;) {
+  for (int seen = 0; seen < 20;) {
     char line[512] = "";
     FILE *file = fopen(stat, "r");
     if (!file) { perror(stat); _exit(1); }
     char *read_line = fgets(line, sizeof line, file);
     fclose(file);
     char *name_end = read_line ? strrchr(line, ')') : 0;
-    if (name_end && name_end[2] == 'S') return;
+    seen = name_end && name_end[2] == 'S' ? seen + 1 : 0;
     usleep(1000);
   }
 }

@@ -35,11 +35,13 @@ describe('the carried programs', () => {
     expect(startsPrograms('/site/node_modules/orivon-shim/dist/node/child_process.js')).toBe(true)
     expect(startsPrograms('/site/node_modules/orivon-shim/dist/node/fs.js')).toBe(false)
     const emitted: string[] = []
-    const plugin = orivonShim() as unknown as { generateBundle: () => void }
-    const bundle = (ids: string[]): void => { plugin.generateBundle.call({ getModuleIds: () => ids, emitFile: (file: { fileName: string }) => { emitted.push(file.fileName) } }) }
+    const plugin = orivonShim().find(({ name }) => name === 'orivon-shim-context') as unknown as { generateBundle: (options: object, bundle: object) => void }
+    const bundle = (ids: string[]): void => { plugin.generateBundle.call({ getModuleIds: () => ids, emitFile: (file: { fileName: string }) => { emitted.push(file.fileName) } }, {}, {}) }
     bundle(['/site/src/main.js'])
     expect(emitted).toEqual([])
     bundle(['/site/node_modules/orivon-shim/dist/node/child_process.js'])
-    expect(emitted).toEqual(packagedPrograms().map((file) => file.name))
+    expect(emitted).toEqual(expect.arrayContaining(packagedPrograms().map((file) => file.name)))
+    // What `node -e` runs in and the page's helper, which are laid with them.
+    expect(emitted).toEqual(expect.arrayContaining(['orivon-node.js', 'orivon-shim-sync-agent.js']))
   })
 })

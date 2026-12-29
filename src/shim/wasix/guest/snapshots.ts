@@ -12,6 +12,8 @@ export interface Snapshot {
   readonly globals: Globals
   /** The signal handlers that were running when it was taken. */
   readonly handlers: readonly HandlerFrame[]
+  /** Where its frames end: the number of the handler entered from a loop they belong to (LoopEntry), or 0 for the thread's entry. */
+  readonly loop: number
 }
 
 /** The bytes of a jmp_buf this host writes: a word the C library leaves to the host, then 16 of the snapshot's number. */

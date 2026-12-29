@@ -6,14 +6,17 @@ import { setOrivon } from '../orivon-global.js'
 import type { PathError } from '../wasi/fds.js'
 import type { SocketNet } from '../wasi-p2/addresses.js'
 import { LEAST_BYTES } from '../wasix/shared-reads.js'
+import { computerStarted } from './computer-start.js'
 import { LaterFiles } from './later-files.js'
 import { laterSource, servedFilesFs, type Later } from './served-files-fs.js'
 import type { StoreFs } from '../fs/link-store.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { E } from '../wasix/errno.js'
 import { placedFunctions } from '../wasix/casts-table.js'
+import { catchesAll } from '../wasix/catch-all.js'
 import { asksForPreemption } from '../wasix/preempt-checks.js'
 import { Brought } from '../wasix/kernel/vfs/made/brought.js'
+import { ungrantedAsEmpty } from './ungranted-fs.js'
 import { keepProgram, programOf } from '../wasix/kernel/programs/index.js'
 import { digestOf, prepareProgram } from '../wasix/kernel/programs/prepare.js'
 import { isRunnable } from '../wasix/kernel/programs/runnable.js'
@@ -23,15 +26,20 @@ import { KeptParent, type ParentChannel } from './parent.js'
 import { createPickedChannel } from './picked-client.js'
 import type { AheadArchive, AheadFile, HeldStart, ServedFile, SpawnProgram, SpawnStart } from './protocol.js'
 import { ANOTHER_FILE, filesIn, keptOnce, programAnswer, siteBytes } from './site-bytes.js'
+import { FAR_LOCKS } from './symbols.js'
+import type { FarLocks } from './far-locks.js'
 import { PipeReader } from './stdin-pipe.js'
 import { Family } from './wasix-family.js'
 import { asksFor, Held, type Page, type Ready } from './wasix-held.js'
 import { PipeInput } from './wasix-input.js'
+import { workersGone } from '../wasix/kernel/launch.js'
+import { letGo, type Tab } from '../wasix/tab-share.js'
 import { stamp } from '../wasix/stamp.js'
 
-// The browser ends the Workers a Worker has told to end only while that Worker is alive: one that closes at once leaves
-// them running, each with its program's memory.
-const LINGER_MS = 100
+/** Their locks come back a moment before their threads are done, and a Worker ended in between leaves those for good. */
+const LINGER_MS = 500
+/** How long they are waited for at most: one that computes takes two seconds, and four hundred on a busy computer most of a minute. */
+const MOST_LINGER_MS = 120_000
 
 const NOT_ISOLATED = 'a program with threads shares memory between them, which needs the site to be cross-origin isolated: declare "crossOriginIsolated": true in the app\'s manifest'
 
@@ -57,7 +65,7 @@ async function madeOf (bytes: Uint8Array, streamed: Promise<WebAssembly.Module |
   // As it was published, so the calls of another type it was published with, if any: adding them now would be a second compilation.
   if (module === undefined) return await prepareProgram(bytes)
   const info = readModuleInfo(bytes)
-  return { key, module, info: { ...info, table: placedFunctions(bytes, info) }, casts: true, checksLoops: false }
+  return { key, module, info: { ...info, table: placedFunctions(bytes, info), catchesAll: catchesAll(bytes, info) }, casts: true, checksLoops: false }
 }
 
 /** A larger one the program's threads read by themselves. */
@@ -109,8 +117,12 @@ export class Ahead {
     if (this.#unwanted) return undefined
     if (ready?.made.key !== held.key || files === undefined) throw new Error('the site did not answer with the files its list names')
     if (typeof SharedArrayBuffer === 'undefined' || (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated === false) return undefined
-    return await Held.start(held, ready, files, wasm)
+    // A page that starts a program before its own code runs may not know yet what the site's others count from.
+    return await Held.start({ ...held, started: held.started ?? await computerStarted() }, ready, files, wasm)
   }
+
+  /** Where the program that was started ahead counts for the page. */
+  get tab (): Tab | undefined { return this.#start?.resources?.tab }
 
   async ready (): Promise<Ready> { return await this.#first ?? await readAhead(this.#urls) }
   async files (): Promise<readonly ServedFile[]> { return await this.#firstFiles ?? await readFiles(this.#files, this.#archives, this.#urls, this.#first) }
@@ -171,14 +183,21 @@ async function filesOf ({ files, filesAhead, archives, program }: SpawnStart, ah
   return { app: named ? all.filter(isInApp) : undefined, later: later === undefined ? undefined : { ...later, files: later.files.filter(isInApp) }, brought }
 }
 
-/** Runs the program, then lingers: the caller closes this Worker as soon as this returns. */
-export async function runThreaded (start: SpawnStart, program: Threaded, parent: ParentChannel, wasm: typeof WebAssembly, ahead?: Ahead): Promise<void> {
-  await run(start, program, parent, wasm, ahead)
+/** Every Worker this one made is gone. */
+export async function allGone (): Promise<void> {
+  await workersGone(MOST_LINGER_MS)
   await new Promise((resolve) => { setTimeout(resolve, LINGER_MS) })
 }
 
+/** Runs the program, then waits for its Workers to be gone: this one is over when this returns (end-later.ts). */
+export async function runThreaded (start: SpawnStart, program: Threaded, parent: ParentChannel, wasm: typeof WebAssembly, ahead?: Ahead): Promise<void> {
+  await run(start, program, parent, wasm, ahead)
+  await allGone()
+  for (const tab of [start.resources?.tab, ahead?.tab]) if (tab !== undefined) letGo(tab)
+}
+
 async function run (start: SpawnStart, program: Threaded, parent: ParentChannel, wasm: typeof WebAssembly, ahead?: Ahead): Promise<void> {
-  const fail = (message: string, code: string = 'ENOEXEC'): void => { parent.post({ type: 'failed', error: { name: 'Error', message, code } }) }
+  const fail = (message: string, code: string = 'ENOEXEC'): void => { parent.post({ type: 'failed', error: { name: 'Error', message, code, ...(code === 'ENOMEM' ? { errno: -12 } : {}) } }) }
   if (typeof SharedArrayBuffer === 'undefined' || (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated === false) {
     fail(NOT_ISOLATED)
     return
@@ -194,7 +213,7 @@ async function run (start: SpawnStart, program: Threaded, parent: ParentChannel,
   const folder = cwd.startsWith(`${VIRTUAL_ROOT}/`) ? cwd.slice(VIRTUAL_ROOT.length + 1) : '.'
   const input = start.stdinPipe === undefined ? undefined : new PipeInput(new PipeReader(start.stdinPipe))
 
-  const own = orivon.fs as StoreFs
+  const own = ungrantedAsEmpty(orivon.fs as StoreFs)
   const disk = picks?.fs(own) ?? own
   // Made once: it begins to fetch.
   const later = laterOf(start)
@@ -211,10 +230,10 @@ async function run (start: SpawnStart, program: Threaded, parent: ParentChannel,
   const family = new Family(start, kept)
   kept.settled()
   let made: Ready['made'] | undefined
-  try {
+  const runs = async (): Promise<void> => {
     const given = await filesOf(start, ahead, later)
     const fs = given.app === undefined && given.later === undefined ? disk : servedFilesFs(disk, given.app ?? [], folder, given.later)
-    const kernel = family.open({ fs, net: orivon.net as unknown as SocketNet | undefined, input, brought: given.brought }, wasm)
+    const kernel = family.open({ fs, net: orivon.net as unknown as SocketNet | undefined, input, brought: given.brought, farLocks: (orivon as { [FAR_LOCKS]?: FarLocks })[FAR_LOCKS] }, wasm)
     stamp('its kernel is made')
     // Prepared here and not by the page, whose thread the rewrite and the digest would hold.
     const ready = await readied(program, wasm, start.returnPrepared === true, asksForPreemption(Object.entries(start.env).map(([name, value]) => `${name}=${value}`), start.terminal !== undefined), ahead)
@@ -224,10 +243,15 @@ async function run (start: SpawnStart, program: Threaded, parent: ParentChannel,
     if (program.placed !== true) keepProgram(kernel, program.path, ready.bytes)
     stamp('compiled')
     await family.run(loaded, start.args)
+  }
+  try {
+    await Promise.race([runs(), family.givenUp])
   } catch (error) {
     family.close()
-    if ((error as Partial<PathError>)?.errno === E.NOMEM) fail('the program cannot be started: there is no memory left for another one', 'ENOMEM')
+    const { errno } = (error ?? {}) as Partial<PathError>
+    if (errno === E.NOMEM || errno === E.AGAIN) fail('the program cannot be started: there is no memory left for another one', 'ENOMEM')
     else fail(`the program cannot be started: ${String((error as Error)?.message ?? error)}`)
+    await family.closed()
     return
   }
   parent.post({ type: 'started', takesSignals: true, ...(made === undefined ? {} : { prepared: made }) })

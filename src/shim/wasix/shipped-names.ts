@@ -197,6 +197,23 @@ export class ShippedNames extends Names {
     this.#flag(entry, FLAG.ASK)
   }
 
+  /** Something not listed here is at `path`, outside the app's own files: the kernel says what it, or the first folder on the way that is not listed, is. */
+  also (path: string): void {
+    let above = NOTHING
+    for (let end = path.indexOf('/'); ; end = path.indexOf('/', end + 1)) {
+      const at = end === -1 ? path : path.slice(0, end)
+      const entry = this.#find(at)
+      if (entry === UNKNOWN) { this.off(); return }
+      if (entry === NOTHING) {
+        // A name in the root that is not listed is the kernel's to answer for anyway.
+        if (above !== NOTHING) { this.#add(at, FLAG.ASK, above); this.over() }
+        return
+      }
+      if (end === -1) { this.#flag(entry, FLAG.ASK); return }
+      above = entry
+    }
+  }
+
   /** Whether the kernel is asked about `path`, and so about all that is below it. */
   asks (path: string): boolean {
     const entry = this.#find(path)

@@ -28,6 +28,8 @@ export const librariesFunctions: LocalFamily = (guest) => ({
       guest.memory.u32(handlePtr, MAIN_HANDLE)
       return E.SUCCESS
     }
+    // A name outside memory is that, not a library that failed to load.
+    guest.memory.bytes(path, pathLength)
     const session = librariesOf(guest) ?? guest.libraries?.()
     if (session === undefined) return report(guest, NEEDS, errorBuffer, errorLength)
     const answer = session.open(path, pathLength, libraryPath, libraryPathLength, flags)
@@ -36,6 +38,7 @@ export const librariesFunctions: LocalFamily = (guest) => ({
     return E.SUCCESS
   },
   dlsym: (handle: number, namePtr: number, nameLength: number, errorBuffer: number, errorLength: number, symbolPtr: number) => {
+    guest.level()
     const session = librariesOf(guest)
     const name = guest.memory.string(namePtr, nameLength)
     if (session === undefined) {
@@ -48,7 +51,7 @@ export const librariesFunctions: LocalFamily = (guest) => ({
     try {
       // RTLD_DEFAULT is 0: every module.
       if (session.linker.lookup(handle >>> 0, name) === undefined) return report(guest, `failed to resolve symbol: undefined symbol: ${name}`, errorBuffer, errorLength)
-      guest.memory.u32(symbolPtr, session.symbol(handle >>> 0, name, namePtr, nameLength))
+      guest.memory.u32(symbolPtr, session.symbol(handle >>> 0, name))
     } catch (error) {
       if (!(error instanceof LinkError)) throw error
       return report(guest, `failed to resolve symbol: ${error.message}`, errorBuffer, errorLength)
@@ -56,5 +59,8 @@ export const librariesFunctions: LocalFamily = (guest) => ({
     return E.SUCCESS
   },
   // The C library's `dlclose` only asks whether the handle is one; nothing is unloaded. The program's own handle is one.
-  dl_invalid_handle: (handle: number) => handle >>> 0 === MAIN_HANDLE || librariesOf(guest)?.linker.has(handle >>> 0) === true ? E.SUCCESS : E.NOEXEC
+  dl_invalid_handle: (handle: number) => {
+    guest.level()
+    return handle >>> 0 === MAIN_HANDLE || librariesOf(guest)?.linker.has(handle >>> 0) === true ? E.SUCCESS : E.NOEXEC
+  }
 })

@@ -2,7 +2,7 @@
 // writing side posts the bytes as `Uint8Array` messages, null for the end. The reading side answers on the same port: the
 // number of bytes it has taken, or false once nobody reads. The writer holds its program at `WINDOW` bytes not taken.
 
-import { arrived } from '../../../fs/outside.js'
+import { told } from '../../../fs/outside.js'
 import type { Conduit } from '../waiting/conduit.js'
 
 const PIECE = 64 * 1024
@@ -61,7 +61,7 @@ export function pipeFromPort (port: MessagePort, conduit: Conduit, done: () => v
   }
   const stopWatching = conduit.onChange(flush)
   port.onmessage = ({ data }: MessageEvent<unknown>) => {
-    arrived()
+    told()
     if (data === null) ended = true
     else if (data instanceof Uint8Array && bytes + data.length <= MOST_QUEUED && all.bytes + data.length <= MOST_QUEUED_ALL) {
       queued.push(data)
@@ -110,7 +110,7 @@ export function pipeToPort (conduit: Conduit, port: MessagePort, done: () => voi
   }
   const stopWatching = conduit.onChange(flush)
   port.onmessage = ({ data }: MessageEvent<unknown>) => {
-    arrived()
+    told()
     if (data === false) stop()
     else if (typeof data === 'number' && data > 0) untaken = Math.max(0, untaken - data)
     flush()

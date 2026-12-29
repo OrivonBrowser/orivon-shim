@@ -15,7 +15,7 @@ import { buildGuest } from './support/guest-bundle.mjs'
 
 const guest = vi.hoisted(() => ({ file: '' }))
 vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('../../child-process/tests/support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
-vi.mock('../kernel/launch.js', async () => ({ createGuestWorker: () => new NodeGuestWorker(guest.file) }))
+vi.mock('../kernel/launch.js', async () => ({ workersGone: async () => {}, createGuestWorker: () => new NodeGuestWorker(guest.file) }))
 
 beforeAll(async () => {
   enableEngineFeatures()

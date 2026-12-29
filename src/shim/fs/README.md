@@ -392,7 +392,18 @@ realm holds the token once it has read it under its own name, and one that finds
 - *A dead holder is taken over.* A holder gives the token its next name at least once a second while it works; one whose name eight looks over 3 s
   find unchanged is dead, and one waiter's rename of that name wins. Before each call the holder checks that it proved itself within the last
   second, and a Worker's call carries that time to the page that makes it (`CALL_BY`), so a tab that was suspended does not finish a change
-  that was taken from it. A call waits 30 s at most, then fails `EBUSY`.
+  that was taken from it. A call waits for as long as the token goes from holder to holder,
+  however busy the computer; one that is nobody's for 30 s fails it `EBUSY`.
+- *A program's changes come one after the other*, so the realm that makes them for its kernel goes on holding the token for 50 ms after each
+  (`linger`), at most half a second in all, and gives it back at once to a realm that says it waits (the `wanted` notice) or when its page
+  goes. The next change is then made without taking it, and the realm's own looks at the state cost no call.
+- *A link a program makes is written out only once it is to stay.* Most are made of a file that has one name, and the first name goes a moment
+  later (git gives every object its name so). The token's content says that the link is made, for whoever looks, and the new name is taken by its
+  empty file: another realm meets that or a missing token, and waits for the token. If the first name is removed next, the file is renamed, and what the
+  token says of it follows without anybody waiting; anything else done with the store, or giving the token back, first writes both entries and moves the
+  bytes to the hidden file. A holder that dies in between leaves what it had answered: the next one makes the link whole from the token's content. Two
+  files that stand in for the entries (`t<id>`) keep room for them on the disk, so a full disk refuses the `link` itself. An empty file, and a site's first hard link, are written out at once.
+  The first name holds the bytes until then, so nothing in the file tells another realm of the link: a program that is given a lock (`fcntl`, `flock`) asks the store before its next path.
 - *The token's content is the store's state*: a number that goes up with every change, the last 64 changes, whether the site ever made a hard
   link, and what the holder is about to do, written before it does it. At every step the bytes are under a name or in the hidden file, and the
   next holder finishes or undoes what is half done from what the files are: an entry whose file is missing or holds bytes is dropped, a hidden

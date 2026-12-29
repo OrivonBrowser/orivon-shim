@@ -37,7 +37,7 @@ interface Run {
  */
 const KEEPS: ReadonlySet<string> = new Set([
   'fd_seek', 'fd_tell', 'fd_fdstat_get', 'fd_filestat_get', 'fd_fdflags_get', 'fd_prestat_get', 'fd_prestat_dir_name', 'clock_time_get', 'clock_res_get',
-  'random_get', 'epoll_wait', 'poll_oneoff', 'futex_wait', 'futex_wake', 'futex_wake_all', 'thread_id', 'thread_sleep', 'sched_yield', 'thread-spawn', 'thread_exit',
+  'random_get', 'epoll_wait', 'poll_oneoff', 'futex_wait', 'futex_wake', 'futex_wake_all', 'thread_id', 'thread_sleep', 'sched_yield', '$yield', '$clock', 'thread-spawn', 'thread_exit',
   'proc_id', 'proc_parent', 'environ_get', 'environ_sizes_get', 'args_get', 'args_sizes_get', 'getcwd', 'proc_signals_get', 'proc_signals_sizes_get', 'callback_signal'
 ])
 /** The same by Linux number: `fstat`, the signal mask, `uname`, resource use and limits, `sysinfo`, thread names, scheduling. */

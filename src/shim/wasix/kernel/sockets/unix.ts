@@ -21,7 +21,7 @@ import { errnoIn } from '../vfs/errno.js'
 import { carry, lastBytes } from './carry.js'
 import { STALL_MS } from '../../../wasi-p2/release.js'
 import { reachSite, serveSite, siteKeys } from './site-names.js'
-import { autoName, claim, lookup } from './unix-names.js'
+import { autoName, claim, isThere, lookup } from './unix-names.js'
 import { type PageConnection, pageServerAt } from './page-server.js'
 import { USER } from '../../../user.js'
 
@@ -134,14 +134,19 @@ export class UnixSocket extends Socket implements LocalSocket {
   async bindName (call: Call, name: UnixName): Promise<void> {
     this.errorIfReleased()
     if (name.kind === 'unnamed') {
-      if (this.#name.kind !== 'unnamed') fail('INVAL')
+      // Asked for any name, one that has a name keeps it.
+      if (this.#name.kind !== 'unnamed') return
       const chosen = autoName(call.kernel)
       this.#releaseName = await claim(call, chosen, this)
       this.#name = chosen
       this.#autobound = true
       return
     }
-    if (this.#name.kind !== 'unnamed') fail('INVAL')
+    if (this.#name.kind !== 'unnamed') {
+      // Linux makes the file before it looks at the socket, so a path that is taken is told of first.
+      if (name.kind === 'path' && await isThere(call, name)) fail('ADDRINUSE')
+      fail('INVAL')
+    }
     this.#releaseName = await claim(call, name, this)
     this.#name = name
   }
@@ -399,8 +404,8 @@ export class UnixSocket extends Socket implements LocalSocket {
       this.newInput()
     }
     if (write) {
-      if (this.type === 'dgram') this.#shutWrite = true
-      else {
+      this.#shutWrite = true
+      if (this.type !== 'dgram') {
         this.#output?.end()
         this.#page?.shut()
       }
@@ -433,7 +438,8 @@ export class UnixSocket extends Socket implements LocalSocket {
     if (this.type === 'dgram') {
       const room = this.#peer === undefined ? true : this.#peer.#input.hasRoom || this.#peer.released
       const outputEdge = this.#stopTarget === undefined ? base.outputEdge : this.outputEdge
-      return { ...base, outputEdge, readable: input.hasInput || this.#shutRead, writable: room, hangup: false, available: input.available, readClosed: this.#shutRead }
+      // As unix_dgram_poll: shut both ways is a hang-up.
+      return { ...base, outputEdge, readable: input.hasInput || this.#shutRead, writable: room, hangup: this.#shutRead && this.#shutWrite, available: input.available, readClosed: this.#shutRead }
     }
     const page = this.#page
     if (page !== undefined) {
@@ -452,7 +458,8 @@ export class UnixSocket extends Socket implements LocalSocket {
       writable: out.hasRoom || out.ended,
       readClosed: over,
       hangup: over && (out.ended || out.broken),
-      available: input.available
+      // SIOCINQ counts every message that waits on a seqpacket, and the first of a datagram.
+      available: this.type === 'seqpacket' ? input.bytes : input.available
     }
   }
 

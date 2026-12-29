@@ -27,7 +27,7 @@ import { SharedReads } from '../shared-reads.js'
 
 let disk: RealDiskFs | undefined
 let vfs: Vfs | undefined
-afterEach(async () => { vfs?.release(); await disk?.cleanup(); disk = vfs = undefined; vi.restoreAllMocks() })
+afterEach(async () => { vfs?.release(); await disk?.cleanup(); disk = vfs = undefined; vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 const noCall = undefined as unknown as Call
 const [READ, WRITE] = [2n, 64n]
@@ -161,7 +161,9 @@ describe('files that were only read, on their way to be closed', () => {
     await made.release()
   })
 
-  it('are closed behind the program, and before one is removed or renamed', async () => {
+  // Windows removes and renames no file that is open; elsewhere nothing waits for the close.
+  it.each([['Win32', ['closed f1', 'rm f1', 'closed f2', 'rename f2']], ['Linux x86_64', ['rm f1', 'rename f2', 'closed f1', 'closed f2']]] as const)('are closed behind the program, and before one is removed or renamed on Windows: %s', async (platform, order) => {
+    vi.stubGlobal('navigator', { platform, locks: navigator.locks })
     const calls: string[] = []
     disk = await createRealDiskFs()
     for (const name of ['f1', 'f2']) await writeFile(join(disk.root, name), 'x')
@@ -180,7 +182,8 @@ describe('files that were only read, on their way to be closed', () => {
     await fs.rm('f1')
     await (await fs.open('f2', 'r')).close()
     await fs.rename('f2', 'g2')
-    expect(calls).toEqual(['closed f1', 'rm f1', 'closed f2', 'rename f2'])
+    await vi.waitFor(() => { expect(calls).toHaveLength(4) })
+    expect(calls).toEqual(order)
     fs.release()
   })
 })

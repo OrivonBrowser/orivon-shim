@@ -51,7 +51,7 @@ export function shippedOver (guest: Guest, table: Map<string, ImportFunction | o
     const { size, mode, isFile } = look.about(entry)
     const times = { atimNs: SHIPPED_NS, mtimNs: SHIPPED_NS, ctimNs: SHIPPED_NS }
     const ino = look.inode(entry, inodeFor)
-    return isFile ? { dev: FILES_DEVICE, ino, filetype: Filetypes.REGULAR_FILE, nlink: 1n, size: BigInt(size), ...times, mode } : { dev: FILES_DEVICE, ino, filetype: Filetypes.DIRECTORY, size: 0n, ...times }
+    return isFile ? { dev: FILES_DEVICE, ino, filetype: Filetypes.REGULAR_FILE, nlink: 1n, size: BigInt(size), ...times, mode, uid: 0 } : { dev: FILES_DEVICE, ino, filetype: Filetypes.DIRECTORY, size: 0n, ...times }
   }
   const pointer = (value: bigint): number => Number(BigInt.asUintN(32, value))
   /** The answer to a look at `path`, which `given` makes of what is there; undefined where the kernel has to say. */
@@ -76,8 +76,9 @@ export function shippedOver (guest: Guest, table: Map<string, ImportFunction | o
         if ((wanted & ~7) !== 0 || (number === CALL.FACCESSAT2 && (d & ~1n) !== 0n)) return undefined
         return answered(path, (entry) => {
           const { isFile, mode } = look.about(entry)
-          // What is asked of a write to them has an errno of its own.
-          return (wanted & MAY_WRITE) !== 0 ? undefined : isFile && (wanted & ~(mode >> 6)) !== 0 ? -BigInt(E.ACCES) : 0n
+          if (isFile) return (wanted & ~mode) !== 0 ? -BigInt(E.ACCES) : 0n
+          // The folder is the program's own, which may have set a mode.
+          return (wanted & MAY_WRITE) !== 0 ? undefined : 0n
         })
       }
       // (path, buffer, room): how many bytes the file has, which are in the buffer where it has room for all of them.
@@ -85,7 +86,7 @@ export function shippedOver (guest: Guest, table: Map<string, ImportFunction | o
         const entry = lookAt(pointer(a))
         if (entry === NOTHING) return -BigInt(E.NOENT)
         const about = entry === UNKNOWN ? undefined : look.about(entry)
-        const file = about?.isFile === true && (about.mode & 0o400) !== 0 ? files?.[about.block] : undefined
+        const file = about?.isFile === true && (about.mode & 0o004) !== 0 ? files?.[about.block] : undefined
         if (about === undefined || file === undefined) return -BigInt(E.AGAIN)
         const [to, room] = [pointer(path), pointer(c)]
         if (about.size <= room && to !== 0) memory.bytes(to, about.size).set(file.subarray(about.from, about.from + about.size))

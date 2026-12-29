@@ -81,9 +81,11 @@ function lookForWait (kernel: Kernel, process: Process, early: Early): void {
   }, LOOK_MS)
 }
 
-/** The threads a child runs on: its own, or the one its parent lends it. */
+/** The threads a child runs on: its own, or the one its parent lends it, which that may have borrowed itself. */
 function threadsOf (process: Process): Thread[] {
-  const lent = [...process.parent?.threads.values() ?? []].filter((thread) => thread.borrowed === process)
+  let owner = process.parent
+  while (owner !== undefined && owner.threads.size === 0) owner = owner.parent
+  const lent = [...owner?.threads.values() ?? []].filter((thread) => thread.borrowed === process)
   return [...process.threads.values(), ...lent]
 }
 

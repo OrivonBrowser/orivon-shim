@@ -47,7 +47,7 @@ describe('the cost of a statement, in synchronous file calls', () => {
     fs.calls.length = 0
     db.prepare(INSERT).run('n', '#c', 999, 'message', 'hello')
     // The lock: the writers' mutex taken and given back by a rename each, the readers' marks listed, the rest on the state and mark handles.
-    expect(tally(fs.calls)).toEqual({ read: 6, rename: 2, open: 1, write: 10, readdir: 1, sync: 3, close: 1, rm: 1 })
+    expect(tally(fs.calls)).toEqual({ read: 4, rename: 2, open: 1, write: 10, readdir: 1, sync: 3, close: 1, rm: 1 })
     expect(byPath(fs.calls)).toBe(5)
     db.close()
   })
@@ -72,7 +72,7 @@ describe('the cost of a statement, in synchronous file calls', () => {
     const select = db.prepare('select msg from messages where network = ? and channel = ? and time = ?')
     fs.calls.length = 0
     db.prepare(INSERT).run('n', '#c', 999, 'message', 'hello')
-    expect(tally(fs.calls)).toEqual({ write: 7, read: 3, rename: 2, sync: 1 })
+    expect(tally(fs.calls)).toEqual({ write: 7, read: 2, rename: 2, sync: 1 })
     // The writers' mutex taken and given back.
     expect(byPath(fs.calls)).toBe(2)
     select.get('n', '#c', 150)

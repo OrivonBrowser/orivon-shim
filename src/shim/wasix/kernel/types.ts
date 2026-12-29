@@ -20,6 +20,7 @@ import type { PageSocket } from './sockets/page-protocol.js'
 import type { NetNews } from './sockets/server-news.js'
 import type { SignalInfo } from './signal-state.js'
 import type { Brought } from './vfs/made/brought.js'
+import type { Origin } from './vfs/made/opened.js'
 import type { Machine } from './vfs/made/machine.js'
 
 // ---- What a call may wait for ------------------------------------------------------------------------------------
@@ -134,6 +135,8 @@ export interface DescriptorTable {
   /** What the program's threads read by themselves; not handed on to copies of the table (shared-reads.ts): `tellIn` sets it. */
   reads?: SharedReads | undefined
   tellIn (reads: SharedReads): void
+  /** Has the program's threads read the open files of `node` by themselves, now that there is a copy of it (vfs/thread-copies.ts). */
+  shareAll (node: object): void
   /** RLIMIT_NOFILE's soft value: the first number that may not be opened. */
   limit: number
   /** Closes every descriptor for good: what is added afterwards is released and fails with `Gone`. */
@@ -153,8 +156,10 @@ export interface Program {
   readonly info: ModuleInfo
   /** The module's own bytes: a library loader and a signature reader go back to them. */
   readonly bytes: Uint8Array
-  /** Where `path` leads when a link is on its way: what `/proc/self/exe` names and `$ORIGIN` is taken from, as on Linux. */
-  readonly exe?: string
+  /** Their digest: a thread that has compiled a library does not ask for its bytes again. */
+  readonly contents?: string | undefined
+  /** The file at `path`, links followed: what `/proc/self/exe` leads to and `$ORIGIN` is taken from, as on Linux (vfs/started-from.ts). */
+  readonly origin?: Origin
   /** A script's path, where this is its interpreter: the process goes by the script's name. */
   readonly script?: string
 }
@@ -316,16 +321,23 @@ export interface KernelOptions {
   /** One of the files this package carries (programs/packaged.ts), compressed as it is or not, or undefined where the site does not serve it. */
   readonly packagedFile?: ((file: string) => Promise<Uint8Array | undefined>) | undefined
   readonly input: InputSource
+  /** Hands the site a piece of what the programs write, a buffer of its own; done once the site has taken it. */
   readonly output: Sink
   readonly errors: Sink
+  /** Hears that no program holds descriptor 1's or 2's stream any more: nothing comes after. Never of a terminal. */
+  readonly outputEnded?: ((stream: 'stdout' | 'stderr') => void) | undefined
+  /** Hears that no program holds descriptor 0's stream any more: what the site still sends nobody reads. Never of a terminal. */
+  readonly inputEnded?: (() => void) | undefined
   /** Set when the site shows the program in a terminal: descriptors 0, 1 and 2 are then that terminal. */
   readonly terminal: TerminalSize | undefined
   /** Hears of the changes made to the site's files outside this family, by path below the root; returns what stops it. */
-  readonly watch?: ((listener: (path: string, kind: 'rename' | 'change') => void) => () => void) | undefined
+  readonly watch?: ((listener: (path: string, kind: 'rename' | 'change' | 'attrib') => void) => () => void) | undefined
   /** The processors the page says there are; `navigator.hardwareConcurrency` where not given. */
   readonly processors?: number
   /** What the computer is, where not to be read from the page. */
   readonly machine?: Partial<Machine>
+  /** When the computer is taken to have started, in ms since the epoch: a second before the kernel where not given. */
+  readonly started?: number | undefined
   /** The number the site knows the program by. */
   readonly pid: number
   /** The number of the page or child that started it, which its `getppid` answers. */
@@ -350,6 +362,8 @@ export interface KernelOptions {
   readonly writeBackMs?: number
   /** Hears each call a thread makes, with its arguments and what it answered: for finding out what a program did. */
   readonly trace?: (line: string) => void
+  /** Takes the report of a stalled family (`ORIVON_WASIX_STALL`); the console without it. */
+  readonly stalled?: ((report: string) => void) | undefined
   /** Hears the name of each call a thread makes, by its number where Linux has one: for finding out what a program's time went on. */
   readonly counted?: (name: string) => void
 }
@@ -385,7 +399,17 @@ export interface Kernel {
   /** Starts a process. Past the most a family may have, fails with AGAIN. */
   startProcess (start: NewProcess): Process
   /** What `make` returns, tried again after ended programs' memories are collected where it throws. */
-  withMemory<T> (make: () => T): Promise<T>
+  withMemory (make: () => WebAssembly.Memory, pages: number): Promise<WebAssembly.Memory>
+  /**
+   * Whether the family waits for what only the browser can do, a thread but `but` of it: a Worker that has yet to run its thread, or
+   * an answer of the site's. `progress` changes when some of it is done.
+   */
+  owed (but: Thread): boolean
+  /** Held while threads wait for some milliseconds at a time. */
+  readonly fineClock: { hold: () => void }
+  readonly progress: Waitable
+  /** Whether the page is about to have room it has not now: Workers of programs that ended are not gone yet. */
+  readonly roomSoon: boolean
   /** Starts a thread of a process. Past the most a family may have, fails with AGAIN. */
   startThread (process: Process, entry: Entry): Thread
   /** Ends one thread; the last one to end takes the process with it, with code 0. */

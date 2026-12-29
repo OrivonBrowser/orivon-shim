@@ -116,8 +116,8 @@ describe('finding a program', () => {
 
     const open = async (path: string, rights: bigint, oflags = 0) => await openPath(vfs, call, { base: '/', path, follow: true, oflags, rights, fdflags: 0 })
     expect(await (await open('/bin/sh', 2n)).read(call, 100)).toEqual(WASM)
-    // The site's files are read and never written through a program.
-    expect(await errno(open('/bin/sh', 64n))).toBe(E.ROFS)
+    // The site's files are root's to a program: read, and never written through it.
+    expect(await errno(open('/bin/sh', 64n))).toBe(E.ACCES)
     expect(await errno(open('/bin/sh', 2n, 1 | 4))).toBe(E.EXIST)
   })
 

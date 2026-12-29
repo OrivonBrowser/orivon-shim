@@ -38,7 +38,7 @@ that host, one real Worker per child, relaying between the Worker's ordinary `./
 traffic and the page's own dedicated port for that child (`host-protocol.ts`'s
 `ToHostChild`/`StartChildMessage` -- a different, extra hop in front of the same
 `ToWorker`/`FromWorker` protocol, not a replacement for it). The host runs in a session partition of its own, so the page and
-the child carry the app's channels for each other over that relay (`origin-link.ts`, [`../origin-channel.ts`](../origin-channel.ts)). `../child-process/host-client.ts` is
+the child carry the app's channels for each other over that relay (`origin-link.ts`, [`../origin-channel.ts`](../origin-channel.ts)). The locks of files a program of the page's own partition takes are held in the host's too (`far-locks.ts`). `../child-process/host-client.ts` is
 the page's own half: the connection handshake and the remote-Worker adapter that lets
 `launchChild()` route through a host exactly as it would start a local Worker. A spawn's own
 program (`../child-process/program.ts`'s `loadProgram`) is loaded by the host itself, never

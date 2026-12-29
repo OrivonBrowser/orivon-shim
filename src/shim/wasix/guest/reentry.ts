@@ -15,6 +15,8 @@ export interface HandlerFrame {
   result: number | bigint | undefined
   /** Set where the import had yet to do its work when its handlers unwound: it is made again after them. */
   again?: boolean
+  /** Set where a handler with SA_RESTART leaves the import waiting on: what the C library's count of the other handlers was. */
+  goesOn?: number | null
   /** Set for a `call_dynamic`, which is made again and not a handler: the stack pointer it gives back after its call. */
   readonly through?: number
 }
@@ -26,6 +28,16 @@ export interface Borrowed {
   readonly handlers: readonly HandlerFrame[]
   readonly pidAt: number
   readonly pid: number
+  /** As a snapshot's. */
+  readonly loop: number
+  /** Where the parent is itself a vfork's child: the vfork that made it. */
+  readonly outer: Borrowed | undefined
+}
+
+/** A handler entered from a loop that only computes: which such entry it is, from 1, and its signal. */
+export interface LoopEntry {
+  readonly id: number
+  readonly signal: number
 }
 
 export interface StackState {
@@ -36,8 +48,14 @@ export interface StackState {
   busy: boolean
   /** Above zero while signal handlers run: they were entered from JavaScript, so their stack cannot suspend. */
   inHandlers: number
-  /** Above zero while handlers run at a loop: a fork or setjmp there has no frames to come back to. */
-  preempted: number
+  /** The handlers now running that were entered from a loop, the innermost last (local/preempt.ts). */
+  loops: LoopEntry[]
+  /** How many there have been: an entry's number is not used again. */
+  loopsMade: number
+  /** Where the stack that is being moved ends: a LoopEntry's number, or 0 for the thread's entry. */
+  bottom: number
+  /** In a child forked by such a handler: the handler, which runs with nothing below it until it jumps out. */
+  alone: LoopEntry | undefined
   /** What the import that the rewind lands on answers. */
   answer: bigint
   snapshots: Snapshots
@@ -51,7 +69,7 @@ const states = new WeakMap<Guest, StackState>()
 export function stackState (guest: Guest): StackState {
   let state = states.get(guest)
   if (state === undefined) {
-    state = { handlers: [], deferred: [], busy: false, inHandlers: 0, preempted: 0, answer: 0n, snapshots: new Snapshots(), borrowed: undefined, passing: undefined }
+    state = { handlers: [], deferred: [], busy: false, inHandlers: 0, loops: [], loopsMade: 0, bottom: 0, alone: undefined, answer: 0n, snapshots: new Snapshots(), borrowed: undefined, passing: undefined }
     states.set(guest, state)
   }
   return state
@@ -118,7 +136,11 @@ export function reentrant (guest: Guest, fn: ImportFunction): ImportFunction {
         result = call(...args)
       } else {
         deliverSignals(guest, frame.signals)
-        result = frame.again === true && !unwinding(guest) ? call(...args) : frame.result
+        // Unwound once more: what is still to do goes with the frame that takes this one's place.
+        const next = unwinding(guest) ? state.handlers.at(-1) : undefined
+        if (next !== undefined && next !== frame) Object.assign(next, frame.again === undefined ? {} : { again: frame.again }, frame.goesOn === undefined ? {} : { goesOn: frame.goesOn })
+        const waitsOn = frame.again === true || (frame.goesOn !== undefined && !unwinding(guest) && guest.goesOn?.(frame.goesOn) === true)
+        result = waitsOn && !unwinding(guest) ? call(...args) : frame.result
       }
     } else {
       result = call(...args)

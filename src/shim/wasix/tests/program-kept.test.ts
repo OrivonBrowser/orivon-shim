@@ -16,22 +16,25 @@ const dash = new Uint8Array(gunzipSync(readFileSync(new URL('../programs/dash.wa
 
 it('a program is read once for as long as one of its processes runs, and again once it was written', async () => {
   const counted = countFs()
+  // A program that runs is not written over, as on Linux: another file takes its name.
   // The first waits while the others start, so that one of the family holds the program. A file written within the last seconds is read each time.
   const script = `sleep 3
 ./again -c 'while [ ! -e done ]; do sleep 0.1; done' &
 sleep 0.5; echo reads-from-here
 ./again -c 'echo one'; ./again -c 'echo two'; ./again -c 'echo three'
 echo reads-to-here
-cat other > again; ./again x
+cat other > again; rm again; cat other > again; chmod +x again; ./again x
 cat dash > again; ./again -c 'echo dash again'
 echo > done; wait`
   const marks: number[] = []
   let said = ''
+  let refused = ''
   await runProgram(dash, {
     guestSource,
     args: ['sh', '-c', script],
     files: { again: dash, dash, other: fixture('linux-exe-link') },
     over: counted.over,
+    stderr: (data) => { refused += new TextDecoder().decode(data) },
     stdout: (data) => {
       const text = new TextDecoder().decode(data)
       said += text
@@ -39,5 +42,6 @@ echo > done; wait`
     }
   })
   expect(said).toBe('reads-from-here\none\ntwo\nthree\nreads-to-here\nexe: file\nname: file\ndash again\n')
+  expect(refused).toContain('again')
   expect(marks).toEqual([1, 1])
 }, 60_000)

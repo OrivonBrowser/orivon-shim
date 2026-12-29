@@ -19,13 +19,13 @@ import { originChannel, type OriginChannel } from '../origin-channel.js'
 import { NOTICES } from '../worker/sync-channel.js'
 import { forgetKinds, rememberKind } from './kind-cache.js'
 import { forgetRoot, markRoot } from './root-index.js'
-import { isShimFolder } from './shim-folders.js'
+import { isShimFolder, isUnnamed } from './shim-folders.js'
 import { hardNames } from './store-keys.js'
 import type { FileRecord } from './link-store.js'
 
 export type WatchKind = 'rename' | 'change'
 /** `others` are the file's other names (link()): a watcher of one of them hears the change too, a folder's watcher only of `path`. */
-export type NoticeListener = (path: string, kind: WatchKind, others?: readonly string[], family?: boolean) => void
+export type NoticeListener = (path: string, kind: WatchKind, others?: readonly string[], family?: boolean, quiet?: boolean) => void
 
 /**
  * A change to the store (link-store.ts) as another realm hears of it: that links changed, with the state they are now in
@@ -34,14 +34,17 @@ export type NoticeListener = (path: string, kind: WatchKind, others?: readonly s
 export type StoreChange =
   | { readonly kind: 'links', readonly gen: string, readonly seq: number, readonly hard: boolean, readonly at: number, readonly names: readonly string[] }
   | { readonly kind: 'record', readonly path: string, readonly record: FileRecord | null }
+  /** A realm waits for the store's token: who holds it between two changes gives it back. */
+  | { readonly kind: 'wanted' }
 
 type Message =
-  | { readonly t: 'fs', readonly path: string, readonly kind: WatchKind, readonly others?: readonly string[] }
+  /** `quiet`: what is remembered of `path` is old. A watcher hears nothing of it: a notice of the name itself follows. */
+  | { readonly t: 'fs', readonly path: string, readonly kind: WatchKind, readonly others?: readonly string[], readonly quiet?: true }
   | { readonly t: 'hello' }
   | { readonly t: 'watching', readonly from: string, readonly count: number }
-  | { readonly t: 'store', readonly change: StoreChange }
+  | { readonly t: 'store', readonly change: StoreChange, readonly from: string }
 
-const contextId = Math.random().toString(36).slice(2)
+export const contextId = Math.random().toString(36).slice(2)
 /** How often a context holding watchers repeats its count. */
 const HEARTBEAT_MS = 10_000
 /** A count older than this, unrepeated, no longer counts: two beats may be lost before it lapses. */
@@ -51,15 +54,23 @@ const ANSWER_MS = 200
 /** After opening its channel a context posts every notice: a watcher it has not heard of repeats itself within one beat. */
 const SETTLE_MS = HEARTBEAT_MS + 1_000
 
-/** Each listener, and whether it hears what this context itself changed. */
-const local = new Map<NoticeListener, boolean>()
+interface Hears {
+  /** What this context itself changed. */
+  readonly own: boolean
+  /** The quiet notices too. */
+  readonly quiet: boolean
+}
+
+const local = new Map<NoticeListener, Hears>()
 const storeListeners = new Set<(change: StoreChange) => void>()
 const remote = new Map<string, { readonly count: number, readonly at: number }>()
 let channel: OriginChannel<Message> | undefined
 let attempted = false
 let openedAt = 0
-/** When another context last told of a change. */
-let heardAt = -Infinity
+/** When each other context last told of a change to the store, and under '' when any told of a change to a file. */
+const heard = new Map<string, number>()
+/** The context that changes the store for this one, a Worker. */
+let server: string | undefined
 let beat: unknown
 
 /** A path in the form every announcement and watcher shares: no leading `./` or `/`, no trailing `/`, `''` for the app's root. */
@@ -79,9 +90,9 @@ export function byFamily<T> (run: () => T): T {
   }
 }
 
-function dispatch (path: string, kind: WatchKind, others: readonly string[] | undefined, own: boolean): void {
+function dispatch (path: string, kind: WatchKind, others: readonly string[] | undefined, own: boolean, quiet = false): void {
   const family = own && announcingFamily
-  for (const [listener, hearsOwn] of [...local]) if (hearsOwn || !own) queueFromEventLoop(() => { if (local.has(listener)) listener(path, kind, others, family) })
+  for (const [listener, hears] of [...local]) if ((hears.own || !own) && (hears.quiet || !quiet)) queueFromEventLoop(() => { if (local.has(listener)) listener(path, kind, others, family, quiet) })
 }
 
 function tellCount (): void {
@@ -107,14 +118,23 @@ function remoteWatching (): boolean {
   return watching
 }
 
+function hear (from: string): void {
+  const now = Date.now()
+  for (const [each, at] of heard) if (now - at > LAPSE_MS) heard.delete(each)
+  heard.set(from, now)
+}
+
+/** `context` makes this Worker's changes to the store. What it tells of them is this Worker's own; whoever else has it make one tells of the files it changed. */
+export function servedBy (context: string): void { server = context }
+
 function open (): OriginChannel<Message> | undefined {
   if (attempted) return channel
   attempted = true
   if (typeof BroadcastChannel === 'undefined') return undefined
   const opened = originChannel<Message>(NOTICES)
   opened.onmessage = ({ data: message }) => {
-    if (message.t === 'fs' || message.t === 'store') heardAt = Date.now()
-    if (message.t === 'fs') dispatch(message.path, message.kind, message.others, false)
+    if (message.t === 'fs' || message.t === 'store') hear(message.t === 'store' ? message.from : '')
+    if (message.t === 'fs') dispatch(message.path, message.kind, message.others, false, message.quiet === true)
     else if (message.t === 'store') { for (const listener of storeListeners) listener(message.change) }
     else if (message.t === 'hello') { if (local.size > 0) tellCount() }
     else if (message.count === 0) remote.delete(message.from)
@@ -126,9 +146,9 @@ function open (): OriginChannel<Message> | undefined {
   return opened
 }
 
-function listen (listener: NoticeListener, hearsOwn: boolean): () => void {
+function listen (listener: NoticeListener, hears: Hears): () => void {
   open()
-  local.set(listener, hearsOwn)
+  local.set(listener, hears)
   tellCount()
   return () => {
     local.delete(listener)
@@ -138,12 +158,31 @@ function listen (listener: NoticeListener, hearsOwn: boolean): () => void {
 
 /** Registers `listener` for every announcement, this context's and others'. Returns the function that removes it. */
 export function subscribe (listener: NoticeListener): () => void {
-  return listen(listener, true)
+  return listen(listener, { own: true, quiet: false })
 }
 
-/** As `subscribe`, without what this context changed: for a program's kernel, which tells its own changes to its watchers. */
-export function subscribeToOthers (listener: NoticeListener): () => void {
-  return listen(listener, false)
+/** As `subscribe`, for who remembers what files there are: the quiet notices too. */
+export function subscribeToRemember (listener: NoticeListener): () => void {
+  return listen(listener, { own: true, quiet: true })
+}
+
+/** As `subscribeToRemember`, without what this context changed, and with a file's other names: for what is kept of a file's bytes (wasix/kernel/vfs/thread-copies.ts). */
+export function subscribeToOthersBytes (listener: NoticeListener): () => void {
+  return listen(listener, { own: false, quiet: true })
+}
+
+/**
+ * As `subscribe`, without what this context changed: for a program's kernel, which tells its own changes to its watchers. `attrib` is a mode, a date or
+ * an attribute that is kept beside the file.
+ */
+export function subscribeToOthers (listener: (path: string, kind: WatchKind | 'attrib') => void): () => void {
+  const stop = listen((path, kind) => { listener(path, kind) }, { own: false, quiet: false })
+  const kept = (change: StoreChange): void => { if (change.kind === 'record' && change.record !== null) queueFromEventLoop(() => { if (storeListeners.has(kept)) listener(normalizeNoticePath(change.path), 'attrib') }) }
+  storeListeners.add(kept)
+  return () => {
+    storeListeners.delete(kept)
+    stop()
+  }
 }
 
 /** Opens the channel, so that what another realm changes in the store from now on is heard. */
@@ -155,15 +194,15 @@ export function onStore (listener: (change: StoreChange) => void): void {
   storeListeners.add(listener)
 }
 
-const madeAround = new Set<() => void>()
+const madeAround = new Set<(paths?: readonly string[]) => void>()
 
-/** A change that did not go through this realm's own orivon.fs: another realm made it, or the blocking twin did. */
-export function onMadeElsewhere (listener: () => void): void {
+/** A change that did not go through this realm's own orivon.fs: another realm made it, or the blocking twin did. `paths` are what it touched, where that is known. */
+export function onMadeElsewhere (listener: (paths?: readonly string[]) => void): void {
   madeAround.add(listener)
 }
 
-export function madeElsewhere (): void {
-  for (const listener of madeAround) listener()
+export function madeElsewhere (paths?: readonly string[]): void {
+  for (const listener of madeAround) listener(paths)
 }
 
 const doubters = new Set<() => void>()
@@ -179,7 +218,7 @@ export function doubtState (): void {
 
 /** Tells every other realm of a change to the store, whether or not one watches. */
 export function announceStore (change: StoreChange): void {
-  open()?.postMessage({ t: 'store', change } satisfies Message)
+  open()?.postMessage({ t: 'store', change, from: contextId } satisfies Message)
 }
 
 /** True when some context is known to be watching, or may still say so, so a creating write is worth an existence check. */
@@ -191,7 +230,8 @@ export function watchersExist (): boolean {
 /** Whether another context of the app may be changing files: one that watches them, as every program's kernel does, or that spoke of a change lately. */
 export function othersExist (): boolean {
   if (channel === undefined) return false
-  return remoteWatching() || Date.now() - heardAt < LAPSE_MS || Date.now() - openedAt < ANSWER_MS
+  const now = Date.now()
+  return remoteWatching() || [...heard].some(([from, at]) => from !== server && now - at < LAPSE_MS) || now - openedAt < ANSWER_MS
 }
 
 function tell (path: string, kind: WatchKind, others?: readonly string[]): void {
@@ -201,10 +241,13 @@ function tell (path: string, kind: WatchKind, others?: readonly string[]): void 
   if (opened !== undefined && (Date.now() - openedAt < SETTLE_MS || remoteWatching())) opened.postMessage({ t: 'fs', path, kind, ...(others === undefined ? {} : { others }) } satisfies Message)
 }
 
-/** A change this context made that its own listeners know of already, as a program's kernel does (wasix/kernel/vfs/remember.ts). */
-export function tellOthers (path: string): void {
+/**
+ * A change this context made that its own listeners know of already, as a program's kernel does (wasix/kernel/vfs/remember.ts). `quiet` where the name came
+ * or went, which `announce` tells next: a watcher would take this for new content of a file it has not heard of.
+ */
+export function tellOthers (path: string, quiet = false): void {
   const opened = open()
-  if (opened !== undefined && (Date.now() - openedAt < SETTLE_MS || remoteWatching())) opened.postMessage({ t: 'fs', path: normalizeNoticePath(path), kind: 'change' } satisfies Message)
+  if (opened !== undefined && (Date.now() - openedAt < SETTLE_MS || remoteWatching())) opened.postMessage({ t: 'fs', path: normalizeNoticePath(path), kind: 'change', ...(quiet ? { quiet } : {}) } satisfies Message)
 }
 
 /**
@@ -226,6 +269,7 @@ export function announce (path: string, kind: WatchKind, gone = false, used?: st
     forgetRoot(normalized)
     forgetKinds(normalized)
   } else markRoot(normalized)
+  if (isUnnamed(normalized)) return
   tell(normalized, kind)
 }
 

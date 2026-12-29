@@ -24,10 +24,13 @@ class Served implements EventOpener {
   #state: DeviceState | undefined
   readonly #open = new Set<DeviceReader>()
 
-  constructor (readonly device: PageDevice, private readonly memory: MemoryFs, private readonly vfs: Vfs) {
+  constructor (readonly device: PageDevice, private readonly memory: MemoryFs, private readonly vfs: Vfs, private readonly started: number) {
     device.port.onmessage = ({ data }: MessageEvent<ToDevice>) => { arrived(); this.#hear(data) }
     if (device.describe !== undefined) this.#add(device.describe)
   }
+
+  /** What a program's steady clock reads now. */
+  steadyMs (): number { return performance.timeOrigin + performance.now() - this.started }
 
   tell (message: FromDevice): void {
     this.device.port.postMessage(message)
@@ -91,10 +94,10 @@ class Served implements EventOpener {
   }
 }
 
-export function servePageDevices (vfs: Vfs, devices: readonly PageDevice[]): void {
+export function servePageDevices (vfs: Vfs, devices: readonly PageDevice[], started: number): void {
   mountInMemory(INPUT_FOLDER)
   const memory = vfs.memory({ mount: INPUT_FOLDER })
   // As Linux's: root's, and nobody else makes names in it.
   memory.root.mode = 0o755
-  for (const device of devices) new Served(device, memory, vfs)
+  for (const device of devices) new Served(device, memory, vfs, started)
 }

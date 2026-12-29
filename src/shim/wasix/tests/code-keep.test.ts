@@ -3,30 +3,23 @@
 // the program against the same thing done by the C compiler's code, which prints "ok"; what is refused is the host's own.
 
 import esbuild from 'esbuild'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { fixture } from './support/fixture.js'
 import { buildGuest } from './support/guest-bundle.mjs'
 import { runProgram, type RunResult } from './support/run-program.js'
 
-const folder = mkdtempSync(join(tmpdir(), 'orivon-code-keep-'))
-const said = join(folder, 'console')
 let guestSource = ''
-beforeAll(async () => {
-  // What a guest prints on its console goes to a file, for the lines that say why code was refused.
-  guestSource = `console.warn = (line) => { require('node:fs').appendFileSync(${JSON.stringify(said)}, line + '\\n') }\n${await buildGuest(esbuild) as string}`
-}, 30_000)
-afterAll(() => { rmSync(folder, { recursive: true, force: true }) })
+beforeAll(async () => { guestSource = await buildGuest(esbuild) as string }, 30_000)
 
 const BUILDS = ['exceptions', 'asyncify', 'dynamic'] as const
 type Build = typeof BUILDS[number]
 
 async function run (build: Build, part: string, env: readonly string[] = []): Promise<RunResult & { lines: string[] }> {
-  writeFileSync(said, '')
+  const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
   const result = await runProgram(fixture('code-keep', build), { guestSource, args: ['code-keep', part], env })
-  return { ...result, lines: readFileSync(said, 'utf8').split('\n').filter((line) => line !== '') }
+  const lines = warned.mock.calls.map(([line]) => String(line))
+  warned.mockRestore()
+  return { ...result, lines }
 }
 const ended = { code: 0, signal: null, stderr: '' }
 const text = (...lines: string[]): string => `${lines.join('\n')}\n`

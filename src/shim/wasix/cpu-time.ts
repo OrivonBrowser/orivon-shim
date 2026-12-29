@@ -67,6 +67,12 @@ export class CpuTimes {
     this.#words[this.#at(slot, Field.Blocked)] = (this.#words[this.#at(slot, Field.Blocked)] as number) + Math.max(0, now - since)
   }
 
+  /** For how long the thread has been blocked, in milliseconds; 0 while it runs. */
+  blockedFor (slot: number, now = sharedNow()): number {
+    const since = this.#words[this.#at(slot, Field.Since)] as number
+    return since === 0 ? 0 : Math.max(0, now - since)
+  }
+
   /** What one thread has used, in milliseconds. */
   thread (slot: number, now = sharedNow()): number {
     const start = this.#words[this.#at(slot, Field.Start)] as number

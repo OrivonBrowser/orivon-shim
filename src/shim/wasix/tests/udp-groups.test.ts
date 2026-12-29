@@ -1,7 +1,7 @@
 // What the sockets of a family ask of the one socket outside for groups and broadcasts: each group joined once
 // however many hold it, left with the last, and what goes to many sent once and heard inside by every member.
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Datagram, SendRefusal } from '../../../contracts/handles.js'
 import type { SocketNet, IpAddress } from '../../wasi-p2/addresses.js'
 import { E } from '../kernel/errno.js'
@@ -182,6 +182,24 @@ describe('a multicast group', () => {
     expect(await errno()).toBe(next)
     await turn()
     expect(sent).toHaveLength(next === undefined ? 2 : 1)
+  })
+
+  it('sends again to a destination that was refused a while ago, which the person may have allowed since', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const { net, sent, refuse } = fake()
+      const socket = await bound(new FamilyNet(net))
+      const send = async (): Promise<void> => { await socket.send(call, new Uint8Array(1), { to: { address: GROUP, port: 5353 } }) }
+      await send()
+      await turn()
+      refuse('denied')
+      await turn()
+      await expect(send()).rejects.toMatchObject({ errno: E.ACCES })
+      vi.setSystemTime(Date.now() + 1000)
+      await send()
+      await turn()
+      expect(sent).toHaveLength(2)
+    } finally { vi.useRealTimers() }
   })
 
   it('goes out as before in a browser that chooses no card', async () => {

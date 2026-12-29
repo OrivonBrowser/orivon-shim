@@ -17,6 +17,7 @@ const RESOLVE = hook([0x60, 2, 0x7f, 0x7f, 1, 0x7f])
 interface Lines { readonly types: FunctionType[], readonly pairs: number[], readonly typed?: FunctionType[] }
 
 interface Armed {
+  readonly instance: WebAssembly.Instance
   readonly forget: () => void
   /** The type the module knows the function in a slot by, if it knows it. */
   readonly typeOf: (slot: number) => FunctionType | undefined
@@ -24,6 +25,12 @@ interface Armed {
 
 const armed = new WeakMap<WebAssembly.Table, Armed[]>()
 const told = new Set<string>()
+/** What brings this thread's table level with the other threads', by the table. */
+const levels = new WeakMap<WebAssembly.Table, () => void>()
+
+export function levelledBy (table: WebAssembly.Table | undefined, level: () => void): void {
+  if (table !== undefined) levels.set(table, level)
+}
 
 function once (line: string): void {
   if (told.has(line)) return
@@ -32,15 +39,26 @@ function once (line: string): void {
 }
 
 const vectors = (type: FunctionType): boolean => type.parameters.includes('v128') || type.results.includes('v128')
+const NUMBERS = new Set(['i32', 'i64', 'f32', 'f64'])
+const convertible = (has: FunctionType, wants: FunctionType): boolean => !(mismatched(has, wants) && (vectors(has) || vectors(wants))) &&
+  [...has.parameters, ...wants.parameters, ...has.results, ...wants.results].every((kind) => kind === 'v128' || NUMBERS.has(kind)) && has.results.length < 2 && wants.results.length < 2
 const spelled = (type: FunctionType): string => `(${type.parameters.join(', ')}) -> ${type.results[0] ?? 'void'}`
+
+/** A function that calls `callee`, which has the type `has`, as `wants`; undefined where a value has no form in the other. */
+export function convertedCall (wasm: typeof WebAssembly, callee: Function, has: FunctionType, wants: FunctionType): Function | undefined {
+  if (!convertible(has, wants)) return undefined
+  const module = new wasm.Module(adapterModule(wants, has) as Uint8Array<ArrayBuffer>)
+  return new wasm.Instance(module, { env: { f: callee as () => void } }).exports['a'] as Function
+}
 
 /** What `resolve` of one module instance answers: a slot of its `adapters` whose function makes the call, or -1. */
 function resolver (wasm: typeof WebAssembly, table: WebAssembly.Table, adapters: WebAssembly.Table, lines: () => Lines): (slot: number, wanted: number) => number {
-  const made = new Map<unknown, Map<number, number>>()
+  const made = new WeakMap<object, Map<number, number>>()
+  const holds = (slot: number): object | null => slot >>> 0 >= table.length ? null : table.get(slot >>> 0) as object | null
   return (slot, wanted) => {
-    if (slot >>> 0 >= table.length) return -1
-    const callee = table.get(slot) as unknown
-    if (callee === null) return -1
+    const callee = holds(slot)
+    // The call looks at the slot again once this thread has done what the others did.
+    if (callee === null) { levels.get(table)?.(); return -1 }
     let kept = made.get(callee)
     if (kept === undefined) made.set(callee, kept = new Map())
     const found = kept.get(wanted)
@@ -51,13 +69,14 @@ function resolver (wasm: typeof WebAssembly, table: WebAssembly.Table, adapters:
     for (const each of armed.get(table) ?? []) if ((has = each.typeOf(slot)) !== undefined) break
     let answer = -1
     if (has === undefined) once(`a function of a type no module of the program names was called as ${spelled(wants)}`)
-    else if (mismatched(has, wants) && (vectors(has) || vectors(wants))) once(`a function of type ${spelled(has)} was called as ${spelled(wants)}: a v128 is not converted`)
     else {
-      const module = new wasm.Module(adapterModule(wants, has) as Uint8Array<ArrayBuffer>)
-      const adapter = new wasm.Instance(module, { env: { f: callee as () => void } }).exports['a'] as unknown as null
-      answer = adapters.grow(1)
-      adapters.set(answer, adapter)
-      if (worthSaying(has, wants)) once(castLine(has, wants))
+      const adapter = convertedCall(wasm, callee as Function, has, wants)
+      if (adapter === undefined) once(`a function of type ${spelled(has)} was called as ${spelled(wants)}: a v128 is not converted`)
+      else {
+        answer = adapters.grow(1)
+        adapters.set(answer, adapter as unknown as null)
+        if (worthSaying(has, wants)) once(castLine(has, wants))
+      }
     }
     kept.set(wanted, answer)
     return answer
@@ -76,7 +95,7 @@ export function armCasts (wasm: typeof WebAssembly, module: WebAssembly.Module, 
     // A program an earlier version made ready ahead has one hook, and says no slot's type.
     const typeOfSlot = instance.exports[CASTS_TYPE_OF] as ((slot: number) => number) | undefined
     const all = armed.get(table) ?? []
-    all.push({ forget, typeOf: (slot) => typeOfSlot === undefined ? undefined : lines().typed?.[typeOfSlot(slot)] })
+    all.push({ instance, forget, typeOf: (slot) => typeOfSlot === undefined ? undefined : lines().typed?.[typeOfSlot(slot)] })
     armed.set(table, all)
   }
   if (table !== undefined && hooks.length > 1) {
@@ -88,6 +107,14 @@ export function armCasts (wasm: typeof WebAssembly, module: WebAssembly.Module, 
     once(castLine(types[pairs[2 * at] as number] as FunctionType, types[pairs[2 * at + 1] as number] as FunctionType))
   }
   hooks.set(0, new wasm.Instance(new wasm.Module(SAY), { env: { f: say } }).exports['f'] as unknown as null)
+}
+
+/** For a library that goes: the slots it had may get functions of other types. */
+export function disarmCasts (instance: WebAssembly.Instance, table: WebAssembly.Table): void {
+  const all = armed.get(table)
+  const at = all?.findIndex((each) => each.instance === instance) ?? -1
+  if (at >= 0) all?.splice(at, 1)
+  forgetCasts(table)
 }
 
 export function forgetCasts (table: WebAssembly.Table): void {

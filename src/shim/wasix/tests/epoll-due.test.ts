@@ -62,6 +62,31 @@ describe('an epoll over many connections', () => {
     expect(new Set(told.slice(0, 3)).size).toBe(3)
   })
 
+  it('tells first of what was ready first, also of a file that does not tell of every change', async () => {
+    const call = testCall()
+    const net = familyNet(call.kernel)
+    const epoll = new Epoll()
+    const quiet = pair(net, 900)[1]
+    // As a signalfd: it stays among those a wait looks at.
+    Object.defineProperty(quiet, 'tellsAll', { value: false })
+    let ready = false
+    let tell = (): void => {}
+    const { onChange, readiness } = quiet
+    quiet.onChange = (listener) => { tell = listener; return onChange.call(quiet, listener) }
+    quiet.readiness = () => ({ ...readiness.call(quiet), readable: ready })
+    epoll.add(99, quiet, EPOLL.IN, data(99), held)
+    const pairs = [0, 1].map((index) => pair(net, 1000 + index))
+    pairs.forEach(([, server], index) => { epoll.add(index, server, EPOLL.IN, data(index), held) })
+    expect(epoll.take(8)).toEqual([])
+    await pairs[1]?.[0].write(call, bytes(1))
+    ready = true
+    tell()
+    await pairs[0]?.[0].write(call, bytes(1))
+    tell()
+    expect(epoll.take(1).map((report) => report.data.fd)).toEqual([1])
+    expect(epoll.take(8).map((report) => report.data.fd)).toEqual([99, 0, 1])
+  })
+
   it('tells an edge once, and again for what comes after', async () => {
     const call = testCall()
     const [client, server] = pair(familyNet(call.kernel))

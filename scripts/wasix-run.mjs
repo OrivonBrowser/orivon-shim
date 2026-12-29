@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 // Runs a WASIX program on this host in plain Node:
-//   node scripts/wasix-run.mjs [--dir <folder>] [--unmarked] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] [--fd3] [--host-process] [--argv0 <name>] [--path <p>] [--folds windows|macos] [--engine-stack <MiB>] <program.wasm> [args]
+//   node scripts/wasix-run.mjs [--dir <folder>] [--unmarked] [--env K=V] [--cwd /p] [--serve <folder>] [--ship <folder>] [--tty] [--fd3] [--host-process] [--argv0 <name>] [--path <p>] [--folds windows|macos] [--engine-stack <MiB>] <program.wasm> [args]
+// --ship gives the program the files of a folder as a page's `inPage.files` does: read-only, those in its `usr/` below `/usr/`, the others in the program's `/`.
 // The folder is the program's `/` (a new empty one without --dir); a symbolic link in it that leads out of it is refused. Every program in it is marked as one that may run, which reads
 // through all of it: --unmarked leaves that out, for a large folder whose programs start no others. ORIVON_WASIX_TRACE=1 prints each call with its
 // arguments and what it answered on stderr; ORIVON_WASIX_COUNT=1 says at the end how many of each there were, as `calls: {..}`.
+// ORIVON_WASIX_NOTES=1 prints what the host has to say (where a program crashed, what it does otherwise than Linux) on stderr: in a tab that goes to the
+// page's console. Without it only a terminal gets it, so that stderr read by a script or a test is the program's own.
 // ORIVON_WASIX_STALL=<seconds> writes what every thread waits for there once nothing has moved for that long, and at each
 // SIGUSR2.
 // --members gives it a browser with the newer calls of `orivon.net`: multicast groups, this computer's addresses, and DNS
@@ -21,10 +24,16 @@ import { spawnSync } from 'node:child_process'
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createHash } from 'node:crypto'
 import { Worker } from 'node:worker_threads'
+
+// An older engine lacks what the guests need and fails on a flag it does not know, which says nothing of the cause.
+if (Number(process.versions.node.split('.')[0]) < 22) {
+  process.stderr.write(`wasix-run: needs Node 22 or newer (24 or newer for every program); this is Node ${process.versions.node}\n`)
+  process.exit(1)
+}
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 // An installed package carries the kernel and the guest built (dist/wasix-run/) and no tsconfig.json; a checkout builds
@@ -34,8 +43,17 @@ const harness = join(root, 'src/shim/wasix/tests/support/run-program.ts')
 // The harness is bundled into a temporary folder, so it is told where this checkout's packaged programs are.
 process.env.ORIVON_WASIX_PACKAGED = join(root, 'src/shim/wasix/programs')
 
+/** Each file below `folder`, by the path a program finds it at. */
+function shippedFrom (folder) {
+  return Object.fromEntries(readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => {
+    const file = join(entry.parentPath, entry.name)
+    const path = relative(folder, file).split(sep).join('/')
+    return [path.startsWith('usr/') ? `/${path}` : path, new Uint8Array(readFileSync(file))]
+  }))
+}
+
 function usage () {
-  process.stderr.write('usage: wasix-run.mjs [--dir <folder>] [--unmarked] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] [--fd3] [--members] [--host-process] [--argv0 <name>] [--path <p>] [--folds windows|macos] [--engine-stack <MiB>] <program.wasm> [args]\n')
+  process.stderr.write('usage: wasix-run.mjs [--dir <folder>] [--unmarked] [--env K=V] [--cwd /p] [--serve <folder>] [--ship <folder>] [--tty] [--fd3] [--members] [--host-process] [--argv0 <name>] [--path <p>] [--folds windows|macos] [--engine-stack <MiB>] <program.wasm> [args]\n')
   process.exit(64)
 }
 
@@ -56,6 +74,7 @@ for (; at < argv.length && argv[at].startsWith('--'); at++) {
   else if (flag === '--env') options.env.push(value)
   else if (flag === '--cwd') options.cwd = value
   else if (flag === '--serve') options.serve = value
+  else if (flag === '--ship') options.ship = shippedFrom(value)
   else if (flag === '--argv0') options.argv0 = value
   else if (flag === '--path') options.path = value
   else if (flag === '--folds' && ['windows', 'macos'].includes(value)) options.folds = value
@@ -64,6 +83,11 @@ for (; at < argv.length && argv[at].startsWith('--'); at++) {
 }
 const file = argv[at]
 if (file === undefined) usage()
+// A folder that is not there would give the program an empty disk, and a file that is named as one ends in a stack trace.
+if (options.dir !== undefined && statSync(options.dir, { throwIfNoEntry: false })?.isDirectory() !== true) {
+  process.stderr.write(`wasix-run: --dir ${options.dir}: no such folder\n`)
+  process.exit(1)
+}
 if (process.env.ORIVON_WASIX_STALL !== undefined) {
   options.env.push(`ORIVON_WASIX_STALL=${process.env.ORIVON_WASIX_STALL}`)
   process.on('SIGUSR2', () => { if (kernel !== undefined) process.stderr.write(kernel.report()) })
@@ -224,6 +248,10 @@ const watcher = watchParent()
 const three = options.ipc === true ? descriptorThree() : undefined
 let joined
 const counts = process.env.ORIVON_WASIX_COUNT === '1' ? {} : undefined
+// What the host says goes to the console, here as in a page.
+const notes = process.env.ORIVON_WASIX_NOTES === '1' || process.stderr.isTTY === true
+if (!notes) for (const level of ['debug', 'info', 'log', 'warn', 'error', 'trace']) console[level] = () => {}
+else console.log = console.info = console.debug = console.error // Never on the stdout of the program.
 const { module, guestSource } = await bundledHarness()
 /** Runs `stty` on this process's terminal, and gives what it says; undefined where there is none (Windows). */
 function stty (...args) {
@@ -277,10 +305,23 @@ function standardTypes () {
   })
 }
 
+/** The program's bytes. A path that cannot be read ends here with the shell's words for it and its status. */
+function programBytes () {
+  try {
+    return new Uint8Array(readFileSync(file))
+  } catch (error) {
+    const why = { ENOENT: 'No such file or directory', EISDIR: 'Is a directory', EACCES: 'Permission denied' }[error.code]
+    if (why === undefined) throw error
+    process.stderr.write(`wasix-run: ${file}: ${why}\n`)
+    process.exit(error.code === 'ENOENT' ? 127 : 126)
+  }
+}
+
+const bytes = programBytes()
 let result
 const input = standardInput(module.InputQueue)
 try {
-  result = await module.runProgram(new Uint8Array(readFileSync(file)), {
+  result = await module.runProgram(bytes, {
     quickDisk: true,
     // As a site numbers its programs: 1 is init's, and kill(-1) would be its group.
     pid: options.hostProcess ? process.pid : 2,
@@ -309,6 +350,7 @@ try {
     ...(options.terminal === undefined ? { standardTypes: standardTypes() } : {}),
     stdout: write(process.stdout),
     stderr: write(process.stderr),
+    stalled: (report) => { process.stderr.write(report) },
     ...(process.env.ORIVON_WASIX_TRACE === '1' ? { trace: (line) => process.stderr.write(`${line}\n`) } : {}),
     ...(counts === undefined ? {} : { counted: (name) => { counts[name] = (counts[name] ?? 0) + 1 } })
   })

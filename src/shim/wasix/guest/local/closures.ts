@@ -48,12 +48,18 @@ export const closuresFunctions: LocalFamily = (guest) => {
   if (!dynamic && growsTable(guest)) {
     guest.onLibraries = () => { closureRecordOf(guest).attend() }
     guest.publishClosure = (...args) => closureRecordOf(guest).publish('$dl_closure', ...args)
+    guest.publishClear = (slots) => closureRecordOf(guest).clear(slots)
     guest.publishClosureFree = (slot) => closureRecordOf(guest).publish('$dl_closure_free', slot)
   }
   // What another thread of the program prepared, put into this one's table.
   guest.onClosure = (slot, description) => {
     closureSlotsOf(guest).note(slot)
     applyClosure(guest, slot, description)
+  }
+  guest.onClosuresClear = (slots) => {
+    const table = tableOf(guest)
+    if (table === undefined) return
+    for (const slot of slots) if (slot < table.length) table.set(slot, null)
   }
   guest.onClosureFree = (slot) => { closureSlotsOf(guest).free(slot) }
 

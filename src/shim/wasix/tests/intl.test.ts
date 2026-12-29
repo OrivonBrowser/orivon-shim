@@ -30,7 +30,7 @@ describe("the engine's Intl, asked by a program", () => {
   // 1 of the 63 is `intl` (kernel/calls/linux-own.ts).
   it('says that it is there, opens a Collator, compares and closes', async () => {
     const resolved = JSON.stringify(new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).resolvedOptions())
-    expect(await lines('services')).toBe(`functions: 127
+    expect(await lines('services')).toBe(`functions: 255
 handles: 1 2
 a B: 0, 10 9: 0, a A: 0, A a: 2
 numeric 10 9: 2, a A: 1, empty: 1

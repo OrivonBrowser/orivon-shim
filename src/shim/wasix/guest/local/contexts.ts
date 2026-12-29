@@ -9,9 +9,9 @@ import { reentrant, stackState, switcher, unwinding } from '../reentry.js'
 import { LeftStack } from './preempt.js'
 import type { Guest, ImportFunction, LocalFamily } from '../types.js'
 import { guardedImport } from '../trampoline.js'
-import { trapValue } from '../trap.js'
 import { Errno } from './errnos.js'
 import { signaturesOf, stackPointerOf } from './functions.js'
+import { keptStacks } from './kept-stacks.js'
 import { type Stack, StackPlaces } from './stack-places.js'
 
 export const MAIN = 0n
@@ -23,6 +23,8 @@ const LARGE_STACKS = 32
 const MOST_CONTEXTS = 1 << 16
 /** Past this many, a context whose own stack another takes over is dropped: nothing can come back to it. */
 const KEPT_ON_A_STACK = 256
+/** The same where the page is short of room for stacks. */
+const KEPT_WHEN_TIGHT = 8
 /** The guard's answer for a switch that must suspend (trampoline.ts). */
 const SWITCH = -1
 /** Wakes a suspended context only to take its stack off the machine and put it back, for a fork (context-fork.ts). */
@@ -54,10 +56,12 @@ export interface Context {
   wake: Wake | undefined
   /** Its stack's frames, off the machine: in a forked child until it is first switched to. */
   frames: Uint8Array | undefined
+  /** Set while its function is called: ends that call, and answers what its wait is to fail with. */
+  drop: ((catchable: boolean) => unknown) | undefined
 }
 
 export const context = (id: bigint, slot: number, entry: (() => void) | undefined): Context =>
-  ({ id, slot, entry, started: entry === undefined, destroyed: false, pointer: 0, stack: undefined, own: undefined, wake: undefined, frames: undefined })
+  ({ id, slot, entry, started: entry === undefined, destroyed: false, pointer: 0, stack: undefined, own: undefined, wake: undefined, frames: undefined, drop: undefined })
 
 export class Contexts {
   readonly guest: Guest
@@ -86,7 +90,7 @@ export class Contexts {
   }
 
   create (slot: number, entry: () => void): bigint | undefined {
-    if (this.all.size > MOST_CONTEXTS) return undefined
+    if (this.all.size > MOST_CONTEXTS || (!keptStacks.promise() && !(this.#dropOvertaken() && keptStacks.promise()))) return undefined
     const id = this.next++
     this.all.set(id, context(id, slot, entry))
     return id
@@ -98,8 +102,26 @@ export class Contexts {
    */
   ownStack (target: Context, low: number, high: number): void {
     this.place(target, { low, high })
-    if (this.all.size <= KEPT_ON_A_STACK) return
-    for (const other of this.#places.on({ low, high })) if (other !== target && other.id !== this.current) this.destroy(other)
+    const many = this.all.size > (keptStacks.share.tight ? KEPT_WHEN_TIGHT : KEPT_ON_A_STACK)
+    for (const other of this.#places.on({ low, high })) {
+      if (other === target || other.id === this.current) continue
+      if (many) this.destroy(other); else this.#overtaken.add(other)
+    }
+  }
+
+  /** Contexts whose stack another has been given since, and that have not run again. */
+  readonly #overtaken = new Set<Context>()
+
+  /** For want of room, drops those a program with fibers has most likely left for good; false where there is none. */
+  #dropOvertaken (): boolean {
+    let dropped = false
+    for (const one of this.#overtaken) if (one.id !== this.current) { this.destroy(one); dropped = true }
+    return dropped
+  }
+
+  /** The program has left the thread: its contexts' stacks are free for the next one's. */
+  leave (): void {
+    for (const one of this.all.values()) if (one.id !== MAIN) this.destroy(one)
   }
 
   /** `target` has that stack of the program's. */
@@ -111,8 +133,14 @@ export class Contexts {
   destroy (target: Context): void {
     target.destroyed = true
     this.all.delete(target.id)
-    // A suspended call is failed with a trap, so it unwinds and its stack is freed without running code again.
-    target.wake?.fail(trapValue(this.guest.wasm))
+    // A suspended call is failed with what no code of the program's catches, so it unwinds without running any again: an exception
+    // only our own loop takes, which goes on on the same stack, or a trap where the program has a `catch_all`.
+    const { drop, wake } = target
+    target.drop = target.wake = undefined
+    if (drop !== undefined) {
+      const how = drop(wake !== undefined && this.guest.run.info.catchesAll === false && (this.guest.modules ?? 1) <= 1)
+      wake?.fail(how)
+    } else if (target.id !== MAIN) keptStacks.unpromise()
     this.#release(target)
   }
 
@@ -136,6 +164,7 @@ export class Contexts {
     }
     const woken = this.suspend(from)
     this.current = target.id
+    this.#overtaken.delete(target)
     const frozen = target.frames
     if (frozen !== undefined) this.#thaw(target, frozen)
     if (target.wake !== undefined) {
@@ -195,22 +224,22 @@ export class Contexts {
   async run (target: Context): Promise<void> {
     let failure: { readonly error: unknown } | undefined
     try {
-      const { promising } = this.guest.wasm as unknown as { promising: (fn: () => void) => () => Promise<void> }
-      const entry = promising(target.entry as () => void)
       for (;;) {
         // A handler that left a computing loop by a jump throws the JavaScript frames away (preempt.ts), not the context.
-        try { await entry() } catch (error) { if (!(error instanceof LeftStack)) throw error }
+        try { await keptStacks.run(this.guest.wasm, target.entry as () => void, (drop) => { target.drop = drop }) } catch (error) { if (!(error instanceof LeftStack)) throw error }
         // A stack that asyncify unwound (setjmp, longjmp) returns here to be called again.
         const unwound = this.guest.onUnwound
         if (unwound === undefined) break
         this.guest.onUnwound = undefined
         const rest = unwound()
         if (rest !== undefined) await rest
+        keptStacks.promise(true)
       }
     } catch (error) {
       failure = { error }
     }
     if (target.destroyed) return
+    target.drop = undefined
     // A context that returns or traps takes the program's first context with it, as in Wasmer.
     this.all.delete(target.id)
     this.#release(target)
@@ -256,6 +285,7 @@ export class Contexts {
 
   #release (target: Context): void {
     this.#places.delete(target)
+    this.#overtaken.delete(target)
     if (target.stack !== undefined) this.free.push(target.stack)
     target.stack = undefined
   }
@@ -282,17 +312,16 @@ export function linkedStack (guest: Guest): LinkedStack | undefined {
 
 /** Where the frames of the running stack may go. */
 export function stackRoomNow (guest: Guest): StackRoom {
-  const found = stackRoom(guest.instance, guest.memory, guest.run.entry, linkedStack(guest))
+  // A handler on an alternate signal stack: the free part is that of the stack it left, which the C library names.
+  const left = guest.instance.exports.__orivon_left_stack
+  const behind = typeof left === 'function' ? (left as () => number)() >>> 0 : 0
+  const { low, pointer } = stackRoom(guest.instance, guest.memory, guest.run.entry, linkedStack(guest), behind)
   // A context has its own stack, so the frames go in its free part and not the first one's. One that moved to a stack the
   // program gave (makecontext) keeps nothing on the one made for it, which then holds the frames alone.
   const contexts = all.get(guest)
   const current = contexts?.all.get(contexts.current)
   const own = current === undefined ? undefined : contexts?.framesFor(current)
-  // A handler on an alternate signal stack: the free part is that of the stack it left, which the C library names.
-  const left = guest.instance.exports.__orivon_left_stack
-  const behind = typeof left === 'function' ? (left as () => number)() >>> 0 : 0
-  const pointer = behind === 0 ? found.pointer : behind
-  if (own === undefined) return { low: found.low, pointer }
+  if (own === undefined) return { low, pointer }
   const onOwn = pointer > own.low && pointer <= own.high
   return { low: own.low, pointer: onOwn ? pointer : own.high }
 }

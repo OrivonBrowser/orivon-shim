@@ -1,6 +1,7 @@
 // `fcntl`'s record locks and `flock`, as numbers of the Linux call (linux.ts). `struct flock` is the sysroot's: l_type,
 // l_whence, l_start, l_len and l_pid at 0, 2, 8, 16 and 24 of 32 bytes.
 
+import { Databases } from '../database/index.js'
 import { onClosing, type Closing } from '../closing.js'
 import { onReleased } from '../descriptors.js'
 import { E, refuse } from '../errno.js'
@@ -8,6 +9,7 @@ import { Lock, Locks, type LockRequest, type LockType, type Owner, type Target, 
 import type { Call, Descriptor, Kernel, OpenFile } from '../types.js'
 import { DirectoryFile } from '../vfs/directory.js'
 import { RegularFile } from '../vfs/file.js'
+import { type Mappable, storesOf } from '../vfs/mapped.js'
 import { MemoryFile } from '../vfs/memory.js'
 import { placeOf } from '../vfs/places.js'
 import { Positioned } from '../vfs/positioned.js'
@@ -31,12 +33,17 @@ const COMMANDS: Readonly<Record<number, { readonly ofd: boolean, readonly what: 
 const LAST_OFFSET = TO_THE_END - 1n
 
 const families = new WeakMap<Kernel, Locks>()
+const ofKernel = new WeakMap<Kernel, Databases>()
 
 function locksOf (kernel: Kernel): Locks {
   let locks = families.get(kernel)
   if (locks === undefined) {
-    locks = new Locks(() => kernel.options.locks ?? (globalThis.navigator as { locks?: LockManager } | undefined)?.locks)
+    const manager = (): LockManager | Pick<LockManager, 'request'> | undefined => kernel.options.locks ?? (globalThis.navigator as { locks?: LockManager } | undefined)?.locks
+    locks = new Locks(manager)
     families.set(kernel, locks)
+    const databases = new Databases(kernel, manager, locks)
+    locks.released = (identity) => { databases.released(identity) }
+    ofKernel.set(kernel, databases)
   }
   return locks
 }
@@ -80,6 +87,12 @@ function releaseWithDescriptors (call: Call): void {
   let release = releases.get(kernel)
   if (release === undefined) releases.set(kernel, release = (process, file) => { locksOf(kernel).release(targetOf(kernel, file).identity, process) })
   onClosing(process, fds, release)
+}
+
+/** A file that several programs map each in a memory of its own: their stores meet where they take turns by a lock. */
+async function storedShared (file: OpenFile): Promise<void> {
+  const { node } = file as { node?: Mappable }
+  if ((node?.copies?.length ?? 0) > 1) await storesOf(node)
 }
 
 interface Flock {
@@ -157,11 +170,14 @@ export async function fcntl (call: Call, fd: number, command: number, at: number
   const target = targetOf(call.kernel, file)
   if (asked.ofd) releaseWithFile(call.kernel, file)
   else releaseWithDescriptors(call)
+  // What another program stored in memory it mapped of the file is there for whoever has the lock next.
+  if (asked.what !== 'get') await storedShared(file)
+  const beside = ofKernel.get(call.kernel)?.beside(file, wanted)
   if (asked.what !== 'get') {
-    await locks.setRange(call, target, wanted, asked.what === 'wait', open)
+    await locks.setRange(call, target, wanted, asked.what === 'wait', open, beside)
     return 0
   }
-  const found = await locks.blocking(target, wanted)
+  const found = await locks.blocking(target, wanted, beside)
   const view = viewOf(call, at)
   if (found === undefined) {
     view.setInt16(0, Lock.NONE, true)
@@ -180,6 +196,7 @@ async function flock (call: Call, fd: number, operation: number): Promise<number
   const kind = operation & ~LOCK_NB
   const type = kind === LOCK_SH ? Lock.READ : kind === LOCK_EX ? Lock.WRITE : kind === LOCK_UN ? Lock.NONE : refuse(E.INVAL)
   releaseWithFile(call.kernel, file)
+  await storedShared(file)
   await locksOf(call.kernel).flock(call, targetOf(call.kernel, file), file, type, (operation & LOCK_NB) === 0, () => call.fds.get(fd)?.file === file)
   return 0
 }

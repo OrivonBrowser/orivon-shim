@@ -2,7 +2,8 @@
 
 import type { Sleep } from './call.js'
 import type { Asked } from './stall/watch.js'
-import { CpuTimes, createCpuTimes } from '../cpu-time.js'
+import { CLOCK_WORDS } from '../clock-words.js'
+import { CpuTimes, createCpuTimes, sharedNow } from '../cpu-time.js'
 import { GuestMemory } from '../../wasi/memory.js'
 import { USER } from '../../user.js'
 import { ARENA_IMPORT, OWN_PAGES } from '../arena/layout.js'
@@ -11,6 +12,7 @@ import type { Entry, GuestWorker, PlacedLibrary } from '../messages.js'
 import { Changes } from './changes.js'
 import type { Waiter } from './call.js'
 import { E, fail } from './errno.js'
+import { withOwnPwd } from './pwd.js'
 import { createAttributes, type Attributes } from './jobs/attributes.js'
 import { createJob, type Job } from './jobs/state.js'
 import type { Copies } from './shared/copies.js'
@@ -59,14 +61,19 @@ export class KernelProcess extends Changes implements Process {
   libraries: PlacedLibrary[] = []
   readonly signals: ProcessSignals
   status: ExitStatus | undefined = undefined
+  /** The calls of its threads that are not done. A killed program's file calls still run, so its end is told after them. */
+  readonly underway = new Set<Promise<unknown>>()
+  /** It has ended and its parent is not to hear yet: `underway` is not empty. */
+  settling = false
   readonly cleanups = new Set<() => void>()
   copies: Copies | undefined = undefined
   followed: Followed | undefined = undefined
-  startedAt = Date.now()
+  /** On the steady clock, as its age is asked for by that; `exec` leaves it as it is. */
+  readonly startedAt = sharedNow()
   readonly job: Job
   readonly attributes: Attributes
   /** What `clock_time_set` added to each clock; a child starts with its parent's. */
-  readonly clockOffsets = new SharedArrayBuffer(4 * BigInt64Array.BYTES_PER_ELEMENT)
+  readonly clockOffsets = new SharedArrayBuffer(CLOCK_WORDS * BigInt64Array.BYTES_PER_ELEMENT)
   readonly cpuTable = createCpuTimes()
   readonly cpu = new CpuTimes(this.cpuTable)
 
@@ -76,7 +83,7 @@ export class KernelProcess extends Changes implements Process {
     this.parent = start.parent
     this.program = start.program
     this.args = start.args
-    this.env = start.env
+    this.env = start.memory === undefined ? withOwnPwd(start.env, start.cwd) : start.env
     this.cwd = start.cwd
     this.fds = start.fds
     this.rawMemory = memory
@@ -125,6 +132,8 @@ export class KernelThread extends Changes implements Thread, Waiter {
   ended = false
   /** What `posix_spawn` asked of the child the thread is about to start. */
   spawn: SpawnAttributes | undefined
+  /** The processors a thread other than the first was given, each its own; the first thread's are its process's. */
+  affinity: { readonly set: ReadonlySet<number> | undefined } | undefined
   /** What `prctl` or `pthread_setname_np` named it. */
   name: string | undefined
   /** Its row in the program's table of processor time. */
@@ -164,6 +173,12 @@ export class KernelThread extends Changes implements Thread, Waiter {
 export function maximumFor (program: Program, declared: number | undefined): number {
   const shares = program.info.imports.some((entry) => entry.name === ARENA_IMPORT.name || entry.name === 'proc_fork')
   return Math.min(declared ?? 65536, shares ? OWN_PAGES : 65536)
+}
+
+/** The pages its memory begins with. */
+export function pagesOf (program: Program): number {
+  const imported = program.info.imports.find((entry) => entry.kind === 'memory')
+  return imported?.kind === 'memory' ? imported.limits.minimum : 0
 }
 
 /** The memory a program imports (compile.ts makes one it defines into an import), made to its limits. */

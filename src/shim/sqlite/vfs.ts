@@ -563,14 +563,17 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
       return written
     },
     xShmBarrier: () => 0,
-    // The index is kept until the last connection that has it mapped lets it go.
-    xShmUnmap (pFile: number) {
+    // The index is kept until the last connection that has it mapped lets it go. With the log goes the file a program had its index in.
+    xShmUnmap (pFile: number, ends: number) {
       const database = open.get(pFile)?.database
       const index = database === undefined ? undefined : indexes.get(database)
       if (database === undefined || index === undefined) return 0
       index.release(pFile)
       index.mapped.delete(pFile)
       if (index.mapped.size === 0) dropIndex(database)
+      if (ends !== 0) {
+        try { orivonSqliteFiles().remove(`${database.path}-shm`) } catch { /* no program had it open */ }
+      }
       return 0
     }
   }

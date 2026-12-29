@@ -1,6 +1,6 @@
 // `chmod +x` for what a test puts among a site's files: the record the store keeps of the mode.
 
-import { closeSync, type Dirent, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, type Dirent, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, statSync, type Stats, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { encodeRecord } from '../../../fs/link-store.js'
 import { LINK_DIR, recordNameFor } from '../../../fs/store-keys.js'
@@ -28,13 +28,27 @@ function recordMode (root: string, key: string, mode: number, flag: 'w' | 'wx'):
   }
 }
 
-/** The first four bytes, without reading a module of megabytes whole; empty for a file that went meanwhile. */
+/** What the disk refuses to say of one name (gone meanwhile, a link that loops, a file this user may not read) is left to the program that asks. */
+function unreadable (error: unknown): boolean {
+  return ['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'EPERM', 'ENAMETOOLONG'].includes((error as NodeJS.ErrnoException).code ?? '')
+}
+
+function aboutOf (path: string): Stats | undefined {
+  try {
+    return statSync(path)
+  } catch (error) {
+    if (unreadable(error)) return undefined
+    throw error
+  }
+}
+
+/** The first four bytes, without reading a module of megabytes whole; empty for one that cannot be read. */
 function headOf (path: string): string {
   let fd: number
   try {
     fd = openSync(path, 'r')
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''
+    if (unreadable(error)) return ''
     throw error
   }
   try {
@@ -62,12 +76,12 @@ export function markPrograms (root: string, folder = ''): void {
     const key = folder === '' ? entry.name : `${folder}/${entry.name}`
     if (entry.isDirectory() && entry.name !== LINK_DIR) markPrograms(root, key)
     // A link to a file reads as that file, so it runs where the file would.
-    const file = entry.isSymbolicLink() ? statSync(join(root, key), { throwIfNoEntry: false })?.isFile() === true : entry.isFile()
+    const file = entry.isSymbolicLink() ? aboutOf(join(root, key))?.isFile() === true : entry.isFile()
     if (!file) continue
     const head = headOf(join(root, key))
     if (head === '\0asm' || head.startsWith('#!')) { makeExecutable(root, key); continue }
     // A file made private by whoever put it there, such as a key, stays private: ssh refuses one that others may read.
-    const mode = statSync(join(root, key), { throwIfNoEntry: false })?.mode
+    const mode = aboutOf(join(root, key))?.mode
     if (mode !== undefined && (mode & 0o077) === 0) recordMode(root, key, mode & 0o777, 'wx')
   }
 }

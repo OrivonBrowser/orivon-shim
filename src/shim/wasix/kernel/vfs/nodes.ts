@@ -12,7 +12,7 @@ import type { FileRecord } from '../../../fs/link-store.js'
 import { pickOf, isPickedPath } from '../../../worker/picked-client.js'
 import { PICKED_KEY } from '../../../worker/picked-protocol.js'
 import { msToNs } from '../../../wasi/time.js'
-import { MAX_RETIRED_NAMES } from '../limits.js'
+import { LIMITS, MAX_RETIRED_NAMES } from '../limits.js'
 import type { Mappable } from './mapped.js'
 import { Writes } from './writes.js'
 
@@ -22,15 +22,25 @@ export interface Times {
   readonly ctimNs: bigint
 }
 
+export interface LockedBy {
+  /** Throws once the lock was taken from the family; made only where `fresh` says it may have been. */
+  readonly holds: () => Promise<void>
+  readonly fresh: boolean
+  /** After when a write under the lock must not be carried out. */
+  readonly deadline: number | undefined
+}
+
 export interface Node extends Mappable {
   readonly ino: bigint
   /** Undefined once the file has no name: it is read and written until its last descriptor closes. */
   key: string | undefined
+  /** The last name it had, once it has none. */
+  was?: string
   /** What the store kept of it, held here once the file has no name. */
   kept?: FileRecord
   /** Times a program set on a file with no name, which hold while the store reports the file as it was then. */
   set: (Times & { readonly size: number, readonly hostMtimeMs: number }) | undefined
-  /** Rises with every change made through the kernel, so a stat taken before is known to be old. */
+  /** Rises with every change made through the kernel (`changed`), so a stat taken before is known to be old. */
   changes: number
   /** Appends to one file are done in turn, whichever open file they come through. */
   turn: Promise<unknown>
@@ -39,10 +49,18 @@ export interface Node extends Mappable {
   refused?: unknown
   /** Made with no name (anonymous.ts): it counts no link. */
   unnamed?: boolean
+  /** The database whose lock towards other realms stands for this file (../database/): asked before a write, and after a read, whether it is still held. */
+  lockedBy?: LockedBy
   /** The open files of this record. */
   opens: number
   /** A Unix socket was bound here: `stat` calls it a socket and `open` refuses it. */
   socket?: boolean
+}
+
+/** The file changes, or is about to: what was read of it before is old. */
+export function changed (node: Node): void {
+  node.changes++
+  node.copy?.changed()
 }
 
 export function timesOf (node: Node | undefined, stat: FileStat): Times {
@@ -76,6 +94,8 @@ export class Nodes {
   readonly #held = new Set<bigint>()
   /** How often each name lost its file in this run: the oldest are forgotten past the bound. */
   readonly #gone = new Map<string, number>()
+  /** The files this family made, by where they are now, while no other writer of theirs is known. */
+  readonly #ours = new Set<string>()
   /** How many records lie inside each folder, so that only the removal of one that has some looks through them. */
   readonly #within = new Map<string, number>()
   /** Where a new record begins to count changes: at no less than any that was forgotten, so that what was read under one never passes for what is there under the next. */
@@ -94,7 +114,7 @@ export class Nodes {
     const node = this.#byKey.get(file)
     if (node !== undefined) return node.ino
     // A number that is not the path's own is recorded, so that it stays when the file that holds the path's is gone.
-    const number = inodeFor(numberedAs(file))
+    const number = this.#numberOf(file)
     return this.#held.has(number) ? this.#recordOf(file).ino : number
   }
 
@@ -185,10 +205,21 @@ export class Nodes {
     return node === undefined ? [] : [[key, node]]
   }
 
+  /** The family made a file at `key`. */
+  made (key: string): void {
+    if (this.#ours.size >= LIMITS.seenPaths) this.#ours.delete(this.#ours.values().next().value as string)
+    this.#ours.add(key)
+  }
+
+  isOurs (key: string): boolean { return this.#ours.has(key) }
+  notOurs (key: string): void { this.#ours.delete(key) }
+
   /** The name is gone; an open file keeps its record, and its number with it. */
   drop (key: string): void {
+    this.#ours.delete(key)
     this.#retire(key)
     for (const [name, node] of this.#at(key)) {
+      node.was = name
       node.key = undefined
       this.#delete(name)
       if (node.opens === 0) this.#held.delete(node.ino)
@@ -200,6 +231,10 @@ export class Nodes {
     if (from === to) return
     this.#recordOf(from)
     this.drop(to)
+    for (const name of this.#ours.has(from) ? [from] : [...this.#ours].filter((each) => under(each, from))) {
+      this.#ours.delete(name)
+      this.#ours.add(`${to}${name.slice(from.length)}`)
+    }
     for (const [name, node] of this.#at(from)) {
       this.#delete(name)
       this.#retire(name)

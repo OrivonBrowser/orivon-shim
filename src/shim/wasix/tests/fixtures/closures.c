@@ -33,7 +33,8 @@ static void *early(void *arg) {
   printf("reflected there: %d %d %d %d\n", rc, info.cacheable, info.arguments, info.results);
   return arg;
 }
-// A slot freed by a thread that did not allocate it goes back to the one that did, prepared or not.
+// A slot freed by a thread that did not allocate it goes back to the one that did, prepared or not: one of its next, when no thread
+// holds the old closure any more.
 static void *frees(void *slot) { assert(wasix_closure_free((wasix_function_pointer_t)(uintptr_t)slot) == 0); return slot; }
 static int used_again(int prepared) {
   wasix_function_pointer_t slot, again;
@@ -42,8 +43,12 @@ static int used_again(int prepared) {
   else assert(wasix_closure_allocate(&slot) == 0);
   pthread_create(&freer, NULL, frees, (void *)(uintptr_t)slot);
   pthread_join(freer, NULL);
-  assert(wasix_closure_allocate(&again) == 0);
-  return again == slot;
+  for (int next = 0; next < 1000; next++) {
+    assert(wasix_closure_allocate(&again) == 0);
+    if (again == slot) return 1;
+    if (next % 2) assert(wasix_closure_free(again) == 0);
+  }
+  return 0;
 }
 int main(void) {
   pthread_t one, two;

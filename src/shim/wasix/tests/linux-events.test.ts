@@ -34,7 +34,7 @@ describe('waiting for things', () => {
   it('tells a watcher of changes made outside the program', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'orivon-wasix-watch-'))
     const file = join(dir, 'outside', 'new')
-    let tell: (path: string, kind: 'rename' | 'change') => void = () => {}
+    let tell: (path: string, kind: 'rename' | 'change' | 'attrib') => void = () => {}
     let stopped = false
     const steps = [
       () => { writeFileSync(file, 'one'); tell('outside/new', 'rename') },

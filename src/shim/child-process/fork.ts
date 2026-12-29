@@ -16,6 +16,7 @@ import { answerExit, inFolder, isNodePath, NODE_PATH, nodeForkStart } from './no
 import { argsAndOptions, validateArguments, validateSpawnOptions } from './validate.js'
 import { spawnError } from './program.js'
 import { type SpawnOptions, applyLifetime, checkUser, environmentOf, launchChild, missingDirectory, spawn } from './spawn.js'
+import { refuseClosed, refuseFolder } from './start-refusals.js'
 import { readStdio } from './stdio.js'
 
 const warnOnce = createWarnOnce('orivon child_process.fork')
@@ -74,6 +75,8 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
   const { modes, redirects, ipc, extra, length, refusal } = readStdio(stdio)
   if (!ipc) throw codedError(Error, 'ERR_CHILD_PROCESS_IPC_REQUIRED', 'Forked processes must have an IPC channel, missing value \'ipc\' in options.stdio')
   const program = programSet(options.execPath ?? 'node')
+  refuseClosed({ redirects, extra })
+  if (options.cwd !== undefined) refuseFolder(cwd)
   if (program !== undefined) return forkOfSet(program, modulePath, args, options, stdio)
   const origin = globalThis.location.origin
   // A relative path is read against the child's working folder, where the build may have served the file (bundler/child-modules.ts).
@@ -104,6 +107,6 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
     }).catch((error: unknown) => { child.fail(error as Error) })
   }
   if (options.cwd === undefined) launch()
-  else void missingDirectory(cwd).then((missing) => { if (missing) child.fail(spawnError('ENOENT', node, args)); else launch() })
+  else void missingDirectory(cwd).then((wrong) => { if (wrong !== undefined) child.fail(spawnError(wrong, node, args)); else launch() })
   return child
 }

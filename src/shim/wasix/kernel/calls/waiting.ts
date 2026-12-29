@@ -73,6 +73,8 @@ export const waitingCalls: CallFamily = {
   epoll_ctl: (call, epfd: number, op: number, fd: number, eventPtr: number) => {
     const epoll = epollOf(call, epfd)
     const { file } = call.fds.need(fd)
+    // Said before anything about what is watched, as Linux does.
+    if (file === epoll) throw fail(E.INVAL)
     if (op === DELETE) {
       epoll.remove(fd, file)
       return E.SUCCESS

@@ -19,6 +19,7 @@ import { Gone } from '../call.js'
 import { E } from '../errno.js'
 import type { GuestMemory } from '../../../wasi/memory.js'
 import type { Call, Kernel, Process } from '../types.js'
+import type { Mappable } from '../vfs/mapped.js'
 import { Positioned } from '../vfs/positioned.js'
 import { giveSeen, ownerOf, takeSeen } from './copies-of.js'
 import { Copy, filled, type Place } from './copy.js'
@@ -28,6 +29,7 @@ import { mappingsFor, writeBackMs } from './mappings.js'
 const REST = 20
 /** The unit `mprotect` works in. */
 const SMALL = 4096
+const PROT_WRITE = 2
 
 export class Followed {
   readonly #kernel: Kernel
@@ -92,6 +94,8 @@ export class Followed {
     if (!(file instanceof Positioned) || file.node === undefined) return -E.NOSYS
     const write = (prot & 2) !== 0
     if (!file.readable || (write && !file.writable)) return -E.ACCES
+    // The arena shows the program that part of the file at another address: what is stored at one would not be at the other.
+    if (!again && inArenaToo(this.#kernel, this.#process, file.node, offset, length, write)) return -E.NOMEM
     const writer = file.writable ? file : undefined
     if (again) {
       if (writer !== undefined) for (const copy of this.#copies) if (copy.node === file.node && copy.mapped(address, length).length > 0) copy.adopt(writer)
@@ -170,6 +174,12 @@ export class Followed {
     return 0
   }
 
+  /** Whether the program has this part of the file in its own memory, where that or a new mapping of it may be stored in. */
+  shows (node: Mappable, offset: number, length: number, write: boolean): boolean {
+    return this.#copies.some((copy) => copy.node === node && copy.mapped(copy.place.address + offset - copy.place.offset, length)
+      .some(([from, to]) => write || copy.closed(from, to).reduce((left, [low, high]) => left - (high - low), to - from) > 0))
+  }
+
   /** `fork`: the child's memory has the same copies, of which what is not written yet is the parent's to write. */
   fork (child: Process, memory: GuestMemory): void {
     if (this.#copies.length === 0) return
@@ -184,6 +194,16 @@ export class Followed {
     }
     followed.#tick(writeBackMs(this.#kernel))
   }
+}
+
+function inArenaToo (kernel: Kernel, process: Process, node: Mappable, offset: number, length: number, write: boolean): boolean {
+  if (node.mapped === undefined) return false
+  return mappingsFor(kernel).of(process).some(({ address, length: size, region, prot = PROT_WRITE }) => {
+    // A region holds itself as its node's mapping.
+    if ((region as unknown) !== node.mapped || !(write || (prot & PROT_WRITE) !== 0)) return false
+    const from = address - region.address
+    return from < offset + length && offset < from + size
+  })
 }
 
 /** What follows the files mapped in the memory `call` was made from. */

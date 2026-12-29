@@ -1,6 +1,7 @@
 // The names Unix sockets of a family are found by. An abstract name is kept here; a path is a file of the family's file
 // system that `stat` calls a socket, found by the file and not by the path, so a rename keeps it and an unlink drops it.
 
+import { PathError } from '../../../wasi/fds.js'
 import { Oflags } from '../../../wasi/preview1/flags.js'
 import type { Call, Caller, Kernel } from '../types.js'
 import { allows, MAY } from '../meta/access.js'
@@ -112,4 +113,16 @@ export async function lookup (call: Caller, name: UnixName): Promise<UnixSocket>
     // A program's own call has its descriptors, which `/proc/self/fd` names; a send of the kernel's own has none.
   }, 'fds' in call ? call as Call : undefined)
   return (node === undefined ? undefined : names.files.get(node)) ?? fail('CONNREFUSED')
+}
+
+/** Whether anything is at the path. */
+export async function isThere (call: Call, name: UnixName): Promise<boolean> {
+  try {
+    await lookup(call, name)
+    return true
+  } catch (error) {
+    if (isErrno(error, 'ENOENT')) return false
+    if (error instanceof PathError && (error.errno === E.CONNREFUSED || error.errno === E.ACCES)) return true
+    throw error
+  }
 }

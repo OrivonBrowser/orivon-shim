@@ -5,6 +5,9 @@
 
 import { collectNow, collectSoon } from '../collect.js'
 import type { GuestWorker } from '../messages.js'
+import { TabShare } from '../tab-share.js'
+
+const NONE = new TabShare()
 
 /** A memory this large is given back as soon as its program has ended. */
 const WORTH_COLLECTING = 32 * 1024 * 1024
@@ -33,6 +36,11 @@ export class Reclaimer {
   /** The Workers that have run a thread and are still there, to be asked to collect when memory runs out. */
   readonly #workers = new Set<GuestWorker>()
   #ownHeld = 0
+  readonly #share: () => TabShare
+
+  /** `share`: the page's count, which says whether it is short of the memory a collection in steps takes for a moment. */
+  constructor (share: () => TabShare = () => NONE) { this.#share = share }
+
   #ownBytes = 0
 
   /** A thread of the program with this memory started on this Worker. */
@@ -82,14 +90,14 @@ export class Reclaimer {
 
   #collect (worker: GuestWorker, now = false): void {
     this.#held.set(worker, 0)
-    worker.postMessage({ type: 'collect', now })
+    worker.postMessage({ type: 'collect', now: now || this.#share().tight })
   }
 
   #collectHere (now = false): void {
     this.#ownHeld = 0
     this.#ownBytes = 0
     // In a later task, when what still names the memory here has been dropped.
-    setTimeout(now ? collectNow : collectSoon, 0)
+    setTimeout(() => { const share = this.#share(); if (now || share.tight) collectNow(); else collectSoon(share) }, 0)
   }
 
   /**

@@ -8,11 +8,15 @@ import { toConfinedPath } from '../fs/paths.js'
 import { getOrivon } from '../orivon-global.js'
 import type { HostedWorker } from '../worker/hosted-workers.js'
 import type { LinkedWorker } from '../worker/linked-worker.js'
+import { realmEnds, rowEnds, rowUnused } from '../worker/end-later.js'
 import { serveOrivon } from '../worker/orivon-server.js'
 import type { PageMail } from '../worker/page-wait.js'
-import type { ToWorker } from '../worker/protocol.js'
+import type { SpawnStart, ToWorker } from '../worker/protocol.js'
 import { realmsForStart } from '../worker/realm-views.js'
+import type { Resources } from '../wasix/kernel/limits.js'
+import { tabForRealm } from '../wasix/tab-share.js'
 import type { ChildProcess } from './child.js'
+import { hostLocks } from './host-locks.js'
 
 /** A path of a pick that is alive here, or the list of them. */
 function isPickedFolder (path: string): boolean {
@@ -20,14 +24,15 @@ function isPickedFolder (path: string): boolean {
   return status === 'pick' || status === 'list'
 }
 
-/** `cwd` as a path that is missing fails the child, `ENOENT`, as Node's does; what the program cannot ask about is left to the child. */
-export async function missingDirectory (cwd: string | undefined): Promise<boolean> {
-  if (cwd === undefined || !(cwd.startsWith(`${VIRTUAL_ROOT}/`) || isPickedFolder(cwd))) return false
+/** Why `cwd` fails the child, as Node's does: nothing there, or no directory. What the program cannot ask about is left to the child. */
+export async function missingDirectory (cwd: string | undefined): Promise<'ENOENT' | 'ENOTDIR' | undefined> {
+  if (cwd === undefined || !(cwd.startsWith(`${VIRTUAL_ROOT}/`) || isPickedFolder(cwd))) return undefined
   try {
     const fs = await import('../fs/promises.js')
-    return !(await fs.default.stat(cwd)).isDirectory()
+    return (await fs.default.stat(cwd)).isDirectory() ? undefined : 'ENOTDIR'
   } catch (error) {
-    return (error as { code?: unknown }).code === 'ENOENT'
+    const { code } = error as { code?: unknown }
+    return code === 'ENOENT' || code === 'ENOTDIR' ? code : undefined
   }
 }
 
@@ -77,7 +82,8 @@ export async function launchHere (
   }
   const loading = load?.()
   if (loading !== undefined) await loading
-  if (child.stopped) return
+  const { resources } = base as { resources?: Resources }
+  if (child.stopped) { rowUnused(resources); return }
 
   let worker: Worker | LinkedWorker | HostedWorker | undefined
   let server: ReturnType<typeof serveOrivon>
@@ -91,11 +97,13 @@ export async function launchHere (
         channel.port1, getOrivon(),
         syncs,
         // A program has none of the page's memory, so no page waits for one, and its files are handles as any page's.
-        mail = (base as ToWorker).type === 'spawn' ? undefined : mailOf?.()
+        mail = (base as ToWorker).type === 'spawn' ? undefined : mailOf?.(),
+        undefined, hostLocks
       )
   } catch (error) {
     // A page whose CSP refuses the Worker, or that has no orivon: a spawn failure, reported as one.
     worker?.terminate()
+    rowUnused(resources)
     channel.port1.close()
     channel.port2.close()
     child.fail(Object.assign(new Error(`the child cannot start: ${String((error as Error)?.message ?? error)}`), { code: 'ENOEXEC', errno: -8 }))
@@ -107,20 +115,27 @@ export async function launchHere (
   else child.input.useMessages()
   if (stdinPipe !== undefined) base = { ...base, stdinPipe } as typeof base
 
-  const threads = (base as { type?: string }).type === 'fork' ? threadsOf?.() : undefined
+  const { type } = base as ToWorker
+  const threads = type === 'fork' ? threadsOf?.() : undefined
+  const tab = type === 'fork' || type === 'thread' ? tabForRealm() : undefined
   try {
     worker.postMessage(
-      { ...base, ...realmsForStart(), orivon: channel.port2, ...(mail === undefined ? {} : { orivonMail: mail }), ...(threads === undefined ? {} : { threadMaker: threads.port }) } as ToWorker,
+      { ...base, ...realmsForStart(), orivon: channel.port2, ...(tab === undefined ? {} : { tab }), ...(mail === undefined ? {} : { orivonMail: mail }), ...(threads === undefined ? {} : { threadMaker: threads.port }) } as ToWorker,
       [channel.port2, ...(threads === undefined ? [] : [threads.port]), ...extraTransfer]
     )
   } catch (error) {
     // Neither leaked: nothing else will ever terminate this Worker or dispose this server once
     // `child.fail()` has already reported the start as never having happened.
     worker.terminate()
+    rowEnds(resources)
+    realmEnds(tab)
     void server.dispose()
     threads?.end()
     child.fail(error as Error)
     return
   }
-  child.attach(worker, threads === undefined ? server : { dispose: async () => { threads.end(); await server.dispose() } })
+  const asked = base as Partial<SpawnStart>
+  child.attach(worker, threads === undefined && resources?.tab === undefined && tab === undefined
+    ? server
+    : { dispose: async () => { threads?.end(); rowEnds(resources); realmEnds(tab); await server.dispose() } }, asked.type === 'spawn' && asked.program?.kind === 'threaded')
 }

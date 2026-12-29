@@ -13,7 +13,7 @@ type Files = Record<string, readonly string[]>
 interface Answer { errno: number, value: { root: number, libraries: Array<{ path: string }> } | string }
 
 function processOf (files: Files): { thread: () => Call, open: (call: Call, name: string) => Promise<Answer> } {
-  const info = (needed: readonly string[]): object => ({ imports: [], dynamic: { needed, runtimePath: [] } })
+  const info = (needed: readonly string[]): object => ({ imports: [], exports: [], functions: [], types: [], dynamic: { needed, runtimePath: [] } })
   const process = { program: { path: '/main', info: info([]) }, cwd: '/', env: [], libraries: [], threads: new Map() }
   const kernel = {
     loadProgram: async (path: string) => {
@@ -97,6 +97,6 @@ describe('an open that fails for one missing dependency', () => {
     const call = thread()
     const first = await open(call, './b.so')
     expect((await open(call, './a.so')).errno).toBe(E.NOEXEC)
-    expect((await open(call, './b.so')).value).toEqual({ root: (first.value as { root: number }).root, libraries: [] })
+    expect((await open(call, './b.so')).value).toMatchObject({ root: (first.value as { root: number }).root, libraries: [] })
   })
 })

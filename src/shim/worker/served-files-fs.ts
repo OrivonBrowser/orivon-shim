@@ -9,7 +9,7 @@ import { diskName, diskPathApart, diskPathsOf, programName } from '../fs/disk-na
 import { hasLongName } from '../fs/name-bytes.js'
 // Who takes a whole file may give it away, and a view of a pack is the pack.
 import { ownBytes as owned } from '../fs/own-bytes.js'
-import { onMadeElsewhere, subscribe } from '../fs/notices.js'
+import { onMadeElsewhere, subscribeToRemember } from '../fs/notices.js'
 import type { Serves, SharedFiles, StoreFs } from '../fs/link-store.js'
 import type { StatWithMode } from '../wasix/kernel/meta/record.js'
 import { SHIPPED_MS, shippedMode } from '../wasix/kernel/programs/format.js'
@@ -25,6 +25,7 @@ const orivonError = (code: OrivonErrorCode, message: string): OrivonError => Obj
 /** Names of the app's own in one shipped folder that threads are told of: they ask about a folder with more. */
 const MOST_OWN = 256
 const READ_ONLY = 'a file the site serves a program is read-only'
+const thereAlready = (): OrivonError => Object.assign(orivonError('exists', 'it is there'), { platformCode: 'EEXIST' })
 
 /** What a shipped file is read from: its bytes in hand, or whoever fetches them. */
 export interface Source {
@@ -76,7 +77,7 @@ async function unlessMissing<T> (work: Promise<T>, missing: T): Promise<T> {
 /** Files that are fetched when first opened, with who fetches them. */
 export interface Later { readonly files: readonly LaterFile[], readonly fetched: LaterFiles }
 
-const shipped = (size: number, mode: number, mtimeMs = SHIPPED_MS): StatWithMode => ({ size, isFile: true, isDirectory: false, mtimeMs, mode })
+const shipped = (size: number, mode: number, mtimeMs = SHIPPED_MS): StatWithMode => ({ size, isFile: true, isDirectory: false, mtimeMs, mode, uid: 0 })
 
 export const laterSource = (file: LaterFile, fetched: LaterFiles): Source => ({
   stat: shipped(file.size, file.executable === true ? 0o755 : 0o644, file.mtime),
@@ -170,7 +171,7 @@ export function servedFilesFs (fs: StoreFs, given: readonly ServedFile[], from: 
     else for (const path of paths) seen.forgetTree(path)
   }
   // A notice has the program's names.
-  subscribe((path, _kind, others) => { changed(...[path, ...others ?? []].flatMap(diskPathsOf)) })
+  subscribeToRemember((path, _kind, others) => { changed(...[path, ...others ?? []].flatMap(diskPathsOf)) })
   onMadeElsewhere(() => { changed() })
   /** `run`, an answer of the app's own folder about `path`, or `missing`. Kept where nothing changed meanwhile. */
   const own = async <T>(path: string, run: () => Promise<T>, missing: T): Promise<T> => {
@@ -389,13 +390,14 @@ export function servedFilesFs (fs: StoreFs, given: readonly ServedFile[], from: 
         }
         // A folder the app has not made opens as one it has: a program that lists it may open it before it asks what it is, and
         // a refusal would be remembered for every later look.
-        if (flags.includes('x')) throw Object.assign(orivonError('exists', 'the folder is there'), { platformCode: 'EEXIST' })
+        if (flags.includes('x')) throw thereAlready()
         if (flags !== 'r') throw Object.assign(orivonError('internal', 'a folder is not written to'), { platformCode: 'EISDIR' })
         const real = await lacks(path) ? undefined : await own<FileHandle | undefined>(path, async () => await fs.open(path, flags), undefined)
         if (real !== undefined && (await real.stat()).isDirectory) return real
         await real?.close()
         return fileOf(held(new Uint8Array(0), directory))
       }
+      if (flags.includes('x')) throw thereAlready()
       if (flags !== 'r') keep(path)
       file.opened?.()
       return fileOf(file)
@@ -407,8 +409,8 @@ export function servedFilesFs (fs: StoreFs, given: readonly ServedFile[], from: 
     },
     writeFile: async (path, data) => { keep(path); await making(path, [path], async () => { await fs.writeFile(path, data) }) },
     mkdir: async (path, options) => {
-      keep(path)
-      if (folders.has(path) && options?.recursive !== true) throw Object.assign(orivonError('exists', 'the folder is there'), { platformCode: 'EEXIST' })
+      if (served.has(path)) throw thereAlready()
+      if (folders.has(path) && options?.recursive !== true) throw thereAlready()
       await making(path, [path], async () => { await fs.mkdir(path, options) })
     },
     rm: async (path, options) => { keep(path); await changing([path], async () => { await fs.rm(path, options) }) },

@@ -14,7 +14,7 @@ type Folder = Map<string, Folder | MadeFileNode>
 function nodeOf (bytes: Uint8Array, mode: number | undefined): MadeFileNode {
   // Only a program's or a script's: any other file is read as it is asked for.
   const runs = isWasm(bytes) || isScript(bytes)
-  return { kind: 'file', read: () => bytes, about: { ...SHIPPED, size: BigInt(bytes.length), mode: shippedMode(bytes, mode), uid: 0, readOnly: true, ...(runs ? { whole: () => bytes } : {}) } }
+  return { kind: 'file', read: () => bytes, about: { ...SHIPPED, size: BigInt(bytes.length), mode: shippedMode(bytes, mode), uid: 0, ...(runs ? { whole: () => bytes } : {}) } }
 }
 
 /** A file somebody fetches when it is opened (worker/later-files.ts), as worker/served-files-fs.ts has those in the app's folder. */
@@ -34,7 +34,7 @@ function distantNode (file: Distant): MadeFileNode {
       file.opened?.()
       return { read: async (offset, max) => await file.read(offset, max), close: () => { file.close?.() } }
     },
-    about: { mtimNs: BigInt(mtimeMs) * 1_000_000n, size: BigInt(size), mode, uid: 0, readOnly: true }
+    about: { mtimNs: BigInt(mtimeMs) * 1_000_000n, size: BigInt(size), mode, uid: 0 }
   }
 }
 

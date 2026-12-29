@@ -25,6 +25,8 @@ function nameAt (call: Call, ptr: number): string {
   return new TextDecoder().decode(bytes.slice(0, end === -1 ? 16 : end))
 }
 
+const ADDRESSES: ReadonlySet<number> = new Set([SIOC.GIFADDR, SIOC.GIFDSTADDR, SIOC.GIFBRDADDR, SIOC.GIFNETMASK])
+
 /** A `sockaddr_in` in the union, at 16 of the ifreq. */
 function writeIn (call: Call, at: number, bytes: Uint8Array): void {
   const out = call.memory.bytes(at + 16, 16)
@@ -72,6 +74,8 @@ export async function interfaceIoctl (net: FamilyNet, socket: Socket, call: Call
     return 0
   }
   if (!Object.values(SIOC).includes(request as never)) return undefined
+  // The addresses of a card are IPv4's to answer: a socket of another family has no such request.
+  if (socket.family !== 4 && ADDRESSES.has(request)) return failWith(E.NOTTY as number)
   const found = await card(net, call, argument)
   const address = found.addresses.find((a) => a.address.tag === 'ipv4')
   switch (request) {

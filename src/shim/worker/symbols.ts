@@ -23,6 +23,9 @@ export const ENVIRONMENT_DATA_SYMBOL = Symbol.for('orivon.worker_threads.environ
 export const PICKS = Symbol.for('orivon.picks')
 export type PickCalls = (id: string, member: string, args: readonly unknown[]) => Promise<unknown>
 
+/** Where a Worker's `orivon` asks for a lock of the partition the site's child host runs in (far-locks.ts). */
+export const FAR_LOCKS = Symbol.for('orivon.far-locks')
+
 /**
  * What wraps a web port the runtime hands to a thread's code: the functions of the one copy of `worker/node-port.ts`
  * the thread's own `worker_threads` runs on. The runtime's bundle holds a copy of its own, and a port it wrapped would

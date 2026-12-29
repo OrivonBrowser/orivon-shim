@@ -73,6 +73,8 @@ export interface SyncHoldOptions {
   readonly shared: boolean
   /** A preload and a utility process are no page: nothing is held. */
   readonly skip: boolean
+  /** The build of a child, which runs where a call may block: it waits for a database alone, and needs no helper's file. */
+  readonly child: boolean
   /** True for a file of the shim or of a package it stands on, whose names are not the program's. */
   readonly isShimTree: (file: string) => boolean
   /** A file that runs apart from the page (apart.ts), whose names are not this program's. */
@@ -97,7 +99,7 @@ const IMPORTS = /(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bimport\s*|\bfrom\s*)(["
 /** What a file names and imports, read with its comments left out. A file esbuild cannot compile alone is read as it is. */
 async function readSource (build: PluginBuild, file: string): Promise<Source> {
   let source: string
-  try { source = readFileSync(file, 'utf8') } catch { return { child: false, need: undefined, waits: false, database: false, looks: false, imports: [], exportsAnything: false, exportsDefault: false } }
+  try { source = readFileSync(file, 'utf8') } catch { return NOTHING }
   const loader = build.initialOptions.loader?.[extname(file)] ?? LOADERS[extname(file)] ?? 'js'
   // JavaScript that names none of the calls, comments and all, needs only its imports read, which takes no compile.
   if (loader === 'js' && ![ALWAYS, LARGE, WAITS, LOOKS, DATABASE, CHILD].some((name) => name.test(source))) {
@@ -109,6 +111,13 @@ async function readSource (build: PluginBuild, file: string): Promise<Source> {
   try {
     code = (await build.esbuild.transform(source, { loader, minifyWhitespace: true, legalComments: 'none', logLevel: 'silent' })).code
   } catch {}
+  return sourceOf(code)
+}
+
+const NOTHING: Source = { child: false, need: undefined, waits: false, database: false, looks: false, imports: [], exportsAnything: false, exportsDefault: false }
+
+/** What `code`, a text with its comments left out, names and imports. */
+function sourceOf (code: string): Source {
   const imports = [...code.matchAll(IMPORTS)].map((match) => [match[2]!, match[0].startsWith('require') ? 'require-call' : 'import-statement'] as const)
   return { child: CHILD.test(code), need: ALWAYS.test(code) ? 'always' : LARGE.test(code) ? 'large' : undefined, waits: WAITS.test(code), database: DATABASE.test(code), looks: LOOKS.test(code), imports, ...exportsOf(maskSource(code)) }
 }
@@ -123,11 +132,19 @@ function exportsOf (mask: string): Pick<Source, 'exportsAnything' | 'exportsDefa
  * the build resolves them. Only `onResolve` hooks run, so no other plugin's loading is done twice.
  */
 async function needOfEntry (build: PluginBuild, entry: string, isShimTree: (file: string) => boolean, sources: Map<string, Promise<Source>>, apart: (file: string) => boolean): Promise<Entry | undefined> {
-  const read = (file: string): Promise<Source> => {
+  return await needOf(entry, (file) => {
     let source = sources.get(file)
     if (source === undefined) sources.set(file, source = readSource(build, file))
     return source
-  }
+  }, async (specifier, file, kind) => {
+    const found = await build.resolve(specifier, { kind, resolveDir: dirname(file), importer: file, namespace: 'file' })
+    const path = found.path
+    return found.errors.length > 0 || found.external || found.namespace !== 'file' || !existsSync(path) || isShimTree(path) || apart(path) ? undefined : path
+  })
+}
+
+/** `follow` answers the file a specifier names in `file`, or undefined for one that is none of the program's. */
+async function needOf (entry: string, read: (file: string) => Promise<Source>, follow: (specifier: string, file: string, kind: ImportKind) => Promise<string | undefined>): Promise<Entry | undefined> {
   const seen = new Set<string>([entry])
   let need: SyncNeed | undefined
   let runsChild = false
@@ -149,9 +166,8 @@ async function needOfEntry (build: PluginBuild, entry: string, isShimTree: (file
       await Promise.all(source.imports.map(async ([specifier, kind]) => {
         // A built-in is the shim's, or nothing: there is no file of the program's to follow.
         if (specifier.startsWith('node:') || BUILTINS.has(specifier)) return
-        const found = await build.resolve(specifier, { kind, resolveDir: dirname(file), importer: file, namespace: 'file' })
-        const path = found.path
-        if (found.errors.length > 0 || found.external || found.namespace !== 'file' || seen.has(path) || !SCRIPT.test(path) || !existsSync(path) || isShimTree(path) || apart(path)) return
+        const path = await follow(specifier, file, kind)
+        if (path === undefined || seen.has(path) || !SCRIPT.test(path)) return
         seen.add(path)
         next.push(path)
       }))
@@ -162,6 +178,22 @@ async function needOfEntry (build: PluginBuild, entry: string, isShimTree: (file
   if (need === undefined && !spare && !looks) return undefined
   const { exportsAnything, exportsDefault } = await read(entry)
   return { need, spare, database, looks: need === undefined && looks, runsChild, exportsAnything, exportsDefault }
+}
+
+/** What a program needs before its first line, for a build that is not esbuild's (vite.js, webpack.js). */
+export interface SiteNeeds { readonly need: SyncNeed | 'none', readonly spare: boolean, readonly database: boolean, readonly looks: boolean, readonly runsChild: boolean }
+
+/**
+ * The same question for another build tool, whose own resolver `follow` asks. `given` is the text of a file that is none
+ * on disk, such as a script written in a page. Files are read without a compile, so an import of types alone is followed too.
+ */
+export async function needsOf (entry: string, follow: (specifier: string, file: string) => Promise<string | undefined>, given: (file: string) => string | undefined): Promise<SiteNeeds | undefined> {
+  const found = await needOf(entry, async (file) => {
+    let text = given(file)
+    try { text ??= readFileSync(file, 'utf8') } catch { return NOTHING }
+    return sourceOf(maskSource(text, true))
+  }, follow)
+  return found === undefined ? undefined : { need: found.need ?? 'none', spare: found.spare, database: found.database, looks: found.looks, runsChild: found.runsChild }
 }
 
 const slotsOf = (entry: Pick<Entry, 'need' | 'spare'>): readonly string[] =>
@@ -268,6 +300,7 @@ export function registerSyncHold (build: PluginBuild, options: SyncHoldOptions):
     const format = build.initialOptions.format ?? (build.initialOptions.platform === 'node' ? 'cjs' : 'iife')
     return { contents: heldEntry(args.path, entry, format, options.shared), loader: 'js', resolveDir: dirname(args.path), watchFiles: [args.path] }
   })
+  if (options.child) return
   build.onEnd(async (result) => {
     if (![...held.values()].some((entry) => entry.need !== undefined)) return
     const { outdir, outfile, write, absWorkingDir } = build.initialOptions

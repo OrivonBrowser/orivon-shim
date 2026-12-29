@@ -5,6 +5,7 @@
 
 import { guarded } from './paths.js'
 import { guardedSync, type SyncOrivonFs } from './sync-orivon.js'
+import { isUnnamed } from './shim-folders.js'
 import { isRootPath } from './root.js'
 import { appFs } from './disk-names.js'
 
@@ -18,8 +19,8 @@ export function touches (identity: string, mtimeSeconds: number): boolean {
 const PROBE = '.orivon-shim-touch-'
 const probeIn = (folder: string): string => `${folder}/${PROBE}${Math.random().toString(36).slice(2, 10)}`
 
-/** Whether every entry of `names` is a refresh's file: one not yet removed, or left by a page that closed in between. */
-const onlyProbes = (names: readonly string[]): boolean => names.every((name) => name.startsWith(PROBE))
+/** Whether every entry of `names` is a refresh's file, one not yet removed or left by a page that closed in between, or a program's file with no name, which keeps no folder. */
+const onlyProbes = (names: readonly string[]): boolean => names.every((name) => name.startsWith(PROBE) || isUnnamed(name))
 
 /** Removes what refreshes left in `folder`: false where it holds anything else, or cannot be read. */
 export async function clearProbes (folder: string): Promise<boolean> {

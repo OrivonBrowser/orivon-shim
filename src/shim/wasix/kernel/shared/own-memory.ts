@@ -8,10 +8,10 @@ import { E, fail } from '../errno.js'
 import type { Kernel, Process, Waitable } from '../types.js'
 import type { MemoryFileNode } from '../vfs/memory.js'
 import type { MemoryView } from '../sockets/page-protocol.js'
+import { giveKept, takeKept, type Kept } from './kept-pages.js'
 import { mappingsFor } from './mappings.js'
 
 const MOST_VIEWS = 4096
-const PAGE = 65_536
 
 /** `process` is undefined for what the host keeps of an unmapped part. */
 interface View extends MemoryView { readonly process: Process | undefined }
@@ -30,11 +30,14 @@ const bytesOf = ({ memory, address }: { memory: WebAssembly.Memory, address: num
 /** What a view holds of [offset, end). */
 const overlap = (view: MemoryView, offset: number, end: number): readonly [number, number] => [Math.max(offset, view.offset), Math.min(end, view.offset + view.length)]
 
+let saidFull = false
+
 export class OwnViews {
   list: View[] = []
   readonly listeners = new Map<() => void, Holder | undefined>()
-  /** Where unmapped parts are kept, each at the address that is its offset in the file. */
-  #store: WebAssembly.Memory | undefined
+  /** Where unmapped parts are kept, each as far into the last of them as it is into the file. The ones before, for a file that grew,
+   * and parts mapped again stay too: a server may read there until it gives the file back. */
+  #stores: Kept[] = []
   /** A mapping has gone, so part of what the file holds may be in no view. */
   #unmapped = false
 
@@ -130,9 +133,14 @@ export class OwnViews {
         this.node.written = true
         continue
       }
-      new Uint8Array(store.buffer, from, to - from).set(source)
-      this.list.push({ process: undefined, memory: store, address: from, offset: from, length: to - from })
+      this.#put(store, from, source)
     }
+  }
+
+  #put (store: Kept, from: number, bytes: Uint8Array): void {
+    const view: View = { process: undefined, memory: store.memory, address: store.address + from, offset: from, length: bytes.length }
+    bytesOf(view, 0, view.length).set(bytes)
+    this.list.push(view)
   }
 
   /** The parts of [offset, end) that no view holds. */
@@ -146,16 +154,19 @@ export class OwnViews {
     return bare
   }
 
-  #storeFor (end: number): WebAssembly.Memory | undefined {
-    if (this.#store !== undefined && this.#store.buffer.byteLength >= end) return this.#store
-    const pages = Math.ceil(Math.max(end, this.node.size) / PAGE)
+  #storeFor (end: number): Kept | undefined {
+    const last = this.#stores[this.#stores.length - 1]
+    if (last !== undefined && last.length >= end) return last
     try {
-      this.#store = new WebAssembly.Memory({ initial: pages, maximum: pages, shared: true })
+      // Twice the last, so that a file which grows by little leaves few behind.
+      const store = takeKept(Math.max(end, this.node.size, last === undefined ? 0 : 2 * last.length))
+      this.#stores.push(store)
+      return store
     } catch (error) {
-      console.warn(`orivon WASIX host: no memory to keep ${String(end)} bytes of an unmapped memory file; the page's server reads it by asking`, error)
+      if (!saidFull) console.warn(`orivon WASIX host: no memory to keep ${String(end)} bytes of an unmapped memory file; the page's server reads it, and others like it, by asking`, error)
+      saidFull = true
       return undefined
     }
-    return this.#store
   }
 
   /** A server is about to hold the file: what a mapping left behind is given to it as a view. */
@@ -164,15 +175,14 @@ export class OwnViews {
     for (const [from, to] of this.#uncovered(0, this.node.size)) {
       const store = this.#storeFor(to)
       if (store === undefined) return
-      new Uint8Array(store.buffer, from, to - from).set(this.node.data.subarray(from, to))
-      this.list.push({ process: undefined, memory: store, address: from, offset: from, length: to - from })
+      this.#put(store, from, this.node.data.subarray(from, to))
     }
   }
 
   /** The file is gone. */
   forget (): void {
     this.list = []
-    this.#store = undefined
+    for (const store of this.#stores.splice(0)) giveKept(store)
     this.#unmapped = false
   }
 }

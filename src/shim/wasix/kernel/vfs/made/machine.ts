@@ -1,6 +1,6 @@
 // What the computer is, from what a page may read anyway; whoever starts a kernel may hand in fixed numbers.
 
-import type { Kernel } from '../../types.js'
+import type { Kernel, KernelOptions } from '../../types.js'
 import type { KernelProcess } from '../../process.js'
 
 export interface Machine {
@@ -39,18 +39,25 @@ export function machineOf (kernel: Kernel): Machine {
   }
 }
 
-/**
- * The moment the computer is taken to have started, in ms since the epoch: a second before this Worker, and one number
- * for its life. A program keys a process by its pid and its start time from that moment, so it must not move.
- */
+/** Where the page does not say when the computer started: a second before this Worker, and one number for its life. */
 const BOOTED = performance.timeOrigin - 1000
 
-/** Seconds this computer is taken to have run: never 0. */
-export function uptimeSeconds (): number {
-  return (performance.timeOrigin + performance.now() - BOOTED) / 1000
+/**
+ * The moment the computer is taken to have started, in ms since the epoch (../../../../worker/computer-start.ts). A program keys
+ * a process by its pid and its start time from that moment, so it must not move, and the steady clocks count from it.
+ */
+export const bootTime = (kernel: { readonly options: Pick<KernelOptions, 'started'> }): number => kernel.options.started ?? BOOTED
+
+/** The same by the wall clock, in whole seconds: what that one was set or corrected by since, or the time the computer slept, is in it, as on Linux. */
+export function bootSecond (kernel: Parameters<typeof bootTime>[0]): number {
+  const ahead = Math.round((Date.now() - performance.timeOrigin - performance.now()) / 1000)
+  return Math.floor(bootTime(kernel) / 1000) + ahead
 }
 
-export const bootTime = (): number => BOOTED
+/** Seconds this computer is taken to have run: never 0. */
+export function uptimeSeconds (kernel: Parameters<typeof bootTime>[0]): number {
+  return (performance.timeOrigin + performance.now() - bootTime(kernel)) / 1000
+}
 
 export function memoryUsed (kernel: Kernel): number {
   let used = 0

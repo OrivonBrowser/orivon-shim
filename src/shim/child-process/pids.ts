@@ -9,7 +9,10 @@
 /** What a registered child is asked: `ChildProcess.kill`. */
 export interface PidTarget {
   kill (signal?: string | number): boolean
+  killed?: boolean
   killGroup?: (signal?: string | number) => boolean
+  /** Which of this realm's own output streams the child writes into: 'inherit', or `process.stdout` itself. */
+  writesInto?: () => readonly ('stdout' | 'stderr')[]
 }
 
 /** What `process` registers for a module that starts something the realm waits on (globals-types.ts's ProcessResources). */
@@ -21,6 +24,8 @@ interface ResourceRegistry {
 const resources = (): ResourceRegistry | undefined => (globalThis as Record<symbol, ResourceRegistry | undefined>)[Symbol.for('orivon.process.resources')]
 
 const children = new Map<number, PidTarget>()
+/** Children that have ended and left programs of theirs running: nothing but the group is there to signal. */
+const left = new Map<number, PidTarget>()
 let nextPid: number | undefined
 
 /** This realm's own number: its children's parent. */
@@ -40,13 +45,25 @@ export function registerChild (child: PidTarget): number {
   return pid
 }
 
-/** A child that has ended no longer answers a signal. */
-export function releaseChild (pid: number | undefined): void {
+/** A child that has ended no longer answers a signal. `leaves`: programs it started run on, until `releaseLeft`. */
+export function releaseChild (pid: number | undefined, leaves = false): void {
   if (pid === undefined) return
   const child = children.get(pid)
   children.delete(pid)
-  if (child !== undefined) resources()?.remove(child)
-  if (children.size === 0 && abandoned !== undefined) {
+  if (child !== undefined) {
+    resources()?.remove(child)
+    if (leaves) left.set(pid, child)
+  }
+  tellAbandoned()
+}
+
+/** The last program an ended child left running is over. */
+export function releaseLeft (pid: number | undefined): void {
+  if (pid !== undefined && left.delete(pid)) tellAbandoned()
+}
+
+function tellAbandoned (): void {
+  if (children.size === 0 && left.size === 0 && abandoned !== undefined) {
     const done = abandoned
     abandoned = undefined
     // After the last child's own end has been told.
@@ -60,7 +77,13 @@ export function releaseChild (pid: number | undefined): void {
  * signal other than `0` does what `ChildProcess.kill` does with it: ends the child, or sends it to a WASIX program.
  */
 function signalChild (pid: number, signal: string | 0): boolean | undefined {
-  return children.get(pid)?.kill(signal)
+  const child = children.get(pid)
+  if (signal !== 0 || child === undefined) return child?.kill(signal)
+  // `process.kill(pid, 0)` only asks: `child.killed` is what `child.kill` set, as in Node.
+  const killed = child.killed
+  const alive = child.kill(0)
+  if (killed !== undefined) child.killed = killed
+  return alive
 }
 
 /** The children started `detached`: each leads a process group, which its negative pid names. */
@@ -69,6 +92,9 @@ const leaders = new WeakSet<PidTarget>()
 export function leadsGroup (child: PidTarget): void { leaders.add(child) }
 
 function signalGroup (pid: number, signal: string | 0): boolean | undefined {
+  // On Linux what a child left can be found and signalled; a page knows it by the child's number alone, `detached` or not.
+  const ended = left.get(pid)
+  if (ended !== undefined) return ended.killGroup?.(signal)
   const child = children.get(pid)
   if (child === undefined || !leaders.has(child)) return undefined
   return child.killGroup === undefined ? child.kill(signal) : child.killGroup(signal)
@@ -87,20 +113,22 @@ interface Orphan {
 let abandoned: (() => void) | undefined
 
 /**
- * A forked child that ends with children of its own still running leaves them running, as Node's does: true then, and
- * `done` runs once the last has ended. The realm stays for them until it does.
+ * A forked child that ends with children of its own still running leaves them running, as Node's does: `done` runs once
+ * the last has ended, and the realm stays for them until it does. The answer names this realm's output streams that none
+ * of them writes into, which end with it as Node's pipes would; `false` where nothing is left running.
  */
-function abandon (done: () => void): boolean {
-  if (children.size === 0) return false
+function abandon (done: () => void): false | readonly ('stdout' | 'stderr')[] {
+  if (children.size === 0 && left.size === 0) return false
   abandoned = done
-  for (const child of children.values() as Iterable<PidTarget & Orphan>) {
+  const held = new Set([...children.values(), ...left.values()].flatMap((child) => child.writesInto?.() ?? []))
+  for (const child of [...children.values(), ...left.values()] as Array<PidTarget & Orphan>) {
     child.removeAllListeners?.()
     child.on?.('error', () => {})
     child.stdout?.resume()
     child.stderr?.resume()
     if (child.connected === true) child.disconnect?.()
   }
-  return true
+  return (['stdout', 'stderr'] as const).filter((stream) => !held.has(stream))
 }
 
 ;(globalThis as Record<symbol, unknown>)[Symbol.for('orivon.process.pids')] = { signalChild, signalGroup, abandon }

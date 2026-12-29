@@ -40,8 +40,9 @@ has more than one reader, each takes what it read out of it after it ends, `head
 **What the engine does not run is rewritten** (`rewrite.ts`) into commands of the shell's own, and each shell that runs
 beside another is an engine of its own over the same files, given the variables and functions as text:
 
-- A list followed by `&` is a job (`jobs.ts`): `$!`, `wait`, `jobs`, `kill`. Its process id is made up. A job that writes into
-  the shell's output is waited for before the shell ends, as the reader of the pipe waits for it.
+- A list followed by `&` is a job (`jobs.ts`): `$!`, `wait`, `jobs`, `kill`. Its process id is made up. The shell ends
+  when its line does, as `sh` does, and says that jobs run on: their output is still told, its end once no job holds it, and a signal to
+  the child's group (`process.kill(-pid)`) ends them. A shell whose output is collected (`$( )`) waits for them.
 - A pipeline whose left side may never end (a program, `yes`, `tail -f`, a loop) runs its commands beside each other
   (`pipe.ts`), and a writer whose reader has gone is ended by SIGPIPE. `cat`, `head`, and plain `grep`, `sed s`, `tr` and
   `cut` pass input on as it comes; every other utility, and a `while read`, takes it whole. Any other pipeline is the engine's.
