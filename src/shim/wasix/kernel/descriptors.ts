@@ -234,6 +234,11 @@ export class Descriptors implements DescriptorTable {
     if (preopen !== undefined) this.#put(fd, preopen.file, false)
   }
 
+  shareAll (node: object): void {
+    if (this.reads === undefined) return
+    for (const [fd, { file }] of this.#entries) if (file instanceof Positioned && file.node === node) this.reads.put(fd, file.sharedIn(this.reads))
+  }
+
   close (fd: number): void | Promise<void> {
     const entry = this.#entries.get(fd)
     if (entry === undefined) throw fail(E.BADF)

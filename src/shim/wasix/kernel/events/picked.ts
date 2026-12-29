@@ -7,6 +7,7 @@ import { POLL_MS, type Watcher, watchPlace } from '../../../fs/watch-picked.js'
 import { PICKED_ROOT } from '../../../../shim-electron/picked-paths.js'
 import type { Kernel } from '../types.js'
 import { ask, statIfPresent } from '../vfs/host.js'
+import { changed } from '../vfs/nodes.js'
 import { vfsFor } from '../vfs/index.js'
 import { eventPath, type Place } from '../vfs/places.js'
 import type { Watch } from './inotify.js'
@@ -53,7 +54,7 @@ export async function watchPicked (kernel: Kernel, place: Place, watch: Watch): 
     }, false, '', (kind, rel) => {
       void statIfPresent(vfs.fs, inside(rel)).then((there) => {
         const node = vfs.nodes.find(inside(rel))
-        if (node !== undefined) node.changes++
+        if (node !== undefined) changed(node)
         vfs.fresh.heard()
         vfs.events.outside(rel === '' ? name : `${name}/${rel}`, kind, there)
       }).catch(() => {})

@@ -1,6 +1,8 @@
 // A file that is mapped into the arena: what every read and write of it goes through, so that a change through memory
 // and one through a call are each seen by the other at once (kernel/shared/files.ts keeps the bytes).
 
+import type { ThreadCopy } from './thread-copies.js'
+
 export interface Mapped {
   /** The bytes of a read of a file `size` long, or undefined where the mapping does not hold them. */
   read (offset: number, max: number, size: number): Uint8Array | undefined
@@ -30,6 +32,8 @@ export interface StoredCopies {
 export interface Mappable {
   mapped?: Mapped | undefined
   copies?: readonly StoredCopies[] | undefined
+  /** What the program's threads read of it by themselves (thread-copies.ts), given up as the file is mapped. */
+  copy?: ThreadCopy | undefined
   /** The change under way of a file with copies: each reads what is there and writes it back, so two at once would undo one. */
   storing?: Promise<unknown>
   /** The changes under way that began while the file had no copy, and so in no turn. */

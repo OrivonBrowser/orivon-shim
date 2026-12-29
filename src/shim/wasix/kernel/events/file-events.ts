@@ -36,6 +36,16 @@ export class FileEvents {
   /** Hears of each open, for the leases. */
   onOpen: ((file: OpenFile, path: string, written: boolean) => void) | undefined
 
+  /** Set once something has asked to be told of reads (`IN_ACCESS`, `F_NOTIFY`), and what is told of it then: threads that read by themselves tell nobody. */
+  readsWatched = false
+  onReadsWatched: (() => void) | undefined
+
+  #watchesReads (): void {
+    if (this.readsWatched) return
+    this.readsWatched = true
+    this.onReadsWatched?.()
+  }
+
   /** True while something watches: what would cost a call to the store is asked only then. */
   get watching (): boolean {
     return this.#watches > 0 || this.#folders.size > 0
@@ -55,6 +65,7 @@ export class FileEvents {
   // ---- Watches ------------------------------------------------------------------------------------------------------
 
   watch (instance: Inotify, path: string, isDirectory: boolean, mask: number): { wd: number, added: boolean } | 'exists' {
+    if ((mask & IN.ACCESS) !== 0) this.#watchesReads()
     const entry = this.#entry(path, isDirectory)
     for (const watch of entry.watches) {
       if (watch.owner !== instance) continue
@@ -87,6 +98,7 @@ export class FileEvents {
   }
 
   folder (path: string, listener: FolderListener): () => void {
+    this.#watchesReads()
     let listeners = this.#folders.get(path)
     if (listeners === undefined) this.#folders.set(path, listeners = new Set())
     listeners.add(listener)

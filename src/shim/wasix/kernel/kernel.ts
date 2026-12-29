@@ -283,7 +283,7 @@ class FamilyKernel implements RunningKernel {
       clockOffsets: (process as KernelProcess).clockOffsets,
       cpuTimes: (process as KernelProcess).cpuTable,
       cpuSlot: thread.cpuSlot,
-      ...(process.fds.reads === undefined ? {} : { reads: process.fds.reads.buffer, writes: this.#writes.buffer, names: namesTurn.buffer }),
+      ...(process.fds.reads === undefined ? {} : { reads: process.fds.reads.buffer, writes: this.#writes.buffer, names: namesTurn.buffer, copies: process.fds.reads.copies }),
       ...(process.fds.reads?.ships === true ? { files: vfsOf(this)?.sharedFiles()?.files } : {}),
       ...this.#shippedFor(process),
       ...(this.#waits ? {} : { ringByMessage: true })

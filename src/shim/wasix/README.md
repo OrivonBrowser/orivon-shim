@@ -21,7 +21,7 @@ the preview1 host (`../wasi/`). It translates; it holds no authority.
 | `programs/` | The files a site gets when a program asks for what it does not ship: dash, toybox, `stty` (its source beside it) and DejaVu Sans, compressed, with their licences and `commands.json` (which names they answer to). `NOTICE` says which versions they are, where their source is and what differs from it |
 | `errno.ts`, `signal-names.ts` | The errno numbers, and the signal names `child_process` reports |
 | `ipc-descriptor.ts` | The number of a program's stream to who runs it, below |
-| `shared-reads.ts` | Which descriptors are files of the site a thread reads by itself, and where each is read next |
+| `shared-reads.ts` | Which descriptors are files a thread reads by itself, the site's or copies of the program's own, and where each is read next |
 | `shipped-names.ts` | Every name the site ships in one block of shared memory, by which a thread looks for itself |
 | `names-known.ts` | The names of a folder the site ships, as a thread was told them, and the count that says whether they still hold |
 | `shared-bytes.ts` | The bytes of a site's file held once for a page and its programs' Workers, and a buffer given back before an engine collects |
@@ -502,6 +502,12 @@ other way) or a `node:` module outside `tests/`.
   the kernel: its bytes lie in shared memory, every thread is started with them, and `read`, `pread` and `lseek` copy and
   move by themselves (`shared-reads.ts`, `guest/local/reads.ts`). A block the kernel writes says which descriptors
   these are and holds each open file's position. Nobody watching such a file (inotify) hears of those reads.
+- **A file the program made** is read the same way once it was read three times through a descriptor that cannot write: the
+  kernel puts a copy of it, 8 MiB at most and 64 MiB for all, in memory the threads share (`kernel/vfs/thread-copies.ts`). The
+  copy is given up the moment the family writes, cuts or maps the file, another realm says it changed it, or something watches
+  for reads. A change made by someone who tells nobody is noticed within 500 ms, by a look at the file while the copy is
+  in use; the same change is seen at once by opening the file again. After either, or two writes while it was copied, the file is
+  read as any other. A browser whose shared memory does not grow has no copies.
 - **A small write there is room for** (16 KiB at most, to a TCP socket, a pipe or an event counter) is not
   waited for: the thread leaves the bytes in its channel and goes on (`post` in `channel.ts`), as a write on Linux is done once
   the kernel has them. The places in shared memory (`shared-reads.ts`, `kernel/placed.ts`) say how much each file takes. Nobody can

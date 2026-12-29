@@ -8,6 +8,8 @@ import { LIMITS } from '../limits.js'
 import { RIGHT_FD_READ, RIGHT_FD_WRITE } from '../stream.js'
 import type { KernelProcess } from '../process.js'
 import type { Call, CallFamily, Descriptor } from '../types.js'
+import { RegularFile } from '../vfs/file.js'
+import { vfsFor } from '../vfs/index.js'
 import { MAX_READ, Positioned } from '../vfs/positioned.js'
 import { pieceRead } from '../bytes.js'
 import { gatherAt } from '../pieces.js'
@@ -115,6 +117,7 @@ async function read (call: Call, fd: number, iovsPtr: number, count: number, rea
   countRead(call, data.length)
   call.memory.u32(readPtr, call.memory.scatter(iovecs, data))
   if (file.kind === 'socket' || file.kind === 'pipe') pieceRead(data)
+  if (file instanceof RegularFile) await vfsFor(call.kernel).copies.read(call.fds, file)
   return E.SUCCESS
 }
 

@@ -161,7 +161,8 @@ it('runtime-wasix.generated.json is the current bundle of runtime-wasix.ts, hold
   // 19 kB (the guest's script among them, which it holds) have a thread look up by itself every name the site ships.
   // 15 kB keep names apart that differ by case only, on the disks of Windows and macOS (../../fs/cased-fs.ts).
   // 2 kB, here and in a guest's script, let a thread on ARM write to memory another has just grown; and 1 kB has renames take turns on Windows.
-  expect(source.length).toBeLessThan(1_369_000)
+  // 7 kB keep copies of the files a program made, for its threads to read by themselves.
+  expect(source.length).toBeLessThan(1_377_000)
 }, 30_000)
 
 it('runtime-wasix-window.generated.json is the current bundle of the window part, and holds none of the kernel it is put before', async () => {

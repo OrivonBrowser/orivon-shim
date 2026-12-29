@@ -41,6 +41,7 @@ import { ABOVE_ROOT, DEVICE_LINKS, DEVICE_NAMES, eventPath, EXPECTED_FOLDERS, ME
 import { type Remembered, remembered } from './remember.js'
 import { RootNames } from './root-names.js'
 import { isSocketFile, mayBeSocket } from './socket-files.js'
+import { ThreadCopies } from './thread-copies.js'
 import { MAX_PATH, type Walked, walk } from './walk.js'
 import { bytesOfText, hasLongName } from '../../../fs/name-bytes.js'
 import { VIRTUAL_ROOT } from '../../../virtual-root.js'
@@ -119,6 +120,8 @@ export class Vfs {
   readonly fresh = new Freshness()
   readonly late = new LateWrites()
   readonly events = new FileEvents()
+  /** What the program's threads read by themselves of the files it made. */
+  readonly copies = new ThreadCopies(this.nodes, this.events)
   readonly handles: Handles
   readonly links: Links
   readonly rootNames: RootNames
@@ -168,7 +171,7 @@ export class Vfs {
     this.linkPicked = (given as (StoreFs & { linkPicked?: (from: string, to: string) => Promise<void> }) | undefined)?.linkPicked
     this.#entries = site.entries
     this.#servedAtRoot = () => site.servedAtRoot?.() ?? []
-    this.release = site.release
+    this.release = () => { this.copies.release(); site.release() }
     this.sharedFiles = () => {
       const shared = site.shared?.()
       // A host whose files are still to come answers every call later (worker/wasix-held.ts).

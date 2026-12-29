@@ -60,6 +60,8 @@ export interface RunMessage {
   readonly names?: ArrayBufferLike | undefined
   /** The family's count of posted writes. */
   readonly writes?: SharedArrayBuffer | undefined
+  /** The memory the kernel keeps copies of the program's own files in, which grows. */
+  readonly copies?: SharedArrayBuffer | undefined
   /** Set where the kernel has no `Atomics.waitAsync`: each call is then told with a message too. */
   readonly ringByMessage?: boolean
 }
