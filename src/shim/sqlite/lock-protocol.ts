@@ -48,7 +48,8 @@ export interface LockFiles {
   open (path: string, mode: 'read' | 'readwrite' | 'create', ofLock: true): Maybe<LockFile>
   exists (path: string): Maybe<boolean>
   remove (path: string): Maybe<void>
-  rename (from: string, to: string): Maybe<void>
+  /** `contested`: something may be at `to`, and the caller looks for itself (a folder in the way and one that somebody has open are refused with the same words on Windows). */
+  rename (from: string, to: string, contested?: boolean): Maybe<void>
   makeFolder (path: string): Maybe<boolean>
   removeFolder (path: string): Maybe<void>
   list (path: string): Maybe<readonly string[]>
@@ -355,7 +356,7 @@ export class FolderProtocol {
         this.#token = true
       }
       try {
-        yield* this.#held(() => this.#files.rename(token, `${this.#folder}/w`))
+        yield* this.#held(() => this.#files.rename(token, `${this.#folder}/w`, true))
         this.#token = false
         return true
       } catch {

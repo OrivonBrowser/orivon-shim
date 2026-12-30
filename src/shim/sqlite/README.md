@@ -12,7 +12,7 @@ additions says why this package). Durable: WebAssembly and the synchronous file 
 | `engine.ts`, `ready.ts` | Loading the engine once; the module a bundle imports first |
 | `engine-types.ts` | The part of the package's API used, typed by hand |
 | `stack.ts` | The engine's C stack: what is left of it, checked where a call enters the engine |
-| `vfs.ts`, `files.ts`, `buffered-file.ts` | The SQLite VFS over the app's files, and the calls it makes |
+| `vfs.ts`, `files.ts`, `tried.ts`, `buffered-file.ts` | The SQLite VFS over the app's files, the calls it makes, and which of them wait while somebody else has the file open |
 | `page-database-files.ts` | The files of a page's main thread (section On the page) |
 | `held.ts`, `held-esm.ts` | The engine's load, put before a program by the plugin |
 | `database-file.ts`, `lock-times.ts`, `lock-timing.ts` | One database's shared handle and lock states, and the lock folder's times |
@@ -260,6 +260,10 @@ What differs from Node:
 - **A commit waits up to 0.1 s** for the statements being read elsewhere, and a statement as long for a commit, before
   `SQLITE_BUSY`, whatever `timeout` says: a statement is several round trips here, so without it a program with no
   `timeout` would meet `database is locked` far more often than in Node.
+- **On Windows a file somebody else has open** (another realm, a virus scanner) is refused for a moment: the call is made again
+  for up to a second, as SQLite's own Windows files do ([`../fs/while-held.ts`](../fs/while-held.ts)). After that a lock is
+  `SQLITE_BUSY`, which `timeout` waits out, and any other call fails. [`tests/held-files.test.ts`](tests/held-files.test.ts)
+  refuses each file call of a page's transaction in turn.
 - **A realm killed while it holds a lock** keeps out those that were there with it until it is cleared. That happens on a
   turn of another realm's event loop after the dead one's Web Lock is seen to have come free, where both share a lock
   manager and the dead one had been met before; otherwise once its mark is 20 s old. A thread waiting in `timeout` gets no

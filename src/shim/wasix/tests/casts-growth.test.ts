@@ -7,10 +7,11 @@ import { manyTypes } from './support/many-types.js'
 describe('a module of 1,000 types', () => {
   const bytes = manyTypes(1000)
 
-  it('is rewritten in under a second and grows by under 2 MB', () => {
+  // 0.7 s on a machine of its own, and 5.7 s on four cores that ran five times as much: by their square it takes minutes.
+  it('is rewritten in seconds and grows by under 2 MB', () => {
     const started = performance.now()
     const rewritten = allowCallCasts(bytes)
-    expect(performance.now() - started).toBeLessThan(1000)
+    expect(performance.now() - started).toBeLessThan(15_000)
     expect(rewritten.length - bytes.length).toBeLessThan(2 * 1024 * 1024)
     expect(WebAssembly.validate(rewritten as Uint8Array<ArrayBuffer>)).toBe(true)
   }, 120_000)

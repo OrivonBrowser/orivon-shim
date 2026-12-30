@@ -107,6 +107,8 @@ and refuses the rest, but Node never refuses a file call for being one too many:
 calls of this realm are with the broker at once and the others wait here, in order, without limit. Half, so that
 net calls and other realms of the origin keep room.
 
+**A file of a database that somebody else has open on Windows is asked for again** (`while-held.ts`): see [`../sqlite/README.md`](../sqlite/README.md), Locks.
+
 **A synchronous call the broker's per-origin limiter refuses is asked again** (`sync-orivon.ts`'s
 `guardedSync`): it backs off from 25 ms up to 200 ms for at most 40 attempts, then throws the error. The
 limiter refuses before anything runs, so asking again cannot repeat an effect, and a synchronous caller

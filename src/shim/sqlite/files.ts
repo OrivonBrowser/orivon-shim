@@ -7,7 +7,8 @@ import { refuseShim } from '../errors.js'
 import { fsError } from '../fs/errors.js'
 import { ownBytes } from '../fs/own-bytes.js'
 import { confineSync } from '../fs/paths.js'
-import { guardedSync, syncFsForFiles, syncFsHasOpen, type SyncFileHandleWire } from '../fs/sync-orivon.js'
+import { syncFsForFiles, syncFsHasOpen, type SyncFileHandleWire } from '../fs/sync-orivon.js'
+import { guardedSync, triedSync } from './tried.js'
 import { isUnanswered } from './unanswered.js'
 import { VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { openedByName } from '../worker/by-name.js'
@@ -49,8 +50,8 @@ export interface SqliteFiles {
   remove (path: string): void
   /** The size of the file at `path`, in bytes. */
   size (path: string): number
-  /** Moves `from` to `to`, replacing a file there: the whole of `to` is the old file or the new one. */
-  rename (from: string, to: string): void
+  /** Moves `from` to `to`, replacing a file there: the whole of `to` is the old file or the new one. A `contested` one is refused at once: something may be at `to`. */
+  rename (from: string, to: string, contested?: boolean): void
   /** Whether two paths name the same file of the app's files. */
   isSameFile (first: string, second: string): boolean
   /** One name for every spelling of a path: what the connections to one file are kept by. */
@@ -123,7 +124,7 @@ export function orivonSqliteFiles (): SqliteFiles {
       return false
     }
     try {
-      guardedSync(() => fs.stat(target))
+      triedSync(() => fs.stat(target))
       return true
     } catch (error) {
       // A call that got no answer does not say the file is missing: SQLite would leave a killed program's journal, and read what it had half written.
@@ -134,7 +135,7 @@ export function orivonSqliteFiles (): SqliteFiles {
   const files: SqliteFiles = {
     open (path, mode) {
       const target = confined(path)
-      const opened = (flags: string): SqliteFile => wrap(guardedSync(() => openedByName(() => fs.open(target, flags))))
+      const opened = (flags: string): SqliteFile => wrap(triedSync(() => openedByName(() => fs.open(target, flags))))
       if (mode === 'read') return opened('r')
       if (mode === 'readwrite') return opened('r+')
       // A file SQLite may create is opened for reading and writing without truncation: 'wx+' creates it, and 'r+' takes one that exists.
@@ -153,31 +154,31 @@ export function orivonSqliteFiles (): SqliteFiles {
       }
     },
     exists,
-    size: (path) => guardedSync(() => fs.stat(confined(path)).size),
-    rename: (from, to) => { guardedSync(() => { fs.rename(confined(from), confined(to)) }) },
+    size: (path) => triedSync(() => fs.stat(confined(path)).size),
+    rename: (from, to, contested) => { (contested === true ? guardedSync : triedSync)(() => { fs.rename(confined(from), confined(to)) }) },
     isSameFile: (first, second) => normalized(confined(first)) === normalized(confined(second)),
-    remove: (path) => { guardedSync(() => { fs.rm(confined(path)) }) },
+    remove: (path) => { triedSync(() => { fs.rm(confined(path)) }) },
     identity: (path) => normalized(confined(path)),
     makeFolder: (path) => {
       try {
-        guardedSync(() => { fs.mkdir(confined(path)) })
+        triedSync(() => { fs.mkdir(confined(path)) })
         return true
       } catch (error) {
         if ((error as { code?: string }).code === 'EEXIST') return false
         throw error
       }
     },
-    removeFolder: (path) => { guardedSync(() => { fs.rm(confined(path), { recursive: true }) }) },
-    list: (path) => guardedSync(() => fs.readdir(confined(path))),
+    removeFolder: (path) => { triedSync(() => { fs.rm(confined(path), { recursive: true }) }) },
+    list: (path) => triedSync(() => fs.readdir(confined(path))),
     modified: (path) => {
       try {
-        return guardedSync(() => fs.stat(confined(path)).mtimeMs)
+        return triedSync(() => fs.stat(confined(path)).mtimeMs)
       } catch (error) {
         if ((error as { code?: string }).code === 'ENOENT') return undefined
         throw error
       }
     },
-    touch: (path) => { guardedSync(() => { fs.writeFile(confined(path), new Uint8Array(1)) }) },
+    touch: (path) => { triedSync(() => { fs.writeFile(confined(path), new Uint8Array(1)) }) },
     temporaryPath: () => `${VIRTUAL_TMPDIR}/etilqs_${randomHex(16)}`
   }
   // A Worker's twin holds a file open itself and waits for each call; the page's does neither.

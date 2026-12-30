@@ -5,7 +5,7 @@
 import { copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const here = createRequire(import.meta.url)
 const vite = async (name) => await import(pathToFileURL(join(dirname(here.resolve(`${name}/package.json`)), 'dist', 'node', 'index.js')).href)
@@ -49,7 +49,7 @@ export const BUILDS = {
   }
 }
 
-if (process.argv[1] === new URL(import.meta.url).pathname) {
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [project, out, ...names] = process.argv.slice(2)
   for (const name of names.length === 0 ? Object.keys(BUILDS) : names) {
     const to = join(resolve(out), name)

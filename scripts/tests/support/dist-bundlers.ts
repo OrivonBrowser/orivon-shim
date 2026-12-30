@@ -119,8 +119,18 @@ function scripts (out: string): { text: string, entry: string } {
   return { text: files.map((file) => readFileSync(file, 'utf8')).join('\n'), entry }
 }
 
+/** How many letters of base64 around a string say that it stands in a packed program, and not in code. */
+const PACKED = 256
+
+/** How often `part` stands in the code. The programs a bundle carries as base64 are left out: a short string stands in them by chance. */
 function count (text: string, part: string): number {
-  return text.split(part).length - 1
+  let found = 0
+  for (let at = text.indexOf(part); at !== -1; at = text.indexOf(part, at + part.length)) {
+    const before = /[A-Za-z0-9+/]*$/.exec(text.slice(Math.max(0, at - PACKED), at))?.[0].length ?? 0
+    const after = /^[A-Za-z0-9+/]*/.exec(text.slice(at + part.length, at + part.length + PACKED))?.[0].length ?? 0
+    if (before + after < PACKED) found++
+  }
+  return found
 }
 
 /** Builds the page with `bundler` and holds its scripts to what the package promises. */

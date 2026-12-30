@@ -305,8 +305,8 @@ describe('the address a file only exports for a thread started elsewhere', () =>
 describe('a file that takes Node\'s Worker under another name', () => {
   it('starts its threads by that name, and leaves `new Worker` to the page', () => {
     const source = "import { Worker as Thread } from 'node:worker_threads'\nnew Thread(new URL('./thread.js', import.meta.url))\nnew Worker(new URL('./page.js', import.meta.url))\n"
-    const found = forkTargets(source, '/app/src/main.js', '/app')
-    expect(found.find(({ path }) => path === '/app/src/thread.js')?.as).toBe('path')
-    expect(found.find(({ path }) => path === '/app/src/page.js')?.span).toBeUndefined()
+    const found = forkTargets(source, join(root, 'src/main.js'), root)
+    expect(found.find(({ path }) => path === join(root, 'src/thread.js'))?.as).toBe('path')
+    expect(found.find(({ path }) => path === join(root, 'src/page.js'))?.span).toBeUndefined()
   })
 })

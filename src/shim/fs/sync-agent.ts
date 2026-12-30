@@ -23,6 +23,7 @@ import { SYNCHRONOUS } from '../worker/sync-channel.js'
 import type { SyncOrivonFs } from './sync-orivon.js'
 import { holdWritten } from './held-writes.js'
 import { ownBytes } from './own-bytes.js'
+import { isHeld } from './while-held.js'
 import { appFs, diskPathNow } from './disk-names.js'
 import { unansweredCalls } from './unanswered.js'
 import { OrivonFsUnsupportedError } from './unsupported.js'
@@ -306,8 +307,8 @@ function ask (twin: SyncOrivonFs, current: Agent, request: Op, bytes: number, un
     try {
       reply = twin.readFile(path)
     } catch (error) {
-      // A refused poll is asked again at the next turn of the loop.
-      if ((error as { code?: unknown }).code !== 'limit') throw error
+      // A refused poll is asked again at the next turn of the loop, and so is one that met the helper writing on Windows.
+      if ((error as { code?: unknown }).code !== 'limit' && !isHeld(error)) throw error
     }
     if (reply !== undefined && reply.length >= HEADER) {
       const view = new DataView(reply.buffer, reply.byteOffset, reply.byteLength)

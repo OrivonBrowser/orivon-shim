@@ -13,16 +13,21 @@ import { runProgram } from './support/run-program.js'
 let guestSource = ''
 beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
 
-/** What each callee must print, worked out from its own line of the source: it adds what it is given of 5, 7 and 9. */
+/**
+ * What each callee must print, worked out from its own line of the source: it adds what it is given of 5, 7 and 9, passed as
+ * three ints. A number of another kind is given as its bits, as on a 32-bit Linux: a small int read as a float or a double
+ * is next to nothing, and so is the low word of a double read as the int that comes back.
+ */
 function expected (): string {
   const source = readFileSync(fileURLToPath(new URL('./fixtures/many-casts.c', import.meta.url)), 'utf8')
   const lines = [...source.matchAll(/^static (void|int|long long|double) f(\d+)\((.*?)\) \{ seen = /gm)].map(([, result, id, params]) => {
-    const count = params === 'void' ? 0 : (params as string).split(',').length
-    const seen = Number(id) * 1000 + [5, 7, 9].slice(0, count).reduce((sum, value) => sum + value, 0)
-    return `${String(id)} ${String(seen)} ${String(result === 'void' ? 0 : seen)}`
+    const kinds = params === 'void' ? [] : (params as string).split(',').map((param) => param.trim())
+    const seen = [5, 7, 9].reduce((sum, value, at) => sum + (/^(int|long long)\b/.test(kinds[at] ?? '') ? value : 0), Number(id) * 1000)
+    return `${String(id)} ${String(seen)} ${String(result === 'void' || result === 'double' ? 0 : seen)}`
   })
   if (lines.length < 90) throw new Error('the source has too few callees for this test')
-  return [...lines, 'jumped 6', ''].join('\n')
+  // The last one adds three doubles, each next to nothing: longjmp(0) comes back as 1.
+  return [...lines, 'jumped 1', ''].join('\n')
 }
 
 describe.each(['exceptions', 'asyncify'] as const)('many types through one pointer, %s build', (build) => {
@@ -36,6 +41,7 @@ describe('a type that only a library names', () => {
   it('is called by the program that loaded it', async () => {
     const files = { 'far.so': fixture('many-casts', 'shared:far') }
     const result = await runProgram(fixture('many-casts', 'dynamic'), { guestSource, files })
-    expect({ code: result.code, signal: result.signal, stdout: result.stdout }).toEqual({ code: 0, signal: null, stdout: `${expected()}far 21\n` })
+    // far() adds two floats of next to nothing, 7 and 0.5, and the int that comes back holds the bits of that float, 7.5.
+    expect({ code: result.code, signal: result.signal, stdout: result.stdout }).toEqual({ code: 0, signal: null, stdout: `${expected()}far 1089470464\n` })
   })
 })

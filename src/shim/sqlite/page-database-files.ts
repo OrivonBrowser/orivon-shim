@@ -5,8 +5,9 @@
 
 import { refuseShim } from '../errors.js'
 import { readyAgent, startSyncAgent, PAGE_CAP } from '../fs/sync-agent.js'
-import { guardedSync, type SyncOrivonFs } from '../fs/sync-orivon.js'
+import type { SyncOrivonFs } from '../fs/sync-orivon.js'
 import type { SqliteFile, SqliteFiles, SqliteOpenMode } from './files.js'
+import { triedSync } from './tried.js'
 
 const JOURNAL = '-journal'
 /** The file a commit without a helper is written to before it takes the database's name. */
@@ -74,13 +75,13 @@ function wholeDatabase (fs: SyncOrivonFs, path: string, mode: SqliteOpenMode, di
   if (found && disk.size(path) > PAGE_CAP) throw tooLarge(path)
   // A journal in memory protects the bytes that were held before these ones: one on the disk is then the database's.
   journals.delete(`${path}${JOURNAL}`)
-  const bytes = found ? guardedSync(() => fs.readFile(path)).slice() : new Uint8Array(0)
+  const bytes = found ? triedSync(() => fs.readFile(path)).slice() : new Uint8Array(0)
   const held: Held = { data: bytes, length: bytes.length }
   let dirty = false
   const publish = (): void => {
     if (!dirty) return
     const next = `${path}${COMMIT_SUFFIX}`
-    guardedSync(() => { fs.writeFile(next, held.data.subarray(0, held.length)) })
+    triedSync(() => { fs.writeFile(next, held.data.subarray(0, held.length)) })
     disk.rename(next, path)
     dirty = false
   }
@@ -94,7 +95,7 @@ function wholeDatabase (fs: SyncOrivonFs, path: string, mode: SqliteOpenMode, di
       dirty = true
     }
   })
-  const make = (): void => { if (disk.modified(path) === undefined) guardedSync(() => { fs.writeFile(path, new Uint8Array(0)) }) }
+  const make = (): void => { if (disk.modified(path) === undefined) triedSync(() => { fs.writeFile(path, new Uint8Array(0)) }) }
   return { ...file, most: PAGE_CAP, sync: publish, commit: publish, replacing: () => dirty, ...(found ? {} : { make }) }
 }
 
@@ -105,7 +106,7 @@ function memoryJournal (id: string, mode: SqliteOpenMode, disk: SqliteFiles, fs:
     const onDisk = disk.modified(id) !== undefined
     if (!onDisk && (mode === 'read' || mode === 'readwrite')) throw notFound(id)
     if (onDisk && disk.size(id) > PAGE_CAP) throw tooLarge(id)
-    const bytes = onDisk ? guardedSync(() => fs.readFile(id)).slice() : new Uint8Array(0)
+    const bytes = onDisk ? triedSync(() => fs.readFile(id)).slice() : new Uint8Array(0)
     journals.set(id, held = { data: bytes, length: bytes.length, onDisk })
   }
   const journal = held
@@ -149,7 +150,7 @@ function lockFile (fs: SyncOrivonFs, path: string, mode: SqliteOpenMode, disk: S
   if ((mode === 'read' || mode === 'readwrite') && disk.modified(path) === undefined) throw notFound(path)
   const read = (): Uint8Array => {
     try {
-      return guardedSync(() => fs.readFile(path))
+      return triedSync(() => fs.readFile(path))
     } catch (error) {
       if (mode === 'create' && (error as { code?: unknown }).code === 'ENOENT') return new Uint8Array(0)
       throw error
@@ -157,7 +158,7 @@ function lockFile (fs: SyncOrivonFs, path: string, mode: SqliteOpenMode, disk: S
   }
   return {
     read: (position, length) => read().slice(position, position + length),
-    write: (_position, data) => { guardedSync(() => { fs.writeFile(path, data) }) },
+    write: (_position, data) => { triedSync(() => { fs.writeFile(path, data) }) },
     size: () => read().length,
     truncate: () => {},
     sync: () => {},

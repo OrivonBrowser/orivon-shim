@@ -14,13 +14,18 @@ const PART = 2 * 1024 * 1024 - HEADER
 const fs = () => globalThis.orivon.fs
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** The origin's call budget is shared with the page, which spends it polling: a refusal of it is asked again. */
+/** How often a refusal is asked again, 20 ms apart: the origin's call budget is shared with the page, which spends it polling, and on Windows a file somebody else has open is refused for a moment. */
+function patience (error) {
+  if (error?.code === 'limit' && /too frequently/.test(error.message)) return 100
+  return ['EPERM', 'EBUSY'].includes(error?.platformCode) ? 25 : 0
+}
+
 async function admitted (run) {
   for (let attempt = 0; ; attempt++) {
     try {
       return await run()
     } catch (error) {
-      if (attempt >= 100 || error?.code !== 'limit' || !/too frequently/.test(error.message)) throw error
+      if (attempt >= patience(error)) throw error
       await pause(20)
     }
   }

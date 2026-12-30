@@ -1,6 +1,7 @@
 // The lock folder of a database (../../../sqlite/lock-protocol.ts) over the site's files, as the kernel reaches them: every call
 // answers later. The folder is told to nobody: it is no file of a program's.
 
+import { whileHeld } from '../../../fs/while-held.js'
 import { callDeadline, carriedOutBefore, refuseLate } from '../../../worker/call-deadline.js'
 import type { LockFile, LockFiles } from '../../../sqlite/lock-protocol.js'
 import { isErrno, type ErrnoName } from '../vfs/errno.js'
@@ -12,14 +13,16 @@ type Fs = KernelOptions['fs']
 /** What the protocol looks at in an error: `ENOENT` and `EEXIST` by name, and whether the call was carried out at all. */
 const TOLD: readonly ErrnoName[] = ['ENOENT', 'EEXIST', 'EBUSY', 'EPERM']
 
-async function told<T> (run: () => Promise<T>): Promise<T> {
+/** `run`, made again while somebody has the file open, unless it is `contested`: then the refusal is the answer. */
+async function told<T> (run: () => Promise<T>, contested = false): Promise<T> {
   const before = callDeadline()
   try {
-    return await ask(async () => {
+    const asked = async (): Promise<T> => await ask(async () => {
       refuseLate(before)
       // The page refuses it too where it gets there late.
       return await (before === undefined ? run() : carriedOutBefore(before, run))
     })
+    return await (contested ? asked() : whileHeld(asked))
   } catch (error) {
     const code = TOLD.find((name) => isErrno(error, name))
     if (code !== undefined) throw Object.assign(new Error(String((error as Error).message)), { code })
@@ -55,7 +58,7 @@ export function folderFiles (fs: Fs): LockFiles {
     modified,
     remove: async (path) => { await told(async () => { await fs.rm(path) }) },
     removeFolder: async (path) => { await told(async () => { await fs.rm(path, { recursive: true }) }) },
-    rename: async (from, to) => { await told(async () => { await fs.rename(from, to) }) },
+    rename: async (from, to, contested) => { await told(async () => { await fs.rename(from, to) }, contested) },
     makeFolder: async (path) => await told(async () => { await fs.mkdir(path) }).then(() => true, (error: unknown) => {
       if ((error as { code?: unknown }).code === 'EEXIST') return false
       throw error
