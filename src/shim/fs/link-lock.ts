@@ -24,6 +24,7 @@ import { spin } from './sync-agent.js'
 import { retriedSync, sleepSync, syncFs, trySyncFs, type SyncOrivonFs } from './sync-orivon.js'
 import type { FileHandle, FileStat } from '../../contracts/handles.js'
 import { onWindows } from './host-system.js'
+import { isHeld, waitAfter } from './while-held.js'
 
 /** The lock's folder as the store's own listing shows it: a store that has one keeps a state. */
 export const LOCK_NAME = 'lock'
@@ -130,6 +131,8 @@ export interface Step {
   readonly ask: (fs: AsyncFs) => Promise<unknown>
   /** Made once: a refusal of the limiter is its maker's to answer, not the driver's. */
   readonly once?: true
+  /** The first step on a file of the app's, before which nothing is done: where Windows refuses it for an open file, who asked for the change waits, without the token. */
+  readonly atOnce?: boolean
   /** Part of proving that the token is still held, so it is not itself held back for that proof. */
   readonly proof?: true
 }
@@ -225,17 +228,17 @@ export function * listFolder (path: string): Steps<readonly string[]> {
   return (yield { block: (fs) => fs.readdir(path), ask: async (fs) => await fs.readdir(path) }) as readonly string[]
 }
 
-export function * moveFile (from: string, to: string): Steps<void> {
-  yield { block: (fs) => { fs.rename(from, to) }, ask: async (fs) => { await fs.rename(from, to) } }
+export function * moveFile (from: string, to: string, atOnce = false): Steps<void> {
+  yield { atOnce, block: (fs) => { fs.rename(from, to) }, ask: async (fs) => { await fs.rename(from, to) } }
 }
 
 export function * makeFolder (path: string): Steps<void> {
   yield { block: (fs) => { fs.mkdir(path, { recursive: true }) }, ask: async (fs) => { await fs.mkdir(path, { recursive: true }) } }
 }
 
-export function * removeFile (path: string, recursive = false): Steps<void> {
+export function * removeFile (path: string, recursive = false, atOnce = false): Steps<void> {
   const options = recursive ? { recursive } : undefined
-  yield { block: (fs) => { fs.rm(path, options) }, ask: async (fs) => { await fs.rm(path, options) } }
+  yield { atOnce, block: (fs) => { fs.rm(path, options) }, ask: async (fs) => { await fs.rm(path, options) } }
 }
 
 /** `removeFile` of what may be gone already. */
@@ -335,6 +338,19 @@ function pauseStep (ms: number): Step {
   return { once: true, block: () => { pauseSync(ms) }, ask: async () => { await new Promise((resolve) => setTimeout(resolve, ms)) } }
 }
 
+/** `steps`, made again for a second at most while Windows refuses them for a file somebody else has open. */
+function * pastHeld<T> (steps: () => Steps<T>): Steps<T> {
+  for (let tried = 0; ; tried += 1) {
+    try {
+      return yield * steps()
+    } catch (error) {
+      const wait = isHeld(error) ? waitAfter(tried) : undefined
+      if (wait === undefined) throw error
+      yield pauseStep(wait)
+    }
+  }
+}
+
 // ---- The token --------------------------------------------------------------------------------------------------------
 
 /** The failures of a holder whose token was taken over: it was thought dead. */
@@ -398,13 +414,21 @@ export class Hold {
 
   /** Gives the token the holder's next name: that fails when somebody has taken it over. */
   * again (): Steps<void> {
-    const [before, asked] = [this.path, Date.now()]
+    const before = this.path
+    let asked = 0
     this.turn += 1
     const after = this.path
     try {
-      yield { proof: true, block: (fs) => { fs.rename(before, after) }, ask: async (fs) => { await fs.rename(before, after) } }
+      yield * pastHeld(function * () {
+        asked = Date.now()
+        yield { proof: true, block: (fs) => { fs.rename(before, after) }, ask: async (fs) => { await fs.rename(before, after) } }
+      })
     } catch (error) {
-      if (!isMissing(error)) throw error
+      if (!isMissing(error)) {
+        // It has the name it had.
+        this.turn -= 1
+        throw error
+      }
       this.over = true
       throw deposed()
     }
@@ -531,7 +555,7 @@ export class Hold {
     this.letGo()
     if (this.left) return
     try {
-      yield * moveFile(this.path, FREE)
+      yield * pastHeld(() => moveFile(this.path, FREE))
     } catch {
       // What the holder came to stands. Taken over already, or to be: its token is a dead holder's, whose changes are whole.
     }
@@ -562,13 +586,16 @@ function inTime<T> (hold: Hold, run: () => T): T {
  */
 function * held (hold: Hold, step: Step): Steps<unknown> {
   if (step.proof === true) return yield step
+  const inHand = function * (): Steps<unknown> {
+    return yield {
+      once: true,
+      block: (fs) => inTime(hold, () => step.block(fs)),
+      ask: async (fs) => await inTime(hold, async () => await step.ask(fs))
+    }
+  }
   for (let refusals = 0; ;) {
     try {
-      return yield {
-        once: true,
-        block: (fs) => inTime(hold, () => step.block(fs)),
-        ask: async (fs) => await inTime(hold, async () => await step.ask(fs))
-      }
+      return yield * (step.atOnce === true ? inHand() : pastHeld(inHand))
     } catch (error) {
       if ((error as { code?: unknown }).code === LATE) {
         yield * hold.again()
@@ -677,9 +704,6 @@ function * tokenOf (names: readonly string[]): Steps<string | undefined> {
   return newest?.name
 }
 
-/** Windows refuses to rename or open a file another process has open in its own way: it is asked again, as a held token is. */
-const isInUse = (error: unknown): boolean => ['EBUSY', 'EPERM', 'EACCES'].includes(String((error as { platformCode?: unknown }).platformCode))
-
 /** One try: `undefined` when somebody else holds the token, else what `body` came to. The token is given back, unless `keeps` takes it. */
 function * attempt<T> (wait: Wait, body: (hold: Hold) => Steps<T>, keeps: (hold: Hold) => boolean = () => false): Steps<{ readonly value: T } | undefined> {
   let hold = new Hold(undefined)
@@ -688,7 +712,8 @@ function * attempt<T> (wait: Wait, body: (hold: Hold) => Steps<T>, keeps: (hold:
   try {
     yield * moveFile(FREE, hold.path)
   } catch (error) {
-    if (isInUse(error)) return undefined
+    // Windows refuses to rename a file another process has open: it is asked again, as a held token is.
+    if (isHeld(error)) return undefined
     if (!isMissing(error)) throw error
     const names = yield * deadHolder(wait)
     const dead = names === undefined ? undefined : yield * tokenOf(names)
@@ -698,7 +723,7 @@ function * attempt<T> (wait: Wait, body: (hold: Hold) => Steps<T>, keeps: (hold:
     try {
       yield * moveFile(`${LOCK_DIR}/${dead}`, hold.path)
     } catch (lost) {
-      if (isMissing(lost)) return undefined
+      if (isMissing(lost) || isHeld(lost)) return undefined
       throw lost
     }
     others = names.filter((name) => name !== dead)
@@ -978,7 +1003,7 @@ function * peek (): Steps<State | undefined> {
   try {
     return decodeState(yield * readBytes(FREE))
   } catch (error) {
-    if (isMissing(error) || isInUse(error)) return undefined
+    if (isMissing(error) || isHeld(error)) return undefined
     throw error
   }
 }

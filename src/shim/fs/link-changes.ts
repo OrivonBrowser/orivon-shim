@@ -505,7 +505,7 @@ export function unlinking (key: string): (hold: Hold) => Steps<Outcome> {
       const { groups: [id], to, changes } = late
       // Where that fails the link is made whole or taken back, and is not left for later any more.
       hold.late = undefined
-      yield * whole(hold, late, () => moveFile(key, to as string))
+      yield * whole(hold, late, () => moveFile(key, to as string, true))
       const none = nothingLeft(changes ?? [])
       yield * hold.note(none, { op: 'check', keys: [], groups: [id as string], ...(late.spares === undefined ? {} : { spares: hold.spares }) })
       if (late.spares === undefined) yield * discardEach(none.map(({ name }) => fileOf(name)))
@@ -516,7 +516,7 @@ export function unlinking (key: string): (hold: Hold) => Steps<Outcome> {
     yield * begin(hold)
     const entry = entryAt(key)
     if (entry === undefined) {
-      yield * removeFile(key)
+      yield * removeFile(key, false, true)
       return { done: true }
     }
     const at = yield * statOf(key)
@@ -524,13 +524,13 @@ export function unlinking (key: string): (hold: Hold) => Steps<Outcome> {
       bury(key)
       yield * clean(hold)
       if (at === undefined) return { errno: 'ENOENT' }
-      yield * removeFile(key)
+      yield * removeFile(key, false, true)
       return { done: true }
     }
     const rest = yield * leaving(new Set([key]), [[key, entry]])
     const gone = removal(key, entry)
     yield * making(hold, [gone, ...rest.changes], { op: 'check', keys: [key], groups: rest.groups }, function * () {
-      yield * removeFile(key)
+      yield * removeFile(key, false, true)
       yield * put(hold, gone)
       yield * rest.run(hold)
     })
@@ -548,7 +548,7 @@ export function renaming (from: string, to: string): (hold: Hold) => Steps<Outco
     const moving = from === to ? [] : [...liveEntries()].filter(([key]) => under(key, from))
     const losing = from === to ? [] : [...liveEntries()].filter(([key]) => under(key, to) && !under(key, from))
     if (moving.length + losing.length === 0) {
-      yield * moveFile(from, to)
+      yield * moveFile(from, to, true)
       return { done: true }
     }
     if ((yield * statOf(from)) === undefined) {
@@ -563,7 +563,7 @@ export function renaming (from: string, to: string): (hold: Hold) => Steps<Outco
     const own = [...made, ...dropped]
     const changes = [...own, ...rest.changes]
     yield * making(hold, changes, { op: 'rename', keys: [], groups: rest.groups, from, to, changes: own }, function * () {
-      yield * moveFile(from, to)
+      yield * moveFile(from, to, true)
       for (const change of own) yield * put(hold, change)
       yield * rest.run(hold)
     })
@@ -611,10 +611,10 @@ export function clearing (key: string): (hold: Hold) => Steps<Outcome> {
     const away = yield * making(hold, [...own, ...rest.changes], { op: 'check', keys, groups: rest.groups }, function * () {
       let there = true
       try {
-        yield * moveFile(key, trash)
+        yield * moveFile(key, trash, true)
       } catch {
         // Windows moves no folder with a file open in it.
-        yield * removeFile(key, true)
+        yield * removeFile(key, true, true)
         there = false
       }
       for (const change of own) yield * put(hold, change)

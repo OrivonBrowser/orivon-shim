@@ -7,6 +7,14 @@
 // that is just being opened or closed. Such a refusal passes, so the rename is made again for a while (while-held.ts); a
 // file that stays open is then moved aside like one of our own. What refuses even that is waited for: half a minute where a file is
 // moved to a file's name or to a free one, a second where a folder is in it, whose refusal may be the answer.
+//
+// Windows words the refusal alike whether the source or the target is held, and moving the target helps against the second only. So the
+// source is first renamed to its own name: that changes nothing, and is refused as long as somebody has the source and lets nobody move it.
+// What a realm that ends leaves, by the step it had come to:
+//  - before the target is moved aside, however long the source is held: both files, each at its name;
+//  - after that: the source at its name, and the old target whole beside it as `<name>.replaced-<id>`;
+//  - once the name is taken: the new file at it, and the old one beside it until it is removed.
+// Nothing puts such a file back later: by its name it may as well be one whose place was taken, and which the program has removed since.
 
 import { onWindows } from './host-system.js'
 import { heldAWhile, heldAWhileSync, isHeld, tellHeld, TRIES_IN_A_SECOND } from './while-held.js'
@@ -53,7 +61,7 @@ const TRIES_BEFORE_ASIDE = 6
 
 /** `from` to `to`; a failure `refused` says the system gave for an open file is got around where one is held, waited out where it may pass, and passed on otherwise. */
 export async function renameOverOpen (names: OpenNames, from: string, to: string, refused: (error: unknown) => boolean): Promise<void> {
-  const rename = async (source: string, target: string): Promise<void> => { await retryLimited(async () => { await names.rename(source, target) }) }
+  const rename = async (source: string, target: string): Promise<void> => { await retryLimited(() => names.rename(source, target)) }
   /** The refusal of `run`, for an open file; undefined once it is done. Any other failure is thrown. */
   const refusalOf = async (run: () => Promise<void>): Promise<{ readonly error: unknown } | undefined> => {
     try {
@@ -64,7 +72,7 @@ export async function renameOverOpen (names: OpenNames, from: string, to: string
       return { error }
     }
   }
-  const plainly = async (): Promise<void> => { await rename(from, to) }
+  const plainly = (): Promise<void> => rename(from, to)
   /** The file at `to` is out of the way for the rename, and back at its name where that fails. */
   const pastTarget = async (): Promise<void> => {
     const aside = asideOf(to)
@@ -86,6 +94,15 @@ export async function renameOverOpen (names: OpenNames, from: string, to: string
     await retryLimited(async () => { await names.rm(aside) }).catch(() => {})
   }
 
+  /** Gets past the file at `to`, held here (`ours`) or by somebody else, once nobody holds the source. */
+  const pastHeld = async (ours: boolean): Promise<{ readonly error: unknown } | undefined> => {
+    const source = await refusalOf(() => rename(from, from))
+    if (source !== undefined) return source
+    // The source may be free only since now: that somebody holds the target is sure once this is refused too.
+    if (!ours && await refusalOf(plainly) === undefined) return undefined
+    return await refusalOf(pastTarget)
+  }
+
   const began = performance.now()
   const tell = (done: boolean): void => { tellHeld(`rename ${from} to ${to}`, tried, began, done) }
   const isFile = async (path: string, orNone?: boolean): Promise<boolean | undefined> => await names.stat(path).then((stat) => stat?.isFile ?? orNone, () => false)
@@ -93,8 +110,8 @@ export async function renameOverOpen (names: OpenNames, from: string, to: string
   let tried = 0
   let refusal = await refusalOf(plainly)
   const again = async (): Promise<void> => {
-    const inTheWay = names.holds(to) || (tried >= TRIES_BEFORE_ASIDE && await isFile(to) === true)
-    if (inTheWay) refusal = await refusalOf(pastTarget)
+    const ours = names.holds(to)
+    if (ours || (tried >= TRIES_BEFORE_ASIDE && await isFile(to) === true)) refusal = await pastHeld(ours)
     else if (await names.giveBackIn(from) || tried > 0) refusal = await refusalOf(plainly)
   }
   /** Windows alone refuses for what is open: elsewhere the refusal is the answer. */
@@ -107,7 +124,7 @@ export async function renameOverOpen (names: OpenNames, from: string, to: string
     }
     tried++
   }
-  const alone = names.without ?? (async (_path, run) => { await run() })
+  const alone = names.without ?? ((_path, run) => run())
   if (refusal !== undefined) await alone(to, async () => { while (refusal !== undefined && tried <= TRIES_BEFORE_ASIDE) { await again(); await pause() } })
   // Whoever has it still may have it for long: others find the name between two tries.
   while (refusal !== undefined) { await alone(to, again); await pause() }
@@ -171,12 +188,20 @@ export function renameOverOpenSync (names: OpenNamesSync, from: string, to: stri
     }
     try { names.rm(aside) } catch {}
   }
+  const plainly = (): void => { names.rename(from, to) }
+  const pastHeld = (ours: boolean): { readonly error: unknown } | undefined => {
+    const source = refusalOf(() => { names.rename(from, from) })
+    if (source !== undefined) return source
+    if (!ours && refusalOf(plainly) === undefined) return undefined
+    return refusalOf(pastTarget)
+  }
   const isFile = (): boolean => { try { return names.stat(to)?.isFile === true } catch { return false } }
 
-  let refusal = refusalOf(() => { names.rename(from, to) })
+  let refusal = refusalOf(plainly)
   for (let tried = 0; refusal !== undefined; tried++) {
-    if (names.holds(to) || (tried >= TRIES_BEFORE_ASIDE && isFile())) refusal = refusalOf(pastTarget)
-    else if (tried > 0) refusal = refusalOf(() => { names.rename(from, to) })
+    const ours = names.holds(to)
+    if (ours || (tried >= TRIES_BEFORE_ASIDE && isFile())) refusal = pastHeld(ours)
+    else if (tried > 0) refusal = refusalOf(plainly)
     if (refusal !== undefined && !(onWindows() && isHeld(refusal.error) && heldAWhileSync(tried, names.pause))) throw refusal.error
   }
 }

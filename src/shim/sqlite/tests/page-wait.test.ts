@@ -89,7 +89,8 @@ function filesOf (folder: string): object {
   }
 }
 
-interface Holder { hold (): Promise<void>, readonly said: string[] }
+/** `holdInWait`: the thread holds the database, and lets it go, all while the page waits. */
+interface Holder { hold (): Promise<void>, holdInWait (): void, readonly said: string[] }
 
 /** The page, and a realm beside it that has the database open and waits to be told to hold it. */
 async function beside (helper: boolean, holder: 'its own thread' | 'a child', ms: number): Promise<{ DatabaseSync: typeof import('../database.js').DatabaseSync, holder: Holder }> {
@@ -117,15 +118,29 @@ async function beside (helper: boolean, holder: 'its own thread' | 'a child', ms
   } else thread = new Worker(entry, { workerData: data })
   threads.push(thread)
   const said: string[] = []
+  thread.on('message', (message: string) => { said.push(message) })
   const heard = async (word: string): Promise<void> => {
     await new Promise<void>((resolve, reject) => {
+      const listen = (message: string): void => {
+        if (message !== word) return
+        thread.off('message', listen)
+        thread.off('error', reject)
+        resolve()
+      }
       thread.on('error', reject)
-      thread.on('message', (message: string) => { said.push(message); if (message === word) resolve() })
+      thread.on('message', listen)
     })
   }
   await heard('ready')
   vi.spyOn(Atomics, 'wait').mockImplementation(() => { throw new TypeError('Atomics.wait cannot be called in this context') })
-  return { DatabaseSync, holder: { said, hold: async () => { const holds = heard('holds'); thread.postMessage('hold'); await holds } } }
+  return {
+    DatabaseSync,
+    holder: {
+      said,
+      hold: async () => { const holds = heard('holds'); thread.postMessage('hold'); await holds },
+      holdInWait: () => { thread.postMessage('hold'); wait.waitOnPage(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400) }
+    }
+  }
 }
 
 /** What Node's own SQLite finds once every realm is done. */
@@ -169,23 +184,40 @@ describe.each([['with the helper', true], ['without the helper', false]] as cons
 })
 
 describe('a database a thread of the page has open', () => {
-  it('is given back for a commit that takes its name, where the system lets no file take that of an open one', async () => {
+  it.each([
+    ['2 commits', 2, false],
+    ['10 commits', 10, false],
+    ['2 commits, opened again while the page waits', 2, true],
+    ['10 commits, opened again while the page waits', 10, true]
+  ] as const)('is given back for each of %s, where the system lets no file take the name of an open one', async (_, commits, inWait) => {
     const { DatabaseSync, holder } = await beside(false, 'its own thread', 10)
     let refused = 0
     const own = page as Page
     own.refuses = (name, path) => name === 'rename' && path.startsWith(`${DB}.`) && !path.includes('.lock') && (held.get(DB) ?? 0) > 0 ? (refused++, 'EPERM') : undefined
     const db = new DatabaseSync(DB, { timeout: 5000 })
-    db.prepare("insert into t (body) values ('page')").run()
-    expect(refused).toBe(1)
-    expect(held.get(DB)).toBe(0)
-    // The thread writes on, to the file that has the name now, and the page after it.
-    await holder.hold()
-    await vi.waitFor(() => { expect(holder.said).toContain('let go') }, 5000)
-    expect(held.get(DB)).toBe(1)
-    db.prepare("insert into t (body) values ('page again')").run()
-    expect(db.prepare('select count(*) as n from t').get()).toEqual({ n: 4 })
+    const wanted = ['first']
+    const letGo = async (times: number): Promise<void> => { await vi.waitFor(() => { expect(holder.said.filter((word) => word === 'let go').length).toBe(times) }, 5000) }
+    let holds = 0
+    for (let commit = 1; commit <= commits; commit++) {
+      expect(held.get(DB)).toBe(1)
+      db.prepare('insert into t (body) values (?)').run(`page ${commit}`)
+      wanted.push(`page ${commit}`)
+      // Refused once, and never after the thread's file was given back.
+      expect(refused).toBe(commit)
+      expect(held.get(DB)).toBe(0)
+      // The thread writes on, to the file that has the name now, and the page after it.
+      if (inWait) {
+        holder.holdInWait()
+        await letGo(++holds)
+        wanted.push('held')
+      }
+      await holder.hold()
+      await letGo(++holds)
+      wanted.push('held')
+    }
+    expect(db.prepare('select count(*) as n from t').get()).toEqual({ n: wanted.length })
     db.close()
-    expect(rows()).toEqual(['first', 'page', 'held', 'page again'])
+    expect(rows()).toEqual(wanted)
   })
 
   it('is never written whole, which a program or a child would find empty for a moment', async () => {

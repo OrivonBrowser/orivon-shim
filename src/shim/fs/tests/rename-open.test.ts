@@ -1,6 +1,8 @@
 // A rename past files the app holds open, on the system the page says it runs on: Linux moves them, Windows refuses, and
 // there the shim moves the open file aside or gives a folder's files back first. The answers are Node's on Linux either way.
 
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createFakeDirectoryHandle } from '../../tests/support/fake-directory-handle.js'
 import { windowsRules } from '../../tests/support/windows-host.js'
@@ -153,4 +155,54 @@ describe('renameSync onto a file that somebody else has open on Windows', () => 
     expect(fs.readFileSync('old', 'utf8')).toBe('new bytes')
     expect(fs.readdirSync('.')).toEqual(['old'])
   })
+
+  /** `renameSync('new', 'old')` where somebody has `held`, and lets it go after `tries` refusals; every call after `steps` renames fails, as when the realm has ended. */
+  async function held (what: ReadonlyArray<'new' | 'old'>, tries: number, steps = Infinity) {
+    const { fs, disk } = await on('Win32', 'worker')
+    fs.writeFileSync('old', 'old bytes')
+    fs.writeFileSync('new', 'new bytes')
+    const twin = (globalThis as unknown as { orivon: Record<symbol, { fs: { rename: (from: string, to: string) => void } }> }).orivon[SYNCHRONOUS]!.fs
+    const rename = twin.rename.bind(twin)
+    let refused = 0
+    const missing: boolean[] = []
+    let made = 0
+    twin.rename = (from, to) => {
+      // The shim's own records are written by a rename too.
+      if (from.startsWith('.orivon')) { rename(from, to); return }
+      if (made++ >= steps) throw Object.assign(new Error('the realm has ended'), { name: 'OrivonError', code: 'closed' })
+      if (refused < tries && ((from === 'new' && what.includes('new')) || (to === 'old' && from !== to && what.includes('old') && fs.existsSync('old')))) {
+        refused++
+        throw Object.assign(new Error('the filesystem operation failed'), { name: 'OrivonError', code: 'denied' })
+      }
+      rename(from, to)
+      missing.push(!fs.existsSync('old'))
+    }
+    const failed = thrownBy(() => { fs.renameSync('new', 'old') })
+    return { fs, root: disk.root, failed, missing: missing.filter(Boolean).length, over: made <= steps }
+  }
+
+  it.each([['the source', ['new']], ['both', ['new', 'old']]] as const)('leaves the file in its place there while somebody has %s', async (_, what) => {
+    const { fs, failed, missing } = await held(what, 9)
+    expect(failed).toBeUndefined()
+    expect(missing).toBe(0)
+    expect(fs.readFileSync('old', 'utf8')).toBe('new bytes')
+    expect(fs.readdirSync('.')).toEqual(['old'])
+  })
+
+  it.each([['the source', ['new'], 0], ['the target', ['old'], 1], ['both', ['new', 'old'], 0]] as const)('leaves both files whole where the realm ends at any step and somebody has %s', async (_, what, between) => {
+    let missing = 0
+    for (let steps = 0, over = false; !over; steps++) {
+      const found = await held(what, between === 1 ? Infinity : 7, steps)
+      over = found.over
+      // What is on the disk, the file moved aside included.
+      const names = readdirSync(found.root).filter((name) => !name.startsWith('.orivon'))
+      const at = (name: string): string => readFileSync(join(found.root, name), 'utf8')
+      const texts = names.map(at)
+      expect([...texts].sort()).toEqual(over ? ['new bytes'] : ['new bytes', 'old bytes'])
+      if (!names.includes('old')) missing++
+      if (names.includes('new')) expect(at('new')).toBe('new bytes')
+      await unloadShim()
+    }
+    expect(missing).toBe(between)
+  }, 120_000)
 })

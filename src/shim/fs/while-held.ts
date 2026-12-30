@@ -3,6 +3,7 @@
 // do. Not for a call whose refusal is an answer: a folder moved to where one
 // is already gets the same words.
 
+import { asThrown } from './errors.js'
 import { onWindows } from './host-system.js'
 
 /**
@@ -22,9 +23,12 @@ const LONG_TRIES = 130
 /** How many tries a second takes: whoever may wait for longer makes sure by then that it is a file that is held. */
 export const TRIES_IN_A_SECOND = WAITS_MS.length
 
-/** Whether `error`, as orivon.fs threw it, may say that somebody has the file open. */
+/** The wait after the call was refused `tried` times, undefined after a second of them. */
+export const waitAfter = (tried: number): number | undefined => WAITS_MS[tried]
+
+/** Whether `error`, as orivon.fs threw it or in Node's words, may say that somebody has the file open. */
 export function isHeld (error: unknown): boolean {
-  const { code, message, platformCode } = (error ?? {}) as { code?: unknown, message?: unknown, platformCode?: unknown }
+  const { code, message, platformCode } = (asThrown(error) ?? {}) as { code?: unknown, message?: unknown, platformCode?: unknown }
   return platformCode === 'EPERM' || platformCode === 'EBUSY' || (code === 'denied' && message === SYSTEM_REFUSED && onWindows())
 }
 

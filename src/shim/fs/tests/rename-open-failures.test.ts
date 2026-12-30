@@ -58,15 +58,17 @@ const text = async (handle: { read: (b: Uint8Array, o: number, l: number, p: num
   return new TextDecoder().decode(bytes.subarray(0, bytesRead))
 }
 
-/** `new` renamed onto `target`, which is held open: rename 1 is refused, 2 moves the target aside, 3 takes its name, 4 puts it back. */
+/** `new` renamed onto `target`, which is held open: rename 1 is refused, 2 finds `new` free, 3 moves the target aside, 4 takes its name, 5 puts it back. */
 describe.each([
-  ['moving the target aside', [['rename', [2]]], false, { target: 'old', new: 'new' }],
-  ['taking the name', [['rename', [3]]], false, { target: 'old', new: 'new' }],
-  ['taking the name, then putting the target back once', [['rename', [3, 4]]], false, { target: 'old', new: 'new' }],
-  ['taking the name, and the target never goes back', [['rename', [3, ...Array.from({ length: 40 }, (_, i) => i + 4)]]], false, { 'target.replaced': 'old', new: 'new' }],
+  ['finding the new file held', [['rename', [2]]], false, { target: 'old', new: 'new' }],
+  ['moving the target aside', [['rename', [3]]], false, { target: 'old', new: 'new' }],
+  ['taking the name', [['rename', [4]]], false, { target: 'old', new: 'new' }],
+  ['taking the name, then putting the target back once', [['rename', [4, 5]]], false, { target: 'old', new: 'new' }],
+  ['taking the name, and the target never goes back', [['rename', [4, ...Array.from({ length: 40 }, (_, i) => i + 5)]]], false, { 'target.replaced': 'old', new: 'new' }],
   ['removing the target moved aside', [['rm', [1]]], true, { target: 'new', 'target.replaced': 'old' }],
-  ['taking the name, over the call budget', [['rename', [3], busy]], true, { target: 'new' }],
-  ['moving the target aside, over the call budget', [['rename', [2], busy]], true, { target: 'new' }]
+  ['taking the name, over the call budget', [['rename', [4], busy]], true, { target: 'new' }],
+  ['finding the new file free, over the call budget', [['rename', [2], busy]], true, { target: 'new' }],
+  ['moving the target aside, over the call budget', [['rename', [3], busy]], true, { target: 'new' }]
 ] as const)('a rename onto an open file that fails %s', (_name, faults, succeeds, after) => {
   it('keeps both files whole and answers every call', async () => {
     const on = await windows()

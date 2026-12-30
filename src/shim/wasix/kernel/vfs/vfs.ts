@@ -34,6 +34,7 @@ import { Handles } from './handles.js'
 import { ask, statIfPresent } from './host.js'
 import { LateWrites } from './late-writes.js'
 import { type LinuxNames, withLinuxNames } from './linux-names.js'
+import { waitingForHeld } from './past-held.js'
 import { fileAt, linkAt, linkCount, Links, linksOver, loadLinks, symbolicNames } from './links.js'
 import { findMade, hasFallback, madeEntries, madeStatOf, procLinkTarget } from './made/index.js'
 import type { Brought } from './made/brought.js'
@@ -208,7 +209,7 @@ export class Vfs {
     this.shippedBytes = site.bytesOf
     this.knownFolder = site.knownFolder
     linksOver(site)
-    this.ownFs = withLinuxNames(namedFs(site, true))
+    this.ownFs = withLinuxNames(waitingForHeld(namedFs(site, true)))
     const fs = this.betweenNames.over(this.ownFs)
     this.#isMissing = this.ownFs.isMissing
     this.removeFolder = async (key) => { try { return await site.removeFolder(key) } finally { this.ownFs.folderGone?.() } }

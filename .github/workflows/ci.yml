@@ -73,6 +73,17 @@ jobs:
       - name: Unit tests
         run: npx vitest run --shard=${{ matrix.part }}/4
 
+      # A process that crashes says nothing itself: "Worker exited unexpectedly". Node 24.11.1 does so now and then on Apple's
+      # processors, in its own garbage collector (ClearStaleLeftTrimmedPointerVisitor): such a job is run again.
+      - name: What macOS says of a process that crashed
+        if: failure() && runner.os == 'macOS'
+        run: |
+          sleep 15
+          for report in ~/Library/Logs/DiagnosticReports/node*.ips; do
+            [ -f "$report" ] || continue
+            echo "== $report"; head -c 9000 "$report"; echo
+          done
+
   # Each guard runs whatever the one before it said: one run names every one that fails.
   guards:
     name: guards (${{ matrix.os }})

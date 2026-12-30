@@ -6,7 +6,6 @@
 import { type DirectoryEntry, listKinds, removeFolder } from '../browser-members.js'
 import type { FileHandle, FileStat } from '../../../../contracts/handles.js'
 import { hasLongName } from '../../../fs/name-bytes.js'
-import { heldAWhile, isHeld, tellHeld, TRIES_IN_A_SECOND } from '../../../fs/while-held.js'
 import { LOCK_NAME } from '../../../fs/link-lock.js'
 import { onMadeElsewhere, onStateDoubted, onStore, subscribeToRemember, tellOthers } from '../../../fs/notices.js'
 import { dataIdOf, LINK_DIR } from '../../../fs/store-keys.js'
@@ -15,6 +14,7 @@ import type { StoreFs } from '../../../fs/link-store.js'
 import { CREATE_IN_PLACE } from '../../../fs/flags.js'
 import { isPickedPath } from '../picked/place.js'
 import { Overtaken } from './overtaken.js'
+import { pastHeld } from './past-held.js'
 import { StatAhead } from './stat-ahead.js'
 import { onWindows } from './system.js'
 import { type Asked, askedNow, heardChange, namesTurn, othersWere, parentKey, Seen, weChanged } from './seen.js'
@@ -134,32 +134,6 @@ function over (fs: StoreFs, raw: StoreFs, forgotten: () => void, last: () => boo
     unnamed(() => true)
   })
 
-  /** Whether the system would refuse to open or remove what is at `path` whoever has it open: a folder, or a file nobody may write. */
-  const refusedForGood = async (path: string): Promise<boolean> => {
-    const stat: (FileStat & { readonly mode?: number }) | undefined = await fs.stat(path).catch(() => undefined)
-    return stat !== undefined && (stat.isDirectory || ((stat.mode ?? 0o200) & 0o200) === 0)
-  }
-  /** `run`, made again on Windows while somebody else has open what it opens, makes or removes: another program of the site, or one that looks at every new file. */
-  const past = async <T>(path: string, run: () => Promise<T>, folder = false): Promise<T> => {
-    let long = false
-    const began = performance.now()
-    const tell = (tried: number, done: boolean): void => { tellHeld(path, tried, began, done) }
-    for (let tried = 0; ; tried++) {
-      try {
-        const answer = await run()
-        tell(tried, true)
-        return answer
-      } catch (error) {
-        if (!onWindows() || !isHeld(error) || isPickedPath(path) || (!folder && tried === 0 && await refusedForGood(path))) throw error
-        // What is refused for a file somebody has open passes.
-        if (tried === TRIES_IN_A_SECOND && !folder) long = await fs.stat(path).then((stat) => stat.isFile, () => false)
-        if (await heldAWhile(tried, long)) continue
-        tell(tried, false)
-        throw error
-      }
-    }
-  }
-
   /** What Linux says of `path`, at which nothing was seen to be: that a name on the way is too long, unless the folder it would be in is not there either. */
   const nothingAt = (call: string, path: string): Error => {
     if (hasLongName(path)) {
@@ -269,7 +243,7 @@ function over (fs: StoreFs, raw: StoreFs, forgotten: () => void, last: () => boo
 
   const opened = async (path: string, flags: string): Promise<FileHandle> => {
     try {
-      return await past(path, async () => await fs.open(path, flags))
+      return await fs.open(path, flags)
     } catch (error) {
       // The browser may count a file that is on its way out as open.
       if (leaving.size === 0 || (error as { code?: unknown } | null)?.code !== 'limit') throw error
@@ -329,7 +303,7 @@ function over (fs: StoreFs, raw: StoreFs, forgotten: () => void, last: () => boo
       const end = overtaken.change([path])
       seen.written(path)
       try {
-        if (!await past(path, async () => await removeFolder(fs, path), true)) return false
+        if (!await pastHeld(fs, path, () => removeFolder(fs, path), true)) return false
         seen.gone(path)
         moved(path, undefined)
         tellOthers(path, true)
@@ -364,7 +338,7 @@ function over (fs: StoreFs, raw: StoreFs, forgotten: () => void, last: () => boo
     async rm (path, options) {
       if (!inStore(path) && seen.stat(path) === null) throw nothingAt('rm', path)
       await leftHere()
-      await change([path], async () => { await past(path, async () => { await fs.rm(path, options) }, options?.recursive === true) }, () => {
+      await change([path], async () => { await fs.rm(path, options) }, () => {
         if (options?.recursive === true) seen.forgetTree(path)
         seen.gone(path)
         moved(path, undefined)

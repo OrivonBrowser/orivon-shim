@@ -110,7 +110,8 @@ net calls and other realms of the origin keep room.
 **A file that somebody else has open on Windows is asked for again** (`while-held.ts`), for up to a second: a database's (see
 [`../sqlite/README.md`](../sqlite/README.md), Locks), the two of `fs.rename`, and what a WASIX program opens, makes or removes. Of the last two,
 a file is waited for half a minute, since a scanner on a busy computer may have it for longer than a second; the console says how long it was. The
-browser says `denied` for it with no errno, so it is told by the browser's words; a site with no permission reads others.
+browser says `denied` for it with no errno, so it is told by the browser's words, which an error in Node's words is still known by (`asThrown`
+in `errors.ts`); a site with no permission reads others.
 
 **A synchronous call the broker's per-origin limiter refuses is asked again** (`sync-orivon.ts`'s
 `guardedSync`): it backs off from 25 ms up to 200 ms for at most 40 attempts, then throws the error. The
@@ -409,6 +410,11 @@ realm holds the token once it has read it under its own name, and one that finds
   bytes to the hidden file. A holder that dies in between leaves what it had answered: the next one makes the link whole from the token's content. Two
   files that stand in for the entries (`t<id>`) keep room for them on the disk, so a full disk refuses the `link` itself. An empty file, and a site's first hard link, are written out at once.
   The first name holds the bytes until then, so nothing in the file tells another realm of the link: a program that is given a lock (`fcntl`, `flock`) asks the store before its next path.
+- *What Windows refuses for a file somebody else has open* is waited for without the token: the first step of a removal or a rename on the app's own file
+  is made once (`atOnce`), and who asked for the change makes it again (`rename-over-open.ts`, `../wasix/kernel/vfs/past-held.ts`), so others change the
+  store in between and a realm that ends then leaves nothing half done. The steps after it, and the store's own files, are asked for again with the
+  token in hand and proven, for a second at most. *Not covered:* where one of those stays refused for longer, the change answers an error though its first step is
+  made, and the next holder finishes the rest.
 - *The token's content is the store's state*: a number that goes up with every change, the last 64 changes, whether the site ever made a hard
   link, and what the holder is about to do, written before it does it. At every step the bytes are under a name or in the hidden file, and the
   next holder finishes or undoes what is half done from what the files are: an entry whose file is missing or holds bytes is dropped, a hidden
@@ -651,8 +657,12 @@ program holds open in the way of `fs.rename`, or one opened by `openSync` alone,
 `renameSync` does the same, blocking its thread or, on the page, spinning. What cannot even be moved aside is waited for half a minute by
 `fs.rename` and a second by `renameSync`. A folder with a file in it that somebody has open
 all along is refused after a second, and `renameSync` of a folder with one this realm has open too, with the browser's `code`
-`denied` and no errno. The renames of `fs.rename` take turns. Where the
-system refuses even to put a file moved aside back under its name, it stays whole beside it as `<name>.replaced-<id>`.
+`denied` and no errno. The renames of `fs.rename` take turns.
+
+The file in the way is moved only once the file to be renamed is known to be free, by a rename of it to its own name: as long as a
+virus scanner has the new file of a save, the old one stays at its name. Where the system refuses even to put a file moved aside back
+under its name, or the tab ends between the two moves, it stays whole beside it as `<name>.replaced-<id>`. Nothing puts it back at the
+next visit: one left after its name was taken looks the same, and the name may be free because the program removed the file since.
 
 ## Large files on the page
 

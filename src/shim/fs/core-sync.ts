@@ -44,8 +44,8 @@ import { markRoot } from './root-index.js'
 import { listRootDiskSync, listRootSync } from './root-list.js'
 import { diskRmdirSync, diskUtimesSync, listKindsSync, throughFileSync } from './disk-entries.js'
 import { noteLarge, PAGE_CAP } from './sync-agent.js'
-import { guardedSync, retriedSync, sleepSync, syncFs, trySyncFs, tryStatSync, type SyncOrivonFs } from './sync-orivon.js'
-import { toFsError } from './errors.js'
+import { isMissing } from './link-store.js'
+import { guardedSync, sleepSync, syncFs, trySyncFs, tryStatSync, type SyncOrivonFs } from './sync-orivon.js'
 import { spin } from './sync-agent.js'
 import type { FsCall } from './errors.js'
 import { toNodeError } from '../node-errors.js'
@@ -495,27 +495,23 @@ export function doRenameSync (from: PathLike, to: PathLike): void {
     }
     assertNoFolderOverFile(statNow(source), statNow(target), from, to)
   }
-  const plainly = (): void => {
-    const fs = syncFs('fs.renameSync')
-    if (!onWindows()) { guardedSync(() => { fs.rename(source, target) }, call); return }
-    // What is refused is looked at as the browser says it, and put in Node's words at the end.
-    try {
-      renameWithOpenFilesSync(source, target, {
-        rename: (from, to) => { retriedSync(() => { fs.rename(from, to) }) },
-        rm: (path) => { retriedSync(() => { fs.rm(path) }) },
-        stat: (path) => {
-          try { return retriedSync(() => fs.stat(path)) } catch (error) {
-            if ((error as { code?: unknown }).code === 'notFound') return undefined
-            throw error
-          }
-        },
-        pause: (ms) => { if (!sleepSync(ms)) spin(ms) }
-      })
-    } catch (error) {
-      throw toFsError(error, call)
-    }
+  const fs = syncFs('fs.renameSync')
+  let moved = false
+  if (!onWindows()) moved = renameOneSync('fs.renameSync', source, target, call, () => { guardedSync(() => { fs.rename(source, target) }, call) })
+  else {
+    renameWithOpenFilesSync(source, target, {
+      rename: (from, to) => { moved = renameOneSync('fs.renameSync', from, to, call, () => { guardedSync(() => { fs.rename(from, to) }, call) }) },
+      rm: (path) => { removeOneSync('fs.renameSync', path, call, () => { guardedSync(() => { fs.rm(path) }, call) }) },
+      stat: (path) => {
+        try { return guardedSync(() => fs.stat(path), call) } catch (error) {
+          if (isMissing(error)) return undefined
+          throw error
+        }
+      },
+      pause: (ms) => { if (!sleepSync(ms)) spin(ms) }
+    })
   }
-  if (!renameOneSync('fs.renameSync', source, target, call, plainly)) return
+  if (!moved) return
   followRename(source, target)
   moveTimes(source, target)
   try { flushRecordsSync('fs.renameSync') } catch { /* kept for the next write */ }

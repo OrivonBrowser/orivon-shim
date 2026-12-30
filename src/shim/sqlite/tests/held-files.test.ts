@@ -36,9 +36,17 @@ async function pageDatabase (helper: boolean): Promise<typeof import('../databas
   return (await import('../database.js')).DatabaseSync
 }
 
-describe.each([['with the helper', true], ['without the helper', false]] as const)('a page %s', (_, helper) => {
+describe.each([
+  ['with the helper', true, false], ['without the helper', false, false], ['with the helper, on a site with links', true, true], ['without the helper, on a site with links', false, true]
+] as const)('a page %s', (_, helper, linked) => {
   it.each(['EPERM', 'EBUSY'])('opens, writes and closes a database whose files answer %s at first, whichever call meets it', async (code) => {
     const DatabaseSync = await pageDatabase(helper)
+    if (linked) {
+      const fs = await import('../../fs/fs.js')
+      fs.writeFileSync('elsewhere', 'linked')
+      fs.linkSync('elsewhere', 'second')
+      fs.symlinkSync('elsewhere', 'symbolic')
+    }
     const made = new DatabaseSync('app.sqlite3')
     made.exec('create table t (id integer primary key, body text)')
     made.close()

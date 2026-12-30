@@ -633,8 +633,13 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
   const openAgain = (id: number, path: string, flags: string, named: boolean): () => void => {
     const { fs } = orivon as { fs: { open: (path: string, flags: string) => Promise<Record<string, (...args: unknown[]) => unknown>> } }
     let handle: ReturnType<typeof fs.open> | undefined
+    /** What `handle` came to. */
+    let opened: Awaited<ReturnType<typeof fs.open>> | undefined
     const open = (): ReturnType<typeof fs.open> => {
-      if (handle === undefined) { handle = fs.open(path, flags); handle.catch(() => {}) }
+      if (handle === undefined) {
+        const asked = handle = fs.open(path, flags)
+        asked.then((file) => { if (handle === asked) opened = file }, () => {})
+      }
       return handle
     }
     const members = Object.fromEntries(BLOCKING_HANDLE.map((method) => [method, async (...args: unknown[]) => await (await open())[method]!(...args)]))
@@ -646,11 +651,12 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
         post({ closed: id })
       }
     }
-    // Given back again, it is opened again by the call after that.
+    // Given back again, it is opened again by the call after that. Whoever asks may not return before it needs the file closed, so the
+    // close is asked for at once; one still being opened is closed as soon as it is there.
     const giveBack = async (): Promise<void> => {
-      const was = handle
-      handle = undefined
-      await (await was)?.['close']!()
+      const [was, file] = [handle, opened]
+      handle = opened = undefined
+      await (file ?? await was)?.['close']!()
     }
     handles.set(id, { handle: members, giveBack, ...(named ? { named: { path, flags: flags === 'r' ? 'r' : 'r+' } } : {}) })
     return () => { void open() }

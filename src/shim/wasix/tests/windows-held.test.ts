@@ -2,6 +2,7 @@
 // new file. A program is told nothing of it where it passes, and where it stays only what Linux could not do either. The disk words its
 // refusals as the browser does: `denied`, with no errno.
 
+import { closeSync, constants, openSync, renameSync } from 'node:fs'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -10,9 +11,10 @@ import type { StoreFs } from '../../fs/link-store.js'
 import { Oflags } from '../../wasi/preview1/flags.js'
 import type { Call } from '../kernel/types.js'
 import { errnoIn, errnoOf } from '../kernel/vfs/errno.js'
-import { makeDirectory, removeDirectory, renamePath, unlinkFile } from '../kernel/vfs/names.js'
+import { makeDirectory, makeHardLink, removeDirectory, renamePath, unlinkFile } from '../kernel/vfs/names.js'
 import { openPath } from '../kernel/vfs/open.js'
 import { Vfs } from '../kernel/vfs/vfs.js'
+import { isOfLinks, linkedSite, linkElsewhere } from './support/linked-site.js'
 
 let disk: RealDiskFs | undefined
 afterEach(async () => {
@@ -40,6 +42,22 @@ async function start (platform = 'Win32', takes = 0) {
   const open = new Map<object, string>()
   const others = new Map<string, Hold>()
   let refusals = 0
+  /** How many moves of what is in the folder of the store's token are refused yet. */
+  let scanned = 0
+  /** Every rename asked for, and how many calls that change the disk are still made: none is answered after them, as when the realm has ended. */
+  const renames: Array<readonly [string, string]> = []
+  let left = Infinity
+  let over = (): void => {}
+  const ended = new Promise<void>((resolve) => { over = resolve })
+  let forget = (): void => {}
+  const forgotten = new Promise<void>((resolve) => { forget = resolve })
+  // Those of the store of links are made in between: of the app's files each of them leaves what the step before did.
+  const step = async (path: string): Promise<void> => {
+    if (path.startsWith('.orivon') || left-- > 0) return
+    over()
+    await forgotten
+    throw new Error('the realm has ended')
+  }
   const refuse = (): never => { refusals++; throw denied() }
   const vfs = new Vfs({
     ...fs,
@@ -54,18 +72,24 @@ async function start (platform = 'Win32', takes = 0) {
       return Object.assign(handle, { close: async () => { await wait(3); open.delete(handle); await close() } })
     },
     rm: async (path, options) => {
+      await step(path)
       if (others.get(path) === 'alone') refuse()
       await fs.rm(path, options)
     },
     rename: async (from, to) => {
       if (takes > 0) await wait(takes)
-      if (others.has(to) || [...open.values()].includes(to) || others.get(from) === 'alone') refuse()
+      await step(from)
+      if (!from.startsWith('.orivon')) renames.push([from, to])
+      if (from.startsWith('.orivon-shim-links/lock/') && scanned > 0) { scanned--; refuse() }
+      // A file renamed to its own name takes the place of none.
+      if (others.get(from) === 'alone' || (from !== to && (others.has(to) || [...open.values()].includes(to)))) refuse()
       await fs.rename(from, to)
       for (const [handle, path] of open) if (path === from) open.set(handle, to)
       const hold = others.get(from)
       if (hold !== undefined) { others.delete(from); others.set(to, hold) }
     }
   } as StoreFs)
+  await linkElsewhere(vfs, fs)
   const at = async (path: string, oflags = 0, rights = READ) => await openPath(vfs, noCall, { base: '/', path, follow: true, oflags, rights, fdflags: 0 })
   return {
     vfs,
@@ -73,9 +97,15 @@ async function start (platform = 'Win32', takes = 0) {
     others,
     at,
     refused: () => refusals,
+    scan: (times: number) => { scanned = times },
+    renames,
+    /** The realm ends after `steps` more renames and removals; answers when it has. */
+    endAfter: async (steps: number) => { left = steps; await ended },
+    /** Fails the calls an ended realm left, which change nothing: the renames of this test's module take turns. */
+    forget,
     rename: async (from: string, to: string) => { await renamePath(vfs, noCall, '/', from, '/', to) },
     text: async (path: string) => await readFile(join(made.root, path), 'utf8'),
-    names: async () => (await readdir(made.root)).filter((name) => !name.startsWith('.orivon')).sort()
+    names: async () => (await readdir(made.root)).filter((name) => !isOfLinks(name)).sort()
   }
 }
 
@@ -116,6 +146,90 @@ describe('a file somebody else has open on Windows', () => {
     expect(await text('to')).toBe('new')
     expect(await names()).toEqual(['to'])
     expect(told.mock.calls.map(([line]) => String(line))).toEqual([expect.stringMatching(/refused rename from to to for \d{4} ms \(1\d tries\).*done now$/)])
+  })
+
+  describe.each([
+    ['the new file', ['from'], []],
+    ['the file in its place', [], ['to']],
+    ['both', ['from'], ['to']],
+    ['neither', [], []]
+  ] as const)('where somebody has %s for two seconds', (_, sources, targets) => {
+    it.each(['alone', 'shared'] as const)('is renamed over, and moved aside only where it is what is held: %s', async (hold) => {
+      const { rename, others, root, text, names, renames } = await start()
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      await writeFile(join(root, 'to'), 'old')
+      await writeFile(join(root, 'from'), 'new')
+      for (const path of sources) others.set(path, 'alone')
+      for (const path of targets) others.set(path, hold)
+      setTimeout(() => { others.clear() }, 2000)
+      const before = performance.now()
+      await rename('from', 'to')
+      const took = performance.now() - before
+      expect(await text('to')).toBe('new')
+      expect(await names()).toEqual(['to'])
+      // One that may be moved is not waited for.
+      if (sources.length > 0 || (targets.length > 0 && hold === 'alone')) expect(took).toBeGreaterThan(1900)
+      else expect(took).toBeLessThan(800)
+      // While somebody has the source, nothing is even tried with the target.
+      const aside = renames.filter(([from]) => from === 'to').length
+      if (sources.length > 0 || targets.length === 0) expect(aside).toBe(0)
+      else expect(aside).toBeGreaterThan(0)
+    })
+  })
+
+  describe.each([
+    ['the new file', ['from'], [], 'alone'],
+    ['the file in its place', [], ['to'], 'shared'],
+    ['the file in its place, which nobody may move', [], ['to'], 'alone'],
+    ['both', ['from'], ['to'], 'shared'],
+    ['neither', [], [], 'alone']
+  ] as const)('and the realm ends where somebody has %s', (_, sources, targets, hold) => {
+    it('leaves both files whole at every step, and the old one at its name but between the two moves', async () => {
+      // The waits alone are cut short.
+      const real = setTimeout
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      let finished = false
+      let between = 0
+      for (let steps = 0; !finished; steps++) {
+        const { rename, others, root, names, text, endAfter, forget, refused } = await start()
+        vi.stubGlobal('setTimeout', (run: () => void, ms: number) => real(run, ms / 50))
+        await writeFile(join(root, 'to'), 'old')
+        await writeFile(join(root, 'from'), 'new')
+        for (const path of sources) others.set(path, 'alone')
+        for (const path of targets) others.set(path, hold)
+        const ended = endAfter(steps)
+        // The source is let go after some tries, and so is a target nobody may move.
+        const freeing = setInterval(() => {
+          if (refused() < 14) return
+          others.delete('from')
+          if (hold === 'alone') others.clear()
+        }, 1)
+        const renamed = rename('from', 'to')
+        finished = await Promise.race([renamed.then(() => true), ended.then(() => false)])
+        clearInterval(freeing)
+        const left = await names()
+        const aside = left.filter((name) => name.startsWith('to.replaced-'))
+        const missing = !left.includes('to')
+        if (missing) {
+          between++
+          expect(left).toEqual(['from', ...aside])
+          expect(await text('from')).toBe('new')
+        } else {
+          expect(await text('to')).toBe(left.includes('from') ? 'old' : 'new')
+          if (left.includes('from')) expect(await text('from')).toBe('new')
+        }
+        expect(aside.length).toBeLessThanOrEqual(1)
+        for (const name of aside) expect(await text(name)).toBe('old')
+        forget()
+        await renamed.catch(() => {})
+        vi.unstubAllGlobals()
+        await disk?.cleanup()
+        disk = undefined
+        expect(steps).toBeLessThan(100)
+      }
+      // One step alone leaves the name with nothing at it, and only where the file at it is what was held.
+      expect(between).toBe(hold === 'shared' ? 1 : 0)
+    }, 60_000)
   })
 
   it('refuses the rename of a folder over a folder after a second', async () => {
@@ -163,6 +277,42 @@ describe('a file somebody else has open on Windows', () => {
     setTimeout(() => { others.delete('d') }, 50)
     await removeDirectory(vfs, noCall, '/', 'd')
     expect(await names()).toEqual([])
+  })
+})
+
+describe.runIf(linkedSite.on)('the store of links', () => {
+  const link = async ({ vfs }: Awaited<ReturnType<typeof start>>, name: string): Promise<void> => { await makeHardLink(vfs, noCall, '/', 'linked-elsewhere/first', false, '/', name) }
+
+  it.each([
+    ['rename', async ({ rename }: Awaited<ReturnType<typeof start>>) => { await rename('f', 'g') }],
+    ['unlink', async ({ vfs }: Awaited<ReturnType<typeof start>>) => { await unlinkFile(vfs, noCall, '/', 'f') }]
+  ] as const)('is anybody\'s while a program\'s %s waits for a file', async (_, run) => {
+    const on = await start()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await writeFile(join(on.root, 'f'), 'old')
+    on.others.set('f', 'alone')
+    let over = false
+    const waited = run(on).finally(() => { over = true })
+    const began = performance.now()
+    for (let nth = 0; performance.now() - began < 1500; nth++) {
+      const before = performance.now()
+      await link(on, `linked-elsewhere/${String(nth)}`)
+      expect(performance.now() - before).toBeLessThan(700)
+    }
+    expect(over).toBe(false)
+    on.others.delete('f')
+    await waited
+    expect((await on.names()).includes('f')).toBe(false)
+  })
+
+  it('makes its changes where somebody looks at its token at any step', async () => {
+    const on = await start()
+    for (const times of [1, 2, 5]) {
+      on.scan(times)
+      await link(on, `linked-elsewhere/${String(times)}`)
+      // Given back, and not left to be taken for a dead tab's, which takes three seconds.
+      await vi.waitFor(async () => { expect(await readdir(join(on.root, '.orivon-shim-links/lock'))).toEqual(['free']) }, { timeout: 1500 })
+    }
   })
 })
 
@@ -247,4 +397,26 @@ it('a file nobody may write is refused at once on Windows', async () => {
   } as StoreFs)
   expect(await errnoOfFailed(openPath(vfs, noCall, { base: '/', path: 'f', follow: true, oflags: 0, rights: WRITE, fdflags: 0 }))).toBe(errnoOf('EACCES'))
   expect(asked).toBeLessThanOrEqual(1)
+})
+
+it.runIf(process.platform === 'win32')('Windows itself refuses to rename a file to its own name where somebody has it alone, and only there', async () => {
+  const made = await createRealDiskFs()
+  disk = made
+  const path = join(made.root, 'f')
+  await writeFile(path, 'x')
+  renameSync(path, path)
+  // libuv's UV_FS_O_EXLOCK: the file is shared with nobody.
+  const alone = openSync(path, constants.O_RDWR | 0x10000000)
+  try {
+    expect(() => { renameSync(path, path) }).toThrow(/EBUSY|EPERM|EACCES/)
+  } finally {
+    closeSync(alone)
+  }
+  const shared = openSync(path, 'r')
+  try {
+    renameSync(path, path)
+  } finally {
+    closeSync(shared)
+  }
+  expect(await readFile(path, 'utf8')).toBe('x')
 })
