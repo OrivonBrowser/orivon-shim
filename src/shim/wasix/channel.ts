@@ -33,7 +33,9 @@ const WORD = {
   /** Whether the thread's Worker has begun to run it. */
   BEGUN: 14,
   /** Rises with each short wait on a futex (SHORT_WAIT_MS). */
-  SHORT_WAITS: 15
+  SHORT_WAITS: 15,
+  /** How many lines the thread has said (`note` and `fault` messages), counted before each is posted: a call it makes after one is heard first. */
+  SAID: 16
 } as const
 const ANSWERED = 0
 const CALLING = 1
@@ -51,7 +53,7 @@ export const Flag = {
 /** The waits a system's clock may end late, by a step of up to 16 ms: those for less than two of them. */
 export const SHORT_WAIT_MS = 32
 
-const ARGUMENTS_AT = 64
+const ARGUMENTS_AT = 128
 const MAX_ARGUMENTS = 16
 const DATA_AT = ARGUMENTS_AT + MAX_ARGUMENTS * 8
 /** The most bytes one answer carries beside the program's memory; a private call that needs more asks again from an offset. */
@@ -105,6 +107,9 @@ export class Looks {
 export function createChannel (): SharedArrayBuffer {
   return new SharedArrayBuffer(CHANNEL_BYTES)
 }
+
+/** Counts one more line the thread of `channel` is about to say. */
+export function says (channel: SharedArrayBuffer): void { Atomics.add(new Int32Array(channel), WORD.SAID, 1) }
 
 class Ends {
   protected readonly words: Int32Array
@@ -316,6 +321,9 @@ export class KernelChannel extends Ends {
   }
 
   /** Rises once for each call the thread writes. */
+  /** How many lines the thread has said, whether or not their messages have come. */
+  get said (): number { return Atomics.load(this.words, WORD.SAID) }
+
   get bell (): number {
     return Atomics.load(this.words, WORD.BELL)
   }

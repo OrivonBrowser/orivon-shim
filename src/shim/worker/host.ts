@@ -88,6 +88,7 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
   // the deadlock ADR-0046's own "closed page port" design exists to avoid).
   // Buffer here; replayed once the real handler below is installed.
   const pendingMessages: ToHostChild[] = []
+  const killed = (): boolean => pendingMessages.some(({ type }) => type === 'terminate')
   let pendingClosed = false
   port.onmessage = (event: MessageEvent<ToHostChild>) => { pendingMessages.push(event.data) }
   port.addEventListener('close', () => { pendingClosed = true })
@@ -120,9 +121,15 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
     const { command: _loaded, ...asked } = start
     // What the site was granted, read here: this host's orivon answers it as the page's does.
     try {
-      base = { ...asked, program, ...(program.kind === 'threaded' ? { resources: await familyResources(orivon) } : {}) }
+      base = { ...asked, program, ...(program.kind === 'threaded' ? { resources: await familyResources(orivon, () => !killed()) } : {}) }
     } catch (error) {
       port.postMessage(failedMessage(error))
+      port.close()
+      return
+    }
+    // The page has told of its end already. A Worker made for it would only hold up those of the programs that are to run.
+    if (killed()) {
+      rowUnused((base as Partial<SpawnStart>).resources)
       port.close()
       return
     }

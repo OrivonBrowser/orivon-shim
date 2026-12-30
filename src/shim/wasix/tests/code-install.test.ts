@@ -15,11 +15,10 @@ const BUILDS = ['exceptions', 'asyncify', 'dynamic'] as const
 type Build = typeof BUILDS[number]
 const LIBRARY = { '/more.so': fixture('code-install', 'shared:more') }
 
-/** Runs one part, and answers what it printed and what the host said: `says` lines, of which a thread's last may be on its way when the program is over. */
-async function run (build: Build, args: readonly string[], env: readonly string[] = [], says = 0): Promise<RunResult & { lines: string[] }> {
+/** Runs one part, and answers what it printed and what the host said. */
+async function run (build: Build, args: readonly string[], env: readonly string[] = []): Promise<RunResult & { lines: string[] }> {
   const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
   const result = await runProgram(fixture('code-install', build), { guestSource, args: ['code-install', ...args], env, files: LIBRARY })
-  await vi.waitFor(() => { expect(warned.mock.calls.length).toBeGreaterThanOrEqual(says) }, 5000).catch(() => {})
   const lines = warned.mock.calls.map(([line]) => String(line))
   warned.mockRestore()
   return { ...result, lines }
@@ -40,7 +39,7 @@ describe.each(BUILDS)('code a program makes, %s build', (build) => {
   })
 
   it('is refused where it breaks a rule, in a line that says why, and leaves the slot as it was', async () => {
-    const { lines, ...result } = await run(build, ['rules'], [], 15)
+    const { lines, ...result } = await run(build, ['rules'])
     expect(result).toEqual({ ...ended, stdout: text('not a module: -EINVAL', 'no bytes: -EINVAL', "another module's import: -EINVAL",
       'another name: -EINVAL', 'code that is not valid: -EINVAL', 'an import of another type: -EINVAL', 'an import of an empty slot: -EINVAL',
       'an import past the table: -EINVAL', 'an import that is not given: -EINVAL', 'a slot past the table: -EINVAL', 'more slots than exports: -EINVAL',

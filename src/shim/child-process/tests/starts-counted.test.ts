@@ -76,19 +76,35 @@ it('one that is no program at all', async () => {
   await allBack()
 }, 20_000)
 
+/** Leaves the page less room than `pages`, and more than 560 fewer. */
+const fill = (pages: number): void => {
+  const first = tabForStart(8) as Tab
+  while (counted()[0] as number < new Int32Array(first.block)[0]! - pages) tabForStart(8)
+}
 
 it('one the page has no room for, which makes no Worker and says so as Linux does', async () => {
   const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
-  const held: Tab[] = []
-  while (counted()[0] as number < new Int32Array((held[0] ?? (held[0] = tabForStart(8) as Tab)).block)[0]! - 3800) held.push(tabForStart(8) as Tab)
+  fill(1800)
   const [made, before] = [kernels.length, counted()]
   said.length = 0
   // As many at once as a page may start: each is told, and none is counted.
   const ends = await Promise.all(Array.from({ length: 20 }, async () => await over(run())))
-  expect(new Set(ends.map(([code]) => code))).toEqual(new Set([-12, 0]))
-  expect(new Set(said)).toEqual(new Set(['ENOMEM']))
-  expect(kernels.length - made).toBeLessThan(6)
+  expect(new Set(ends.map(([code]) => code))).toEqual(new Set([-12]))
+  expect(said).toEqual(Array.from({ length: 20 }, () => 'ENOMEM'))
+  expect(kernels.length).toBe(made)
   await vi.waitFor(() => { expect(counted()).toEqual(before) }, 8000)
   expect(warned).toHaveBeenCalled()
   warned.mockRestore()
 }, 30_000)
+
+it('many at once where the page has room for two, each of which runs once others are over', async () => {
+  fill(3800)
+  const [before, most] = [counted(), { live: 0 }]
+  said.length = 0
+  const look = setInterval(() => { most.live = Math.max(most.live, live) }, 5)
+  const ends = await Promise.all(Array.from({ length: 12 }, async () => await over(run())))
+  clearInterval(look)
+  expect([said, new Set(ends.map(([code]) => code))]).toEqual([[], new Set([0])])
+  expect(most.live).toBeLessThan(10)
+  await vi.waitFor(() => { expect(counted()).toEqual(before) }, 8000)
+}, 60_000)

@@ -21,11 +21,11 @@ const ANSWER_MS = 3000
  * (`programs:2000`, `threads:2000`, `sharedMemoryBytes:1073741824`), never less than the browser's safe values. A
  * browser that does not know the declaration has its own fixed limits, and keeps the whole arena for shared memory. Each
  * answer is for one start: it has a row of its own in the page's count, which `letGo` gives back (../tab-share.ts). Fails with ENOMEM
- * where the page has no room for another program.
+ * where the page has no room for another program, and at once where the start is not `wanted` any more.
  */
-export async function familyResources (orivon: unknown): Promise<Resources> {
+export async function familyResources (orivon: unknown, wanted?: () => boolean): Promise<Resources> {
   const granted = await grantedResources(orivon)
-  const tab = await tabWithRoom()
+  const tab = await tabWithRoom(wanted)
   return tab === undefined ? granted : { ...granted, tab }
 }
 

@@ -25,11 +25,12 @@ export const WORKER: Cost = { pages: 272, maps: 32, left: 2, kept: 50 }
 /** A Worker leaves a mapping now and then: of 670 that ended 40 stayed, and at most one in four whatever they ran. Every stack leaves one. */
 const PARTS = 8
 
-const enum Total { MostPages = 0, MostMaps = 1, Pages = 2, Maps = 3, Left = 4, Told = 5, Starts = 6, Ending = 7, Collecting = 8, Kept = 9, MostKept = 10 }
-const TOTALS = 11
-/** `Leaves`: the mappings that stay when what the row counts is gone. `Ending`: Workers that were told to end and are not gone. `Under`: the forked child or thread that made the start, by its id. `Kept`: the pages that stay the renderer's, of which there are as many as there ever were at once. */
-const enum Field { Used = 0, Pages = 1, Maps = 2, Leaves = 3, Ending = 4, Under = 5, Kept = 6 }
-const ROW = 7
+const enum Total { MostPages = 0, MostMaps = 1, Pages = 2, Maps = 3, Left = 4, Told = 5, Starts = 6, Ending = 7, Collecting = 8, Kept = 9, MostKept = 10, New = 11 }
+const TOTALS = 12
+/** `Leaves`: the mappings that stay when what the row counts is gone. `Ending`: Workers that were told to end and are not gone. `Under`: the forked child or thread that made the start, by its id. `Kept`: the pages that stay the renderer's, of which there are as many as there ever were at once.
+ * `Promised`: the pages held for the start's first program, which that program's Worker and memory are then counted in place of. `New`: what is counted only until it is known how much a program takes, those included. */
+const enum Field { Used = 0, Pages = 1, Maps = 2, Leaves = 3, Ending = 4, Under = 5, Kept = 6, Promised = 7, New = 8 }
+const ROW = 9
 const ROWS = 1024
 
 /** One start's part of a page's block, as it is sent to the start's Workers; `id` tells it from the next that has the row. */
@@ -87,10 +88,59 @@ export class TabShare {
     return this.#pages > part * (words[Total.MostPages] as number) ? 'memory' : undefined
   }
 
+  /**
+   * Holds the room of a start's first program, or answers false where there is none. Without it many that start at once would each be let
+   * begin, and find when they come to it that the others have taken what their program needs.
+   */
+  promise (): boolean {
+    const words = this.#words
+    if (words === undefined) return true
+    const pages = WORKER.pages + NEW_PAGES
+    this.#add(pages, 0, 0)
+    this.provisional(pages)
+    Atomics.add(words, this.#row + Field.Promised, pages)
+    if (this.#full(WORKER.maps) === undefined) { this.#keep(); return true }
+    this.provisional(-this.#redeem(pages, 0))
+    return false
+  }
+
+  /** Up to `most` of what was promised is not held any more, for it is counted as what it is; `leave` of it stays. Answers how much it was, which is still told as provisional. */
+  #redeem (most: number, leave: number): number {
+    const words = this.#words as Int32Array
+    const at = this.#row + Field.Promised
+    for (let promised = Atomics.load(words, at); promised > leave;) {
+      const pages = Math.min(most, promised - leave)
+      const found = Atomics.compareExchange(words, at, promised, promised - pages)
+      if (found === promised) {
+        this.#add(-pages, 0, 0)
+        return pages
+      }
+      promised = found
+    }
+    return 0
+  }
+
+  /** The first program is counted itself from now on, or there will be none. Answers how much was held for it, which whoever counts the program has told as provisional until now. */
+  kept (): number {
+    return this.#words === undefined ? 0 : this.#redeem(Infinity, 0)
+  }
+
+  /** So many pages more, or fewer, of those counted are there only until it is known what a program takes. */
+  provisional (pages: number): void {
+    const words = this.#words
+    if (words === undefined || pages === 0) return
+    Atomics.add(words, Total.New, pages)
+    Atomics.add(words, this.#row + Field.New, pages)
+  }
+
   /** Counts one more of `cost`, or answers false where the page has no room for it. */
   take (cost: Cost): boolean {
     if (this.#words === undefined) return true
+    // The first Worker of a start was promised to it: it is not asked for again, when others may be trying for the same room.
+    const promised = this.#redeem(cost.pages, NEW_PAGES)
+    this.provisional(-promised)
     this.#add(cost.pages, cost.maps, cost.left, cost.kept)
+    if (promised === cost.pages) { this.#keep(); return true }
     const full = this.#full(0, cost.part)
     if (full === undefined) { this.#keep(); return true }
     this.give(cost, 1, false)
@@ -98,11 +148,11 @@ export class TabShare {
     return false
   }
 
-  /** Counts one more, which is there already. */
-  add ({ pages, maps, left, kept }: Cost): void {
+  /** Counts one more, which is there already; `made` is false for one that may yet be refused, and then leaves nothing. */
+  add ({ pages, maps, left, kept }: Cost, made = true): void {
     if (this.#words === undefined) return
     this.#add(pages, maps, left, kept)
-    this.#keep()
+    if (made) this.#keep()
   }
 
   /** Something was refused for want of `what`: the console is told once a page. */
@@ -127,8 +177,29 @@ export class TabShare {
     Atomics.add(words, this.#row + Field.Ending, count)
   }
 
-  /** A start that finds no room now may find some in a moment. */
-  get soon (): boolean { return this.#words !== undefined && Atomics.load(this.#words, Total.Ending) > 0 }
+  /** What finds no room now may find some in a moment: programs are ending, or have begun and are counted larger than most are. */
+  get soon (): boolean {
+    const words = this.#words
+    return words !== undefined && (Atomics.load(words, Total.Ending) > 0 || Atomics.load(words, Total.New) > 0)
+  }
+
+  /**
+   * Asked each time before something is tried: whether it is worth another look if it finds no room. Asked after it, what came free in between
+   * would be taken for nothing to wait for. Not for longer than `ROOM_MS` once nothing comes or goes any more.
+   */
+  patience (): () => boolean {
+    const began = Date.now()
+    let last = began
+    let seen: string | undefined
+    return () => {
+      const words = this.#words
+      if (words === undefined || !this.soon) return false
+      const now = Date.now()
+      const stands = `${String(Atomics.load(words, Total.Ending))} ${String(Atomics.load(words, Total.New))}`
+      if (stands !== seen) { seen = stands; last = now }
+      return now - last < ROOM_MS && now - began < MOST_ROOM_MS
+    }
+  }
 
   /**
    * Runs `work` with `pages` more taken for its length, or answers false where they and what others take so do not fit. Apart from the rest:
@@ -151,9 +222,12 @@ export class TabShare {
     if (this.#words !== undefined && pages !== 0) this.#add(pages, 0, 0)
   }
 
-  /** Whether a thread and `pages` for it have room. */
+  /** Whether a thread and `pages` for it have room, which a start's first program was promised. */
   admits (pages: number): boolean {
-    return this.#words === undefined || (this.#full(WORKER.maps) !== 'mappings' && this.room >= pages + WORKER.pages)
+    const words = this.#words
+    if (words === undefined) return true
+    const promised = Atomics.load(words, this.#row + Field.Promised)
+    return promised >= pages || (this.#full(WORKER.maps) !== 'mappings' && this.room + promised >= pages + WORKER.pages)
   }
 
   /** The pages that are left; none is the most there can be. */
@@ -200,33 +274,41 @@ export function startsUnder (tab: Tab | undefined): void {
 export const tabForRealm = (): Tab | undefined => rowFor(REALM, undefined)
 
 /** A row of this page's block for one start, which `letGo` gives back; none where the page can share no memory. */
-export function tabForStart (deviceMemory?: number): Tab | undefined {
-  return rowFor((globalThis as unknown as Realm)[UNDER] === undefined ? KERNEL : REALM, deviceMemory)
+export function tabForStart (deviceMemory?: number, made = true): Tab | undefined {
+  return rowFor((globalThis as unknown as Realm)[UNDER] === undefined ? KERNEL : REALM, deviceMemory, made)
 }
 
-/** How long a start waits for the room of programs that are ending, and between two looks. */
+/** How long a start waits for the room of programs that are ending or have just begun while none of them gets any further, how long while they do, and between two looks. */
 const ROOM_MS = 12_000
+const MOST_ROOM_MS = 60_000
 /** What a program that has just begun is counted at, whatever it begins with (kernel/holdings.ts). */
 export const NEW_PAGES = 1024
 const LOOK_MS = 50
 
-/** The same, where the page has room for the kernel of one more program and its first thread; fails as Linux does where it has none. */
-export async function tabWithRoom (): Promise<Tab | undefined> {
-  for (const began = Date.now(); ;) {
-    const tab = tabForStart()
-    if (tab === undefined) return undefined
-    const share = new TabShare(tab)
-    if (share.admits(NEW_PAGES)) return tab
-    letGo(tab, false)
-    if (!share.soon || Date.now() - began > ROOM_MS) {
-      share.refused()
+/** The same with the room of one more program and its first thread, which is held for it; fails as Linux does where it has none. `wanted`: false once nobody asks for the start any more, which then waits no longer. */
+export async function tabWithRoom (wanted: () => boolean = () => true): Promise<Tab | undefined> {
+  const block = (globalThis as unknown as Realm)[TAB]
+  // Looks at the whole page alone, and counts nothing.
+  const page = new TabShare(block === undefined ? undefined : { block, row: 0, id: 0 })
+  const worthIt = page.patience()
+  for (;;) {
+    if (!wanted()) throw new Error('the start was given up')
+    const again = worthIt()
+    // Counted only where it looks as if it fits: what is counted for a moment stands in the way of others.
+    if (page.room >= NEW_PAGES + WORKER.pages) {
+      const tab = tabForStart(undefined, false)
+      if (tab === undefined || new TabShare(tab).promise()) return tab
+      letGo(tab, false)
+    }
+    if (!again) {
+      page.refused()
       throw Object.assign(new Error('the program cannot be started: there is no memory left for another one'), { code: 'ENOMEM', errno: -12 })
     }
     await new Promise((resolve) => { setTimeout(resolve, LOOK_MS) })
   }
 }
 
-function rowFor (cost: Cost, deviceMemory = (globalThis.navigator as { deviceMemory?: number } | undefined)?.deviceMemory): Tab | undefined {
+function rowFor (cost: Cost, deviceMemory = (globalThis.navigator as { deviceMemory?: number } | undefined)?.deviceMemory, made = true): Tab | undefined {
   if (typeof SharedArrayBuffer === 'undefined' || (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated !== true) return undefined
   const realm = globalThis as unknown as Realm
   let block = realm[TAB]
@@ -243,7 +325,7 @@ function rowFor (cost: Cost, deviceMemory = (globalThis.navigator as { deviceMem
     if (Atomics.compareExchange(words, TOTALS + row * ROW + Field.Used, 0, id) !== 0) continue
     Atomics.store(words, TOTALS + row * ROW + Field.Under, realm[UNDER] ?? 0)
     const tab = { block, row, id }
-    new TabShare(tab).add(cost)
+    new TabShare(tab).add(cost, made)
     return tab
   }
   // More starts than rows share the last, which is never given back.
@@ -268,6 +350,8 @@ export function letGo ({ block, row, id }: Tab, made = true): void {
   const leaves = Atomics.exchange(words, at + Field.Leaves, 0)
   if (made) Atomics.add(words, Total.Left, leaves)
   Atomics.sub(words, Total.Ending, Atomics.exchange(words, at + Field.Ending, 0))
+  Atomics.sub(words, Total.New, Atomics.exchange(words, at + Field.New, 0))
+  Atomics.store(words, at + Field.Promised, 0)
   Atomics.store(words, at + Field.Under, 0)
   Atomics.store(words, at + Field.Used, 0)
   for (let other = 0; other < ROWS - 1; other++) {

@@ -130,6 +130,8 @@ export class KernelThread extends Changes implements Thread, Waiter {
   /** The memory this thread was started over, which `exec` may since have replaced in its process. */
   readonly raw: WebAssembly.Memory
   ended = false
+  /** How many of the lines it has said (channel.ts) the kernel has heard. */
+  heard = 0
   /** What `posix_spawn` asked of the child the thread is about to start. */
   spawn: SpawnAttributes | undefined
   /** The processors a thread other than the first was given, each its own; the first thread's are its process's. */

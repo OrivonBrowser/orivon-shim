@@ -23,6 +23,8 @@ const LOOK_MS = 20
 /** The thread, or its refusal: at once, unless what stands in its way is on its way out. */
 async function startedSoon (call: Call, start: number): Promise<Thread> {
   for (const began = Date.now(); ;) {
+    // Asked before: what comes free while it is tried is there the next time.
+    const soon = call.kernel.roomSoon
     try {
       const thread = call.kernel.startThread(call.process, { kind: 'thread', start })
       // A new thread has its maker's processors and blocks what its maker blocks: given before its first call is heard.
@@ -30,7 +32,7 @@ async function startedSoon (call: Call, start: number): Promise<Thread> {
       threadSignals(thread).blocked = threadSignals(call.thread).blocked
       return thread
     } catch (error) {
-      if (!call.kernel.roomSoon || (error as Partial<PathError>).errno !== E.AGAIN || Date.now() - began > ENDING_MS) throw error
+      if (!soon || (error as Partial<PathError>).errno !== E.AGAIN || Date.now() - began > ENDING_MS) throw error
     }
     await new Promise((resolve) => { setTimeout(resolve, LOOK_MS) })
     live(call)

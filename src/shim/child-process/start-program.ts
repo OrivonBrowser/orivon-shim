@@ -139,7 +139,7 @@ async function startSiteProgram (child: ChildProcess, request: ProgramRequest): 
     async () => {
       const program = await loadProgram(command, args)
       checkDescriptors(program, extra)
-      const resources = program.kind === 'threaded' ? { resources: await familyResources(getOrivon()), started: await computerStarted() } : {}
+      const resources = program.kind === 'threaded' ? { resources: await familyResources(getOrivon(), () => !child.stopped), started: await computerStarted() } : {}
       return { type: 'spawn', program, args: argv, env, preopens, ...extra, ...resources }
     }
   )

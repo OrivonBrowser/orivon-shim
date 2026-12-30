@@ -302,6 +302,24 @@ describe('createChildHost', () => {
     expect(worker.terminated).toBe(false) // the child still starts and keeps running (ADR-0046)
   })
 
+  it('makes no Worker for a spawn that was killed while its program was on its way', async () => {
+    let release: () => void = () => {}
+    nextProgram.gate = new Promise((resolve) => { release = resolve })
+    nextProgram.value = { kind: 'threaded' }
+    const { page, hostSide } = pagePortPair()
+    createChildHost({} as never).addPage(hostSide)
+    const { message, childPage } = startChildMessage({ type: 'spawn', command: '/prog', args: [], env: {}, preopens: {} })
+    let closed = false
+    childPage.addEventListener('close', () => { closed = true })
+    page.postMessage(message, [message.port])
+    childPage.postMessage({ type: 'terminate' })
+    await waitFor(() => loadProgram.mock.calls.length === 1, 'the load')
+    await new Promise((resolve) => { setTimeout(resolve, 20) })
+    release()
+    await waitFor(() => closed, 'the end of its port')
+    expect(createdWorkers).toHaveLength(0)
+  })
+
   it('a spawn whose program cannot be loaded replies failed, with no Worker started', async () => {
     nextProgram.error = Object.assign(new Error('spawn /missing ENOENT'), { code: 'ENOENT' })
     const host = createChildHost({} as never)

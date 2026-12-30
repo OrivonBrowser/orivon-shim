@@ -709,6 +709,9 @@ in Electron 44 on Linux and hold for every system. Two tabs that share a rendere
 A forked child and a thread of JavaScript count what they start in the block of the page or child host that made them: each has a row (106 MB, as a
 kernel started by one has: they hold the whole runtime), and when it ends the rows of all it started go with it.
 
+- A program is counted at 64 MB until a second after its first call, and a start holds that much from before its Worker is made, so that what is let
+  begin can begin. A start that finds no room waits for the programs that end or settle, 12 s after the last of them and a minute at most, then
+  fails with `ENOMEM`: of 200 small programs at once some 80 run on a computer of 16 GB (14), and the others are refused.
 - A program's memory grows by an instruction no call of the host's sees. `kernel/holdings.ts` looks at the sizes each second, ten times one when half
   is taken, and writes beside the size's word how large each may be for now, which the rewritten `memory.grow` reads.
 - The stack of a waiting call is the engine's, and when it goes its addresses stay taken: one mapping of the 65,530 for the life of the tab.

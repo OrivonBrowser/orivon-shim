@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Holdings } from '../kernel/holdings.js'
 import type { Kernel } from '../kernel/types.js'
 import { SharedReads } from '../shared-reads.js'
-import { ends, letGo, mostWorkers, REALM, STACK, startsUnder, type Tab, tabForRealm, tabForStart, TabShare, tabWithRoom, WORKER } from '../tab-share.js'
+import { ends, letGo, mostWorkers, NEW_PAGES, REALM, STACK, startsUnder, type Tab, tabForRealm, tabForStart, TabShare, tabWithRoom, WORKER } from '../tab-share.js'
 
 const realm = globalThis as unknown as Record<string | symbol, unknown>
 beforeEach(() => { realm['crossOriginIsolated'] = true })
@@ -123,12 +123,76 @@ describe('a page\'s count', () => {
   })
 })
 
+describe('many starts at once', () => {
+  /** What a start's kernel does once it has its row: a Worker for the first thread, then the program. */
+  const begins = (tab: Tab): { readonly held: Holdings, readonly call: () => void, readonly end: () => void } => {
+    const share = new TabShare(tab)
+    expect(share.take(WORKER)).toBe(true)
+    const channel = { bell: 0 }
+    const process = { status: undefined, rawMemory: new WebAssembly.Memory({ initial: 3, maximum: 2000, shared: true }), program: { info: { sizePage: 2 } }, memory: {}, threads: new Map([[1, { channel }]]), fds: {} }
+    const held = new Holdings({ processes: new Map([[1, process]]) } as unknown as Kernel, () => share)
+    expect(held.admits(3)).toBe(true)
+    held.begins()
+    // It may grow as large as it is counted, the word its own `memory.grow` looks at says.
+    expect(new Int32Array(process.rawMemory.buffer)[(2 * 65_536 + 4) / 4]).toBeGreaterThanOrEqual(NEW_PAGES)
+    return { held, call: () => { channel.bell = 1; held.look() }, end: () => { held.stop(); letGo(tab) } }
+  }
+
+  it('waits no longer once nobody asks for it', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const share = new TabShare(tabForStart(16))
+    while (share.take(WORKER)) { /* until none is left */ }
+    share.ending(1)
+    const { room } = share
+    let wanted = true
+    const waits = tabWithRoom(() => wanted)
+    setTimeout(() => { wanted = false }, 100)
+    await expect(waits).rejects.toThrow('given up')
+    expect(share.room).toBe(room)
+  })
+
+  it('each have the room of their program from when they are let begin, and the others wait until it is known what those take', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const { room } = new TabShare(tabForStart(16))
+      const rows: Tab[] = []
+      let refused = 0
+      const starts = Array.from({ length: 200 }, async () => { try { rows.push(await tabWithRoom() as Tab) } catch { refused++ } })
+      await vi.advanceTimersByTimeAsync(10)
+      const first = rows.length
+      expect([first > 50, first < 60, refused]).toEqual([true, true, 0])
+      const running = rows.splice(0).map(begins)
+      await vi.advanceTimersByTimeAsync(3000)
+      // Slow to run its first line, a program is counted as before; then as large as it is, a second later.
+      expect(rows).toEqual([])
+      // On a computer with much to do that is half a minute after the others asked, who wait for as long as it goes on.
+      for (const { call } of running) { call(); await vi.advanceTimersByTimeAsync(500) }
+      await vi.advanceTimersByTimeAsync(1300)
+      expect([rows.length > 20, refused]).toEqual([true, 0])
+      while (rows.length > 0) {
+        const more = rows.splice(0).map(begins)
+        for (const { call } of more) call()
+        running.push(...more)
+        await vi.advanceTimersByTimeAsync(1300)
+      }
+      await vi.advanceTimersByTimeAsync(20_000)
+      await Promise.all(starts)
+      expect([running.length > 100, running.length + refused]).toEqual([true, 200])
+      for (const { end } of running) end()
+      const after = new TabShare(tabForStart(16))
+      expect(after.soon).toBe(false)
+      expect(room - after.room).toBeLessThan(running.length * 300 + 600)
+    } finally { vi.useRealTimers() }
+  })
+})
+
 describe('what a family holds', () => {
   it('has the copies of files its threads read in it, until their program ends', () => {
     const share = new TabShare(tabForStart(16))
     const memory = new WebAssembly.Memory({ initial: 16, maximum: 16, shared: true })
     const reads = new SharedReads(undefined, true)
-    const process = { status: undefined as number | undefined, rawMemory: memory, program: { info: {} }, memory: {}, fds: { reads } }
+    const process = { status: undefined as number | undefined, rawMemory: memory, program: { info: {} }, memory: {}, threads: new Map([[1, { channel: { bell: 1 } }]]), fds: { reads } }
     const held = new Holdings({ processes: new Map([[1, process]]) } as unknown as Kernel, () => share)
     const { room } = share
     held.look()

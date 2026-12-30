@@ -410,7 +410,7 @@ async function start (child: ChildProcess, { sha256, sums, url, path: placed, fi
           kernel = made
         }
         // Once the page has room for it.
-        counted = familyResources(orivon)
+        counted = familyResources(orivon, () => !child.stopped)
         const loading = kernel === undefined ? counted.then(load).catch(() => {}) : undefined
         let reads = early === undefined && !byWorker
         const [resources, started] = await Promise.all([counted, computerStarted(), reads ? read().then((all) => { own = all }) : undefined]).finally(async () => { await loading })

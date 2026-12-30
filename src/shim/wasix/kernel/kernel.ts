@@ -98,14 +98,16 @@ interface Leaving {
   readonly rewake: ReturnType<typeof setInterval>
 }
 
-/** The longest a start waits for the memory of programs that are ending. */
-const ENDING_MS = 12_000
+/** The longest the end of a program waits for what its threads have said: a message comes behind a call, which goes by shared memory, and is lost with its Worker. */
+const HEARD_MS = 2000
 /** The longest an ended program's parent waits for the calls it had open. */
 const SETTLE_MS = 2000
 
 class FamilyKernel implements RunningKernel {
   readonly options: KernelOptions
   readonly #clockLatest = latestWords()
+  /** The ended threads of which a line is still to come. */
+  readonly #unheard = new Map<KernelThread, { readonly heard: Promise<void>, readonly tell: () => void }>()
   readonly processes = new Map<number, Process>()
   readonly progress = new Changes()
   readonly fineClock = new FineClock(() => {
@@ -279,7 +281,9 @@ class FamilyKernel implements RunningKernel {
 
   async withMemory (make: () => WebAssembly.Memory, pages: number): Promise<WebAssembly.Memory> {
     const { share } = this.#pool
-    for (const began = Date.now(); ;) {
+    const worthIt = share.patience()
+    for (;;) {
+      const again = worthIt()
       try {
         return await this.#reclaimer.retrying(() => {
           if (!this.#holdings.admits(pages)) throw fail(E.NOMEM)
@@ -287,7 +291,7 @@ class FamilyKernel implements RunningKernel {
         })
       } catch (error) {
         // What a program that has just ended held is there until its Workers are gone, seconds later where they computed.
-        if (share.soon && !this.#over && Date.now() - began < ENDING_MS) continue
+        if (!this.#over && again) continue
         share.refused()
         throw error
       }
@@ -429,8 +433,26 @@ class FamilyKernel implements RunningKernel {
     this.#nextTurn?.postMessage(0)
   }
 
+  /** Resolves once every line that the ended `thread`, or any, has said is heard. */
+  async #heard (thread?: KernelThread): Promise<void> {
+    if (thread === undefined ? this.#unheard.size === 0 : !this.#unheard.has(thread)) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const until = [...this.#unheard].flatMap(([each, { heard }]) => thread === undefined || each === thread ? [heard] : [])
+    await Promise.race([Promise.all(until), new Promise((resolve) => { timer = setTimeout(resolve, HEARD_MS) })])
+    clearTimeout(timer)
+  }
+
   #hear (thread: KernelThread, message: FromGuest): void {
     if (message.type === 'call') { this.#serve(thread); return }
+    if (message.type === 'note' || message.type === 'fault') {
+      thread.heard++
+      const unheard = this.#unheard.get(thread)
+      if (unheard !== undefined && thread.heard >= thread.channel.said) {
+        this.#unheard.delete(thread)
+        // After the line is told, below.
+        queueMicrotask(unheard.tell)
+      }
+    }
     if (message.type === 'note') { console.warn(message.text); return }
     if (message.type === 'fault') {
       const process = thread.process as KernelProcess
@@ -616,6 +638,11 @@ class FamilyKernel implements RunningKernel {
     // What it wrote is written, however it ends.
     this.#takePosted()
     thread.ended = true
+    if (thread.channel.said > thread.heard) {
+      let tell = (): void => {}
+      const heard = new Promise<void>((resolve) => { tell = resolve })
+      this.#unheard.set(thread, { heard, tell })
+    }
     const own = thread.process as KernelProcess
     own.cpu.retire(thread.cpuSlot)
     own.attributes.cpuMs = own.cpu.total()
@@ -636,9 +663,13 @@ class FamilyKernel implements RunningKernel {
       rewake: setInterval(wake, REWAKE_MS),
       // A thread that only computes never asks: its Worker is ended.
       timer: setTimeout(() => {
-        const leaving = this.#leaving.get(thread)
-        this.#pool.drop(thread.worker)
-        if (leaving !== undefined) this.#stopWaking(thread, leaving, true)
+        void this.#heard(thread).then(() => {
+          // It may have left meanwhile, and its Worker run another.
+          const leaving = this.#leaving.get(thread)
+          if (leaving === undefined) return
+          this.#pool.drop(thread.worker)
+          this.#stopWaking(thread, leaving, true)
+        })
       }, LEAVE_MS)
     })
   }
@@ -750,7 +781,8 @@ class FamilyKernel implements RunningKernel {
     if (this.#over || this.#first === undefined || this.#firstEnd === undefined) return
     if (this.#killing || !hasOthers(this)) { void this.#finish(this.#firstEnd); return }
     for (const file of this.#outputs) file.flush?.()
-    this.#tellLeft(this.#firstEnd)
+    const status = this.#firstEnd
+    void this.#heard().then(() => { this.#tellLeft(status) })
   }
 
   collect (process: Process): void {
@@ -776,6 +808,7 @@ class FamilyKernel implements RunningKernel {
     // The end is told only once the sockets' bytes are out: whoever hears it closes their handles.
     await familyNet(this).flushed()
     for (const file of this.#outputs) file.flush?.()
+    await this.#heard()
     this.#pool.close()
     this.#stall?.stop()
     this.#holdings.stop()

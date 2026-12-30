@@ -16,7 +16,7 @@ describe('a program whose own handler has a crash', () => {
     const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const result = await runProgram(fixture('crash-told'), { guestSource, args: ['crash-told'] })
     expect(result).toEqual({ code: null, signal: 11, stdout: 'handler\n', stderr: '' })
-    await vi.waitFor(() => { expect(warned).toHaveBeenCalledTimes(1) })
+    expect(warned).toHaveBeenCalledTimes(1)
     expect(warned.mock.calls[0]?.[0]).toMatch(/crash-told \(process 1\) ended by SIGSEGV after: RuntimeError: memory access out of bounds[^]*wasm-function/)
   })
 

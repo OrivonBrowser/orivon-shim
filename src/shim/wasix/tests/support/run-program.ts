@@ -84,6 +84,9 @@ export class NodeGuestWorker implements GuestWorker {
   readonly #worker: Worker
   /** False once it has been terminated or has left by itself. */
   alive = true
+  /** What the Worker posts is heard so much later, and never once it was ended, as in a browser. */
+  lateMs = 0
+  #ended = false
 
   /** A Worker of the script `source` itself: no file another could have put in its place. */
   static of (source: string, deepStack = true, stackMb = ENGINE_STACK_MB): NodeGuestWorker {
@@ -95,12 +98,15 @@ export class NodeGuestWorker implements GuestWorker {
     // No environment: the script reads none, and copying a long one takes this thread some milliseconds for each Worker.
     this.#worker = new Worker(script, { env: {}, eval: text, ...(deepStack ? { resourceLimits: { stackSizeMb: stackMb } } : {}) })
     this.#worker.on('exit', () => { this.alive = false })
-    this.#worker.on('message', (data: FromGuest) => { this.onmessage?.({ data }) })
+    this.#worker.on('message', (data: FromGuest) => {
+      if (this.lateMs === 0) this.onmessage?.({ data })
+      else setTimeout(() => { if (!this.#ended) this.onmessage?.({ data }) }, this.lateMs)
+    })
     this.#worker.on('error', (error) => { this.onerror?.({ message: String(error.stack ?? error) }) })
   }
 
   postMessage (message: ToGuest): void { this.#worker.postMessage(message) }
-  terminate (): void { void this.#worker.terminate() }
+  terminate (): void { this.#ended = true; void this.#worker.terminate() }
 }
 
 function isSameFile (one: string, other: string): boolean {
@@ -166,6 +172,8 @@ export interface RunOptions {
   readonly members?: boolean
   /** Its `resolve` asks this computer's name servers, not a table of records. */
   readonly realNames?: boolean
+  /** What a thread's Worker posts comes so many milliseconds late, as on a busy computer; what goes by shared memory does not. */
+  readonly messagesLateMs?: number
   /** The namespace the kernel compiles and makes memory with; a test passes one that runs out of memory. */
   readonly wasm?: typeof WebAssembly
   /** orivon.net as the site holds it, instead of this computer's: a test refuses what a site was not granted. */
@@ -273,6 +281,7 @@ export async function runProgram (bytes: Uint8Array, options: RunOptions): Promi
     net: options.net === false ? undefined : options.socketNet ?? (options.members === true ? memberNet({ realNames: options.realNames === true }) : realNet()),
     createWorker: () => {
       const worker = NodeGuestWorker.of(options.guestSource, options.deepStack, options.engineStackMb)
+      worker.lateMs = options.messagesLateMs ?? 0
       options.onWorker?.(worker)
       return worker
     },
