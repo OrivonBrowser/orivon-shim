@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Runs a WASIX program on this host in plain Node:
-//   node scripts/wasix-run.mjs [--dir <folder>] [--unmarked] [--env K=V] [--cwd /p] [--serve <folder>] [--ship <folder>] [--tty] [--fd3] [--host-process] [--argv0 <name>] [--path <p>] [--folds windows|macos] [--engine-stack <MiB>] <program.wasm> [args]
+//   node scripts/wasix-run.mjs [--dir <folder>] [--unmarked] [--env K=V] [--cwd /p] [--serve <folder>] [--ship <folder>] [--tty] [--fd3] [--members] [--real-names] [--host-process] [--argv0 <name>] [--path <p>] [--folds windows|macos] [--engine-stack <MiB>] <program.wasm> [args]
 // --ship gives the program the files of a folder as a page's `inPage.files` does: read-only, those in its `usr/` below `/usr/`, the others in the program's `/`.
 // The folder is the program's `/` (a new empty one without --dir); a symbolic link in it that leads out of it is refused. Every program in it is marked as one that may run, which reads
 // through all of it: --unmarked leaves that out, for a large folder whose programs start no others. ORIVON_WASIX_TRACE=1 prints each call with its
@@ -10,11 +10,13 @@
 // ORIVON_WASIX_STALL=<seconds> writes what every thread waits for there once nothing has moved for that long, and at each
 // SIGUSR2.
 // --members gives it a browser with the newer calls of `orivon.net`: multicast groups, this computer's addresses, and DNS
-// records, asked of this computer's name servers. Its listeners and UDP sockets are IPv4 alone.
+// records, answered from a table (tests/support/fake-dns.ts, the zone `records.test`), so that no name server is asked;
+// --real-names is --members with this computer's name servers asked instead. Its listeners and UDP sockets are IPv4 alone.
 // --folds has the folder's disk take `A` for `a`, as that system's does, and the browser be on that system.
 // --fd3 passes this process's own descriptor 3 on, a two-way stream as `spawn` with `stdio[3] = 'overlapped'` makes one: the
 // program has a stream there too, as one a site starts with 'pipe'. The two are the same but on Windows, where one made with
-// 'pipe' waits for a read before it writes, and where closing one way closes the other.
+// 'pipe' waits for a read before it writes, and where closing one way closes the other. Once the program has ended, a
+// stream that takes nothing for ORIVON_WASIX_FD3_SECONDS (60) is left, with a word on stderr.
 // --engine-stack is the engine's stack for the calls of each thread, 8 MiB without it: a program that recurses deeper than that
 // and dies of "call stack" needs more. Windows takes all of it from the computer for each thread.
 // It ends its programs when it is told to end (SIGTERM, SIGINT, SIGHUP) or the process that started it goes, so nothing
@@ -53,7 +55,7 @@ function shippedFrom (folder) {
 }
 
 function usage () {
-  process.stderr.write('usage: wasix-run.mjs [--dir <folder>] [--unmarked] [--env K=V] [--cwd /p] [--serve <folder>] [--ship <folder>] [--tty] [--fd3] [--members] [--host-process] [--argv0 <name>] [--path <p>] [--folds windows|macos] [--engine-stack <MiB>] <program.wasm> [args]\n')
+  process.stderr.write('usage: wasix-run.mjs [--dir <folder>] [--unmarked] [--env K=V] [--cwd /p] [--serve <folder>] [--ship <folder>] [--tty] [--fd3] [--members] [--real-names] [--host-process] [--argv0 <name>] [--path <p>] [--folds windows|macos] [--engine-stack <MiB>] <program.wasm> [args]\n')
   process.exit(64)
 }
 
@@ -63,7 +65,8 @@ let at = 0
 for (; at < argv.length && argv[at].startsWith('--'); at++) {
   const flag = argv[at]
   if (flag === '--') { at++; break }
-  if (flag === '--members') { options.members = options.realNames = true; continue }
+  if (flag === '--members') { options.members = true; continue }
+  if (flag === '--real-names') { options.members = options.realNames = true; continue }
   if (flag === '--unmarked') { options.unmarked = true; continue }
   if (flag === '--fd3') { options.ipc = true; continue }
   if (flag === '--host-process') { options.hostProcess = true; continue }
@@ -175,7 +178,8 @@ async function joinStream (outer, program) {
   let gone = false
   const lost = new Promise((resolve) => {
     outer.on('error', () => {})
-    outer.on('close', () => { gone = true; program.cancel(); resolve() })
+    // A pipe that breaks (a failed write, or unread bytes left at its close) gives no 'end': the program's reads end here.
+    outer.on('close', () => { gone = true; program.end(); program.cancel(); resolve() })
   })
   while (!gone) {
     const part = await program.read(1 << 16)
@@ -183,6 +187,28 @@ async function joinStream (outer, program) {
     await Promise.race([lost, new Promise((resolve) => { outer.write(part, () => { resolve() }) })])
   }
   if (!gone) await Promise.race([lost, new Promise((resolve) => { outer.end(resolve) })])
+}
+
+/**
+ * Waits for the program's last words to be out of the stream at descriptor 3. Once the program has ended, a stream that
+ * takes nothing for a while would keep this process for ever (a Windows pipe can): it is left, and that is said.
+ */
+async function takenOrStill (done, stream) {
+  const seconds = Number(process.env.ORIVON_WASIX_FD3_SECONDS) || 60
+  const taken = () => stream.bytesWritten - stream.writableLength
+  let last = taken()
+  let timer
+  const still = new Promise((resolve) => {
+    timer = setInterval(() => {
+      const now = taken()
+      if (now === last) resolve(true)
+      last = now
+    }, seconds * 1000)
+  })
+  if (await Promise.race([done.then(() => false), still])) {
+    process.stderr.write(`wasix-run: the stream at descriptor 3 took nothing for ${seconds} s after the program ended: ${stream.writableLength} bytes or more of it are lost\n`)
+  }
+  clearInterval(timer)
 }
 
 const write = (stream) => (data) => new Promise((resolve) => { stream.write(data, () => resolve()) })
@@ -366,7 +392,7 @@ try {
 if (counts !== undefined) process.stderr.write(`calls: ${JSON.stringify(counts)}\n`)
 // The kernel reports the end without waiting for its output to be taken, and replacing this process below would drop it.
 await Promise.all([process.stdout, process.stderr].map((stream) => new Promise((resolve) => { stream.write('', () => resolve()) })))
-await joined
+if (joined !== undefined) await takenOrStill(joined, three)
 three?.destroy()
 // Replacing this process needs the three standard descriptors, and destroying a stdin that is a file closes its one.
 if (!replaces || process.stdin.isTTY) process.stdin.destroy()

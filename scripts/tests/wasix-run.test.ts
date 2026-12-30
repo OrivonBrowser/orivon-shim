@@ -109,9 +109,10 @@ describe('wasix-run --fd3', () => {
   const children: ChildProcess[] = []
   // One a failed test leaves would keep the run from ending.
   afterEach(() => { for (const child of children.splice(0)) child.kill('SIGKILL') })
-  const fdThree = (what: string, stdio: Array<'overlapped' | 'ignore'>, bytes: string = join(folder, 'fd-three.wasm')): ChildProcess => {
+  const fdThree = (what: string, stdio: Array<'overlapped' | 'ignore'>, extra: NodeJS.ProcessEnv = {}): ChildProcess => {
+    const bytes = join(folder, 'fd-three.wasm')
     writeFileSync(bytes, fixture('fd-three', 'asyncify'))
-    const child = spawn(process.execPath, [script, '--fd3', bytes, what], { env: environment(), stdio: ['ignore', 'pipe', 'pipe', ...stdio] })
+    const child = spawn(process.execPath, [script, '--fd3', bytes, what], { env: { ...environment(), ...extra }, stdio: ['ignore', 'pipe', 'pipe', ...stdio] })
     children.push(child)
     return child
   }
@@ -121,6 +122,20 @@ describe('wasix-run --fd3', () => {
     return Buffer.concat(parts)
   }
   const ended = async (child: ChildProcess): Promise<number | null> => await new Promise((resolve) => child.once('close', (code) => { resolve(code) }))
+
+  /** Ends a run whose stream stands still, and says so: a test that waits for it for ever tells nothing of where it stood. */
+  const unlessStill = async <T>(child: ChildProcess, moved: () => number, work: Promise<T>): Promise<T> => {
+    let last = -1
+    let timer: NodeJS.Timeout | undefined
+    const still = new Promise<never>((_resolve, reject) => {
+      timer = setInterval(() => {
+        if (moved() !== last) { last = moved(); return }
+        child.kill('SIGKILL')
+        reject(new Error(`the stream at descriptor 3 stood still for 20 s with ${String(last)} bytes back`))
+      }, 20_000)
+    })
+    try { return await Promise.race([work, still]) } finally { clearInterval(timer) }
+  }
 
   it('gives the program this process\'s stream at descriptor 3, both ways, each end heard', async () => {
     const child = fdThree('echo', ['overlapped'])
@@ -133,7 +148,9 @@ describe('wasix-run --fd3', () => {
       stream.on('data', (part: Buffer) => { left -= part.length; if (left === 0) stream.end() })
       stream.write(sent)
     } else stream.end(sent)
-    const [back, out] = await Promise.all([all(stream), all(child.stdout), all(child.stderr)])
+    let got = 0
+    stream.on('data', (part: Buffer) => { got += part.length })
+    const [back, out] = await unlessStill(child, () => got, Promise.all([all(stream), all(child.stdout), all(child.stderr)]))
     expect(back.equals(sent)).toBe(true)
     expect(out.toString()).toContain('fd 3 O_RDWR, socket 1\n')
     expect(out.toString()).toContain(`echoed ${String(sent.length)}\n`)
@@ -146,6 +163,33 @@ describe('wasix-run --fd3', () => {
     const [back] = await Promise.all([all(child.stdio[3]), all(child.stdout), all(child.stderr)])
     expect(back.toString()).toBe('last words')
     expect(await status).toBe(7)
+  }, 60_000)
+
+  it('ends the program\'s input when the stream breaks, with something unread in it', async () => {
+    const child = fdThree('echo', ['overlapped'])
+    const status = ended(child)
+    const stream = child.stdio[3] as Duplex
+    stream.on('error', () => {})
+    stream.write(Buffer.alloc(100_000, 1))
+    // What comes back is left unread, so that closing the stream breaks it for the program rather than ending it.
+    setTimeout(() => { stream.destroy() }, 3000)
+    const [out] = await unlessStill(child, () => 0, Promise.all([all(child.stdout), all(child.stderr)]))
+    expect(out.toString()).toContain('echoed ')
+    expect(await status).toBe(0)
+  }, 60_000)
+
+  // A pipe of Windows has no half that closes alone: the end this test sends closes it whole, and nothing stands.
+  it.skipIf(process.platform === 'win32')('leaves a stream that takes nothing once the program has ended, and says so', async () => {
+    const child = fdThree('echo', ['overlapped'], { ORIVON_WASIX_FD3_SECONDS: '2' })
+    const exited = new Promise<number | null>((resolve) => child.once('exit', (code) => { resolve(code) }))
+    const stream = child.stdio[3] as Duplex
+    stream.on('error', () => {})
+    stream.end(Buffer.alloc(300_000, 1))
+    let err = ''
+    child.stderr?.on('data', (part: Buffer) => { err += part.toString() })
+    child.stdout?.resume()
+    expect(await unlessStill(child, () => err.length, exited)).toBe(0)
+    expect(err).toContain('took nothing for 2 s after the program ended')
   }, 60_000)
 
   it('says what it needs where there is no such stream', async () => {

@@ -13,6 +13,7 @@
 import type { SyncOrivonFs } from '../fs/sync-orivon.js'
 import { holdsNamedFiles } from './named-files.js'
 import { originChannel, type OriginChannel } from '../origin-channel.js'
+import { childIsOver, forChild } from './child-over.js'
 import { pageFs, type PageMail, whileWaiting } from './page-wait.js'
 import { decode, Mailbox } from './port-mailbox.js'
 import { type WireError, toWireError } from './protocol.js'
@@ -23,7 +24,7 @@ import { isWritableDescriptor, relayWritable, type Relayed, type WritableDescrip
 import { pageLane } from './datagram-lane.js'
 import { NAMES_OF, nameClock, nameClockIfAny, pathsChanged } from './name-clock.js'
 import type { UdpSocket } from '../../contracts/handles.js'
-import { CALL_BY, LATE, NOTICES, ReplyWriter, STORE_CHANGE, STORE_SHARED, type SharesNames, encodeReply } from './sync-channel.js'
+import { CALL_BY, LATE, NOTICES, ReplyWriter, STORE_CHANGE, STORE_SHARED, type SharesNames, type StoreChanger, encodeReply } from './sync-channel.js'
 
 /** The `orivon.fs` calls the page's blocking twin has a form of. */
 const BLOCKING_FS = new Set(['stat', 'readFile', 'writeFile', 'mkdir', 'readdir', 'rmdir', 'utimes', 'chmod', 'rm', 'rename', 'open'])
@@ -488,7 +489,9 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
         // Closed already: a second close does nothing.
         value = undefined
       } else if ('storeChange' in request) {
-        value = await (globalThis as { [STORE_CHANGE]?: (order: unknown) => Promise<unknown> })[STORE_CHANGE]?.(request.storeChange)
+        // This realm's own `fs` tells it on, and keeps its table of links by it; that of a child that is over is asked for nothing.
+        const further = childIsOver() ? (orivon as { [STORE_CHANGE]?: StoreChanger })[STORE_CHANGE] : undefined
+        value = await forChild(() => further === undefined ? (globalThis as { [STORE_CHANGE]?: (order: unknown) => Promise<unknown> })[STORE_CHANGE]?.(request.storeChange) : further.ask(request.storeChange))
       } else {
         // Opened while the page waited, a file others write too is held as any other from here on.
         if ('handle' in request && !waiting && blockingFiles.get(request.handle)?.named === true) handleFor(request.handle)
@@ -512,10 +515,10 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
           args[0] = { ...args[0], signal: controller.signal }
         }
         try {
-          value = held ? fn : await inTime(request.by, () => forWhom(request, () => (fn as (...args: unknown[]) => unknown).apply(self, args)))
+          value = held ? fn : await inTime(request.by, () => forWhom(request, () => forChild(() => (fn as (...args: unknown[]) => unknown).apply(self, args))))
         } catch (error) {
           if (!('method' in request) || !outgrown(request.handle, error)) throw error
-          value = await inTime(request.by, () => (target(request).fn as (...args: unknown[]) => unknown)(...args))
+          value = await inTime(request.by, () => forChild(() => (target(request).fn as (...args: unknown[]) => unknown)(...args)))
         } finally {
           abandoning.delete(request.id)
         }
@@ -790,7 +793,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
         // In this turn unless something the Worker wrote is still being written: what it held may be asked for at once.
         const before = writing.flatMap((relayed) => relayed.written(relayed.arrived) ?? [])
         if (before.length > 0) await Promise.all(before)
-        await (handle.close as () => Promise<void>)()
+        await forChild(() => (handle.close as () => Promise<void>)())
       }))
     }
   }

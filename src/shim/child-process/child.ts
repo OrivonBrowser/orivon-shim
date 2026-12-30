@@ -13,7 +13,7 @@ import { told } from '../fs/outside.js'
 import { ChildInput } from './child-input.js'
 import { lineSink } from '../wasi/stdio.js'
 import { holdPipe, holdProcess, type ChildHandle } from './child-hold.js'
-import { registerChild, releaseChild, releaseLeft } from './pids.js'
+import { registerChild, releaseChild, releaseLeft, tellSilent } from './pids.js'
 import { IGNORED_SIGNALS, signalName, signalNumber } from './signals.js'
 import { HandleChannel, sendArguments } from './send-handle.js'
 import { PipeEnd } from './extra-pipe.js'
@@ -24,7 +24,9 @@ import { isSignalReport, signalMessage, HANDLED_SIGNALS, type SignalReport } fro
 import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
 import { handleFrame, type HandleFrame } from '../async-context/handle-frame.js'
 import { createPickedServer, type PickedServer } from './picked-serve.js'
-import { endLater, KILLED_WORKER_MS, leaves } from '../worker/end-later.js'
+import { laterStill } from '../worker/own-timers.js'
+import { endsAtOnce } from '../worker/makes-workers.js'
+import { childLeaves, endLater, KILLED_WORKER_MS, leaves } from '../worker/end-later.js'
 import { sayNote } from '../worker/notes.js'
 import type { OrivonServer } from '../worker/orivon-server.js'
 import { isInternalMessage, type FromWorker, type StreamName, type ToWorker, type WorkerLike } from '../worker/protocol.js'
@@ -141,7 +143,8 @@ export class ChildProcess extends EventEmitter {
     (message) => { if (this.connected) this.#post({ type: 'ipc', message }) },
     (message) => { if (this.connected) this.#post({ type: 'ipc-shim', message }) })
   #killing = false
-  #killTimer: ReturnType<typeof setTimeout> | undefined
+  /** Set while a killed program is waited for; another, or none, when the wait is of no use any more. */
+  #killWait: object | undefined
   /** The ended child's Worker stays for the children it left running: what they write goes where the child's did. */
   #lingering = false
   /** What those write is told: they are a WASIX program's, or the built-in shell's. */
@@ -153,6 +156,10 @@ export class ChildProcess extends EventEmitter {
   #takesSignals = false
   /** Its Worker, made here, says when it is to be ended: a WASIX program's, from before the program runs (../worker/end-later.ts). */
   #saysOver = false
+  /** Where a forked child says that it made Workers of its own (../worker/makes-workers.ts). */
+  #workers: SharedArrayBuffer | undefined
+  /** It was told to leave, and is ended when it has. */
+  #leaving = false
   /** Whether the child's runtime takes and reports signals on this package's own messages. */
   #ownSignals = false
   /** Output still being written into a descriptor or a stream: 'exit' waits for it. */
@@ -242,7 +249,8 @@ export class ChildProcess extends EventEmitter {
   }
 
   /** The Worker is running the child: flush what was written before it existed. */
-  attach (worker: WorkerLike, server: OrivonServer, saysOver = false): void {
+  attach (worker: WorkerLike, server: OrivonServer, saysOver = false, workers?: SharedArrayBuffer): void {
+    this.#workers = workers
     this.#worker = worker
     this.#saysOver = saysOver
     this.#server = server
@@ -320,7 +328,11 @@ export class ChildProcess extends EventEmitter {
    */
   #killHard (name: string, group: boolean): void {
     this.#post({ type: 'signal', signal: signalNumber(name), ...(group ? { group: true as const } : {}) })
-    this.#killTimer ??= setTimeout(() => {
+    if (this.#killWait !== undefined) return
+    const wait = this.#killWait = {}
+    laterStill(() => {
+      if (this.#killWait !== wait) return
+      this.#killWait = undefined
       if (this.#ended) { endLater(this.#worker, KILLED_WORKER_MS); this.#gone() } else this.#terminate(name)
     }, KILL_GRACE_MS)
   }
@@ -328,7 +340,7 @@ export class ChildProcess extends EventEmitter {
   #terminate (signal: string): void {
     if (this.#takesSignals && this.#options.thread !== true) endLater(this.#worker, KILLED_WORKER_MS)
     else if (this.#saysOver && this.#worker !== undefined) leaves(this.#worker)
-    else this.#worker?.terminate()
+    else this.#endFork()
     queueFromEventLoop(() => {
       this.#frame.run(() => {
         // Node tells of the spawn before the exit, also of a child killed before it ran anything.
@@ -336,6 +348,28 @@ export class ChildProcess extends EventEmitter {
         this.#finish(null, signal)
       })
     })
+  }
+
+  #endFork (): void {
+    if (this.#leaving) return
+    if (this.#worker === undefined || endsAtOnce(this.#workers)) { this.#worker?.terminate(); return }
+    this.#leaving = true
+    childLeaves(this.#worker as WorkerLike & EventTarget)
+  }
+
+  /** The realm that started the child is killed: the child goes with it, and so does all it left running. */
+  leave (): void {
+    if (this.#ended && !this.#lingering) return
+    this.#killing = true
+    if (this.#worker !== undefined && (this.#takesSignals || this.#saysOver)) leaves(this.#worker)
+    if (this.#lingering) this.#gone()
+    else this.#finish(null, 'SIGKILL')
+  }
+
+  /** pids.ts's: what is over, or is being killed, needs nothing more; a WASIX program that runs only what it calls. */
+  get leansOnRealm (): boolean {
+    if (this.#ended ? !this.#lingering : this.#killing) return false
+    return !this.#takesSignals || [...this.#options.redirects ?? [], ...(this.#options.extra ?? []).map(({ redirect }) => redirect)].some((redirect) => redirect !== undefined)
   }
 
   /** `process.kill(-pid)`: every process of the child's group hears the signal, those it left running too. */
@@ -403,7 +437,8 @@ export class ChildProcess extends EventEmitter {
     if (!this.connected) throw codedError(Error, 'ERR_IPC_DISCONNECTED', 'IPC channel is already disconnected')
     this.#passing.flush()
     this.#closeChannel()
-    this.#post({ type: 'disconnect' })
+    // A signal sent in the same turn goes first: the child may end of the disconnect alone, and with Node the signal is there before it has.
+    queueMicrotask(() => { this.#post({ type: 'disconnect' }) })
     queueFromEventLoop(() => { this.emit('disconnect') })
   }
 
@@ -447,6 +482,8 @@ export class ChildProcess extends EventEmitter {
     // Of what a program left running too. Not Node's: 'listening', 'unlistening' and 'refused'.
     if (message.type === 'net-news') { this.emit(message.news.event, message.news.event === 'refused' ? message.news.what : message.news.at); return }
     if ((message.type === 'exit' || message.type === 'gone') && message.saysOver === true) this.#saysOver = true
+    // It ends by itself, after the Workers it made.
+    if (message.type === 'exit' || message.type === 'gone') this.#workers = undefined
     if (message.type === 'gone') { this.#gone(); return }
     if (message.type === 'note') { sayNote(message); return }
     if (this.#ended) {
@@ -462,6 +499,7 @@ export class ChildProcess extends EventEmitter {
       this.input.started()
       this.#takesSignals = message.takesSignals === true
       this.#ownSignals = message.ownSignals === true
+      tellSilent()
       if (this.stdout?.destroyed === true) this.#unread('stdout')
       if (this.stderr?.destroyed === true) this.#unread('stderr')
       this.emit('spawn')
@@ -523,8 +561,7 @@ export class ChildProcess extends EventEmitter {
   #gone (): void {
     if (!this.#lingering) return
     this.#lingering = false
-    clearTimeout(this.#killTimer)
-    this.#killTimer = undefined
+    this.#killWait = undefined
     doubtNames()
     releaseLeft(this.pid)
     this.input.close()
@@ -565,7 +602,7 @@ export class ChildProcess extends EventEmitter {
   #release (): void {
     const worker = this.#worker
     if ((this.#takesSignals && this.#options.thread !== true) || this.#saysOver) endLater(worker)
-    else worker?.terminate()
+    else this.#endFork()
     void this.#server?.dispose()
     this.#picks?.dispose()
   }
@@ -579,8 +616,7 @@ export class ChildProcess extends EventEmitter {
     if (this.#ended) return
     this.#ended = true
     doubtNames()
-    clearTimeout(this.#killTimer)
-    this.#killTimer = undefined
+    this.#killWait = undefined
     releaseChild(this.pid, this.#lingering)
     // What a program the child left reads goes on where it comes from a file, and ends where the page wrote it.
     if (!this.#lingering) this.input.close()

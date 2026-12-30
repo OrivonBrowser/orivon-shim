@@ -18,6 +18,7 @@ export interface Setting {
 
 export class TimerFile extends KernelFile {
   readonly kind = 'event' as const
+  readonly seeksNowhere = true
   readonly filetype = Filetype.UNKNOWN
   #next: number | undefined
   #interval = 0

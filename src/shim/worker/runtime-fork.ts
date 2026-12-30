@@ -13,6 +13,7 @@ import { HandleChannel, sendArguments } from '../child-process/send-handle.js'
 import { installSignals, isSignalDelivery } from '../child-signals.js'
 import { asksForGc, exposeGc } from '../expose-gc.js'
 import { useMaker } from './child-threads.js'
+import { codeIsOver, tellsOfWorkers } from './child-over.js'
 import { installGlobals } from '../globals.js'
 import { Console } from '../polyfills/console-class.js'
 import { createRequire } from '../polyfills/module.js'
@@ -71,6 +72,8 @@ export interface ChildProcessSetup {
   readonly feedStdin: (data: Uint8Array | null) => void
   /** Posts 'exit' and closes the scope; each caller decides what still counts as pending. */
   readonly end: (code: number | null, signal?: string | null) => void
+  /** The child is killed: its code stops, and it says `over` once every program it started is gone. */
+  readonly leave: () => void
   /** An uncaught error or rejection: the capture callback or an app 'uncaughtException' listener may take it, otherwise it ends the child with code 1. */
   readonly crash: (error: unknown, fromPromise?: boolean) => boolean
 }
@@ -144,20 +147,40 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
     Object.defineProperty(scope, 'require', { value: createRequire(`${start.cwd}/`), configurable: true, writable: true })
   }
 
+  /** Of this realm's children (../child-process/pids.ts), where the program's bundle has any. */
+  interface Children { abandon?: (done: () => void, stop: () => void) => false | readonly ('stdout' | 'stderr')[], endAll?: () => void }
+  const children = (): Children | undefined => (scope as unknown as Record<symbol, Children | undefined>)[Symbol.for('orivon.process.pids')]
+  /** The realm stays, the code does not (child-over.ts). */
+  const stopCode = (): void => {
+    if (liveness.over) return
+    liveness.over = true
+    codeIsOver(scope)
+  }
+  const over = (): void => { sayOver({ postMessage: (said) => { parent.post(said) }, close: () => { scope.close() } }) }
+  const leave = (): void => {
+    exited = true
+    stopCode()
+    parent.post({ type: 'leaving' })
+    children()?.endAll?.()
+    const programs = programsOver()
+    if (programs === undefined) over()
+    else void programs.then(over)
+  }
   const end = (code: number | null, signal: string | null = null): void => {
     if (exited) return
     exited = true
-    const pids = start.type === 'fork' && signal === null
-      ? (scope as unknown as Record<symbol, { abandon?: (done: () => void) => false | readonly ('stdout' | 'stderr')[] } | undefined>)[Symbol.for('orivon.process.pids')]
-      : undefined
+    const pids = start.type === 'fork' && signal === null ? children() : undefined
+    // One that ends by a signal takes its children with it.
+    if (start.type === 'fork' && signal !== null) children()?.endAll?.()
     // Told at once, whatever this Worker waits for: a program is over when it is, and its Workers a moment later.
     const last = (message: Extract<FromWorker, { type: 'exit' | 'gone' }>): void => {
-      const over = start.type === 'fork' ? programsOver() : undefined
-      parent.post(over === undefined ? message : { ...message, saysOver: true })
-      if (over === undefined) scope.close()
-      else void over.then(() => { sayOver({ postMessage: (said) => { parent.post(said) }, close: () => { scope.close() } }) })
+      const programs = start.type === 'fork' ? programsOver() : undefined
+      parent.post(programs === undefined ? message : { ...message, saysOver: true })
+      if (programs === undefined) { scope.close(); return }
+      stopCode()
+      void programs.then(over)
     }
-    const free = pids?.abandon?.(() => { last({ type: 'gone' }) }) ?? false
+    const free = pids?.abandon?.(() => { last({ type: 'gone' }) }, stopCode) ?? false
     const orphans = free !== false
     // What nothing left behind writes into ends now, so the parent's 'close' does not wait for a daemon.
     for (const stream of free === false ? [] : free) parent.post({ type: 'output-end', stream })
@@ -247,7 +270,7 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
     else carrier.inFailureFrame(reason, run)
   })
 
-  return { proc, liveness, write, feedStdin, end, crash }
+  return { proc, liveness, write, feedStdin, end, leave, crash }
 }
 
 const CONSOLE_METHODS = ['log', 'info', 'debug', 'dirxml', 'warn', 'error', 'trace', 'dir', 'table', 'assert', 'count', 'countReset', 'group', 'groupCollapsed', 'groupEnd', 'time', 'timeEnd', 'timeLog'] as const
@@ -276,7 +299,7 @@ export function routeConsole (target: Record<string, unknown> | undefined, proc:
 }
 
 export async function runFork (start: ForkStart, parent: ParentChannel, scope: ForkScope, load: (url: string) => Promise<unknown>): Promise<void> {
-  const { proc: baseProc, liveness, feedStdin, crash, end } = setupChildProcess(scope, parent, start)
+  const { proc: baseProc, liveness, feedStdin, crash, end, leave } = setupChildProcess(scope, parent, start)
   if (rejectionMode(start.execArgv ?? [], start.env['NODE_OPTIONS']) === undefined) {
     // Node does not start on a mode it does not have.
     baseProc.stderr.write(`${start.argv[0] ?? 'node'}: invalid value for --unhandled-rejections\n`)
@@ -285,6 +308,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
   }
   routeConsole(scope.console, baseProc)
   notesToParent((message) => { parent.post(message) })
+  tellsOfWorkers(scope, start.workers)
   const proc = baseProc as ForkProcess
   if (start.threadMaker !== undefined) useMaker(start.threadMaker)
   ;(scope as unknown as Record<symbol, Liveness>)[FORK_LIVENESS_SYMBOL] = liveness
@@ -358,6 +382,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
   ;(scope as unknown as Record<symbol, unknown>)[PROCESS_PIPES] = pipes
 
   const deliver = (message: ToWorker): void => {
+    if (liveness.over) return
     if (message.type === 'ipc-shim') {
       const own = message.message
       if (!passing.receive(own, (msg, handle) => { proc.emit('message', msg, handle) }) && isSignalDelivery(own)) proc.emit(own.signal, own.signal)
@@ -381,7 +406,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
   }
   // Input is a pipe the program reads when it likes, so it is never held: a module may await it at its top. Nor is a
   // signal, which the program has said it listens for: held, it would never end one that waits there for good.
-  parent.onMessage((message) => { if (held === undefined || message.type === 'stdin' || message.type === 'stdin-end' || message.type === 'pipe' || message.type === 'pipe-ack' || message.type === 'pipe-closed' || (message.type === 'ipc-shim' && isSignalDelivery(message.message))) deliver(message); else held.push(message) })
+  parent.onMessage((message) => { if (message.type === 'leave') leave(); else if (held === undefined || message.type === 'stdin' || message.type === 'stdin-end' || message.type === 'pipe' || message.type === 'pipe-ack' || message.type === 'pipe-closed' || (message.type === 'ipc-shim' && isSignalDelivery(message.message))) deliver(message); else held.push(message) })
   for (const method of ['on', 'addListener', 'once', 'prependListener', 'prependOnceListener', 'off', 'removeListener', 'removeAllListeners'] as const) {
     const register = (proc as unknown as Record<string, unknown>)[method] as ((event: string, ...rest: unknown[]) => unknown) | undefined
     if (register === undefined) continue

@@ -1,6 +1,6 @@
 // Files a program made, read by its threads from the copy the kernel keeps (kernel/vfs/thread-copies.ts, shared-reads.ts).
 
-import { truncate } from 'node:fs/promises'
+import { readFile, truncate, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GuestMemory } from '../../wasi/memory.js'
@@ -11,23 +11,28 @@ import type { Guest } from '../guest/types.js'
 import { Descriptors } from '../kernel/descriptors.js'
 import type { Call } from '../kernel/types.js'
 import type { RegularFile } from '../kernel/vfs/file.js'
+import { othersExist } from '../../fs/notices.js'
 import { told } from '../../fs/outside.js'
+import { NOTICES } from '../../worker/sync-channel.js'
 import { renamePath } from '../kernel/vfs/names.js'
 import { answered } from '../kernel/vfs/fresh.js'
 import { openPath } from '../kernel/vfs/open.js'
 import { MAX_READ } from '../kernel/vfs/positioned.js'
 import { LIFE_MS } from '../kernel/vfs/seen.js'
-import { READS_LATER, SETTLED_MS } from '../kernel/vfs/thread-copies.js'
+import { LEFT_ALONE_MS, READS_LATER, SETTLED_MS } from '../kernel/vfs/thread-copies.js'
 import { Vfs } from '../kernel/vfs/vfs.js'
-import { COPY, sameFile, SharedReads } from '../shared-reads.js'
+import { COPY, PLACE_ONLY, sameFile, SharedReads } from '../shared-reads.js'
 
 let disk: RealDiskFs | undefined
+/** The disk is full. */
+let refusing = false
 const made: Array<{ vfs: Vfs, fds: Descriptors }> = []
 afterEach(async () => { for (const { vfs, fds } of made.splice(0)) { await fds.closeAll(); vfs.release() }; await disk?.cleanup(); disk = undefined })
 
 const noCall = undefined as unknown as Call
 const [BUFFER, IOVS, RESULT, PASSED] = [1024, 16, 512, 99]
 const [CREAT, TRUNC, READ, WRITE] = [1, 8, 2n | 4n, 64n]
+const vfsOf = (): Vfs => made.at(-1)!.vfs
 const at = (n: number): number => (n * 7 + (n >> 8)) & 255
 const bytesOf = (from: number, length: number): number[] => Array.from({ length }, (_, n) => at(from + n))
 
@@ -36,7 +41,14 @@ const settled = async (): Promise<void> => { await new Promise((resolve) => { se
 
 async function program () {
   disk ??= await createRealDiskFs()
-  const vfs = new Vfs(disk.orivon.fs)
+  const { fs } = disk.orivon
+  const vfs = new Vfs({
+    ...fs,
+    open: async (...args: Parameters<typeof fs.open>) => {
+      const handle = await fs.open(...args)
+      return { ...handle, write: async (piece: Parameters<typeof handle.write>[0]) => { if (refusing) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); return await handle.write(piece) } }
+    }
+  } as typeof fs)
 
   const fds = new Descriptors()
   fds.reads = new SharedReads(undefined, true)
@@ -94,29 +106,74 @@ describe('a file the program made', () => {
     expect(thread(3, 2)).toEqual(bytesOf(302, 2))
   })
 
-  it('is the kernel\'s to read as soon as the family writes it, and is not copied for ever anew', async () => {
-    const { open, thread, asked, inUse } = await program()
+  it('is read by the threads as the family writes it: in its middle, past its end and at its end', async () => {
+    const { open, thread, inUse } = await program()
     const file = await inUse('/log')
     const writer = await open('/log', 0, WRITE)
+    expect(thread(3, 2)).toEqual(bytesOf(3, 2))
     for (let round = 0; round < 3; round++) {
-      expect(thread(3, 1, 0n)).toEqual(round < 2 ? [round === 0 ? at(0) : 100 + round - 1] : undefined)
       await writer.writeAt(0, Uint8Array.of(100 + round))
-      expect(thread(3, 1, 0n)).toBeUndefined()
-      expect([...await file.readAt(0, 1)]).toEqual([100 + round])
-      await settled()
-      for (let n = 0; n < 4; n++) await asked(file)
+      expect(thread(3, 2, 0n)).toEqual([100 + round, at(1)])
     }
-    expect(thread(3, 1, 0n)).toBeUndefined()
-    // The position went back to the kernel with the reads of the threads counted.
-    expect(file.tell()).toBe(15)
+    // Longer than the memory it had: what lies between is zeros, and each open file is read on where it was.
+    await writer.writeAt(120_000, Uint8Array.of(7))
+    expect([thread(3, 9, 119_999n), thread(3, 3, 39_999n), thread(3, 2)]).toEqual([[0, 7], [at(39_999), 0, 0], bytesOf(5, 2)])
+    const appender = await openPath(vfsOf(), noCall, { base: '/', path: '/log', follow: true, oflags: 0, rights: WRITE, fdflags: 1 }) as RegularFile
+    await appender.write(noCall, Uint8Array.of(8, 9))
+    expect([thread(3, 9, 120_000n), await file.size()]).toEqual([[7, 8, 9], 120_003])
+    expect((await readFile(join(disk!.root, 'log'))).subarray(119_999)).toEqual(Buffer.from([0, 7, 8, 9]))
   })
 
-  it('is given up where it is cut, and its bytes are the file\'s again', async () => {
+  it('is cut and made longer with the file', async () => {
     const { open, thread, inUse } = await program()
     const file = await inUse('/cut')
-    await (await open('/cut', 0, WRITE)).setSize(10)
-    expect(thread(3, 5, 8n)).toBeUndefined()
-    expect([...await file.readAt(8, 5)]).toEqual(bytesOf(8, 2))
+    const writer = await open('/cut', 0, WRITE)
+    await writer.setSize(10)
+    expect(thread(3, 5, 8n)).toEqual(bytesOf(8, 2))
+    await writer.setSize(12)
+    expect(thread(3, 5, 8n)).toEqual([...bytesOf(8, 2), 0, 0])
+    expect([...await file.readAt(8, 5)]).toEqual([...bytesOf(8, 2), 0, 0])
+  })
+
+  it('open to be read and written is read by the threads too, and written where they left it', async () => {
+    const { fds, open, write, thread, seek, asked } = await program()
+    await write('/both', bytesOf(0, 40_000))
+    const file = await open('/both', 0, READ | WRITE)
+    fds.add(file, { minimum: 3 })
+    // Where it is read next is a thread's to move from the start; its bytes are not.
+    expect([seek(3, 100), thread(3, 1)]).toEqual([0, undefined])
+    for (let n = 0; n < 3; n++) expect(await asked(file)).toEqual(bytesOf(100 + n, 1))
+    expect(thread(3, 2)).toEqual(bytesOf(103, 2))
+    await file.write(noCall, Uint8Array.of(1, 2))
+    expect([thread(3, 1), thread(3, 3, 104n)]).toEqual([bytesOf(107, 1), [at(104), 1, 2]])
+    expect((await readFile(join(disk!.root, 'both'))).subarray(104, 107)).toEqual(Buffer.from([at(104), 1, 2]))
+  })
+
+  it('is the store\'s to read where a write was refused, and the place stays before it', async () => {
+    const { fds, open, write, thread, seek, asked } = await program()
+    await write('/full', bytesOf(0, 40_000))
+    const file = await open('/full', 0, READ | WRITE)
+    fds.add(file, { minimum: 3 })
+    for (let n = 0; n < 3; n++) await asked(file)
+    expect(seek(3, 5)).toBe(0)
+    refusing = true
+    await expect(file.write(noCall, new Uint8Array(2000))).rejects.toThrow('ENOSPC')
+    refusing = false
+    expect([file.tell(), thread(3, 1, 5n)]).toEqual([5, undefined])
+    expect([...await file.readAt(5, 1)]).toEqual(bytesOf(5, 1))
+  })
+
+  it('that somebody else changed while the family wrote it too is found by its bytes', async () => {
+    const { open, thread, inUse } = await program()
+    await inUse('/two')
+    const writer = await open('/two', 0, WRITE)
+    await writer.writeAt(0, Uint8Array.of(1))
+    // As long as it was, and as new as the family's own write.
+    const now = await readFile(join(disk!.root, 'two'))
+    now[9] = 77
+    await writeFile(join(disk!.root, 'two'), now)
+    expect(thread(3, 1, 0n)).toEqual([1])
+    await vi.waitFor(() => { expect(thread(3, 1, 9n)).toBeUndefined() }, { timeout: LIFE_MS * 6 })
   })
 
   it('keeps its own bytes when it is renamed, and another takes its name', async () => {
@@ -258,11 +315,11 @@ describe('a file the program made', () => {
 })
 
 describe('any other file', () => {
-  it('is asked for each time: one that was there, one open to be written, one the browser has no growing memory for', async () => {
+  it('is asked for each time: one that somebody has just made, one the browser has no growing memory for', async () => {
     const first = await program()
     await disk!.orivon.fs.writeFile('there', Uint8Array.from(bytesOf(0, 40_000)))
     await first.write('/own', bytesOf(0, 40_000))
-    const files = [await first.open('/there'), await first.open('/own', 0, READ | WRITE)]
+    const files = [await first.open('/there')]
     for (const [n, file] of files.entries()) {
       first.fds.add(file, { minimum: 3 + n })
       for (let i = 0; i < 6; i++) await first.asked(file)
@@ -273,7 +330,67 @@ describe('any other file', () => {
     const own = await first.open('/own')
     bare.add(own, { minimum: 3 })
     for (let i = 0; i < 6; i++) { await own.read(noCall, 1); await first.vfs.copies.read(bare, own) }
-    expect(bare.reads.slotOf(3)).toBe(-1)
+    expect(bare.reads.fileOf(bare.reads.slotOf(3))).toBe(PLACE_ONLY)
+  })
+})
+
+describe('a file the program did not make', () => {
+  it('is asked for each time while another writer is there, and so is one it made before that one had its turn', async () => {
+    const { vfs, fds, open, thread, asked, inUse } = await program()
+    const mine = await inUse('/mine')
+    await disk!.orivon.fs.writeFile('old', Uint8Array.from(bytesOf(0, 4000)))
+    const then = new Date(Date.now() - LEFT_ALONE_MS - 1000)
+    await utimes(join(disk!.root, 'old'), then, then)
+    const ghost = new BroadcastChannel(NOTICES)
+    try {
+      ghost.postMessage({ t: 'watching', from: 'ghost', count: 1 })
+      await vi.waitFor(() => { expect(othersExist()).toBe(true) })
+      const old = await open('/old')
+      fds.add(old, { minimum: 5 })
+      expect(thread(3, 2, 0n)).toEqual(bytesOf(0, 2))
+      answered(vfs.fresh, { fds } as unknown as Call, 'syscall', [25], 0)
+      for (let n = 0; n < 40; n++) for (const file of [old, mine]) await asked(file)
+      expect([thread(5, 2, 0n), thread(3, 2, 0n)]).toEqual([undefined, undefined])
+    } finally {
+      ghost.postMessage({ t: 'watching', from: 'ghost', count: 0 })
+      await vi.waitFor(() => { expect(othersExist()).toBe(false) })
+      ghost.close()
+    }
+  })
+
+  it('is not read as another that somebody has put at its name, nor the other as it', async () => {
+    const { fds, open, write, thread, asked } = await program()
+    await write('/name', bytesOf(0, 40_000))
+    const held = await open('/name', 0, READ | WRITE)
+    fds.add(held, { minimum: 7 })
+    await disk!.orivon.fs.writeFile('new', Uint8Array.from([9, 9, 9]))
+    await disk!.orivon.fs.rename('new', 'name')
+    await settled()
+    const now = await open('/name', 0, READ | WRITE)
+    fds.add(now, { minimum: 8 })
+    for (let n = 0; n < 60; n++) for (const file of [now, held]) await asked(file, 0)
+    expect([(await held.stat()).size, (await now.stat()).size, await held.size(), await now.size()]).toEqual([40_000n, 3n, 40_000, 3])
+    await now.writeAt(0, Uint8Array.of(5))
+    expect([...await held.readAt(0, 2)]).toEqual(bytesOf(0, 2))
+    await held.writeAt(1, Uint8Array.of(6))
+    expect([[...await now.readAt(0, 9)], [...await held.readAt(0, 2)], thread(7, 2, 0n) ?? [at(0), 6], thread(8, 3, 0n) ?? [5, 9, 9]]).toEqual([[5, 9, 9], [at(0), 6], [at(0), 6], [5, 9, 9]])
+  })
+
+  it('is read by the threads where nobody has written it for a while, until somebody does', async () => {
+    const { fds, open, thread, asked } = await program()
+    await disk!.orivon.fs.writeFile('old', Uint8Array.from(bytesOf(0, 4000)))
+    const then = new Date(Date.now() - LEFT_ALONE_MS - 1000)
+    await utimes(join(disk!.root, 'old'), then, then)
+    const file = await open('/old')
+    fds.add(file, { minimum: 3 })
+    for (let n = 0; n < 3; n++) await asked(file)
+    expect(thread(3, 3, 0n)).toEqual(bytesOf(0, 3))
+    await disk!.orivon.fs.writeFile('old', Uint8Array.of(9))
+    expect(thread(3, 3, 0n)).toEqual(bytesOf(0, 3))
+    await vi.waitFor(() => { expect(thread(3, 3, 0n)).toBeUndefined() }, { timeout: LIFE_MS * 6 })
+    await utimes(join(disk!.root, 'old'), then, then)
+    for (let n = 0; n < 30; n++) await asked(file)
+    expect(thread(3, 3, 0n)).toBeUndefined()
   })
 })
 

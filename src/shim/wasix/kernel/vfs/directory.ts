@@ -16,7 +16,7 @@ export interface ListingEntry {
 
 export const DIRECTORY_RIGHTS = 0x1fffffffn
 
-const READY: Readiness = { readable: true, writable: false, hangup: false, error: 0, available: 0, inputEdge: 0, outputEdge: 0 }
+const READY: Readiness = { readable: true, writable: true, hangup: false, error: 0, available: 0, inputEdge: 0, outputEdge: 0 }
 
 export class DirectoryFile implements OpenFile {
   readonly kind = 'directory'

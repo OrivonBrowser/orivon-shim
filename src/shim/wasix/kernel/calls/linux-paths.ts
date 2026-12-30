@@ -148,6 +148,9 @@ const truncate: LinuxHandler = async (call, pathPtr, length) => {
 /** Refused to an ordinary user before anything is looked at. */
 const rootOnly: LinuxHandler = () => -E.PERM
 
+/** The kind of quota is looked at first: there are three, and Linux answers EINVAL for another before any permission. */
+const quotactl: LinuxHandler = (_call, command) => ((int(command) & 0xff) >= 3 ? -E.INVAL : -E.PERM)
+
 /** `chroot`, `mount` and `umount` look the path up first, so a missing one is told as that. */
 const afterLookup = (pathArgument: 0 | 1, flagsAllowed?: number): LinuxHandler => async (call, a, b) => {
   if (flagsAllowed !== undefined && (int(b) & ~flagsAllowed) !== 0) return -E.INVAL
@@ -179,7 +182,7 @@ export const linuxPaths: LinuxCalls = {
   10180: tellOfMoves,
   51: afterLookup(0),
   56: openat,
-  60: rootOnly,
+  60: quotactl,
   89: rootOnly,
   224: rootOnly,
   225: rootOnly,

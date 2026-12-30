@@ -19,7 +19,7 @@ import { fetchesSlots } from '../../call-casts.js'
 import { LIMITS } from '../limits.js'
 import { NEVER, type Call, type CallFamily, type Process, type Program, type Thread } from '../types.js'
 import { LibraryFailure, plan, SYSTEM_LIBRARIES, type Found, type Known, type Request } from './libraries-search.js'
-import { interposedNames } from './libraries-names.js'
+import { definedByBoth, interposedNames } from './libraries-names.js'
 import { programInterposed } from '../programs/index.js'
 import { usesArena } from '../shared/program.js'
 import { programPlace } from '../vfs/started-from.js'
@@ -437,6 +437,8 @@ async function preload (call: Call, request: Request, known: Known, found: Found
     try {
       await plan(call.kernel, name, request, known, found)
       for (const added of found.slice(before)) added.preload = true
+      const kept = definedByBoth(call.process.program.info, found.slice(before).map(({ program }) => program.info))
+      if (kept.length > 0) console.warn(`orivon WASIX host: LD_PRELOAD=${name}: the program itself goes on calling its own ${kept.slice(0, 5).join(', ')}; only its libraries reach the preloaded ones`)
     } catch (error) {
       if (!(error instanceof LibraryFailure)) throw error
       await complain(call, `ERROR: ld.so: object '${name}' from LD_PRELOAD cannot be preloaded: ignored.\n`)

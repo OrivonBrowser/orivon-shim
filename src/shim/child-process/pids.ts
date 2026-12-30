@@ -13,6 +13,10 @@ export interface PidTarget {
   killGroup?: (signal?: string | number) => boolean
   /** Which of this realm's own output streams the child writes into: 'inherit', or `process.stdout` itself. */
   writesInto?: () => readonly ('stdout' | 'stderr')[]
+  /** It needs more of this realm than that its calls are passed on: its start is not done, or what it writes goes to a file this realm has open. */
+  readonly leansOnRealm?: boolean
+  /** Ends it with all it started, as this realm is killed. */
+  leave?: () => void
 }
 
 /** What `process` registers for a module that starts something the realm waits on (globals-types.ts's ProcessResources). */
@@ -62,7 +66,19 @@ export function releaseLeft (pid: number | undefined): void {
   if (pid !== undefined && left.delete(pid)) tellAbandoned()
 }
 
+/** Once nothing that is left leans on this realm, whose own code then stops for good. */
+let silent: (() => void) | undefined
+
+/** What a child needs of this realm may have changed. */
+export function tellSilent (): void {
+  if (silent === undefined || [...children.values(), ...left.values()].some((child) => child.leansOnRealm !== false)) return
+  const stop = silent
+  silent = undefined
+  stop()
+}
+
 function tellAbandoned (): void {
+  tellSilent()
   if (children.size === 0 && left.size === 0 && abandoned !== undefined) {
     const done = abandoned
     abandoned = undefined
@@ -115,11 +131,13 @@ let abandoned: (() => void) | undefined
 /**
  * A forked child that ends with children of its own still running leaves them running, as Node's does: `done` runs once
  * the last has ended, and the realm stays for them until it does. The answer names this realm's output streams that none
- * of them writes into, which end with it as Node's pipes would; `false` where nothing is left running.
+ * of them writes into, which end with it as Node's pipes would; `false` where nothing is left running. `stop` ends what is
+ * left of the child's own code, as soon as none of them needs this realm for more than to pass its calls on.
  */
-function abandon (done: () => void): false | readonly ('stdout' | 'stderr')[] {
+function abandon (done: () => void, stop?: () => void): false | readonly ('stdout' | 'stderr')[] {
   if (children.size === 0 && left.size === 0) return false
   abandoned = done
+  silent = stop
   const held = new Set([...children.values(), ...left.values()].flatMap((child) => child.writesInto?.() ?? []))
   for (const child of [...children.values(), ...left.values()] as Array<PidTarget & Orphan>) {
     child.removeAllListeners?.()
@@ -128,7 +146,17 @@ function abandon (done: () => void): false | readonly ('stdout' | 'stderr')[] {
     child.stderr?.resume()
     if (child.connected === true) child.disconnect?.()
   }
+  tellSilent()
   return (['stdout', 'stderr'] as const).filter((stream) => !held.has(stream))
 }
 
-;(globalThis as Record<symbol, unknown>)[Symbol.for('orivon.process.pids')] = { signalChild, signalGroup, abandon }
+/** This realm is killed, and every child of it goes too. */
+function endAll (): void {
+  for (const child of [...children.values(), ...left.values()] as Array<PidTarget & Orphan>) {
+    child.removeAllListeners?.()
+    child.on?.('error', () => {})
+    child.leave?.()
+  }
+}
+
+;(globalThis as Record<symbol, unknown>)[Symbol.for('orivon.process.pids')] = { signalChild, signalGroup, abandon, endAll }

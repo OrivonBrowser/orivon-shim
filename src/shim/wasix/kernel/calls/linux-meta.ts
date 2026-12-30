@@ -10,6 +10,7 @@ import { NO_TYPE, group, typesAsked, writeStat, writeStatx } from '../meta/statb
 import { fdSubject, pathSubject, type Subject } from '../meta/subject.js'
 import type { Call } from '../types.js'
 import { Filetypes, type FullFilestat } from '../vfs/filestat.js'
+import { RegularFile } from '../vfs/file.js'
 import { vfsFor } from '../vfs/index.js'
 import { from, int, pathAt, pointer } from './linux-files.js'
 import type { LinuxCalls, LinuxHandler } from './linux.js'
@@ -18,6 +19,7 @@ import type { LinuxCalls, LinuxHandler } from './linux.js'
 async function openStat (call: Call, fd: number): Promise<FullFilestat> {
   const { file } = call.fds.need(fd)
   const stat = await file.stat(call) as FullFilestat
+  if (file instanceof RegularFile) { await vfsFor(call.kernel).copies.asked(call.fds, file, Number(stat.size)); return stat }
   if (file.kind === 'stream' && stat.filetype === Filetypes.SOCKET) return { ...stat, filetype: PIPE }
   // eventfd, epoll and their like are Linux's nameless inodes: a mode with no file type, for their owner alone. A message
   // queue waits like them, and is a file.

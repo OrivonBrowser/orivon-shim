@@ -15,6 +15,7 @@ const ROOMY = 1n << 62n
 
 export class EventCounter extends KernelFile implements TakesPosted {
   readonly kind = 'event' as const
+  readonly seeksNowhere = true
   readonly filetype = Filetype.UNKNOWN
   readonly tellsAll = true
   readonly #semaphore: boolean

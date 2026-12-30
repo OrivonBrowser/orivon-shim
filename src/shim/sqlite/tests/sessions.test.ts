@@ -199,6 +199,10 @@ describe('createSession', () => {
 })
 
 describe('closing a session', () => {
+  // A session that outlives its database is freed twice by Node before 24.20 once it is collected, which ends the test's
+  // process: each is held for as long as that process runs.
+  const outlived: unknown[] = []
+  const held = <T>(session: T): T => { outlived.push(session); return session }
   const method = (name: 'changeset' | 'patchset' | 'close') => (db: Database) => {
     db.exec(SCHEMA)
     const session = db.createSession()
@@ -220,17 +224,17 @@ describe('closing a session', () => {
     return session[Symbol.dispose]()
   })
   same('the changeset of a session closed with the database', (db) => {
-    const session = db.createSession()
+    const session = held(db.createSession())
     db.close()
     return outcome(() => session.changeset())
   })
   same('close after the database closed', (db) => {
-    const session = db.createSession()
+    const session = held(db.createSession())
     db.close()
     return session.close()
   })
   same('dispose after the database closed does nothing', (db) => {
-    const session = db.createSession()
+    const session = held(db.createSession())
     db.close()
     return session[Symbol.dispose]()
   })

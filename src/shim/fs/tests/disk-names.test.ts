@@ -36,6 +36,22 @@ describe('the disk names', () => {
     })
   }
 
+  it('packs a name of many bytes that are no text, which would not fit, and no other', () => {
+    const raw = (length: number, from = 0): string => Array.from({ length }, (_, n) => String.fromCharCode(0xdc80 + ((from + n * 37) & 0x7f))).join('')
+    const size = (name: string): number => new TextEncoder().encode(name).length
+    for (const windows of [false, true]) {
+      for (const name of [raw(86), raw(127), raw(165), raw(166), `${raw(99)}.txt`, `aux.${raw(90)}`, `a\\\uf041${raw(81)}\u4e00\u8dff\u8e00\u4dff${raw(41, 9)}`, `con.${raw(120)} `]) {
+        const disk = diskSegment(name, windows)
+        expect(size(disk)).toBeLessThanOrEqual(255)
+        expect([programSegment(disk, windows), disk.startsWith('\uf000\u4dff'), windows ? refusedByWindows(disk) : refused(disk)]).toEqual([name, true, false])
+      }
+      // As it always was: what fits, what has no two such bytes together, and a name that only looks packed.
+      expect(diskSegment(raw(85), windows)).toBe(raw(85).replace(/[^]/g, (one) => String.fromCharCode(one.charCodeAt(0) - 0xdc00 + 0xf000)))
+      for (const name of ['\uf000\u4dff\u4e00', '\u4e00'.repeat(85), '\u4dff\u4e00']) expect(programSegment(diskSegment(name, windows), windows)).toBe(name)
+      expect(programSegment('\uf000\u4dff\u4e00', windows)).toBe('\uf000\u4dff\u4e00')
+    }
+  })
+
   it('leaves an ordinary name as it is, and the ones only Windows refuses elsewhere', () => {
     for (const path of ['a', 'config', 'auxiliary.c', 'console', 'com10', 'a/.git/b c', '..', '.', 'a./b ', 'q?*<>|"', 'caf\u00e9', 'cafe\u0301', 'n\ne']) expect(diskPath(path, false)).toBe(path)
   })

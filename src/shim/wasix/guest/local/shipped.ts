@@ -102,6 +102,13 @@ export function shippedOver (guest: Guest, table: Map<string, ImportFunction | o
     guest.attend()
     return answer
   })
+  const readlink = table.get('path_readlink') as ((...args: number[]) => number) | undefined ?? ((...args) => guest.call('path_readlink', ...args))
+  table.set('path_readlink', (dirfd: number, path: number, length: number, buffer: number, room: number, used: number): number => {
+    const found = room === 0 || memory.room(buffer >>> 0, 1) < 1 || memory.room(used >>> 0, 4) < 4 ? UNKNOWN : lookAt(path >>> 0, length >>> 0)
+    if (found === UNKNOWN) return readlink(dirfd, path, length, buffer, room, used)
+    guest.attend()
+    return found === NOTHING ? E.NOENT : E.INVAL
+  })
   const open = table.get('path_open2') as ((...args: Array<number | bigint>) => number) | undefined ?? ((...args) => guest.call('path_open2', ...args))
   table.set('path_open2', (dirfd: number, lookup: number, path: number, length: number, oflags: number, rights: bigint, inheriting: bigint, flags: number, more: number, opened: number): number => {
     if (oflags === 0 && (rights & FD_WRITE) === 0n && lookAt(path >>> 0, length >>> 0) === NOTHING) { guest.attend(); return E.NOENT }

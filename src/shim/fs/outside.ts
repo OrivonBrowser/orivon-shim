@@ -4,7 +4,7 @@
 const listeners = new Set<() => void>()
 
 /** Hears of each arrival, before anybody is given it. */
-export function onArrival (listener: () => void): void { listeners.add(listener) }
+export function onArrival (listener: () => void): () => void { listeners.add(listener); return () => { listeners.delete(listener) } }
 
 export function arrived (): void { for (const listener of listeners) listener() }
 

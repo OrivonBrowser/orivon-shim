@@ -73,7 +73,9 @@ export class LineDiscipline {
     const echo: number[] = []
     let byte = (iflag & IFLAG.ISTRIP) !== 0 ? typed & 0x7f : typed
     if ((iflag & IFLAG.IUCLC) !== 0 && (lflag & LFLAG.IEXTEN) !== 0 && byte >= 65 && byte <= 90) byte += 32
-    const changed = this.#receive(byte, echo)
+    let changed = this.#receive(byte, echo)
+    // As Linux, a typed 0xff is doubled under PARMRK, so that it is not read as the start of a mark.
+    if (byte === 0xff && (iflag & (IFLAG.PARMRK | IFLAG.ISTRIP)) === IFLAG.PARMRK) changed = this.#add(byte, echo, false) || changed
     if (echo.length > 0) this.#wire.echo(this.output.process(echo, this.modes))
     return changed
   }

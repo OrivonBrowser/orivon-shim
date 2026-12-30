@@ -39,6 +39,7 @@ const same = (one: Queued, other: Queued): boolean => one.wd === other.wd && one
 
 export class Inotify extends KernelFile {
   readonly kind = 'event' as const
+  readonly seeksNowhere = true
   readonly filetype = Filetype.UNKNOWN
   readonly watches = new Map<number, Watch>()
   #queue: Queued[] = []

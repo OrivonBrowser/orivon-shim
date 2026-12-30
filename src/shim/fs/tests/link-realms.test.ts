@@ -366,6 +366,26 @@ describe('the token of the store', () => {
     expect([other.statSync('a')?.nlink, readdirSync(join(disk.root, LOCK))]).toEqual([3, ['free']])
   })
 
+  it('a folder that has none, as one copied while the token changed its name, is given one, and the site goes on', async () => {
+    const { one, other, disk } = await twoRealms()
+    one.writeFileSync('a', 'bytes')
+    one.linkSync('a', 'b')
+    const { linkTiming } = await import('../link-lock.js')
+    const before = { ...linkTiming }
+    Object.assign(linkTiming, { stale: 60, look: 5, wait: 2000 })
+    try {
+      const orivon = disk.orivon as Orivon
+      await orivon.fs.rm(`${LOCK}/free`)
+      // Several at once: one of them makes it.
+      await Promise.all([other.promises.link('a', 'c'), other.promises.link('b', 'd'), other.promises.readFile('b', 'utf8').then((text) => { expect(text).toBe('bytes') })])
+      expect([one.statSync('a')?.nlink, one.readFileSync('d', 'utf8'), readdirSync(join(disk.root, LOCK))]).toEqual([4, 'bytes', ['free']])
+      await orivon.fs.rm(`${LOCK}/free`)
+      one.linkSync('a', 'e')
+      expect([other.statSync('e')?.nlink, readdirSync(join(disk.root, LOCK))]).toEqual([5, ['free']])
+      expect(readdirSync(join(disk.root, '.orivon-shim-links')).filter((name) => name.startsWith('t'))).toEqual([])
+    } finally { Object.assign(linkTiming, before) }
+  })
+
   it.each(['link', 'symlink'] as const)('a %s whose token goes to another realm as it takes it waits for it again', async (call) => {
     const { one, other, disk, sync } = await twoRealms()
     one.writeFileSync('a', 'bytes')

@@ -48,3 +48,9 @@ export function interposedNames (handle: number, order: readonly number[], infos
     return first !== undefined && first !== null && sameType(first.type, entry.type) ? [name] : []
   })
 }
+
+/** The functions both the program and one of `libraries` define: the program's own calls of them are direct and stay with its own. */
+export function definedByBoth (program: ModuleInfo, libraries: readonly ModuleInfo[]): string[] {
+  const own = namesOf(program)
+  return libraries.flatMap((library) => [...namesOf(library)].flatMap(([name, entry]) => entry?.defined === true && !name.startsWith('__') && own.get(name)?.defined === true ? [name] : []))
+}

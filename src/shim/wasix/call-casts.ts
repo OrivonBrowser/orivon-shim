@@ -49,6 +49,7 @@ a function was called through a pointer of another type, which Linux allows and 
 
 const CALL = 0x10
 const CALL_INDIRECT = 0x11
+const RETURN_CALL_INDIRECT = 0x13
 const END = 0x0b
 /** The most parameters of the all-i32 types a module that loads libraries is also given, for their functions. */
 const LIBRARY_PARAMETERS = 6
@@ -67,9 +68,11 @@ interface Site {
   readonly at: number
   readonly end: number
   readonly type: number
+  /** A `return_call_indirect`, with which C++ ends a function: the callee takes the place of the caller's frame. */
+  readonly last: boolean
 }
 
-/** The `call_indirect`s of one body through table 0. */
+/** The `call_indirect`s and `return_call_indirect`s of one body through table 0. */
 function sitesOf (bytes: Uint8Array, start: number, end: number): Site[] {
   const reader = new Reader(bytes, start, end)
   const groups = reader.unsigned()
@@ -88,10 +91,10 @@ function sitesOf (bytes: Uint8Array, start: number, end: number): Site[] {
       // Bit 6 of the alignment says a memory's number follows.
       if ((flags & 0x40) !== 0) skip()
       skip()
-    } else if (op === CALL_INDIRECT) {
+    } else if (op === CALL_INDIRECT || op === RETURN_CALL_INDIRECT) {
       reader.at = at + 1
       const type = reader.unsigned()
-      if (reader.unsigned() === 0) found.push({ at, end: reader.at, type })
+      if (reader.unsigned() === 0) found.push({ at, end: reader.at, type, last: op === RETURN_CALL_INDIRECT })
       at = reader.at
     } else {
       reader.at = at
@@ -221,7 +224,7 @@ function rewrite (bytes: Uint8Array): Uint8Array {
     const parts: Uint8Array[] = [new Uint8Array(leb(groups + 1)), bytes.subarray(declared, locals.at), new Uint8Array([1, I32])]
     let copied = locals.at
     for (const found of sites) {
-      parts.push(bytes.subarray(copied, found.at), new Uint8Array(site(cache, found.wanted, found.ordinal, firstStub + found.ordinal, local)))
+      parts.push(bytes.subarray(copied, found.at), new Uint8Array(site(cache, found.wanted, found.ordinal, firstStub + found.ordinal, local, found.last)))
       copied = found.end
     }
     parts.push(bytes.subarray(copied, start + bodySize))

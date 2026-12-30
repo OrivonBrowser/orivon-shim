@@ -18,8 +18,8 @@ import { encodeEntry, isEntryName, isMissing, nameAt, parseEntry, type LinkEntry
 import { arrived as newsFromOutside } from './outside.js'
 import { STORE_CHANGE } from '../worker/sync-channel.js'
 import {
-  completeWith, changing, changingSync, changingThere, changingThereSync, discard, listFolder, makeFile, moveFile, newId, readBytes, recoverWith, removeFile, stateNow, statOf, statsOf, writeBytes, discardEach, lookingAt, placeEach, stateIs,
-  type Answer, type Change, type Doing, type Hold, type State, type Steps
+  completeWith, changing, changingSync, changingThere, changingThereSync, discard, listFolder, makeFile, moveFile, newId, readBytes, recoverWith, removeFile, stateNow, statOf, statsOf, writeBytes, discardEach, makeAsking, lookingAt, placeEach, stateIs,
+  type Answer, type AsyncFs, type Change, type Doing, type Hold, type State, type Step, type Steps
 } from './link-lock.js'
 import {
   adoptWith, advance, arrived, askNext, bury, changedBefore, deadEntries, entryAt, follows, hasEntry, heardOf, isEmptyFile, isShared, linkOf, liveEntries, namesOf, refresh, refreshSync, replaceAll, type Entry, type Link
@@ -447,14 +447,24 @@ function * linkingLate (hold: Hold, from: string, to: string): Steps<Outcome | u
   const files = hold.inPlace ? made.map((name) => [fileOf(name), SPARE] as const) : entries
   const before = hold.state
   let taken = false
+  /** The new name, asked for behind the state where that is one call: whoever finds the one then finds the other. */
+  let asked: Promise<boolean> | undefined
+  const claim = (fs: AsyncFs): void => { asked ??= makeAsking(fs, to, new Uint8Array(0)).catch(() => { asked = undefined; return false }) }
+  const claimed = (): Step => ({ block: () => false, ask: async () => await asked ?? false })
   try {
-    const [source, there] = (yield * hold.plan(changes, true, late, lookingAt([from, to], files))) as ReadonlyArray<FileStat | undefined>
-    if (source?.isFile === true && source.size > 0 && there === undefined) {
+    const [source, there] = (yield * hold.plan(changes, true, late, lookingAt([from, to], files), claim)) as ReadonlyArray<FileStat | undefined>
+    taken = (yield claimed()) as boolean
+    // The look may have come after the name was taken.
+    if (source?.isFile === true && source.size > 0 && (there === undefined || taken)) {
       told(hold, [])
       // Its folder may not be there, or no name can be made in it.
-      try { taken = yield * makeFile(to) } catch {}
+      if (!taken) try { taken = yield * makeFile(to) } catch {}
+    } else if (taken) {
+      yield * discard(to)
+      taken = false
     }
   } catch (error) {
+    if ((yield claimed()) as boolean) yield * discard(to)
     // No room was kept: nothing may take these for spares.
     hold.spares = []
     yield * discardEach(made.map(fileOf))

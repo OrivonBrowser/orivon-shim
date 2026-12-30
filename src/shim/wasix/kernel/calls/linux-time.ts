@@ -11,7 +11,7 @@ import type { Call } from '../types.js'
 import type { LinuxCalls } from './linux.js'
 
 const TIMER_ABSTIME = 1
-const Clock = { REALTIME: 0, MONOTONIC: 1, PROCESS_CPU: 2, THREAD_CPU: 3, REALTIME_ALARM: 8, BOOTTIME_ALARM: 9, MOST: 11 } as const
+const Clock = { REALTIME: 0, MONOTONIC: 1, PROCESS_CPU: 2, THREAD_CPU: 3, MONOTONIC_RAW: 4, MONOTONIC_COARSE: 6, REALTIME_ALARM: 8, BOOTTIME_ALARM: 9, MOST: 11 } as const
 
 const number = (value: bigint): number => Number(BigInt.asIntN(64, value))
 const pointer = (value: bigint): number => unsigned(Number(BigInt.asIntN(32, value)))
@@ -39,6 +39,7 @@ function writeTime (call: Call, at: number, milliseconds: number, perSecond: num
 
 async function sleep (call: Call, clock: number, flags: number, request: number, remain: number): Promise<number> {
   if (clock < 0 || clock > Clock.MOST || clock === Clock.THREAD_CPU || clock === 10) return -E.INVAL
+  if (clock >= Clock.MONOTONIC_RAW && clock <= Clock.MONOTONIC_COARSE) return -E.NOTSUP
   if (clock === Clock.REALTIME_ALARM || clock === Clock.BOOTTIME_ALARM) return -E.PERM
   const time = readTimespec(call, request)
   if (time === undefined) return -E.INVAL

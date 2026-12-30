@@ -184,6 +184,8 @@ export class Vfs {
   /** Whether nothing was at `key` when it was last seen, and nothing has been heard of since. */
   readonly absent: (key: string) => boolean
   readonly present: (key: string) => boolean
+  /** Whether something was at `key` when the store last said, however long ago. */
+  readonly wasSeen: (key: string) => boolean
   readonly betweenNames = new BetweenNames()
   /** `fs` without its waits for a name that a rename is taking: for that rename alone. */
   readonly ownFs: LinuxNames
@@ -202,6 +204,7 @@ export class Vfs {
     this.forget = site.forget
     this.absent = (key) => !this.betweenNames.has(key) && site.absent(key)
     this.present = site.present
+    this.wasSeen = site.wasSeen
     this.#glance = (key) => this.betweenNames.has(key) ? undefined : site.glance(key)
     this.#namesIn = site.namesIn
     this.#learn = site.learn
@@ -691,8 +694,9 @@ export class Vfs {
     const listed = await this.#rootEntries()
     const names = new Set(listed.names)
     for (const name of this.fifos.namesIn(place)) names.add(name)
-    // The virtual root is this folder again, so it is not listed: a walk of the tree would meet itself.
-    if (path === '/') for (const name of ['dev', 'proc', 'sys', 'usr', 'var', 'run', ...EXPECTED_FOLDERS]) names.add(name)
+    // Every folder that opens from `/` is listed. A walk of the tree meets the site's files a second time, below the folder
+    // the virtual root is in, and no further: the virtual root does not list that folder.
+    if (path === '/') for (const name of ['dev', 'proc', 'sys', 'usr', 'var', 'run', ABOVE_ROOT.slice(1), ...EXPECTED_FOLDERS]) names.add(name)
     const known = await this.#known('.', listed.kinds)
     return [...dots, ...[...names].filter((name) => shown(name) && this.databases?.hides(name) !== true).map((name) => known(entry(name)))]
   }

@@ -19,6 +19,7 @@ const holds = (process: Process, file: SignalFile): boolean => [...process.fds.e
 
 export class SignalFile extends KernelFile {
   readonly kind = 'event' as const
+  readonly seeksNowhere = true
   readonly filetype = Filetype.UNKNOWN
   #edge = 0
 

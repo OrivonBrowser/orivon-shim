@@ -264,10 +264,7 @@ async function unlinkedFile (vfs: Vfs, call: Call | undefined, base: string, pat
     }
     const gone = await vfs.handles.pin(key)
     try {
-      // An open file keeps what the store knew of it.
-      const open = vfs.nodes.find(key)
-      const record = open === undefined ? undefined : await recordFor(key)
-      if (open !== undefined && record !== undefined) open.kept = record
+      await keepOfOpen(vfs, key)
       await ask(async () => { await vfs.fs.rm(key) })
       vfs.nodes.drop(key)
     } catch (error) {
@@ -284,6 +281,13 @@ async function unlinkedFile (vfs: Vfs, call: Call | undefined, base: string, pat
   }, call)
 }
 
+/** The file at `key` is about to lose that name: where it is open it keeps what the store knew of it, its mode first. */
+async function keepOfOpen (vfs: Vfs, key: string): Promise<void> {
+  const open = vfs.nodes.find(key)
+  const record = open === undefined ? undefined : await recordFor(key)
+  if (open !== undefined && record !== undefined) open.kept = record
+}
+
 /** A file a FIFO is renamed over goes away: answers whether there was one. */
 async function removeReplaced (vfs: Vfs, target: Found): Promise<boolean> {
   if (target.place.kind === 'memory') {
@@ -295,6 +299,7 @@ async function removeReplaced (vfs: Vfs, target: Found): Promise<boolean> {
   const stat = await statIfPresent(vfs.fs, key)
   if (stat === undefined) return false
   if (stat.isDirectory) fail('EISDIR')
+  await keepOfOpen(vfs, key)
   await ask(async () => { await vfs.fs.rm(key) })
   vfs.nodes.drop(key)
   return true
@@ -326,7 +331,14 @@ async function renamedPath (vfs: Vfs, call: Call | undefined, fromBase: string, 
   await refuseSlashedLink(vfs, call, toBase, to)
   await vfs.at(fromBase, from, false, async (source) => {
     await vfs.at(toBase, to, false, async (target) => {
-      for (const found of [source, target]) if (found.lastPart === '.' || found.lastPart === '..') fail('EBUSY')
+      if (dotted(source) || dotted(target)) {
+        // What a name is looked for in comes before the name: `file/.` is ENOTDIR and `missing/.` ENOENT.
+        for (const [base, path, found] of [[fromBase, from, source], [toBase, to, target]] as const) {
+          const above = await (dotted(found) ? vfs.stat(base, path, true, call) : vfs.stat('/', dirname(found.path), true, call))
+          if (above.filetype !== Filetypes.DIRECTORY) fail('ENOTDIR')
+        }
+        fail('EBUSY')
+      }
       needOneDisk(source, target)
       // Neither moved nor replaced: what took its name in the site's folder would stand in its place from then on.
       for (const { place, path } of [source, target]) if (place.kind === 'files' && await vfs.isBrought(path, place.key, call)) fail('EACCES')
@@ -379,6 +391,7 @@ async function renamedPath (vfs: Vfs, call: Call | undefined, fromBase: string, 
       const replaced = watched && await statIfPresent(vfs.fs, toKey) !== undefined
       const gone = await vfs.handles.pin(toKey)
       try {
+        await keepOfOpen(vfs, toKey)
         try {
           await intoExpected(vfs, target.path, async () => { await move(vfs, fromKey, toKey) })
         } catch (error) {

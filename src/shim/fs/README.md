@@ -609,8 +609,9 @@ U+F0FF, and U+F000 before a character says it is itself. Listings read it back. 
 page wrote itself keeps its name (one with a character of that range goes down unchanged too, once listed or looked for), and a
 page that reads the store directly sees the moved characters. `appFs()` and `diskNames()`
 are the only way the shim reaches `orivon.fs` with a program's path, the synchronous twin included; the keys of the link store and
-what watchers hear are the program's names. A moved character takes three bytes of the disk's 255, so a very long name with one
-can be `ENAMETOOLONG` where Linux takes it.
+what watchers hear are the program's names. A moved character takes three bytes of the disk's 255. A name that would
+not fit has two bytes that follow each other and are no text in one character: 166 of them in a row fit, and a longer name of
+such bytes is `ENAMETOOLONG` where Linux takes 255.
 
 **Names that differ by case only are two files** ([`cased-fs.ts`](cased-fs.ts), [`name-lists.ts`](name-lists.ts),
 [`case-names.ts`](case-names.ts)), though the disks of Windows and macOS take them for one, and macOS a letter written whole (U+00E9)

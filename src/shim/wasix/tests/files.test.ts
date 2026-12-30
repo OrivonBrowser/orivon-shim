@@ -55,7 +55,7 @@ describe('WASIX files of this host alone', () => {
       guestSource, dir, cwd: '/', args: ['files.wasm', name], net: false
     })).stdout
     await at('made')
-    expect(await at('root')).toBe('ls .: ..:4 .:4 bin:4 dev:4 etc:4 kept-dir:4 kept.txt:8 new-name:8 proc:4 run:4 sys:4 tmp:4 usr:4 var:4\n')
+    expect(await at('root')).toBe('ls .: ..:4 .:4 bin:4 dev:4 etc:4 kept-dir:4 kept.txt:8 new-name:8 orivon:4 proc:4 run:4 sys:4 tmp:4 usr:4 var:4\n')
   })
 
   it('keeps a hostile program inside the site\'s files', async () => {

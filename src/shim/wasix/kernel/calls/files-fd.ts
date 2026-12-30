@@ -127,7 +127,10 @@ export function wholeSize (call: Call, size: number): void {
 export const fileDescriptorCalls: CallFamily = {
   async fd_filestat_get (call: Call, fd: number, ptr: number) {
     needRight(call, fd, Rights.FD_FILESTAT_GET)
-    writeFilestat(call.memory, ptr, await fileOf(call, fd).stat(call))
+    const file = fileOf(call, fd)
+    const stat = await file.stat(call)
+    writeFilestat(call.memory, ptr, stat)
+    if (file instanceof RegularFile) await vfsFor(call.kernel).copies.asked(call.fds, file, Number(stat.size))
     return SUCCESS
   },
   async fd_filestat_set_size (call: Call, fd: number, size: bigint) {
@@ -162,6 +165,10 @@ export const fileDescriptorCalls: CallFamily = {
     return SUCCESS
   },
   async fd_seek (call: Call, fd: number, offset: bigint, whence: number, ptr: number) {
+    if (fileOf(call, fd).seeksNowhere === true) {
+      call.memory.u64(ptr, 0n)
+      return SUCCESS
+    }
     needRight(call, fd, Rights.FD_SEEK)
     call.memory.u64(ptr, BigInt(await seek(call, fd, offset, whence)))
     return SUCCESS

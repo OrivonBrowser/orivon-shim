@@ -2,6 +2,7 @@
 
 import type { KernelProcess } from '../process.js'
 import { E, fail } from '../errno.js'
+import { CONTINUE_OUTLIVES_MS } from '../limits.js'
 import type { Call, Process } from '../types.js'
 import { RLIMIT } from './attributes.js'
 import { jobOf } from './groups.js'
@@ -33,14 +34,15 @@ export const dumpsCore = (process: Process, signal: number): boolean =>
 function reportOf (child: Process, options: number): Report | undefined {
   const { status } = child
   const job = jobOf(child)
+  const continued: Report | undefined = (options & WCONTINUED) !== 0 && job.continueReport ? { child, kind: 'continued', value: SIGCONT } : undefined
   if (status !== undefined) {
+    if (continued !== undefined && performance.now() - job.continuedAt < CONTINUE_OUTLIVES_MS) return continued
     if ((child as KernelProcess).settling) return undefined
     if ((options & WEXITED) === 0) return undefined
     return 'signal' in status ? { child, kind: 'killed', value: status.signal, dumped: dumpsCore(child, status.signal) } : { child, kind: 'exited', value: status.code & 0xff }
   }
   if ((options & WUNTRACED) !== 0 && job.stopReport !== 0) return { child, kind: 'stopped', value: job.stopReport }
-  if ((options & WCONTINUED) !== 0 && job.continueReport) return { child, kind: 'continued', value: SIGCONT }
-  return undefined
+  return continued
 }
 
 /** Waits for a report of a child `which` accepts, taking it unless WNOWAIT. Undefined with WNOHANG and none ready. */

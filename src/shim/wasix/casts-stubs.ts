@@ -7,6 +7,9 @@ import { constant, joined, leb } from './wasm-code.js'
 
 const CALL = 0x10
 const CALL_INDIRECT = 0x11
+const RETURN_CALL = 0x12
+const RETURN_CALL_INDIRECT = 0x13
+const UNREACHABLE = 0x00
 const RETURN = 0x0f
 const END = 0x0b
 const IF = 0x04
@@ -77,16 +80,17 @@ export const BYTES: Partial<Record<ValueKind, number>> = { i32: 0x7f, i64: 0x7e,
  * What stands where `call_indirect` of `wanted` stood, the table index on the stack: the plain call where the cache says
  * the slot holds this type, else the stub `slow`. It is at the site and not in a function, so that the engine still sees
  * which functions this one place calls, and may inline them. `local` is an i32 the body gains, `ordinal` numbers the
- * types that have stubs.
+ * types that have stubs. The `last` call of a function leaves no frame behind, whichever way it goes: nothing after it is reached.
  */
-export function site (cache: Cache, wanted: Known, ordinal: number, slow: number, local: number): number[] {
+export function site (cache: Cache, wanted: Known, ordinal: number, slow: number, local: number, last = false): number[] {
   const given = [GET, ...leb(local)]
-  if (ordinal + 1 >= 1 << TYPE_BITS) return [CALL, ...leb(slow)]
+  const [call, callIndirect] = last ? [RETURN_CALL, RETURN_CALL_INDIRECT] : [CALL, CALL_INDIRECT]
+  if (ordinal + 1 >= 1 << TYPE_BITS) return [call, ...leb(slow)]
   return [SET, ...leb(local),
     ...entry(cache, local), GC, ARRAY_GET, ...leb(cache.array), ...key(local, ordinal), 0x46,
     // A block of the type's own: it takes the arguments already on the stack.
-    IF, ...constant(wanted.index), ...given, CALL_INDIRECT, ...leb(wanted.index), 0,
-    ELSE, ...given, CALL, ...leb(slow), END]
+    IF, ...constant(wanted.index), ...given, callIndirect, ...leb(wanted.index), 0,
+    ELSE, ...given, call, ...leb(slow), END, ...last ? [UNREACHABLE] : []]
 }
 
 /**

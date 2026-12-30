@@ -9,7 +9,7 @@
 import { bufferedFile, type BufferedFile } from './buffered-file.js'
 import { DatabaseFile, LOCK_SHARED, type Connection } from './database-file.js'
 import { orivonSqliteFiles, type SqliteFile, type SqliteOpenMode } from './files.js'
-import { pause } from './lock-timing.js'
+import { pauseForLock } from './lock-timing.js'
 import { NameHeld } from './name-wanted.js'
 import { isPassing } from './unanswered.js'
 import type { Sqlite3 } from './engine.js'
@@ -678,7 +678,7 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
           wasm.cstrncpy(zOut, zName, nOut) < nOut ? 0 : capi.SQLITE_CANTOPEN,
         // What the busy handler waits with: `timeout` is honoured by it.
         xSleep (_pVfs: number, microseconds: number) {
-          pause(microseconds / 1000)
+          pauseForLock(microseconds / 1000)
           return microseconds
         },
         xGetLastError (_pVfs: number, nOut: number, pOut: number) {
