@@ -31,6 +31,7 @@ import { escapeFilter, exactly, registerBareHooks } from './resolve-filters.ts'
 import { needsOf, registerSyncHold } from './sync-agent.ts'
 import { adapted, helperFiles, withEnvironment } from './other-builds.ts'
 import { registerWorkerRuntimeFile } from './worker-runtime-file.ts'
+import { pageScripts as scriptsOfPage } from './page-scripts.ts'
 import { listPackaged, holdsChildProcess } from './packaged-programs.ts'
 import { replacedPackages } from './replace.ts'
 import { apartFiles } from './apart.ts'
@@ -509,6 +510,11 @@ export function startsPrograms (file: string): boolean {
 /** The files a site that starts programs, or reads large files at once, serves at its root: the page's helper, what it runs a child with, and `node`. */
 export function siteHelpers (project: string): readonly { readonly name: string, readonly path: string }[] {
   return helperFiles(PACKAGE_ROOT, project)
+}
+
+/** For `orivon-shim/vite`: the text of each script written in a page (page-scripts.ts). */
+export function pageScripts (html: string, built: boolean): ReadonlyMap<number, string> {
+  return scriptsOfPage(html, built)
 }
 
 /** What a site's program needs before its first line (sync-agent.ts, `needsOf`); undefined where it needs nothing. */

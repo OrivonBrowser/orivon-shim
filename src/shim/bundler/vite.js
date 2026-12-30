@@ -14,7 +14,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, posix, relative, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { adaptSource, carryMapped, liveEnvironment, packagedPrograms, shimAssets, siteHelpers, siteNeeds, startsPrograms } from './index.js'
+import { adaptSource, carryMapped, liveEnvironment, packagedPrograms, pageScripts, shimAssets, siteHelpers, siteNeeds, startsPrograms } from './index.js'
 
 const CARRIER = fileURLToPath(new URL('./carrier.generated.js', import.meta.url))
 const SCRIPT = /\.(?:[cm]?[jt]s|[jt]sx|vue|svelte)$/
@@ -188,12 +188,7 @@ function programPlugin (inWorker) {
     transformIndexHtml: {
       order: 'pre',
       handler (html, { filename }) {
-        let index = -1
-        for (const [, attributes, text] of html.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script>/gi)) {
-          if (!/\btype\s*=\s*["']?module\b/i.test(attributes) || /\bsrc\s*=/i.test(attributes)) continue
-          index += 1
-          written.set(`${fileOf(filename)}#${String(index)}`, text)
-        }
+        for (const [index, text] of pageScripts(html, !dev)) written.set(`${fileOf(filename)}#${String(index)}`, text)
       }
     },
     async resolveId (source, importer, options) {

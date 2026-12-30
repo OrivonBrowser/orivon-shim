@@ -17,6 +17,12 @@ import { runSpawn } from '../../../worker/runtime-spawn.js'
 export const forkModules = new Map<string, (scope: ForkScope) => void | Promise<void>>()
 export const threadModules = new Map<string, (scope: ForkScope) => void | Promise<void>>()
 
+/** Runs the module a test registered as `url`; one it did not register does nothing. */
+async function runKnown (modules: ReadonlyMap<string, (scope: ForkScope) => void | Promise<void>>, url: string, scope: ForkScope): Promise<void> {
+  const run = modules.has(url) ? modules.get(url) : undefined
+  if (typeof run === 'function') await run(scope)
+}
+
 export const workers: InProcessWorker[] = []
 
 /**
@@ -64,11 +70,11 @@ export class InProcessWorker {
     queueMicrotask(() => {
       if (this.terminated) return
       if (message.type === 'spawn') void runSpawn(message, this.#parent(), jspiWebAssembly, async (glue) => instantiateFrom(await (await fetch(glue)).text(), jspiWebAssembly))
-      else if (message.type === 'fork') void runFork(message, this.#parent(), this.#scope, async (url) => { await forkModules.get(url)?.(this.#scope) })
+      else if (message.type === 'fork') void runFork(message, this.#parent(), this.#scope, async (url) => { await runKnown(forkModules, url, this.#scope) })
       else if (message.type === 'thread') {
         // A thread started with `eval: true` runs its string as a script of its own global, so its scope is a real realm: `this`, `var` and `eval` mean what they do in a Worker.
         if (message.evalSource !== undefined) Object.assign(createContext(this.#scope), { eval: runInContext('eval', this.#scope) })
-        void runThread(message, this.#parent(), this.#scope, async (url) => { await threadModules.get(url)?.(this.#scope) }, threadBuiltins.on ? async () => await loadThreadBuiltins(this.#scope) : undefined)
+        void runThread(message, this.#parent(), this.#scope, async (url) => { await runKnown(threadModules, url, this.#scope) }, threadBuiltins.on ? async () => await loadThreadBuiltins(this.#scope) : undefined)
       } else for (const handler of this.#handlers) handler(message)
     })
   }

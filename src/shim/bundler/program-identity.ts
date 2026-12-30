@@ -183,6 +183,28 @@ function blockEnd (mask: string, open: number): number {
   return mask.length
 }
 
+/** The text from `at` on that `pattern`, which is sticky, matches there. */
+function here (text: string, at: number, pattern: RegExp): string | undefined {
+  pattern.lastIndex = at
+  return pattern.exec(text)?.[0]
+}
+
+/**
+ * What stands behind the `)` of a parameter list that ends at `at`, past a return type on one line: where its body opens,
+ * or that an arrow gives an expression. In steps, since one pattern with blanks at each joint tries every way to share them out.
+ */
+function bodyAfter (mask: string, at: number): number | 'expression' | undefined {
+  let next = at + (here(mask, at, /\s*/y) as string).length
+  if (mask[next] === ':') {
+    const type = here(mask, next + 1, /[\w$<>[\]|&.\s]+/y)
+    if (type === undefined || /[^\S ]/.test(type.trim())) return undefined
+    next += 1 + type.length
+  }
+  const found = here(mask, next, /=>\s*\{?|\{/y)
+  if (found === undefined) return undefined
+  return found.endsWith('{') ? next + found.length - 1 : 'expression'
+}
+
 /**
  * Where a parameter of a method or of a parenthesised arrow takes over `name`: the bodies, as ranges, or `undefined`
  * for an arrow whose body is an expression, whose end this cannot tell.
@@ -190,11 +212,12 @@ function blockEnd (mask: string, open: number): number {
 export function parameterBodies (mask: string, name: string): Array<readonly [number, number]> | undefined {
   const bound = new RegExp(`(?:^|[,{\\[]|\\.\\.\\.)\\s*${escapeName(name)}\\s*(?=$|[,=:?}\\]])`)
   const bodies: Array<readonly [number, number]> = []
-  for (const list of matches(mask, /\(([^()]*)\)\s*(?::\s*[\w$<>[\]|&. ]+?)?\s*(=>\s*\{?|\{)/g)) {
+  for (const list of matches(mask, /\(([^()]*)\)/g)) {
+    const opened = bodyAfter(mask, list.index + list[0].length)
+    if (opened === undefined) continue
     if (!bound.test(list[1] as string) || /(?<![\w$.])(?:if|while|for|switch|with|catch)\s*$/.test(mask.slice(0, list.index))) continue
-    if (!(list[2] as string).endsWith('{')) return undefined
-    const open = list.index + list[0].length - 1
-    bodies.push([open, blockEnd(mask, open)])
+    if (opened === 'expression') return undefined
+    bodies.push([opened, blockEnd(mask, opened)])
   }
   return bodies
 }
@@ -245,7 +268,7 @@ function createdRequires (source: string, mask: string): Requires {
     if (!ownRequire) return []
     const out: Edit[] = []
     // In `import { require as r }`, or an `export { require } from`, the word is another module's export.
-    const theirs = matches(mask, /(?<![\w$.])(?:import\s*(?:[A-Za-z_$][\w$]*\s*,\s*)?\{[^}]*\}|export\s*\{[^}]*\}\s*from)(?![\w$])/g)
+    const theirs = matches(mask, /(?<![\w$.])(?:import\s*(?:[A-Za-z_$][\w$]*\s*,\s*)?\{[^{}]*\}|export\s*\{[^{}]*\}\s*from)(?![\w$])/g)
       .map((clause) => [clause.index, clause.index + clause[0].length] as const)
     for (const use of matches(mask, /(?<![\w$.])require(?![\w$])/g)) {
       const end = use.index + use[0].length
@@ -273,12 +296,20 @@ async function bundles (build: PluginBuild, request: string, file: string): Prom
   return found.errors.length === 0 && !found.external
 }
 
+/** Whether what is at `at` is the first on its line or in its file, or follows a statement. Read back from there: a pattern would try each blank line above as a start. */
+function startsStatement (mask: string, at: number): boolean {
+  let before = at - 1
+  while (before >= 0 && mask[before] !== '\n' && /\s/.test(mask[before] as string)) before--
+  return before < 0 || ';}\n'.includes(mask[before] as string)
+}
+
 /** True for a file esbuild takes as an ES module by its text or its name, which gets an `import` and not a `require`. */
 export function isEsm (mask: string, file: string): boolean {
   const extension = extname(file)
   if (extension === '.mjs' || extension === '.mts') return true
   if (extension === '.cjs' || extension === '.cts') return false
-  return /(?:^|[;}\n])\s*(?:import\b(?:\s+[\w$*{'"]|\s*[*{'"])|export(?:\s+[\w$*{]|\s*[*{]))|\bimport\s*\.\s*meta\b/.test(mask)
+  if (/\bimport\s*\.\s*meta\b/.test(mask)) return true
+  return matches(mask, /\b(?:import\b(?:\s+[\w$*{'"]|\s*[*{'"])|export(?:\s+[\w$*{]|\s*[*{]))/g).some(({ index }) => startsStatement(mask, index))
 }
 
 /** `console.Console` read from the global console, which has it once the `console` module has loaded. */

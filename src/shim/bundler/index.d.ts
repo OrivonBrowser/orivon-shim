@@ -77,6 +77,8 @@ export declare function siteHelpers(project: string): readonly {
     readonly name: string;
     readonly path: string;
 }[];
+/** For `orivon-shim/vite`: the text of each script written in a page (page-scripts.ts). */
+export declare function pageScripts(html: string, built: boolean): ReadonlyMap<number, string>;
 /** What a site's program needs before its first line (sync-agent.ts, `needsOf`); undefined where it needs nothing. */
 export declare function siteNeeds(entry: string, follow: (specifier: string, file: string) => Promise<string | undefined>, given?: (file: string) => string | undefined): Promise<{
     readonly need: 'always' | 'large' | 'none';

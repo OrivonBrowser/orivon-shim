@@ -8,7 +8,7 @@ import type { PluginBuild } from 'esbuild'
 import type { SourceStep } from './source-pass.ts'
 
 /** The built-ins only a program written for Node reaches for; `events`, `path`, `util` and the like are a page's too. */
-const SYSTEM = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"](?:node:)?(?:fs|fs\/promises|readline|readline\/promises|child_process|cluster|worker_threads|net|tls|dgram|dns|http2|repl|tty|os)['"]/
+const SYSTEM = /(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)['"](?:node:)?(?:fs|fs\/promises|readline|readline\/promises|child_process|cluster|worker_threads|net|tls|dgram|dns|http2|repl|tty|os)['"]/
 
 /** The folder and name of the installed package that holds `file`. */
 function packageOf (file: string): { readonly dir: string, readonly name: string, readonly path: string } | undefined {

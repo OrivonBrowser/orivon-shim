@@ -755,8 +755,8 @@ function byLine(text, insertions) {
 function shiftMappings(mappings, text, insertions) {
   const lines = byLine(text, insertions);
   return mappings.split(";").map((line, n) => {
-    const here = lines[n] ?? [];
-    if (here.length === 0 || line === "") return line;
+    const here2 = lines[n] ?? [];
+    if (here2.length === 0 || line === "") return line;
     let old = 0;
     let made = 0;
     let j = 0;
@@ -764,7 +764,7 @@ function shiftMappings(mappings, text, insertions) {
     return line.split(",").map((segment) => {
       const [delta, rest] = column(segment);
       old += delta;
-      while (j < here.length && here[j][0] <= old) moved += here[j++][1];
+      while (j < here2.length && here2[j][0] <= old) moved += here2[j++][1];
       const out = encode(old + moved - made) + rest;
       made = old + moved;
       return out;
@@ -776,14 +776,14 @@ function ownMappings(text, insertions) {
   const sources = text.split("\n");
   let sourceLine = 0;
   let sourceColumn = 0;
-  return lines.map((here, n) => {
+  return lines.map((here2, n) => {
     let generated = 0;
     let added = 0;
     let next = 0;
     const out = [];
     for (const token of sources[n].matchAll(/[\p{ID_Continue}$]+|\S/gu)) {
       const at = token.index;
-      while (next < here.length && here[next][0] <= at) added += here[next++][1];
+      while (next < here2.length && here2[next][0] <= at) added += here2[next++][1];
       const mapped = at + added;
       out.push(`${encode(mapped - generated)}A${encode(n - sourceLine)}${encode(at - sourceColumn)}`);
       generated = mapped;
@@ -1182,11 +1182,11 @@ function closing(source, from, quote) {
 }
 function maskSource(source, keep = false) {
   const out = source.split("");
-  const blank = (from, to) => {
+  const blank2 = (from, to) => {
     for (let at2 = from; at2 < to; at2++) if (out[at2] !== "\n") out[at2] = " ";
   };
   const blankText = (from, to) => {
-    if (!keep) blank(from, to);
+    if (!keep) blank2(from, to);
   };
   const substitutions = [];
   const template = (from) => {
@@ -1211,11 +1211,11 @@ function maskSource(source, keep = false) {
     const next = source[at + 1];
     if (char === "/" && next === "/") {
       const end = source.indexOf("\n", at);
-      blank(at, end === -1 ? source.length : end);
+      blank2(at, end === -1 ? source.length : end);
       at = end === -1 ? source.length : end;
     } else if (char === "/" && next === "*") {
       const end = source.indexOf("*/", at + 2);
-      blank(at, end === -1 ? source.length : end + 2);
+      blank2(at, end === -1 ? source.length : end + 2);
       at = end === -1 ? source.length : end + 2;
     } else if (char === '"' || char === "'" || char === "/" && BEFORE_REGEX.test(out.slice(Math.max(0, at - 40), at).join(""))) {
       const end = closing(source, at + 1, char);
@@ -1343,14 +1343,30 @@ function blockEnd(mask, open) {
   }
   return mask.length;
 }
+function here(text, at, pattern) {
+  pattern.lastIndex = at;
+  return pattern.exec(text)?.[0];
+}
+function bodyAfter(mask, at) {
+  let next = at + here(mask, at, /\s*/y).length;
+  if (mask[next] === ":") {
+    const type = here(mask, next + 1, /[\w$<>[\]|&.\s]+/y);
+    if (type === void 0 || /[^\S ]/.test(type.trim())) return void 0;
+    next += 1 + type.length;
+  }
+  const found = here(mask, next, /=>\s*\{?|\{/y);
+  if (found === void 0) return void 0;
+  return found.endsWith("{") ? next + found.length - 1 : "expression";
+}
 function parameterBodies(mask, name) {
   const bound = new RegExp(`(?:^|[,{\\[]|\\.\\.\\.)\\s*${escapeName(name)}\\s*(?=$|[,=:?}\\]])`);
   const bodies = [];
-  for (const list of matches(mask, /\(([^()]*)\)\s*(?::\s*[\w$<>[\]|&. ]+?)?\s*(=>\s*\{?|\{)/g)) {
+  for (const list of matches(mask, /\(([^()]*)\)/g)) {
+    const opened = bodyAfter(mask, list.index + list[0].length);
+    if (opened === void 0) continue;
     if (!bound.test(list[1]) || /(?<![\w$.])(?:if|while|for|switch|with|catch)\s*$/.test(mask.slice(0, list.index))) continue;
-    if (!list[2].endsWith("{")) return void 0;
-    const open = list.index + list[0].length - 1;
-    bodies.push([open, blockEnd(mask, open)]);
+    if (opened === "expression") return void 0;
+    bodies.push([opened, blockEnd(mask, opened)]);
   }
   return bodies;
 }
@@ -1392,7 +1408,7 @@ function createdRequires(source, mask) {
   const renames = (bundled) => {
     if (!ownRequire) return [];
     const out = [];
-    const theirs = matches(mask, /(?<![\w$.])(?:import\s*(?:[A-Za-z_$][\w$]*\s*,\s*)?\{[^}]*\}|export\s*\{[^}]*\}\s*from)(?![\w$])/g).map((clause) => [clause.index, clause.index + clause[0].length]);
+    const theirs = matches(mask, /(?<![\w$.])(?:import\s*(?:[A-Za-z_$][\w$]*\s*,\s*)?\{[^{}]*\}|export\s*\{[^{}]*\}\s*from)(?![\w$])/g).map((clause) => [clause.index, clause.index + clause[0].length]);
     for (const use of matches(mask, /(?<![\w$.])require(?![\w$])/g)) {
       const end = use.index + use[0].length;
       const rest = mask.slice(end);
@@ -1414,11 +1430,17 @@ async function bundles(build, request, file) {
   const found = await build.resolve(request, { kind: "require-call", resolveDir: dirname4(file), importer: file, namespace: "file" });
   return found.errors.length === 0 && !found.external;
 }
+function startsStatement(mask, at) {
+  let before = at - 1;
+  while (before >= 0 && mask[before] !== "\n" && /\s/.test(mask[before])) before--;
+  return before < 0 || ";}\n".includes(mask[before]);
+}
 function isEsm(mask, file) {
   const extension = extname2(file);
   if (extension === ".mjs" || extension === ".mts") return true;
   if (extension === ".cjs" || extension === ".cts") return false;
-  return /(?:^|[;}\n])\s*(?:import\b(?:\s+[\w$*{'"]|\s*[*{'"])|export(?:\s+[\w$*{]|\s*[*{]))|\bimport\s*\.\s*meta\b/.test(mask);
+  if (/\bimport\s*\.\s*meta\b/.test(mask)) return true;
+  return matches(mask, /\b(?:import\b(?:\s+[\w$*{'"]|\s*[*{'"])|export(?:\s+[\w$*{]|\s*[*{]))/g).some(({ index }) => startsStatement(mask, index));
 }
 var CONSOLE_CLASS = /(?<![\w$.])console\s*(?:\.\s*Console(?![\w$])|\[\s*['"]Console['"]\s*\])|\{[^{}]*(?<![\w$])Console(?![\w$])[^{}]*\}\s*=\s*console(?![\w$.])/g;
 var OWN_MODULE = /\b(?:const|let|var|function|class)\s+module(?![\w$])|[(,]\s*module\s*(?=[,)=])|(?<![\w$.])module\s*=>|\{[^{}]*(?<![\w$.])module(?![\w$])[^{}]*\}\s*(?:=[^=]|of\b)/;
@@ -1844,7 +1866,7 @@ function registerStandIns(build, list) {
 // browser-builds.ts
 import { readFileSync as readFileSync5 } from "node:fs";
 import { join as join4, posix } from "node:path";
-var SYSTEM = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"](?:node:)?(?:fs|fs\/promises|readline|readline\/promises|child_process|cluster|worker_threads|net|tls|dgram|dns|http2|repl|tty|os)['"]/;
+var SYSTEM = /(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)['"](?:node:)?(?:fs|fs\/promises|readline|readline\/promises|child_process|cluster|worker_threads|net|tls|dgram|dns|http2|repl|tty|os)['"]/;
 function packageOf(file) {
   const found = /^(.*[\\/]node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+))[\\/](.*)$/.exec(file);
   if (found === null) return void 0;
@@ -2134,7 +2156,8 @@ function registerAbsentOptional(build, installed) {
 var CHILD_FOLDER = "orivon-child";
 var CALL = /(?<![\w$.]|function\s)fork\s*\(\s*|\b(?:child_process|childProcess|cp)\s*\.\s*fork\s*\(\s*/g;
 var WORKER_CALL = /\bnew\s+(?:[A-Za-z_$][\w$]*\s*\.\s*)?Worker\s*\(\s*/g;
-var WORKER_AS = /[{,]\s*Worker\s*(?:\bas\b|:)\s*([A-Za-z_$][\w$]*)\s*[^{}]*\}\s*(?:from|=\s*(?:await\s+import|require)\s*\()\s*['"](?:node:)?worker_threads['"]/;
+var FROM_THREADS = /\}\s*(?:from|=\s*(?:await\s+import|require)\s*\()\s*['"](?:node:)?worker_threads['"]/g;
+var WORKER_AS = /^\s*Worker\s*(?:\bas\b|:)\s*([A-Za-z_$][\w$]*)/;
 var NODE_CALL = /(?<![\w$]|function\s)(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*(?:(?:[A-Za-z_$][\w$]*\s*\.\s*)*execPath|'node'|"node")\s*,\s*\[\s*/g;
 var LITERAL = String.raw`(?:'[^'\\\n]*'|"[^"\\\n]*"|` + "`[^`\\\\$\\n]*`)";
 var RELATIVE_LITERAL = String.raw`(?:'\.\.?\/[^'\\\n]*'|"\.\.?\/[^"\\\n]*")`;
@@ -2146,7 +2169,7 @@ function dirOf(folder) {
 }
 var anywhere = (DIR) => [
   // join(__dirname, 'a', 'b.js'), path.resolve(import.meta.dirname, '../b.js')
-  { pattern: `${JOIN}\\s*\\(\\s*${DIR}\\s*,\\s*(${LITERAL}(?:\\s*,\\s*${LITERAL})*)\\s*,?\\s*\\)`, at: (parts, { folder }) => join6(folder, ...parts) },
+  { pattern: `${JOIN}\\s*\\(\\s*${DIR}\\s*,\\s*(${LITERAL}(?:\\s*,\\s*${LITERAL})*)\\s*(?:,\\s*)?\\)`, at: (parts, { folder }) => join6(folder, ...parts) },
   // __dirname + '/b.js' and `${__dirname}/b.js`
   { pattern: `${DIR}\\s*\\+\\s*(${LITERAL})`, at: ([name], { folder }) => join6(folder, name) },
   { pattern: `\`\\$\\{${DIR}\\}([^\`$]*)\``, bare: true, at: ([name], { folder }) => join6(folder, name) },
@@ -2166,7 +2189,7 @@ var asArgument = (forms2) => [
   { pattern: `(?:fileURLToPath\\s*\\(\\s*)?new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*${META_URL2}\\s*\\)\\s*\\)?`, at: ([name], { folder }) => resolve6(folder, name), replaced: "path" }
 ];
 var THREADED = /worker|thread|child_process|piscina|tinypool|synckit/i;
-var NODE_RUN = /(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(?\s*)(['"])(?:node:)?(?:worker_threads|child_process|cluster|piscina|tinypool|synckit|threads|workerpool|thread-stream|pino)(?:\/[\w./-]*)?\1/g;
+var NODE_RUN = /(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*(?:\(\s*)?)(['"])(?:node:)?(?:worker_threads|child_process|cluster|piscina|tinypool|synckit|threads|workerpool|thread-stream|pino)(?:\/[\w./-]*)?\1/g;
 var POOL_PACKAGE = /[\\/]node_modules[\\/](?:piscina|tinypool|synckit|threads|workerpool|thread-stream|pino)[\\/]/;
 var PAGE_LOADS = /(?:\bnew\s+SharedWorker|\.\s*register)\s*\(\s*$/;
 var PAGE_WORKER = /\bnew\s+Worker\s*\(\s*$/;
@@ -2238,6 +2261,18 @@ function argument(source, mask, from) {
   }
   return "";
 }
+function workerName(source) {
+  for (const { index } of source.matchAll(FROM_THREADS)) {
+    let open = index - 1;
+    while (open >= 0 && source[open] !== "{" && source[open] !== "}") open--;
+    if (source[open] !== "{") continue;
+    for (const taken of source.slice(open + 1, index).split(",")) {
+      const name = WORKER_AS.exec(taken)?.[1];
+      if (name !== void 0) return name;
+    }
+  }
+  return void 0;
+}
 function isEsmFile(file) {
   try {
     return isEsm(maskSource(readFileSync7(file, "utf8")), file);
@@ -2266,7 +2301,7 @@ function forkTargets(source, file, root, virtualRoot2) {
   const esm = isEsm(mask, file);
   const taken = [];
   const spawned = [...source.matchAll(NODE_CALL)].filter((call) => isCode(call.index));
-  const as = WORKER_AS.exec(source)?.[1];
+  const as = workerName(source);
   const workers = as !== void 0 ? [...mask.matchAll(new RegExp(`\\bnew\\s+${as.replaceAll("$", "\\$")}\\s*\\(\\s*`, "g"))] : threads || fromFolder ? [...mask.matchAll(WORKER_CALL)] : [];
   for (const call of [...forks ? mask.matchAll(CALL) : [], ...workers, ...spawned]) {
     const from = call.index + call[0].length;
@@ -3289,6 +3324,97 @@ export const WASIX_WINDOW_RUNTIME_FILE = ${address(windowed.name)}
   });
 }
 
+// page-scripts.ts
+var TEXT_ONLY = /* @__PURE__ */ new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes"]);
+var blank = (char) => char === " " || char === "\n" || char === "	" || char === "\r" || char === "\f";
+function commentEnd(html, at) {
+  const empty = /^<!---?>/.exec(html.slice(at, at + 6));
+  if (empty !== null) return at + empty[0].length;
+  const close = /--!?>/g;
+  close.lastIndex = at + 4;
+  return close.exec(html) === null ? html.length : close.lastIndex;
+}
+function attributesAt(html, from) {
+  const attributes = /* @__PURE__ */ new Map();
+  let at = from;
+  while (at < html.length && html[at] !== ">") {
+    if (blank(html[at]) || html[at] === "/") {
+      at++;
+      continue;
+    }
+    const start = at++;
+    while (at < html.length && !blank(html[at]) && !"/>=".includes(html[at])) at++;
+    const name = html.slice(start, at).toLowerCase();
+    let value = "";
+    let next = at;
+    while (blank(html[next])) next++;
+    if (html[next] === "=") {
+      next++;
+      while (blank(html[next])) next++;
+      const quote = html[next];
+      if (quote === '"' || quote === "'") {
+        const close = html.indexOf(quote, next + 1);
+        at = close === -1 ? html.length : close + 1;
+        value = html.slice(next + 1, close === -1 ? html.length : close);
+      } else {
+        at = next;
+        while (at < html.length && !blank(html[at]) && html[at] !== ">") at++;
+        value = html.slice(next, at);
+      }
+    } else at = next;
+    if (!attributes.has(name)) attributes.set(name, value);
+  }
+  return { attributes, end: at + 1 };
+}
+function textEnd(html, from, name) {
+  const mark = name === "script" ? /<!--|-->|<(\/?)script(?=[\s/>])/gi : new RegExp(`<(/)${name}(?=[\\s/>])`, "gi");
+  mark.lastIndex = from;
+  let commented = false;
+  let nested = false;
+  for (let found = mark.exec(html); found !== null; found = mark.exec(html)) {
+    if (found[0] === "<!--") {
+      commented = true;
+      mark.lastIndex = found.index + 2;
+    } else if (found[0] === "-->") {
+      commented = false;
+      nested = false;
+    } else if (found[1] === "") nested = commented;
+    else if (nested) nested = false;
+    else return found.index;
+  }
+  return html.length;
+}
+function pageScripts(html, built) {
+  const scripts = /* @__PURE__ */ new Map();
+  let index = -1;
+  let at = html.indexOf("<");
+  while (at !== -1) {
+    if (html.startsWith("<!--", at)) {
+      at = html.indexOf("<", commentEnd(html, at));
+      continue;
+    }
+    const tag = /^<(\/?)([a-z][^\s/>]*)/i.exec(html.slice(at, at + 64));
+    if (tag === null) {
+      const close = /^<(?:[!?]|\/.)/.test(html.slice(at, at + 3)) ? html.indexOf(">", at) : at;
+      at = close === -1 ? -1 : html.indexOf("<", close + 1);
+      continue;
+    }
+    const name = tag[2].toLowerCase();
+    const { attributes, end } = attributesAt(html, at + tag[0].length);
+    if (end > html.length) break;
+    at = end;
+    if (tag[1] === "") {
+      const text = TEXT_ONLY.has(name) ? html.slice(end, at = textEnd(html, end, name)) : "";
+      const own = name === "script" && attributes.get("type") === "module" && !attributes.has("vite-ignore") && (built || !attributes.has("src") && text !== "");
+      if (own) scripts.set(++index, text);
+      if (/url\(|image-set\(/.test(attributes.get("style") ?? "")) index++;
+      if (built && name === "style" && text !== "") index++;
+    }
+    at = html.indexOf("<", at);
+  }
+  return scripts;
+}
+
 // packaged-programs.ts
 import { existsSync as existsSync8, readdirSync } from "node:fs";
 import { join as join13 } from "node:path";
@@ -3661,6 +3787,9 @@ function startsPrograms(file) {
 function siteHelpers(project) {
   return helperFiles(PACKAGE_ROOT2, project);
 }
+function pageScripts2(html, built) {
+  return pageScripts(html, built);
+}
 async function siteNeeds(entry, follow, given = () => void 0) {
   return await needsOf(entry, async (specifier, file) => {
     const path = await follow(specifier, file);
@@ -3861,6 +3990,7 @@ export {
   orivonShimPlugin,
   packageOf2 as packageOf,
   packagedPrograms,
+  pageScripts2 as pageScripts,
   shimAssets,
   shimTsconfigRaw,
   siteHelpers,
