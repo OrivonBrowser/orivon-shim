@@ -96,7 +96,9 @@ else http.createServer((req, res) => res.end(cluster.worker.id + ' ' + req.url))
     const server = http.createServer((req, res) => res.end('page served ' + req.url)); await new Promise((r) => server.listen('run/page.sock', r))
     c.send('go'); console.log(await next(c, 'message'))
     const twice = net.createServer(); twice.listen('run/child.sock'); console.log('taken', (await next(twice, 'error')).code)
-    const held = net.connect('run/child.sock'); await next(held, 'connect'); c.kill('SIGKILL'); held.on('error', () => {}); held.resume(); await next(held, 'close'); console.log('closed with the child')
+    const held = net.connect('run/child.sock'); await next(held, 'connect'); const gone = next(c, 'exit'); c.kill('SIGKILL'); held.on('error', () => {}); held.resume(); await next(held, 'close'); console.log('closed with the child')
+    // Linux lets go of what a process held in turn: the connection may close while the path is still listened on.
+    await gone
     console.log('nobody:', await ask({ path: 'run/child.sock' }, 'three')); server.close()`, `
     const http = require('http')
     net.createServer((s) => { s.on('error', () => {}); s.once('data', (d) => s.end('child read ' + d)) }).listen('run/child.sock', () => process.send('ready'))
