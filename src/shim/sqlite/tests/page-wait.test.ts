@@ -19,6 +19,8 @@ vi.setConfig({ testTimeout: 60_000 })
 const require = createRequire(import.meta.url)
 const wasmPath = require.resolve('@sqlite.org/sqlite-wasm/sqlite3.wasm')
 const DB = 'app.sqlite3'
+/** The tests' setup says Linux, whose rules a real Windows disk does not keep: there every realm is told what it runs on. */
+const SYSTEM = process.platform === 'win32' ? 'Win32' : undefined
 let scratch: string
 let entry: string
 let root: string
@@ -38,7 +40,7 @@ beforeAll(async () => {
   writeFileSync(entry, built.outputFiles[0]?.text ?? '')
 })
 afterAll(() => { rmSync(scratch, { recursive: true, force: true }) })
-beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'orivon-sqlite-wait-')); threads = []; held = new Map(); vi.resetModules() })
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'orivon-sqlite-wait-')); threads = []; held = new Map(); if (SYSTEM !== undefined) vi.stubGlobal('navigator', { platform: SYSTEM }); vi.resetModules() })
 afterEach(async () => {
   for (const thread of threads) await thread.terminate()
   await server?.dispose()
@@ -46,6 +48,7 @@ afterEach(async () => {
   await page?.close()
   page = undefined
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   delete (globalThis as { document?: unknown }).document
   delete (globalThis as { addEventListener?: unknown }).addEventListener
   rmSync(root, { recursive: true, force: true })
@@ -93,7 +96,7 @@ function filesOf (folder: string): object {
 interface Holder { hold (): Promise<void>, holdInWait (): void, readonly said: string[] }
 
 /** The page, and a realm beside it that has the database open and waits to be told to hold it. */
-async function beside (helper: boolean, holder: 'its own thread' | 'a child', ms: number, platform?: string): Promise<{ DatabaseSync: typeof import('../database.js').DatabaseSync, holder: Holder }> {
+async function beside (helper: boolean, holder: 'its own thread' | 'a child', ms: number, platform = SYSTEM): Promise<{ DatabaseSync: typeof import('../database.js').DatabaseSync, holder: Holder }> {
   page = openPage(root)
   ;(globalThis as { document?: unknown }).document = {}
   const wait = await import('../../worker/page-wait.js')

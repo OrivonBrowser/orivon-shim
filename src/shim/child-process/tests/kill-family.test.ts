@@ -69,7 +69,8 @@ describe.skipIf(!hasJspi)('a killed program with processes of its own', () => {
     site.process.kill?.(group, 'SIGTERM')
     await closed
     expect(events).toEqual(['exit null SIGKILL', 'close'])
-    expect(() => site.process.kill?.(group, 0)).toThrow('ESRCH')
+    // As on Linux, the output closes a moment before the last process is taken from its group.
+    await vi.waitFor(() => { expect(() => site.process.kill?.(group, 0)).toThrow('ESRCH') })
     await guestsLeft(0)
   }, 60_000)
 
