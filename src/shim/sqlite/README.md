@@ -263,7 +263,9 @@ What differs from Node:
 - **On Windows a file somebody else has open** (another realm, a virus scanner) is refused for a moment: the call is made again
   for up to a second, as SQLite's own Windows files do ([`../fs/while-held.ts`](../fs/while-held.ts)). After that a lock is
   `SQLITE_BUSY`, which `timeout` waits out, and any other call fails. [`tests/held-files.test.ts`](tests/held-files.test.ts)
-  refuses each file call of a page's transaction in turn.
+  refuses each file call of a page's transaction in turn. A page without the helper commits by renaming a new file over the
+  database, which Windows refuses while one of its own threads has it open: it gives the thread's handle back first, and the
+  thread's next call opens the file that has the name then ([`../worker/named-files.ts`](../worker/named-files.ts)).
 - **A realm killed while it holds a lock** keeps out those that were there with it until it is cleared. That happens on a
   turn of another realm's event loop after the dead one's Web Lock is seen to have come free, where both share a lock
   manager and the dead one had been met before; otherwise once its mark is 20 s old. A thread waiting in `timeout` gets no

@@ -67,6 +67,8 @@ export interface Page {
   readonly create: (url: string) => WorkerLike
   /** The calls the synchronous twin met, by name. */
   readonly calls: string[]
+  /** The calls of it that failed otherwise than for want of a file: name, path and errno. */
+  readonly failures: string[]
   /** Asked before each synchronous call, by its name and path: an errno is answered, and nothing is done. */
   refuses: ((name: string, path: string) => string | undefined) | undefined
   /** Ends the helper's thread, as its process dying does, and tells the page as the child host would. */
@@ -78,6 +80,7 @@ export function openPage (root: string, options: { readonly dies?: string, reado
   const thread = new Worker(THREAD, { eval: true, workerData: { root, helper: readFileSync(HELPER, 'utf8'), dies: options.dies, full: options.full } })
   let heard: WorkerLike | undefined
   const calls: string[] = []
+  const failures: string[] = []
   const at = (path: string): string => join(root, path)
   const mapped = async <T>(run: () => Promise<T>): Promise<T> => {
     try {
@@ -91,12 +94,13 @@ export function openPage (root: string, options: { readonly dies?: string, reado
   const call = <T>(name: string, path: string, run: () => T): T => {
     calls.push(name)
     const refused = page.refuses?.(name, path)
-    if (refused !== undefined) throw fail('denied', 'refused by the test', refused)
+    if (refused !== undefined) throw refused === 'EPERM' ? fail('denied', 'the filesystem operation failed') : fail('internal', 'the filesystem operation failed', refused)
     try {
       return run()
     } catch (error) {
       const { code, message } = error as NodeJS.ErrnoException
       if (code === 'ENOENT') throw fail('notFound', 'missing', 'ENOENT')
+      failures.push(`${name} ${path} ${String(code)}`)
       if (code?.startsWith('E') === true) throw fail('invalid', message, code)
       throw error
     }
@@ -163,6 +167,7 @@ export function openPage (root: string, options: { readonly dies?: string, reado
   const page: Page = {
     create,
     calls,
+    failures,
     refuses: undefined,
     kill: async () => {
       await thread.terminate()

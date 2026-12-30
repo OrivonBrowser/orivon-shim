@@ -15,7 +15,8 @@ afterEach(async () => {
 
 type Member = (...args: unknown[]) => Promise<unknown>
 
-const refusal = (): Error => Object.assign(new Error('the filesystem operation failed'), { code: 'denied' })
+// One that lasts: what the system refuses for a moment is asked again (wasix/tests/windows-held.test.ts).
+const refusal = (): Error => Object.assign(new Error('fs is not granted to this origin'), { code: 'denied' })
 const busy = (): Error => Object.assign(new Error('too many calls'), { code: 'limit' })
 
 async function windows () {

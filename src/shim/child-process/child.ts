@@ -446,6 +446,7 @@ export class ChildProcess extends EventEmitter {
     }
     // Of what a program left running too. Not Node's: 'listening', 'unlistening' and 'refused'.
     if (message.type === 'net-news') { this.emit(message.news.event, message.news.event === 'refused' ? message.news.what : message.news.at); return }
+    if ((message.type === 'exit' || message.type === 'gone') && message.saysOver === true) this.#saysOver = true
     if (message.type === 'gone') { this.#gone(); return }
     if (message.type === 'note') { sayNote(message); return }
     if (this.#ended) {

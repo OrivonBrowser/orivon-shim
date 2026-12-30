@@ -300,7 +300,10 @@ function standardTypes () {
   return [0, 1, 2].map((fd) => {
     try {
       const about = fstatSync(fd)
-      return about.isFile() ? 4 : about.isCharacterDevice() ? 2 : undefined
+      // The input reaches the program as a stream, which cannot seek: a redirected file said to be one fails every program
+      // that seeks in a file, as Java does before it reads.
+      if (about.isFile()) return fd === 0 ? undefined : 4
+      return about.isCharacterDevice() ? 2 : undefined
     } catch { return undefined }
   })
 }

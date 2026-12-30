@@ -288,8 +288,9 @@ export type FromWorker =
   /** `signal` is set when the child did not end by returning or calling exit. */
   /** `endMarked`: a thread's runtime posted its end mark, so its last message is still on the way if it has not arrived. */
   /** `orphans`: the child left children running, so its Worker stays until it says `gone`. `heard`: what those write is still told. */
-  | { readonly type: 'exit', readonly code: number | null, readonly signal: string | null, readonly endMarked?: true, readonly orphans?: true, readonly heard?: true }
-  | { readonly type: 'gone' }
+  | { readonly type: 'exit', readonly code: number | null, readonly signal: string | null, readonly endMarked?: true, readonly orphans?: true, readonly heard?: true, readonly saysOver?: true }
+  /** `saysOver`, here and of `exit`: the Worker waits for those of the programs it ran, and then says `over`. */
+  | { readonly type: 'gone', readonly saysOver?: true }
   /** A line for the console of the page that started the program (notes.ts). */
   | { readonly type: 'note', readonly level: NoteLevel, readonly text: string }
   /** The Worker of a WASIX program has nothing left to do: whoever made it ends it (end-later.ts). */

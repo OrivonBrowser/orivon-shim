@@ -43,6 +43,9 @@ async function loadThreadBuiltins (scope: ForkScope): Promise<Record<string, unk
   return { worker_threads: workerThreads.default, child_process: childProcess.default, wasi: wasi.default }
 }
 
+/** Set by a test that has a forked child's timers be Node's, which hold it while they are pending (worker/liveness.ts): they are its scope's. */
+export const childTimers = { on: false }
+
 /** Set to make the next Worker fail to construct, as a page whose CSP refuses one does; or the
  * next real `postMessage` to it throw, as a non-cloneable value would from `launchChild()`'s own
  * post to a real Worker (a case this fake, message-by-reference harness otherwise never hits). */
@@ -58,7 +61,7 @@ export class InProcessWorker {
 
   constructor () {
     const target = new EventTarget()
-    this.#scope = Object.assign(target, { close: () => { this.terminated = true } }) as unknown as ForkScope
+    this.#scope = Object.assign(target, { close: () => { this.terminated = true }, ...(childTimers.on ? { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout } : {}) }) as unknown as ForkScope
     workers.push(this)
   }
 

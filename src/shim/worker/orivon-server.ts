@@ -11,6 +11,7 @@
 // sync-channel.ts instead of a message.
 
 import type { SyncOrivonFs } from '../fs/sync-orivon.js'
+import { holdsNamedFiles } from './named-files.js'
 import { originChannel, type OriginChannel } from '../origin-channel.js'
 import { pageFs, type PageMail, whileWaiting } from './page-wait.js'
 import { decode, Mailbox } from './port-mailbox.js'
@@ -113,6 +114,8 @@ interface LiveHandle {
   readonly writing?: readonly Written[]
   /** What a page that waits opens in the handle's place (by-name.ts). */
   named?: { readonly path: string, readonly flags: string }
+  /** Closes the file until the next call opens it again (named-files.ts). */
+  readonly giveBack?: () => Promise<void>
 }
 
 export interface OrivonServer {
@@ -620,24 +623,51 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
     blockingFiles.delete(id)
     // Writes back what it holds.
     ;(handles.get(id)?.handle as BlockingFile).close!()
-    const { path, flags } = opened
+    const { path, flags, named } = opened
     // Neither cut short again nor refused for being there.
+    openAgain(id, path, flags.includes('w') ? 'r+' : flags.replace('x', ''), named)()
+    return true
+  }
+
+  /** Puts in the place of handle `id` one of the file at `path`, opened by the first call on it, or by calling what this answers. */
+  const openAgain = (id: number, path: string, flags: string, named: boolean): () => void => {
     const { fs } = orivon as { fs: { open: (path: string, flags: string) => Promise<Record<string, (...args: unknown[]) => unknown>> } }
-    const handle = fs.open(path, flags.includes('w') ? 'r+' : flags.replace('x', ''))
-    handle.catch(() => {})
-    const members = Object.fromEntries(BLOCKING_HANDLE.map((method) => [method, async (...args: unknown[]) => await (await handle)[method]!(...args)]))
-    const { close } = members
+    let handle: ReturnType<typeof fs.open> | undefined
+    const open = (): ReturnType<typeof fs.open> => {
+      if (handle === undefined) { handle = fs.open(path, flags); handle.catch(() => {}) }
+      return handle
+    }
+    const members = Object.fromEntries(BLOCKING_HANDLE.map((method) => [method, async (...args: unknown[]) => await (await open())[method]!(...args)]))
     members.close = async () => {
       try {
-        await close!()
+        if (handle !== undefined) await (await handle)['close']!()
       } finally {
         handles.delete(id)
         post({ closed: id })
       }
     }
-    handles.set(id, { handle: members, ...(opened.named ? { named: { path, flags: flags === 'r' ? 'r' : 'r+' } } : {}) })
-    return true
+    // Given back again, it is opened again by the call after that.
+    const giveBack = async (): Promise<void> => {
+      const was = handle
+      handle = undefined
+      await (await was)?.['close']!()
+    }
+    handles.set(id, { handle: members, giveBack, ...(named ? { named: { path, flags: flags === 'r' ? 'r' : 'r+' } } : {}) })
+    return () => { void open() }
   }
+
+  const holdsNoMore = holdsNamedFiles((is) => {
+    let any = false
+    for (const [id, { handle, named, giveBack }] of handles) {
+      if (named === undefined || blockingFiles.has(id) || !is(named.path)) continue
+      any = true
+      if (giveBack !== undefined) { void giveBack().catch(() => {}); continue }
+      void (handle.close as () => Promise<void>)().catch(() => {})
+      openAgain(id, named.path, named.flags, true)
+    }
+    return any
+  })
+
   /** Synchronous calls that change nothing, asked before the page waited and not answered yet: a wait makes them again. */
   const looking = new Map<number, CallRequest>()
   /** Those a wait answered. */
@@ -734,6 +764,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
       disposed = true
       for (const id of clocks) nameClockIfAny()?.drop(id)
       stopWaiting?.()
+      holdsNoMore()
       port.onmessage = null
       port.close()
       for (const reader of readers.values()) void reader.cancel().catch(() => {})

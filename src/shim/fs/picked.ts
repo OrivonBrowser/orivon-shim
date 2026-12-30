@@ -235,8 +235,8 @@ export async function pickedRename (from: PickedTarget | undefined, to: PickedTa
     await renameWithOpenFiles(from.path, to.path, {
       rename: async (source, target) => { await folder.rename(inside(source), inside(target)) },
       rm: async (path) => { await folder.rm(inside(path)) },
-      exists: async (path) => await folder.stat(inside(path)).then(() => true, (error: unknown) => {
-        if ((error as { code?: unknown }).code === 'notFound') return false
+      stat: async (path) => await folder.stat(inside(path)).catch((error: unknown) => {
+        if ((error as { code?: unknown }).code === 'notFound') return undefined
         throw error
       })
     }, () => { followRename(from.path, to.path) })

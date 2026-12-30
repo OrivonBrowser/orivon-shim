@@ -2,7 +2,7 @@
 // nothing it started stays behind holding a port.
 
 import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Duplex } from 'node:stream'
@@ -68,6 +68,23 @@ describe.skipIf(process.platform === 'win32')('wasix-run', () => {
       expect(roots()).toEqual([])
     } finally {
       if (alive(pid)) process.kill(pid, 'SIGKILL')
+    }
+  }, 60_000)
+})
+
+describe('a file redirected to the input', () => {
+  // The input is a stream that cannot seek: said to be a file, it fails every program that seeks in one.
+  it('is not said to be a file the program can seek in', () => {
+    const kind = join(folder, 'stdin-kind.wasm')
+    const input = join(folder, 'redirected')
+    writeFileSync(kind, fixture('stdin-kind'))
+    writeFileSync(input, 'x\n')
+    const fd = openSync(input, 'r')
+    try {
+      const { status, stdout } = spawnSync(process.execPath, [script, kind], { env: environment(), stdio: [fd, 'pipe', 'inherit'], encoding: 'utf8' })
+      expect({ status, stdout }).toEqual({ status: 0, stdout: 'consistent\n' })
+    } finally {
+      closeSync(fd)
     }
   }, 60_000)
 })

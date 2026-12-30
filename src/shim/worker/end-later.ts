@@ -5,6 +5,7 @@
 
 import type { Resources } from '../wasix/kernel/limits.js'
 import { ends, letGo, type Tab } from '../wasix/tab-share.js'
+import { WORKER_THREADS_SYMBOL } from './symbols.js'
 
 /** How long a Worker waits to be ended by its maker, which may be gone or an older build, before it closes itself after all. */
 const CLOSE_MS = 5000
@@ -23,12 +24,20 @@ export function sayOver (scope: { postMessage: (message: { type: 'over' }, trans
   setTimeout(() => { scope.close() }, CLOSE_MS)
 }
 
+/** How long a thread whose program is over stays for its Worker to say so, where nothing else holds it. */
+const THREAD_HOLDS_MS = 1000
+
+/** `run` in `ms`. Such a wait keeps no forked child alive, whose timers hold it as Node's do: what is counted there goes with the child. */
+function later (run: () => void, ms: number): void {
+  (setTimeout(run, ms) as { unref?: () => void }).unref?.()
+}
+
 /** What a start counted for the page goes with its Worker, which says so itself unless it was ended first. */
 export function rowEnds (resources: Pick<Resources, 'tab'> | undefined): void {
   const tab = resources?.tab
   if (tab === undefined) return
   ends(tab)
-  setTimeout(() => { letGo(tab) }, ENDED_WORKER_MS)
+  later(() => { letGo(tab) }, ENDED_WORKER_MS)
 }
 
 /** How long the Worker of a forked child or of a thread takes to be gone once it was ended, with those it made. */
@@ -38,7 +47,7 @@ const REALM_ENDS_MS = 3000
 export function realmEnds (tab: Tab | undefined): void {
   if (tab === undefined) return
   ends(tab)
-  setTimeout(() => { letGo(tab) }, REALM_ENDS_MS)
+  later(() => { letGo(tab) }, REALM_ENDS_MS)
 }
 
 /** A start that has no Worker, or has one no more, holds nothing. */
@@ -64,10 +73,32 @@ export function leavesUnused (worker: Worker, tab: Tab | undefined): void {
   worker.addEventListener('message', ({ data }: MessageEvent<{ readonly type?: unknown } | undefined>) => { if (data?.type === 'over') gone() })
   leaves(worker)
   if (tab !== undefined) ends(tab)
-  setTimeout(gone, KILLED_WORKER_MS)
+  later(gone, KILLED_WORKER_MS)
+}
+
+// Kept on `globalThis`: the runtime of a forked child and the program's own bundle hold a copy of this module each.
+const ENDING = Symbol.for('orivon.shim.workers-ending')
+type Ending = Set<Promise<void>>
+
+/** Settles once every program's Worker that this realm waits for is over; undefined where there is none. A realm that is ended before then may leave them, each with its program's memory, for as long as the page lives. */
+export function programsOver (): Promise<void> | undefined {
+  const ending = (globalThis as unknown as Record<symbol, Ending | undefined>)[ENDING]
+  return ending === undefined || ending.size === 0 ? undefined : Promise.allSettled([...ending]).then(() => {})
 }
 
 /** Ends a program's Worker that should be over by then, where it is not. Ended before its threads' are gone it may leave them for good. */
 export function endLater (worker: { terminate: () => void } | undefined, most: number = ENDED_WORKER_MS): void {
-  setTimeout(() => { worker?.terminate() }, most)
+  const over = new Promise<void>((resolve) => {
+    (worker as Partial<Worker> | undefined)?.addEventListener?.('message', ({ data }: MessageEvent<{ readonly type?: unknown } | undefined>) => { if (data?.type === 'over') resolve() })
+    later(() => { worker?.terminate(); resolve() }, most)
+  })
+  if (worker === undefined) return
+  if ((globalThis as unknown as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL] !== undefined) {
+    // A thread is ended by its maker as soon as it is over: it stays a moment for this Worker, held by a timer as its program's are.
+    const holds = setTimeout(() => {}, THREAD_HOLDS_MS)
+    void over.then(() => { clearTimeout(holds) })
+  }
+  const ending = (globalThis as unknown as Record<symbol, Ending | undefined>)[ENDING] ??= new Set()
+  ending.add(over)
+  void over.then(() => { ending.delete(over) })
 }

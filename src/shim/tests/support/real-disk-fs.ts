@@ -47,6 +47,8 @@ const ERRNO_TO_CODE: Readonly<Record<string, string>> = {
 function mapError (error: unknown): never {
   const errno = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined
   const code = typeof errno === 'string' ? (ERRNO_TO_CODE[errno] ?? 'internal') : 'internal'
+  // A denial says neither what refused nor why (the broker's rule), so a caller that goes by its errno works here alone.
+  if (code === 'denied') throw Object.assign(new Error('the filesystem operation failed'), { name: 'OrivonError', code })
   const message = error instanceof Error ? error.message : String(error)
   throw Object.assign(new Error(message), { name: 'OrivonError', code, platformCode: errno })
 }

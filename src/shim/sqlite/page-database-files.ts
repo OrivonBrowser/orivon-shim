@@ -8,6 +8,7 @@ import { readyAgent, startSyncAgent, PAGE_CAP } from '../fs/sync-agent.js'
 import type { SyncOrivonFs } from '../fs/sync-orivon.js'
 import type { SqliteFile, SqliteFiles, SqliteOpenMode } from './files.js'
 import { triedSync } from './tried.js'
+import { giveBackNamed } from '../worker/named-files.js'
 
 const JOURNAL = '-journal'
 /** The file a commit without a helper is written to before it takes the database's name. */
@@ -82,7 +83,13 @@ function wholeDatabase (fs: SyncOrivonFs, path: string, mode: SqliteOpenMode, di
     if (!dirty) return
     const next = `${path}${COMMIT_SUFFIX}`
     triedSync(() => { fs.writeFile(next, held.data.subarray(0, held.length)) })
-    disk.rename(next, path)
+    try {
+      disk.rename(next, path, true)
+    } catch {
+      // Windows puts no file in the place of one that is open, and this page may hold it for a thread, which has no lock now.
+      giveBackNamed(path)
+      disk.rename(next, path)
+    }
     dirty = false
   }
   const file = memoryFile(held, {

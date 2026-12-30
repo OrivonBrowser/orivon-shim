@@ -1,6 +1,7 @@
 // The file system a family of programs sees, over the site's orivon.fs: absolute paths as a program writes them, what is
 // at them, their listings and their times. Opening is open.ts; making and removing names is names.ts.
 
+import { BetweenNames } from './between-names.js'
 import { resolve } from 'path/posix'
 import type { FileStat } from '../../../../contracts/handles.js'
 import { rootStat } from '../../../fs/root.js'
@@ -182,6 +183,9 @@ export class Vfs {
   /** Whether nothing was at `key` when it was last seen, and nothing has been heard of since. */
   readonly absent: (key: string) => boolean
   readonly present: (key: string) => boolean
+  readonly betweenNames = new BetweenNames()
+  /** `fs` without its waits for a name that a rename is taking: for that rename alone. */
+  readonly ownFs: LinuxNames
 
   constructor (given: StoreFs, served?: Served) {
     const site = remembered(diskNames(given), given)
@@ -195,18 +199,19 @@ export class Vfs {
       return shared instanceof Promise ? undefined : shared
     }
     this.forget = site.forget
-    this.absent = site.absent
+    this.absent = (key) => !this.betweenNames.has(key) && site.absent(key)
     this.present = site.present
-    this.#glance = site.glance
+    this.#glance = (key) => this.betweenNames.has(key) ? undefined : site.glance(key)
     this.#namesIn = site.namesIn
     this.#learn = site.learn
     this.#serves = (key) => site.serves?.(key)
     this.shippedBytes = site.bytesOf
     this.knownFolder = site.knownFolder
     linksOver(site)
-    const fs = withLinuxNames(namedFs(site, true))
-    this.#isMissing = fs.isMissing
-    this.removeFolder = async (key) => { try { return await site.removeFolder(key) } finally { fs.folderGone?.() } }
+    this.ownFs = withLinuxNames(namedFs(site, true))
+    const fs = this.betweenNames.over(this.ownFs)
+    this.#isMissing = this.ownFs.isMissing
+    this.removeFolder = async (key) => { try { return await site.removeFolder(key) } finally { this.ownFs.folderGone?.() } }
     this.served = served
     this.fs = fs
     this.rootNames = new RootNames(fs)

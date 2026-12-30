@@ -17,7 +17,9 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 /** How often a refusal is asked again, 20 ms apart: the origin's call budget is shared with the page, which spends it polling, and on Windows a file somebody else has open is refused for a moment. */
 function patience (error) {
   if (error?.code === 'limit' && /too frequently/.test(error.message)) return 100
-  return ['EPERM', 'EBUSY'].includes(error?.platformCode) ? 25 : 0
+  // As while-held.ts's isHeld.
+  const refused = error?.code === 'denied' && error.message === 'the filesystem operation failed' && /^win/i.test(globalThis.navigator?.platform ?? '')
+  return refused || ['EPERM', 'EBUSY'].includes(error?.platformCode) ? 25 : 0
 }
 
 async function admitted (run) {

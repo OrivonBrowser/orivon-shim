@@ -162,7 +162,7 @@ describe('files that were only read, on their way to be closed', () => {
   })
 
   // Windows removes and renames no file that is open; elsewhere nothing waits for the close.
-  it.each([['Win32', ['closed f1', 'rm f1', 'closed f2', 'rename f2']], ['Linux x86_64', ['rm f1', 'rename f2', 'closed f1', 'closed f2']]] as const)('are closed behind the program, and before one is removed or renamed on Windows: %s', async (platform, order) => {
+  it.each([['Win32', ['closed f1', 'rm f1', 'closed f2', 'rename f2']], ['Linux x86_64', ['rm f1', 'rename f2']]] as const)('are closed behind the program, and before one is removed or renamed on Windows: %s', async (platform, order) => {
     vi.stubGlobal('navigator', { platform, locks: navigator.locks })
     const calls: string[] = []
     disk = await createRealDiskFs()
@@ -183,7 +183,9 @@ describe('files that were only read, on their way to be closed', () => {
     await (await fs.open('f2', 'r')).close()
     await fs.rename('f2', 'g2')
     await vi.waitFor(() => { expect(calls).toHaveLength(4) })
-    expect(calls).toEqual(order)
+    // Where nothing waits for them, the two closes come after both, in whichever order.
+    expect(calls.slice(0, order.length)).toEqual(order)
+    expect([...calls].sort()).toEqual(['closed f1', 'closed f2', 'rename f2', 'rm f1'])
     fs.release()
   })
 })

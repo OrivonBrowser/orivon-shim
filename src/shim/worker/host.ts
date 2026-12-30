@@ -191,7 +191,8 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
       // The port is closed below, so the page's own `terminate` would never arrive: without this the Worker, and the
       // memory of the program it ran, stay for as long as the host does.
       // One of a WASIX program ends the Workers of its threads first, and says when: ending it at once would leave them.
-      if (wasix) endLater(worker)
+      // So does one of a forked child that ran programs.
+      if (wasix || ((type === 'exit' || type === 'gone') && event.data.saysOver === true)) endLater(worker)
       else worker.terminate()
       input?.close()
     }

@@ -2,7 +2,7 @@
 // given back and opened again under another name, its calls waiting in between, so a rename of its folder can go through.
 
 import type { FileHandle } from '../../contracts/handles.js'
-import { inTurn, renameOverOpen, renameOverOpenSync, type OpenNamesSync } from './rename-over-open.js'
+import { inTurn, renameOverOpen, renameOverOpenSync, type OpenNames, type OpenNamesSync } from './rename-over-open.js'
 import { openFiles, type OpenFile } from './open-files.js'
 import { keyOf, under } from './store-keys.js'
 
@@ -107,7 +107,7 @@ export function refusedForOpen (error: unknown): boolean {
 export interface FileNames {
   readonly rename: (from: string, to: string) => Promise<void>
   readonly rm: (path: string) => Promise<void>
-  readonly exists: (path: string) => Promise<boolean>
+  readonly stat: OpenNames['stat']
 }
 
 /**
@@ -123,13 +123,14 @@ export async function renameWithOpenFiles (from: string, to: string, files: File
       ...files,
       holds: (path: string) => held().some((each) => each.at === keyOf(path)),
       giveBackIn: async (folder: string) => {
+        const before = given.length
         for (const each of held()) {
-          if (each.at === keyOf(folder) || !under(each.at, keyOf(folder))) continue
+          if (each.at === keyOf(folder) || !under(each.at, keyOf(folder)) || given.some(({ movable }) => movable === each.movable)) continue
           // Listed first: one that fails to close is opened again like the rest.
           given.push({ movable: each.movable, was: each.at })
           await each.movable.giveBack()
         }
-        return given.length > 0
+        return given.length > before
       }
     }
     try {

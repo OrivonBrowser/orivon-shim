@@ -15,9 +15,10 @@ const wasmPath = createRequire(import.meta.url).resolve('@sqlite.org/sqlite-wasm
 let root: string
 let page: Page
 
-beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'orivon-sqlite-held-')); vi.resetModules(); page = openPage(root) })
+beforeEach(() => { vi.stubGlobal('navigator', { platform: 'Win32' }); root = mkdtempSync(join(tmpdir(), 'orivon-sqlite-held-')); vi.resetModules(); page = openPage(root) })
 afterEach(async () => {
   await page.close()
+  vi.unstubAllGlobals()
   delete (globalThis as { document?: unknown }).document
   delete (globalThis as { addEventListener?: unknown }).addEventListener
   rmSync(root, { recursive: true, force: true })
@@ -84,7 +85,7 @@ describe('the lock folder of the kernel', () => {
       const still = left.get(which) ?? times
       left.set(which, still - 1)
       made.push(which)
-      if (still > 0) throw Object.assign(new Error('the filesystem operation failed'), { name: 'OrivonError', code: 'denied', platformCode: 'EPERM' })
+      if (still > 0) throw Object.assign(new Error('the filesystem operation failed'), { name: 'OrivonError', code: 'denied' })
       return answer
     }
     const fs = Object.fromEntries(['rename', 'rm', 'mkdir', 'writeFile'].map((name) => [name, call(name)]))
@@ -104,7 +105,7 @@ describe('the lock folder of the kernel', () => {
 
   it('asks once for the writers\' mutex, whose holder is looked for instead', async () => {
     const { files, made } = refusing(2)
-    await expect(files.rename('d.lock/n', 'd.lock/w', true)).rejects.toMatchObject({ code: 'EPERM' })
+    await expect(files.rename('d.lock/n', 'd.lock/w', true)).rejects.toMatchObject({ code: 'denied' })
     expect(made).toHaveLength(1)
   })
 })

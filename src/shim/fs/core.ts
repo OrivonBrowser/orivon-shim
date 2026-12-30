@@ -845,8 +845,8 @@ export async function doRename (from: PathLike, to: PathLike): Promise<void> {
       await renameWithOpenFiles(source, target, {
         rename: async (from, to) => { await fs.rename(from, to) },
         rm: async (path) => { await fs.rm(path) },
-        exists: async (path) => await fs.stat(path).then(() => true, (error: unknown) => {
-          if ((error as { code?: unknown }).code === 'notFound') return false
+        stat: async (path) => await fs.stat(path).catch((error: unknown) => {
+          if ((error as { code?: unknown }).code === 'notFound') return undefined
           throw error
         })
       }, () => { followRename(source, target); followed = true })

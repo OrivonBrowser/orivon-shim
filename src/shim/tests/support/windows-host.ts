@@ -9,7 +9,7 @@ interface Files {
   rename: (from: string, to: string) => Promise<void>
 }
 
-const denied = (): Error => Object.assign(new Error('the filesystem operation failed'), { code: 'denied', platformCode: 'EPERM' })
+const denied = (): Error => Object.assign(new Error('the filesystem operation failed'), { code: 'denied' })
 
 interface SyncFiles {
   open?: (path: string, flags: string) => SyncFileHandle

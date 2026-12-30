@@ -409,11 +409,16 @@ const inTurn = turns()
 async function move (vfs: Vfs, from: string, to: string): Promise<void> {
   // The page takes a pick's renames in turn, and its refusal is the answer.
   if (isPickedPath(from)) return await ask(async () => { await vfs.fs.rename(from, to) })
+  // None of it takes a place in the line of file calls (host.ts): those that hold every one may wait for this (between-names.ts).
   await inTurn(async () => {
     await renameOverOpen({
-      rename: async (source, target) => { await ask(async () => { await vfs.fs.rename(source, target) }) },
-      rm: async (path) => { await ask(async () => { await vfs.fs.rm(path) }) },
-      exists: async (path) => await statIfPresent(vfs.fs, path) !== undefined,
+      rename: async (source, target) => { await vfs.ownFs.rename(source, target) },
+      rm: async (path) => { await vfs.ownFs.rm(path) },
+      stat: async (path) => await vfs.ownFs.stat(path).catch((error: unknown) => {
+        if (isErrno(error, 'ENOENT')) return undefined
+        throw error
+      }),
+      without: vfs.betweenNames.without,
       holds: (key) => vfs.handles.holds(key),
       giveBackIn: async (folder) => await vfs.handles.giveBackIn(folder)
     }, from, to, (error) => isErrno(error, 'EPERM') || isErrno(error, 'EACCES') || isErrno(error, 'EBUSY'))

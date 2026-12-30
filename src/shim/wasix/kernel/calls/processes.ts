@@ -235,7 +235,8 @@ export const processesCalls: CallFamily = {
     return await replace(call, {
       name: pathText(memory, namePtr, nameLength),
       args: stringArray(memory, argsPtr, argsCount, budget),
-      env: unsigned(envPtr) === 0 ? undefined : environment(stringArray(memory, envPtr, envCount, budget)),
+      // An entry with no `=` is handed on as it is.
+      env: unsigned(envPtr) === 0 ? undefined : stringArray(memory, envPtr, envCount, budget),
       searchPath: searchFrom(call, searchPath, pathPtr, pathLength)
     })
   },
@@ -251,7 +252,7 @@ export const processesCalls: CallFamily = {
       const budget = new Budget()
       return {
         args: stringArray(call.memory, argsPtr, argsCount, budget),
-        env: unsigned(envPtr) === 0 ? undefined : environment(stringArray(call.memory, envPtr, envCount, budget))
+        env: unsigned(envPtr) === 0 ? undefined : stringArray(call.memory, envPtr, envCount, budget)
       }
     }, namePtr, nameLength, actionsPtr, actions, signalsPtr, signals, searchPath, pathPtr, pathLength, resultPtr),
   // The older form: a folder and what 0, 1 and 2 are, and handles back instead of a number.

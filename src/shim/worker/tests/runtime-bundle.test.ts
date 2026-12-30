@@ -175,7 +175,8 @@ it('runtime-wasix.generated.json is the current bundle of runtime-wasix.ts, hold
   // 1.5 kB give up a start before its program runs, and count what forked children start and what the renderer keeps of Workers.
   // 2 kB have what the site has just told a program looked at in its files and links, and ask a page's locks of the host that comes after a lost one.
   // 1 kB tell a program which datagram was refused, and reset a peer that sends to a connection it closed.
-  expect(source.length).toBeLessThan(1_509_000)
+  // 3 kB wait on Windows for a file somebody else has open, and keep a name there while a rename moves an open file out of its way.
+  expect(source.length).toBeLessThan(1_512_500)
 }, 300_000)
 
 it('runtime-wasix-window.generated.json is the current bundle of the window part, and holds none of the kernel it is put before', async () => {
