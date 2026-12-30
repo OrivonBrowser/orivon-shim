@@ -6,29 +6,20 @@ import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { PICKED_ROOT } from '../../shim-electron/picked-paths.js'
 import { refuseShim } from '../errors.js'
 import type { ProgramStarter } from '../shell/run.js'
-import type { SpawnProgram, SpawnStart } from '../worker/protocol.js'
+import type { SpawnProgram } from '../worker/protocol.js'
 import type { ChildProcess } from './child.js'
 import { getOrivon } from '../orivon-global.js'
+import { computerStarted } from '../worker/computer-start.js'
 import { familyResources } from '../wasix/kernel/family-resources.js'
-import { PARENT_PID } from './parent-pid.js'
-import { ownPid } from './pids.js'
 import { answerExit, answerVersion, nodeForkStart, parseNodeArguments, type ForkRequest, type NodeCommand, type NodeExit, type NodeInvocation } from './node-program.js'
 import { loadProgram, spawnError } from './program.js'
-import { startShell, utilityStart, type ShellStart } from './shell.js'
+import { shellStart, startShell, utilityStart, type ShellStart } from './shell.js'
+import { startSet } from './set-program.js'
 import { scriptRun } from './shebang.js'
-import { environmentOf, launchChild, missingDirectory, preopensFor, spawn, type SpawnOptions } from './spawn.js'
-import type { Stdio } from './stdio.js'
+import { environmentOf, launchChild, missingDirectory, spawn } from './spawn.js'
+import { parentPidOf, programRequest, type ProgramRequest } from './program-request.js'
 
-/** Where a child's start was asked from, past what `ChildProcess` itself holds. */
-export interface ProgramRequest {
-  readonly command: string
-  readonly args: readonly string[]
-  readonly options: SpawnOptions
-  readonly cwd: string
-  readonly stdio: Stdio
-}
-
-type ProgramExtra = Pick<SpawnStart, 'picks' | 'pid' | 'ppid' | 'terminal' | 'programs' | 'pipes' | 'ipc' | 'detached'>
+export { programRequest, type ProgramRequest }
 
 /** One program without a shell of its own: what a shell runs for a name that is not one of its own. */
 const startProgram: ProgramStarter = (command, args, options) => spawn(command, args, options)
@@ -49,14 +40,29 @@ async function lacksProgram (command: string, args: readonly string[]): Promise<
   }
 }
 
-/** A folder of the app named as a program: Linux answers `EACCES`, not that there is nothing there. */
-async function isFolder (command: string, cwd: string): Promise<boolean> {
-  if (!command.startsWith('./') && !command.startsWith('../') && !command.startsWith(`${VIRTUAL_ROOT}/`) && !command.startsWith(`${PICKED_ROOT}/`)) return false
+/** The first bytes of what no shell reads: a WebAssembly module, and the native formats. */
+const BINARY: readonly string[] = ['\0asm', '\x7fELF', 'MZ', '\xcf\xfa\xed\xfe', '\xce\xfa\xed\xfe', '\xca\xfe\xba\xbe']
+
+/**
+ * What a path in the app's folders comes to that starts no program by itself, as Linux says it: the code it fails with, or
+ * `text`, a file that may run and has no first line that names what runs it, which `execvp` hands to `/bin/sh`.
+ */
+async function refusedIn (command: string, cwd: string): Promise<'EACCES' | 'ENOTDIR' | 'ENOEXEC' | 'text' | undefined> {
+  if (!command.startsWith('./') && !command.startsWith('../') && !command.startsWith(`${VIRTUAL_ROOT}/`) && !command.startsWith(`${PICKED_ROOT}/`)) return undefined
+  const { default: fs } = await import('../fs/promises.js')
+  const path = resolve(cwd, command)
   try {
-    const fs = await import('../fs/promises.js')
-    return (await fs.default.stat(resolve(cwd, command))).isDirectory()
-  } catch {
-    return false
+    const about = await fs.stat(path)
+    if (about.isDirectory() || !about.isFile() || (about.mode & 0o111) === 0) return 'EACCES'
+    const handle = await fs.open(path, 'r')
+    try {
+      const head = new Uint8Array(4)
+      await handle.read(head, 0, head.length, 0)
+      const start = String.fromCharCode(...head)
+      return BINARY.some((magic) => start.startsWith(magic)) ? 'ENOEXEC' : 'text'
+    } finally { await handle.close() }
+  } catch (error) {
+    return (error as { code?: unknown }).code === 'ENOTDIR' ? 'ENOTDIR' : undefined
   }
 }
 
@@ -86,20 +92,33 @@ export async function start (child: ChildProcess, request: ProgramRequest): Prom
     startBuiltInShell(child, utility, request)
     return
   }
-  const script = utility === undefined ? await scriptRun(command, args, cwd, environmentOf(options.env)) : undefined
+  let script: Awaited<ReturnType<typeof scriptRun>>
+  try {
+    script = utility === undefined ? await scriptRun(command, args, cwd, environmentOf(options.env)) : undefined
+  } catch (error) {
+    child.fail(spawnError('ENOENT', command, args, String((error as Error)?.message ?? error)))
+    return
+  }
   if (script !== undefined) {
     if (child.stopped) return
     if ('missing' in script) child.fail(spawnError('ENOENT', command, args))
+    else if ('set' in script) startSet(child, script.set, request)
     else if ('shell' in script) startBuiltInShell(child, script.shell, request)
     else await startNode(child, request, { args: script.node, env: (each) => ({ ...each }) }, parseNodeArguments(script.node))
     return
   }
-  if (await isFolder(command, cwd)) { child.fail(spawnError('EACCES', command, args)); return }
+  const refused = await refusedIn(command, cwd)
+  // One the site serves at that path is its program, whatever a file of the folder with its name is.
+  if (refused !== undefined && await lacksProgram(command, args)) {
+    if (child.stopped) return
+    const script = [resolve(cwd, command), ...args]
+    const shell = refused === 'text' ? shellStart('/bin/sh', script, undefined) : undefined
+    if (shell !== undefined) await startShellCommand(child, shell, { ...request, command: '/bin/sh', args: script, argv: ['/bin/sh', ...script] })
+    else child.fail(refused === 'ENOEXEC' ? spawnError(refused, command, args, 'a program starts from the files the site serves, not from the app\'s folder') : spawnError(refused as 'EACCES', command, args))
+    return
+  }
   await startSiteProgram(child, request)
 }
-
-/** What a child's `getppid` answers: whoever asked for it, or this page or Worker. */
-const parentPidOf = (options: SpawnOptions): number => options[PARENT_PID] ?? ownPid()
 
 /** Refuses pipes past stderr and Node's channel for a program that has three descriptors. */
 export function checkDescriptors (program: SpawnProgram, { pipes = [], ipc }: { readonly pipes?: readonly number[], readonly ipc?: number }): void {
@@ -107,55 +126,29 @@ export function checkDescriptors (program: SpawnProgram, { pipes = [], ipc }: { 
   throw refuseShim('child_process.spawn options.stdio', 'not-applicable', 'a WASI preview1 or 0.2 program has stdin, stdout and stderr only; build it with WASIX for more descriptors or an IPC channel')
 }
 
-/** What a spawn of one of the site's programs hands its Worker, past the program itself; `undefined` once the child has failed for where it was to start. */
-export async function programRequest (child: ChildProcess, { command, args, options, cwd, stdio }: ProgramRequest): Promise<{ readonly env: Record<string, string>, readonly preopens: Record<string, string>, readonly extra: ProgramExtra } | undefined> {
-  let preopens: Record<string, string>
-  try {
-    preopens = preopensFor(cwd)
-  } catch {
-    child.fail(spawnError('ENOENT', command, args, `cwd ${cwd} is outside the app's files`))
-    return undefined
-  }
-  // A folder of the app's source tree may be asked for before anything has made it: a program in a page has it made.
-  if (options.cwd !== undefined && !(options.inPage !== undefined && cwd.startsWith(`${VIRTUAL_ROOT}/`)) && await missingDirectory(cwd)) { child.fail(spawnError('ENOENT', command, args)); return undefined }
-  // Node's own variables for its channel. A program is handed JSON lines whatever `serialization` asks for the parent's side.
-  const channel = stdio.ipc && stdio.ipcFd !== undefined ? { NODE_CHANNEL_FD: String(stdio.ipcFd), NODE_CHANNEL_SERIALIZATION_MODE: 'json' } : {}
-  const env = { ...environmentOf(options.env), ...channel }
-  const pipes = stdio.extra.map(({ fd }) => fd)
-  const extra: ProgramExtra = {
-    picks: true,
-    ...(child.pid === undefined ? {} : { pid: child.pid, ppid: parentPidOf(options) }),
-    ...(options.terminal === undefined ? {} : { terminal: options.terminal }),
-    ...(options.programs === undefined ? {} : { programs: options.programs }),
-    ...(pipes.length === 0 ? {} : { pipes }),
-    ...(stdio.ipc && stdio.ipcFd !== undefined ? { ipc: stdio.ipcFd } : {}),
-    ...(options.detached === true ? { detached: true as const } : {})
-  }
-  return { env, preopens, extra }
-}
-
 /** A WebAssembly program the site serves. */
 async function startSiteProgram (child: ChildProcess, request: ProgramRequest): Promise<void> {
   const asked = await programRequest(child, request)
   if (asked === undefined) return
   const { env, preopens, extra } = asked
-  const { command, args } = request
+  const { command, args, argv = child.spawnargs } = request
   await launchChild(
     child,
     `child_process ${command}`,
-    { type: 'spawn', command, args: child.spawnargs, env, preopens, ...extra },
+    { type: 'spawn', command, args: argv, env, preopens, ...extra },
     async () => {
       const program = await loadProgram(command, args)
       checkDescriptors(program, extra)
-      const resources = program.kind === 'threaded' ? { resources: await familyResources(getOrivon()) } : {}
-      return { type: 'spawn', program, args: child.spawnargs, env, preopens, ...extra, ...resources }
+      const resources = program.kind === 'threaded' ? { resources: await familyResources(getOrivon(), () => !child.stopped), started: await computerStarted() } : {}
+      return { type: 'spawn', program, args: argv, env, preopens, ...extra, ...resources }
     }
   )
 }
 
 /** `node` as the program: a fork of the script, or of the runner for what has no script of the site. */
 export async function startNode (child: ChildProcess, { command, args, options, cwd, stdio }: ProgramRequest, node: NodeCommand, invocation: NodeInvocation): Promise<void> {
-  if (options.cwd !== undefined && await missingDirectory(cwd)) { child.fail(spawnError('ENOENT', command, args)); return }
+  const wrong = options.cwd !== undefined ? await missingDirectory(cwd) : undefined
+  if (wrong !== undefined) { child.fail(spawnError(wrong, command, args)); return }
   if (invocation.version === true && invocation.refusal === undefined) { if (!child.stopped) answerVersion(child); return }
   let request: ForkRequest | NodeExit
   try {

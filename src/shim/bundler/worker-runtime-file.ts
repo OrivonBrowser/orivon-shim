@@ -1,4 +1,4 @@
-// The plugin's `workerRuntime: 'file'`: `worker/launch.ts`, which holds the Worker runtimes packed, is
+// The plugin's `workerRuntime: 'file'`: `worker/launch.ts` and `launch-wasix.ts`, which hold the Worker runtimes packed, are
 // `worker/launch-file.ts` in the bundle, the scripts are written beside each output that holds it, and the build
 // says so where the manifest does not list them. Like the plugin, erasable TypeScript with `node:` imports only.
 
@@ -19,13 +19,14 @@ export const WORKER_FILES = [
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 const WORKER_DIR = fileURLToPath(new URL('../worker/', import.meta.url))
 const LAUNCH_FILE = join(WORKER_DIR, 'launch-file.ts')
+const LAUNCHERS = ['launch.js', 'launch-wasix.js'].map((name) => join(WORKER_DIR, name))
 const NAMES = 'orivon-shim-worker-files'
 
 /** `from` is the name of a child's bundle below the output, and empty for the build the caller asked for, which writes the files. */
 export function registerWorkerRuntimeFile (build: PluginBuild, from: string, used: { found: boolean }): void {
   const esm = (build.initialOptions.format ?? (build.initialOptions.platform === 'node' ? 'cjs' : 'iife')) === 'esm'
   build.initialOptions.inject = [...build.initialOptions.inject ?? [], join(HERE, esm ? 'bundle-url-module.ts' : 'bundle-url-classic.ts')]
-  build.onResolve({ filter: /(^|\/)(worker\/)?launch\.js$/ }, (args) => resolve(args.resolveDir, args.path) === join(WORKER_DIR, 'launch.js') ? { path: LAUNCH_FILE } : undefined)
+  build.onResolve({ filter: /(^|\/)(worker\/)?launch(-wasix)?\.js$/ }, (args) => LAUNCHERS.includes(resolve(args.resolveDir, args.path)) ? { path: LAUNCH_FILE } : undefined)
   build.onResolve({ filter: new RegExp(`^${NAMES}$`) }, () => ({ path: NAMES, namespace: NAMES }))
   build.onLoad({ filter: /.*/, namespace: NAMES }, () => {
     used.found = true

@@ -65,7 +65,7 @@ const seconds = (time: bigint): bigint => (time - fraction(time)) / second
 /** In 512-byte units, of whole 4096-byte blocks; a short link is kept in its name's entry and takes none. */
 const blocks = (stat: FullFilestat): bigint => stat.filetype === Filetypes.SYMBOLIC_LINK ? 0n : (shownSize(stat) + 4095n) / 4096n * 8n
 const owner = (stat: FullFilestat): number => stat.uid ?? USER.uid
-const group = (stat: FullFilestat): number => stat.uid === 0 ? 0 : USER.gid
+export const group = (stat: FullFilestat): number => stat.gid ?? (stat.uid === 0 ? 0 : USER.gid)
 
 /** `struct stat`, 144 bytes: dev 0, ino 8, nlink 16, mode 24, uid 28, gid 32, rdev 40, size 48, blksize 56, blocks 64, atim 72, mtim 88, ctim 104. */
 export function writeStat (memory: GuestMemory, at: number, stat: FullFilestat, types: bigint): void {

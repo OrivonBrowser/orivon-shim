@@ -2,6 +2,7 @@
 // over the path's MessagePort (page-protocol.ts). The path is there before the program's first instruction, for every
 // process of the family.
 
+import { told } from '../../../fs/outside.js'
 import { live } from '../call.js'
 import { Changes } from '../changes.js'
 import { USER } from '../../../user.js'
@@ -30,7 +31,7 @@ export class PageServer {
 
   constructor (readonly kernel: Kernel, { port }: PageSocket) {
     this.#port = port
-    port.onmessage = ({ data }: MessageEvent<ToHost>) => { this.#hear(data) }
+    port.onmessage = ({ data }: MessageEvent<ToHost>) => { told(); this.#hear(data) }
   }
 
   post (message: FromHost, transfer: Transferable[] = []): void {

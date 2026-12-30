@@ -187,7 +187,7 @@ export async function nodeForkStart (given: NodeInvocation, start: NodeStart): P
     // A script the build bundled for a child (bundler/child-modules.ts): its argv[1] stays the path the program named.
     const built = servedAddress(script) ?? servedAddress(`${script}.js`)
     if (built !== undefined) return fork(built, [execPath, script, ...invocation.args])
-    if (!await inFolder(script)) {
+    if (!await inFolder(script) && !await inFolder(`${script}.js`)) {
       const path = servedPath(script)
       for (const candidate of [path, `${path}.js`]) {
         const address = siteAddress(candidate)
@@ -200,7 +200,7 @@ export async function nodeForkStart (given: NodeInvocation, start: NodeStart): P
   if (runner === undefined) {
     throw spawnError('ENOENT', start.command, start.args, `the site serves no ${RUNNER_FILE}, which runs a string or a file of the site's folder`)
   }
-  if (script !== undefined && !await inFolder(script)) script = servedPath(script)
+  if (script !== undefined && !await inFolder(script) && !await inFolder(`${script}.js`) && !await inFolder(`${script}.json`)) script = servedPath(script)
   const spec = { ...invocation, ...(script === undefined ? {} : { script }), execPath, ipc: start.ipc, origin: origin() }
   return fork(runner, [execPath, new URL(runner).pathname, JSON.stringify(spec)])
 }

@@ -19,26 +19,28 @@ function closing (source: string, from: number, quote: string): number {
   return -1
 }
 
-export function maskSource (source: string): string {
+/** `keep`: comments alone are blanked, and what strings, templates and regular expressions hold stays. */
+export function maskSource (source: string, keep = false): string {
   const out = source.split('')
   const blank = (from: number, to: number): void => {
     for (let at = from; at < to; at++) if (out[at] !== '\n') out[at] = ' '
   }
+  const blankText = (from: number, to: number): void => { if (!keep) blank(from, to) }
   /** The `{` still open inside each template substitution, innermost last. */
   const substitutions: number[] = []
   /** Blanks a template's text from `from`; answers where code goes on. */
   const template = (from: number): number => {
     for (let at = from; at < source.length; at++) {
       if (source[at] === '\\') { at++ } else if (source[at] === '`') {
-        blank(from, at)
+        blankText(from, at)
         return at + 1
       } else if (source[at] === '$' && source[at + 1] === '{') {
-        blank(from, at)
+        blankText(from, at)
         substitutions.push(0)
         return at + 2
       }
     }
-    blank(from, source.length)
+    blankText(from, source.length)
     return source.length
   }
   let at = 0
@@ -55,7 +57,7 @@ export function maskSource (source: string): string {
       at = end === -1 ? source.length : end + 2
     } else if (char === '"' || char === "'" || (char === '/' && BEFORE_REGEX.test(out.slice(Math.max(0, at - 40), at).join('')))) {
       const end = closing(source, at + 1, char)
-      if (end !== -1) blank(at + 1, end)
+      if (end !== -1) blankText(at + 1, end)
       at = end === -1 ? at + 1 : end + 1
     } else if (char === '`') {
       at = template(at + 1)

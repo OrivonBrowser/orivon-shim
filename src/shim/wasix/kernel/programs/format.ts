@@ -21,13 +21,14 @@ export function isScript (bytes: Uint8Array): boolean {
 export function parseShebang (bytes: Uint8Array): Shebang | undefined {
   const window = bytes.subarray(0, MAX_SHEBANG_LINE)
   let end = window.indexOf(0x0a)
-  if (end < 0) {
-    if (bytes.length >= MAX_SHEBANG_LINE) return undefined
-    end = window.length
-  }
+  // With no end in the buffer, Linux cuts the argument at its last byte; an interpreter that was not ended is refused.
+  const cut = end < 0 && bytes.length >= MAX_SHEBANG_LINE
+  if (end < 0) end = cut ? MAX_SHEBANG_LINE - 1 : window.length
   let line: string
   try {
-    line = new TextDecoder('utf-8', { fatal: true }).decode(window.slice(2, end)).trim()
+    line = new TextDecoder('utf-8', { fatal: !cut }).decode(window.slice(2, end))
+    if (cut && !/^[ \t]*[^ \t]+[ \t]/.test(line)) return undefined
+    line = line.trim()
   } catch {
     return undefined
   }
@@ -37,6 +38,15 @@ export function parseShebang (bytes: Uint8Array): Shebang | undefined {
   if (interpreter === '') return undefined
   return { interpreter, argument: argument === '' ? undefined : argument }
 }
+
+/** When a file shipped with a site was changed last: 1 January 1980, as archives made to be the same each time say. At 0 a program takes it for missing: `File.lastModified()` of Java. */
+export const SHIPPED_MS = Date.UTC(1980, 0, 1)
+
+/**
+ * The mode of a shipped file: a program and a script may be run, as in the package of a Linux program. The file is root's to the
+ * program (../vfs/filestat.ts), so what its mode lets its owner read and run it lets everyone.
+ */
+export const shippedMode = (bytes: Uint8Array, mode?: number): number => mode === undefined ? (isWasm(bytes) || isScript(bytes) ? 0o755 : 0o644) : mode | ((mode >> 6) & 5) * 0o11
 
 const NATIVE_MAGICS: ReadonlyArray<readonly number[]> = [
   [0x7f, 0x45, 0x4c, 0x46], // ELF

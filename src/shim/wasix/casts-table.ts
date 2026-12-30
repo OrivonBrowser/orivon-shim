@@ -89,7 +89,7 @@ export function placedFunctions (bytes: Uint8Array, info: ModuleInfo): Int32Arra
 /** The type indices in the table, or undefined where more may come to stand in it than the module says. */
 export function tableTypes (bytes: Uint8Array, info: ModuleInfo, all: readonly Section[]): ReadonlySet<number> | undefined {
   // A library brings types of its own, and a closure and installed code have ones made while the program runs.
-  if (info.dynamic !== undefined || info.imports.some((entry) => entry.name.startsWith('closure_') || entry.name === 'code_install')) return undefined
+  if (info.dynamic !== undefined || info.imports.some((entry) => entry.name.startsWith('closure_') || entry.name === 'code_install' || entry.name === 'code_keep')) return undefined
   const found = all.find((entry) => entry.id === SECTION.ELEMENT)
   if (found === undefined) return undefined
   return new Set(functionsOf(bytes, found).map((index) => info.functions[index] as number))

@@ -8,7 +8,7 @@ import { formatAddress, isLoopback, isUnspecified, parseAddress, type IpAddress 
 import { releasingPort } from '../../../port-releases.js'
 import type { DatagramNames } from '../../../wasi-p2/by-name.js'
 import { groupsOf, type IpFamily } from '../browser-members.js'
-import type { AcceptQueue } from './accept-queue.js'
+import type { AcceptQueue, Incoming } from './accept-queue.js'
 import { isStandIn, sameAddress, unmapped } from './address.js'
 import { E, socketErrno } from './errnos.js'
 import { type Membership, groupKey } from './groups.js'
@@ -43,7 +43,7 @@ export class TcpOutside {
   readonly #users = new Set<object>()
   readonly #listening: Listening[] = []
   /** Connections taken and not yet closed: closing the server would reset them. */
-  readonly #open = new Set<TcpSocket>()
+  readonly #open = new Set<Incoming>()
   #reader: ReadableStreamDefaultReader<TcpSocket> | undefined
   #wake: (() => void) | undefined
   #pumping = false
@@ -81,7 +81,7 @@ export class TcpOutside {
     if (!this.#pumping) void this.#pump()
   }
 
-  unlisten (queue: AcceptQueue, reset: readonly TcpSocket[]): void {
+  unlisten (queue: AcceptQueue, reset: readonly Incoming[]): void {
     const at = this.#listening.findIndex((each) => each.queue === queue)
     if (at !== -1) this.#listening.splice(at, 1)
     for (const handle of reset) this.#open.delete(handle)
@@ -147,15 +147,18 @@ export interface UdpMember {
   /** Whether it joined a group: what no connected socket takes, each such socket hears. */
   readonly joined: () => boolean
   readonly heard: (data: Uint8Array, address: IpAddress, port: number) => void
-  readonly fault: (errno: number) => void
+  /** `to` is the destination that was refused, where the error is of one and not of the socket. */
+  readonly fault: (errno: number, to?: string) => void
   /** The socket behind it is now this one (`handOver`). */
   readonly moved: (to: UdpOutside) => void
 }
 
 /** How long the last datagram sent is given to leave before the handle is closed (../../../wasi-p2/release.ts). */
 const FENCE_MS = 250
-/** Destinations the site may not send to that are remembered, so a later send says so. */
+/** Destinations refused that are remembered, so a later send says so. */
 const MOST_REFUSED = 64
+/** How long one is remembered: the person may allow it, or the network come back, at any time, and only a datagram sent again learns that. */
+const REFUSED_MS = 1000
 /** How long a datagram this family sent to a group is known when it comes back: its sockets heard it inside already. */
 const ECHO_MS = 2000
 const MOST_ECHOES = 64
@@ -172,10 +175,15 @@ export interface ToMany {
 
 export class UdpOutside {
   readonly writer: WritableStreamDefaultWriter<Datagram>
-  readonly refused = new Set<string>()
+  /** Destinations refused, each with its errno and the time it is forgotten. */
+  readonly #refused = new Map<string, { readonly errno: number, readonly until: number }>()
+  /** Those who wait to hear of a refusal. */
+  readonly #hearing = new Set<() => void>()
   readonly #members: UdpMember[] = []
-  /** How many of the members joined each group, which is joined on the socket once. */
-  readonly #joins = new Map<string, number>()
+  /** How many of the members joined each group, which is joined on the socket once, and that join, which those who come while it is under way wait for. */
+  readonly #joins = new Map<string, { count: number, readonly joined: Promise<void> }>()
+  /** The last change of a group on the socket: one is asked after the other, so that no join passes the leave before it. */
+  #groups: Promise<void> = Promise.resolve()
   /** The last datagram handed to orivon.net. */
   sending: Promise<void> | undefined
   /** The card and the loop the browser's socket has now, which the members share, and the change to them under way. */
@@ -183,6 +191,27 @@ export class UdpOutside {
   #loop = true
   #changing: Promise<void> | undefined
   #receiving = false
+
+  /** The errno a datagram to this destination was refused with a moment ago; 0 where none was. */
+  refusal (to: string): number {
+    const refused = this.#refused.get(to)
+    if (refused === undefined) return 0
+    if (Date.now() < refused.until) return refused.errno
+    this.#refused.delete(to)
+    return 0
+  }
+
+  /** The same, waiting up to `ms` for the refusal of a datagram just handed over. */
+  async refusalWithin (to: string, ms: number): Promise<number> {
+    if (this.refusal(to) !== 0) return this.refusal(to)
+    await new Promise<void>((resolve) => {
+      const done = (): void => { clearTimeout(timer); this.#hearing.delete(look); resolve() }
+      const look = (): void => { if (this.refusal(to) !== 0) done() }
+      const timer = setTimeout(done, ms)
+      this.#hearing.add(look)
+    })
+    return this.refusal(to)
+  }
 
   /** Whether a socket that asks for `place` shares this one. */
   serves (place: string): boolean { return this.place === place }
@@ -262,22 +291,24 @@ export class UdpOutside {
 
   async joinGroup (membership: Membership): Promise<void> {
     const key = groupKey(membership.group, membership.on)
-    const count = this.#joins.get(key) ?? 0
-    if (count === 0) {
-      const members = groupsOf(this.handle)
-      if (members === undefined) throw Object.assign(new Error('no group membership'), { code: 'unavailable' })
-      await members.joinGroup(formatAddress(membership.group), membership.on === undefined ? {} : { address: membership.on })
-    }
-    this.#joins.set(key, count + 1)
+    const there = this.#joins.get(key)
+    if (there !== undefined) { there.count++; await there.joined; return }
+    const members = groupsOf(this.handle)
+    if (members === undefined) throw Object.assign(new Error('no group membership'), { code: 'unavailable' })
+    const joined = this.#groups.then(async () => { await members.joinGroup(formatAddress(membership.group), membership.on === undefined ? {} : { address: membership.on }) })
+    const mine = { count: 1, joined }
+    this.#joins.set(key, mine)
+    this.#groups = joined.catch(() => { if (this.#joins.get(key) === mine) this.#joins.delete(key) })
+    await joined
   }
 
   async leaveGroup (membership: Membership): Promise<void> {
     const key = groupKey(membership.group, membership.on)
-    const count = this.#joins.get(key)
-    if (count === undefined) return
-    if (count > 1) { this.#joins.set(key, count - 1); return }
+    const there = this.#joins.get(key)
+    if (there === undefined || --there.count > 0) return
     this.#joins.delete(key)
-    await groupsOf(this.handle)?.leaveGroup(formatAddress(membership.group), membership.on === undefined ? {} : { address: membership.on }).catch(() => {})
+    this.#groups = this.#groups.then(async () => { await groupsOf(this.handle)?.leaveGroup(formatAddress(membership.group), membership.on === undefined ? {} : { address: membership.on }) }).catch(() => {})
+    await this.#groups
   }
 
   #echoed (data: Uint8Array, address: IpAddress, port: number): boolean {
@@ -335,9 +366,15 @@ export class UdpOutside {
           for (const datagram of asked.resend) this.writer.write(datagram).catch((error: unknown) => { for (const each of [...this.#members]) each.fault(socketErrno(error)) })
           continue
         }
-        const errno = socketErrno(asked.report)
-        if (errno === E.ACCES && this.refused.size < MOST_REFUSED) this.refused.add(`${asked.report.address}:${asked.report.port}`)
-        for (const each of [...this.#members]) each.fault(errno)
+        // A datagram that cannot leave has no route: Linux says ENETUNREACH of it, and the browser says no more than `unreachable`.
+        const errno = asked.report.code === 'unreachable' ? E.NETUNREACH as number : socketErrno(asked.report)
+        const to = `${asked.report.address}:${asked.report.port}`
+        if (errno === E.ACCES || errno === E.NETUNREACH) {
+          if (this.#refused.size >= MOST_REFUSED) this.#refused.delete(this.#refused.keys().next().value as string)
+          this.#refused.set(to, { errno, until: Date.now() + REFUSED_MS })
+        }
+        for (const each of [...this.#members]) each.fault(errno, to)
+        for (const look of [...this.#hearing]) look()
       }
     } catch {}
   }

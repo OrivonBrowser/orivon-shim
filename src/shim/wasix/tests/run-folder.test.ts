@@ -1,8 +1,10 @@
 // What a test or `scripts/wasix-run.mjs` puts in a program's folder (support/executable.ts).
 
+import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { LINK_DIR, recordNameFor } from '../../fs/store-keys.js'
 import { markPrograms } from './support/executable.js'
@@ -20,6 +22,18 @@ describe('the programs of a folder', () => {
       markPrograms(root)
       const marked = (name: string): boolean => existsSync(join(root, LINK_DIR, recordNameFor(name)))
       expect(['prog', 'linked', 'text', 'words', 'dangling'].map(marked)).toEqual([true, true, false, false, false])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('passes by a link that loops, which the system refuses to follow', () => {
+    const root = mkdtempSync(join(tmpdir(), 'orivon-wasix-run-'))
+    try {
+      symlinkSync('loop', join(root, 'loop'))
+      writeFileSync(join(root, 'prog'), '#!/bin/sh\n')
+      markPrograms(root)
+      expect(existsSync(join(root, LINK_DIR, recordNameFor('prog')))).toBe(true)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -77,5 +91,15 @@ describe('the script a guest\'s Worker runs', () => {
     const heard = await new Promise((resolve) => { worker.onmessage = ({ data }) => { resolve(data) } })
     worker.terminate()
     expect(heard).toEqual({ type: 'function' })
+  })
+})
+
+describe('wasix-run --dir', () => {
+  it('refuses a folder that is not there, and a file, before any program starts', () => {
+    const script = join(dirname(fileURLToPath(import.meta.url)), '../../../../scripts/wasix-run.mjs')
+    for (const dir of [join(tmpdir(), 'orivon-wasix-no-such-folder'), script]) {
+      const { status, stderr } = spawnSync(process.execPath, [script, '--dir', dir, 'any.wasm'], { encoding: 'utf8' })
+      expect([status, stderr]).toEqual([1, `wasix-run: --dir ${dir}: no such folder\n`])
+    }
   })
 })

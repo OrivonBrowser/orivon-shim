@@ -1,6 +1,7 @@
 // A module rewritten to have the arena: it imports it as memory 1, its own memory stops below it, and every
 // instruction that touches a memory asks which of the two the address is in.
 
+import { Moved, namesPlaces } from '../code-metadata.js'
 import { MalformedModule, Reader } from '../module-info.js'
 import { ARRAY_TYPE, blockType, extended, FUNC_TYPE, HEADER_BYTES, I32, importedFunctions, instruction, joined, leb, type MemoryInstruction, SECTION, type Section, sections, typeCount, Unknown } from '../wasm-code.js'
 import { accessHelper, bulkHelper, inline } from './emit.js'
@@ -129,9 +130,10 @@ function replace (out: Writer, found: MemoryInstruction, form: ArenaForm, scratc
 
 /**
  * Writes into `out` a function's body, size first, with its memory instructions replaced. False, and nothing written,
- * when it has none. `code` is room to write in, taken from the start each time.
+ * when it has none. `code` is room to write in, taken from the start each time. `steps` gets what moved, where that is asked:
+ * a place in the body, and how much further on begins what was there or after it.
  */
-function rewritten (bytes: Uint8Array, start: number, end: number, params: number, form: ArenaForm, helpers: Helpers, code: Writer, out: Writer): boolean {
+function rewritten (bytes: Uint8Array, start: number, end: number, params: number, form: ArenaForm, helpers: Helpers, code: Writer, out: Writer, steps: Array<[number, number]> | undefined): boolean {
   const body = new Reader(bytes, start, end)
   const groups = body.unsigned()
   let declared = 0
@@ -151,10 +153,17 @@ function rewritten (bytes: Uint8Array, start: number, end: number, params: numbe
     replace(code, found, form, scratch, helpers)
     copied = body.at
     changed = true
+    steps?.push([copied - start, code.at - (copied - codeAt)])
   }
   if (!changed) return false
   code.copy(bytes, copied, end)
   const locals = joined([leb(groups + scratch.types.length), bytes.subarray(groupsAt, codeAt), ...scratch.types.map((type) => [1, type])])
+  if (steps !== undefined) {
+    // The locals grew before all of it.
+    const front = locals.length - (codeAt - start)
+    for (const step of steps) step[1] += front
+    steps.unshift([codeAt - start, front])
+  }
   out.unsigned(locals.length + code.at)
   out.put(locals)
   out.put(code.taken())
@@ -187,7 +196,10 @@ function rewrite (bytes: Uint8Array, form: ArenaForm): Uint8Array {
   const counts = parameterCounts(bytes, types, functions)
   const reader = new Reader(bytes, code.body, code.end)
   const count = reader.unsigned()
-  const helpers = new Helpers(importedFunctions(bytes, importSection) + count)
+  const imported = importedFunctions(bytes, importSection)
+  const helpers = new Helpers(imported + count)
+  // Kept only for a module that names places: a large program has millions of accesses.
+  const moved = all.some((entry) => namesPlaces(bytes, entry)) ? new Moved() : undefined
   // Room for what an access grows to, so that it is not copied again and again as it grows.
   const bodies = new Writer((code.end - code.body) * 3)
   const room = new Writer(1 << 16)
@@ -197,9 +209,14 @@ function rewrite (bytes: Uint8Array, form: ArenaForm): Uint8Array {
     const start = reader.at
     reader.at = start + size
     const from = bodies.at
-    const change = (as: ArenaForm): boolean => rewritten(bytes, start, start + size, counts[index] as number, as, helpers, room, bodies)
+    let steps: Array<[number, number]> | undefined
+    const change = (as: ArenaForm): boolean => {
+      steps = moved === undefined ? undefined : []
+      return rewritten(bytes, start, start + size, counts[index] as number, as, helpers, room, bodies, steps)
+    }
     if (!change(form)) bodies.copy(bytes, sizeAt, start + size)
     else if (bodies.at - from > MOST_FUNCTION) { bodies.at = from; change('helper') }
+    for (const [place, by] of steps ?? []) moved?.note(imported + index, place, by)
   }
 
   const added = helpers.list
@@ -211,5 +228,5 @@ function rewrite (bytes: Uint8Array, form: ArenaForm): Uint8Array {
     [functions, extended(bytes, functions, added.map((_, index) => leb(firstType + index)))],
     [code, joined([[SECTION.CODE, ...leb(codeBody.length)], codeBody])]
   ])
-  return joined([bytes.subarray(0, HEADER_BYTES), ...all.map((entry) => replaced.get(entry) ?? bytes.subarray(entry.start, entry.end))])
+  return joined([bytes.subarray(0, HEADER_BYTES), ...all.map((entry) => replaced.get(entry) ?? moved?.section(bytes, entry) ?? bytes.subarray(entry.start, entry.end))])
 }

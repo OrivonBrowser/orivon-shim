@@ -10,6 +10,10 @@ import type { FileHandle, FileStat } from '../../../contracts/handles.js'
 import { RegularFile } from '../kernel/vfs/file.js'
 import { answered, Freshness, MAX_AGE_MS } from '../kernel/vfs/fresh.js'
 import { Nodes } from '../kernel/vfs/nodes.js'
+import { openPath } from '../kernel/vfs/open.js'
+import { Vfs } from '../kernel/vfs/vfs.js'
+import { createRealDiskFs } from '../../tests/support/real-disk-fs.js'
+import { gate, type Gate } from './support/two-kernels.js'
 import type { Call } from '../kernel/types.js'
 import { fixture } from './support/fixture.js'
 import { buildGuest } from './support/guest-bundle.mjs'
@@ -53,6 +57,13 @@ describe('a regular file read a little at a time', () => {
     await file.readAt(100_000, 16)
     await file.readAt(5_000, 16)
     expect(reads).toEqual([16, 16])
+  })
+
+  it('reads ahead again where a read skips a little way forward, as a program going from line to line does', async () => {
+    const { file, reads } = counted(200_000)
+    await file.readAt(100_000, 1024)
+    for (let at = 100_007; at < 104_000; at += 7) await file.readAt(at, 1024)
+    expect(reads).toHaveLength(2)
   })
 
   it.each([
@@ -203,5 +214,44 @@ describe('a program on the host', () => {
     const dir = folderWith('')
     const result = await runProgram(fixture('read-ahead'), { guestSource: await buildGuest(esbuild), args: ['read-ahead.wasm', 'own'], dir })
     expect(result.stdout).toBe(['a 2 ab', 'a 2 XY', 'a 4 efgh', 'end 0 ', 'tail 2 ij', 'size 8 10', 'cut 1 a', ''].join('\n'))
+  })
+})
+
+describe('a file that is opened while another writes it and lets it go', () => {
+  it('is read, and measured, as it was left', async () => {
+    const disk = await createRealDiskFs()
+    let held: Gate | undefined
+    let looked: Promise<unknown> | undefined
+    const open = async (path: string, flags: string): Promise<FileHandle> => {
+      const handle = await disk.orivon.fs.open(path, flags as never)
+      const mine = held
+      held = undefined
+      if (mine === undefined) return handle
+      return {
+        ...handle,
+        read: async (asked) => { const bytes = handle.read(asked); looked = bytes; return await bytes },
+        stat: async () => { const stat = await handle.stat(); mine.reach(); await mine.wait; return stat }
+      }
+    }
+    const vfs = new Vfs(new Proxy(disk.orivon.fs, { get: (fs, name) => name === 'open' ? open : Reflect.get(fs, name) as unknown }))
+    const opened = async (rights: bigint): Promise<RegularFile> => await openPath(vfs, undefined, { base: '/', path: 'file', follow: true, oflags: 0, rights, fdflags: 0 }) as RegularFile
+    try {
+      writeFileSync(join(disk.root, 'file'), 'as it was')
+      const writer = await opened(2n | 64n)
+      const slow = held = gate()
+      const reading = opened(2n)
+      await slow.reached
+      await looked
+      await writer.writeAt(0, new TextEncoder().encode('as the writer left it'))
+      await writer.release()
+      slow.open()
+      const reader = await reading
+      expect(await reader.size()).toBe(21)
+      expect(text(await reader.readAt(0, 64))).toBe('as the writer left it')
+      await reader.release()
+    } finally {
+      vfs.release()
+      await disk.cleanup()
+    }
   })
 })

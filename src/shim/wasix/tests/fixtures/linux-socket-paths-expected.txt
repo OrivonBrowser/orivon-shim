@@ -1,0 +1,12 @@
+as it was made: connected
+mode 0: Permission denied
+not to be written: Permission denied
+to be written alone: connected
+datagram: 1
+datagram, not to be written: -1 Permission denied
+a file: Connection refused
+a file of mode 0: Permission denied
+in a folder that may not be entered: Permission denied
+closed: Connection refused
+closed, mode 0: Permission denied
+nothing there: No such file or directory

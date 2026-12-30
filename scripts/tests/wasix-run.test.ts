@@ -1,8 +1,8 @@
 // `wasix-run.mjs` ends its program and takes its own folder with it when it is told to end or its parent goes, so that
 // nothing it started stays behind holding a port.
 
-import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Duplex } from 'node:stream'
@@ -69,6 +69,39 @@ describe.skipIf(process.platform === 'win32')('wasix-run', () => {
     } finally {
       if (alive(pid)) process.kill(pid, 'SIGKILL')
     }
+  }, 60_000)
+})
+
+describe('a file redirected to the input', () => {
+  // The input is a stream that cannot seek: said to be a file, it fails every program that seeks in one.
+  it('is not said to be a file the program can seek in', () => {
+    const kind = join(folder, 'stdin-kind.wasm')
+    const input = join(folder, 'redirected')
+    writeFileSync(kind, fixture('stdin-kind'))
+    writeFileSync(input, 'x\n')
+    const fd = openSync(input, 'r')
+    try {
+      const { status, stdout } = spawnSync(process.execPath, [script, kind], { env: environment(), stdio: [fd, 'pipe', 'inherit'], encoding: 'utf8' })
+      expect({ status, stdout }).toEqual({ status: 0, stdout: 'consistent\n' })
+    } finally {
+      closeSync(fd)
+    }
+  }, 60_000)
+})
+
+describe('what the host has to say', () => {
+  const crashed = (env: NodeJS.ProcessEnv): string => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [script, program, 'trap'], { env: { ...environment(), ...env }, encoding: 'utf8' })
+    expect({ status, stdout }).toEqual({ status: 134, stdout: '' })
+    return stderr
+  }
+
+  it('stays out of the stderr of a program whose stderr is read', () => {
+    expect(crashed({ ORIVON_WASIX_NOTES: undefined })).toBe('about to trap\n')
+  }, 60_000)
+
+  it('is there with ORIVON_WASIX_NOTES=1', () => {
+    expect(crashed({ ORIVON_WASIX_NOTES: '1' })).toMatch(/^about to trap\norivon WASIX host: .* ended by SIGABRT after: RuntimeError: unreachable/)
   }, 60_000)
 })
 

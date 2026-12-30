@@ -26,9 +26,11 @@ import { createOrivonClient } from './orivon-client.js'
 import { messageStdin, pipeStdin, publishStdin } from './stdin-stream.js'
 import type { PageMail } from './page-wait.js'
 import { type RealmsKnown, setRealmsKnown } from './realm-views.js'
+import { notesToParent } from './notes.js'
 import type { ParentChannel } from './parent.js'
 import { FORK_LIVENESS_SYMBOL } from './symbols.js'
-import { isInternalMessage, type ForkStart, type StreamName, type ToWorker } from './protocol.js'
+import { sayOver, programsOver } from './end-later.js'
+import { isInternalMessage, type ForkStart, type FromWorker, type StreamName, type ToWorker } from './protocol.js'
 
 export interface ForkScope extends GlobalsTarget {
   orivon?: unknown
@@ -146,11 +148,21 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
     if (exited) return
     exited = true
     const pids = start.type === 'fork' && signal === null
-      ? (scope as unknown as Record<symbol, { abandon?: (done: () => void) => boolean } | undefined>)[Symbol.for('orivon.process.pids')]
+      ? (scope as unknown as Record<symbol, { abandon?: (done: () => void) => false | readonly ('stdout' | 'stderr')[] } | undefined>)[Symbol.for('orivon.process.pids')]
       : undefined
-    const orphans = pids?.abandon?.(() => { parent.post({ type: 'gone' }); scope.close() }) === true
-    parent.post({ type: 'exit', code, signal, ...(orphans ? { orphans } : {}) })
-    if (!orphans) scope.close()
+    // Told at once, whatever this Worker waits for: a program is over when it is, and its Workers a moment later.
+    const last = (message: Extract<FromWorker, { type: 'exit' | 'gone' }>): void => {
+      const over = start.type === 'fork' ? programsOver() : undefined
+      parent.post(over === undefined ? message : { ...message, saysOver: true })
+      if (over === undefined) scope.close()
+      else void over.then(() => { sayOver({ postMessage: (said) => { parent.post(said) }, close: () => { scope.close() } }) })
+    }
+    const free = pids?.abandon?.(() => { last({ type: 'gone' }) }) ?? false
+    const orphans = free !== false
+    // What nothing left behind writes into ends now, so the parent's 'close' does not wait for a daemon.
+    for (const stream of free === false ? [] : free) parent.post({ type: 'output-end', stream })
+    if (orphans) parent.post({ type: 'exit', code, signal, orphans })
+    else last({ type: 'exit', code, signal })
   }
   const write = (stream: StreamName) => (chunk: unknown, encodingOrCallback?: unknown, callback?: unknown): boolean => {
     // A view is its own bytes, whatever its elements are; text is read in the encoding named beside it, as Node's is.
@@ -272,6 +284,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
     return
   }
   routeConsole(scope.console, baseProc)
+  notesToParent((message) => { parent.post(message) })
   const proc = baseProc as ForkProcess
   if (start.threadMaker !== undefined) useMaker(start.threadMaker)
   ;(scope as unknown as Record<symbol, Liveness>)[FORK_LIVENESS_SYMBOL] = liveness

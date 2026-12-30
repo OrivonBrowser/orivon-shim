@@ -24,7 +24,7 @@
 import { MessagePortMain } from '../../shim-electron/ipc.js'
 import type { UtilityEnd, UtilityLaunch } from '../../shim-electron/utility-process.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
-import type { HostStart } from '../worker/host-protocol.js'
+import type { HostChildStart } from '../worker/host-protocol.js'
 import type { ToWorker } from '../worker/protocol.js'
 import { ChildProcess } from './child.js'
 import { launchChild } from './spawn.js'
@@ -80,7 +80,7 @@ export function createUtilityLaunch (createWorker: CreateUtilityWorker = startWo
     const message: Omit<UtilityProcessStart, 'orivon'> = { ...start, type: 'utility', cwd, port: channel.port2 }
     // The host branch of `launchChild`, the one reader of its third argument, never runs for a child that starts in the page.
     void launchChild(
-      child, start.name, message as unknown as HostStart, () => message as unknown as Omit<ToWorker, 'orivon'>, [channel.port2], false,
+      child, start.name, message as unknown as HostChildStart, () => message as unknown as Omit<ToWorker, 'orivon'>, [channel.port2], false,
       (name) => createWorker(start.runtime, { type: start.entry.format === 'esm' ? 'module' : 'classic', name })
     )
 

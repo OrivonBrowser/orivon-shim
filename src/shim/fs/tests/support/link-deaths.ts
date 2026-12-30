@@ -41,7 +41,7 @@ export const CHANGES: Readonly<Record<string, { readonly before: (fs: LinkFs) =>
 }
 
 /** Every path of the site with what a program sees of it: its text and link count, or its target. */
-async function seen (fs: LinkFs, folder = '.'): Promise<Record<string, string>> {
+export async function seen (fs: LinkFs, folder = '.'): Promise<Record<string, string>> {
   const all: Record<string, string> = {}
   for (const entry of await fs.promises.readdir(folder, { withFileTypes: true }) as unknown as Array<{ name: string, isDirectory: () => boolean, isSymbolicLink: () => boolean }>) {
     const path = folder === '.' ? entry.name : `${folder}/${entry.name}`
@@ -63,13 +63,13 @@ export interface Death {
 
 export interface Deaths { readonly before: Readonly<Record<string, string>>, readonly after: Readonly<Record<string, string>>, readonly deaths: readonly Death[] }
 
-function orivonOf (disk: RealDiskFs, family: Family): Orivon {
+export function orivonOf (disk: RealDiskFs, family: Family): Orivon {
   const { open: _open, ...page } = disk.syncFs
   return { ...disk.orivon, ...(family === 'without a channel' ? {} : { [SYNCHRONOUS]: { fs: family === 'worker' ? disk.syncFs : page } }) } as unknown as Orivon
 }
 
 /** `disk`'s orivon, whose `count`th call and every one after it is not made. A synchronous one throws, as nothing can hold the thread for ever. */
-function dying (disk: RealDiskFs, family: Family, count: number, died: (at: string) => void): Orivon {
+export function dying (disk: RealDiskFs, family: Family, count: number, died: (at: string) => void): Orivon {
   let calls = 0
   let dead = false
   const wrap = (fs: object, blocking: boolean): object => Object.fromEntries(Object.entries(fs).map(([name, member]) => [name, typeof member !== 'function'

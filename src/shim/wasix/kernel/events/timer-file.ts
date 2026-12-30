@@ -26,7 +26,7 @@ export class TimerFile extends KernelFile {
   #timer: ReturnType<typeof setTimeout> | undefined
 
   constructor (readonly clock: number, nonBlocking: boolean) {
-    super(RIGHT.FD_READ | RIGHT.POLL | RIGHT.FDSTAT_SET_FLAGS, nonBlocking ? NONBLOCK : 0)
+    super(RIGHT.FD_READ | RIGHT.FD_WRITE | RIGHT.POLL | RIGHT.FDSTAT_SET_FLAGS, nonBlocking ? NONBLOCK : 0)
   }
 
   /** Counts the expiries the clock has passed, however late the engine's timer is. */

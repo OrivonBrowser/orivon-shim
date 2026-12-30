@@ -20,7 +20,13 @@ export type HostSpawnStart = Omit<SpawnStart, 'orivon' | 'program'> & { readonly
  * `HostThreadStart`. */
 export type HostForkStart = Omit<ForkStart, 'orivon'>
 
-export type HostStart = HostSpawnStart | HostForkStart
+/** No child: the locks of the host's partition, for as long as the port is open (./far-locks.ts). */
+export interface HostLocksStart { readonly type: 'locks' }
+
+/** What starts a child. */
+export type HostChildStart = HostSpawnStart | HostForkStart
+
+export type HostStart = HostChildStart | HostLocksStart
 
 /**
  * One message on the page's own shared connection port (the one

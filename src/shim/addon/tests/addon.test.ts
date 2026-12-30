@@ -10,6 +10,7 @@ import { createRequire } from '../../polyfills/module.js'
 import { createRealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { Errno } from '../../wasi/errno.js'
 import { SYNCHRONOUS } from '../../worker/sync-channel.js'
+import { foldingDisk } from '../../tests/support/folding-disk.js'
 import { importedMemory } from '../imported-memory.js'
 import { commandAddon, fileAddon, napiAddon, napiRsShapedAddon, threadedAddon } from './support/napi-addons.js'
 import { dlopen, loadAddon, preloadAddon } from '../index.js'
@@ -157,6 +158,21 @@ describe('an addon\'s files', () => {
       expect(readFileSync(join(disk.root, 'out.txt'), 'utf8')).toBe('from addon')
     } finally {
       await disk.cleanup()
+    }
+  })
+
+  it('writes over no file whose name its disk takes for the one it gives', () => {
+    const disk = foldingDisk('windows')
+    try {
+      writeFileSync(join(disk.root, 'Out.txt'), 'another file')
+      serveSync({ '/lib/cased.wasm': fileAddon() })
+      vi.stubGlobal('navigator', { platform: 'Win32', locks: navigator.locks })
+      vi.stubGlobal('orivon', { [SYNCHRONOUS]: { fs: disk.sync } })
+      loadAddon('/lib/cased.node')
+      expect(readFileSync(join(disk.root, 'Out.txt'), 'utf8')).toBe('another file')
+      expect(readFileSync(join(disk.root, 'out.txt\uf000'), 'utf8')).toBe('from addon')
+    } finally {
+      disk.remove()
     }
   })
 

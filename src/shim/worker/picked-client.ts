@@ -84,7 +84,7 @@ export function createPickedChannel (post: (message: PickedCall) => void): Picke
         mkdir: async (path, options) => { await route(path, async () => { await own.mkdir(path, options) }, 'mkdir', [path, options]) },
         rm: async (path, options) => { await route(path, async () => { await own.rm(path, options) }, 'rm', [path, options]) },
         readFile: async (path) => await route(path, async () => await own.readFile(path), 'readFile', [path]),
-        writeFile: async (path, data) => { await route(path, async () => { await own.writeFile(path, data) }, 'writeFile', [path, data.slice()]) },
+        writeFile: async (path, data) => { await route(path, async () => { await own.writeFile(path, data) }, 'writeFile', isPickedPath(path) ? [path, data.slice()] : []) },
         open: async (path, flags) => isPickedPath(path) ? handleAt(await ask('open', [path, flags]) as number) : await own.open(path, flags),
         rename: async (from, to) => {
           if (!isPickedPath(from) && !isPickedPath(to)) { await own.rename(from, to); return }

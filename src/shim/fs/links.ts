@@ -12,6 +12,7 @@
 
 import { normalize } from 'path/posix'
 import { listenStore, onStore } from './notices.js'
+import { arrived as arrivedFromOutside, kept, onTold } from './outside.js'
 import { noteListed } from './records.js'
 import { dataIdOf, dataKeyOf, hardNames, keyOf, under } from './store-keys.js'
 import type { FileStat } from '../../contracts/handles.js'
@@ -87,6 +88,13 @@ export function heardOf (state: State): void {
   shared ||= state.hard
 }
 
+/**
+ * The store is asked at the next path, though these tables are what was last heard of it: a program had its turn from another realm's, whose last links may
+ * not have been told of yet, or this realm heard from a child, or made a link that is to be written out before its files are looked at (link-changes.ts, `completing`).
+ */
+export function askNext (): void { if (shared) behind = true }
+onTold(askNext)
+
 /** What this realm tells the Workers it serves, with each answer, and the realm that serves it, with each call. */
 ;(globalThis as SharesNames)[STORE_SHARED] = isShared
 
@@ -140,6 +148,7 @@ export function take (change: Change): void {
   if (link !== undefined) {
     dead.delete(path)
     entries.set(path, { ...link, file: name })
+    kept(path)
     if (link.hard !== undefined && link.soft !== true) bytesMoved(path, dataKeyOf(link.hard))
   } else if (before?.file === name) {
     entries.delete(path)
@@ -176,6 +185,21 @@ export function advance (state: State): boolean {
   return true
 }
 
+/** Whether these tables hold what a notice of another realm tells of. */
+export const isKnown = ({ gen, seq }: Pick<State, 'gen' | 'seq'>): boolean => known !== undefined && known.gen === gen && known.seq >= seq
+
+/** The paths whose names or bytes changed between what these tables hold and `state`; undefined where the store's list of changes does not say. */
+export function changedBefore (state: State): string[] | undefined {
+  if (known === undefined || state.gen !== known.gen || state.seq < known.seq) return undefined
+  const { seq } = known
+  const missed = state.log.filter(([at]) => at > seq)
+  if (missed.length !== state.seq - seq) return undefined
+  return missed.flatMap(([, { path, hard }]) => {
+    const id = hard ?? sharedId(entries.get(path) ?? dead.get(path))
+    return id === undefined ? [path] : [path, dataKeyOf(id)]
+  })
+}
+
 /** Another realm made this one's change and left the store in `state`; `false` when the entries have to be read again. */
 export function arrived (state: State): boolean {
   heardOf(state)
@@ -191,6 +215,7 @@ export function replaceAll (found: ReadonlyArray<readonly [string, LinkEntry]>, 
   dead.clear()
   for (const [file, entry] of found) {
     entries.set(entry.path, { ...linkOf(entry), file })
+    kept(entry.path)
     if (entry.hard !== undefined && entry.soft !== true && before.get(entry.path)?.hard !== entry.hard) bytesMoved(entry.path, dataKeyOf(entry.hard))
   }
   known = state === undefined ? undefined : { gen: state.gen, seq: state.seq }
@@ -296,6 +321,9 @@ export function loadTableSync (): void {
   readStoreSync(twin)
 }
 
+/** Whether the tables are read and hold every change this realm was told of, so that a path call need not wait for them. */
+export const linksAreRead = (): boolean => loaded && !behind
+
 /** Whether this realm knows of any link: with none, resolving a path costs nothing. */
 export function hasLinks (): boolean {
   return entries.size > 0
@@ -309,8 +337,11 @@ async function catchUp (): Promise<void> {
     const names = await listStore()
     noteListed(names)
     if (names.includes(LOCK_NAME) || names.filter(isEntryName).length !== entries.size + dead.size) await load()
-  } else if (!advance(await stateNow())) {
-    await load()
+  } else {
+    const state = await stateNow()
+    // Somebody else changed the links: what they did before that is there to be seen too.
+    if (!isKnown(state)) arrivedFromOutside()
+    if (!advance(state)) await load()
   }
 }
 
@@ -384,6 +415,18 @@ export function symbolicNames (key: string): { readonly identity: string, readon
 
 /** Whether the store holds an entry for `key` itself, a symbolic link or a name of a hard link. */
 export const hasEntry = (key: string): boolean => entries.has(key) || dead.has(key)
+
+/** The folders that hold a name of an entry, as the tables were at `version`. */
+let holders: { readonly version: number, readonly folders: ReadonlySet<string> } | undefined
+
+/** Whether an entry of this realm has its name in the folder `key`, or is `key`, or a folder it is in. */
+export function linksIn (key: string): boolean {
+  if (entries.size + dead.size === 0) return false
+  if (holders?.version !== version) holders = { version, folders: new Set([...entries.keys(), ...dead.keys()].map((name) => name.slice(0, Math.max(0, name.lastIndexOf('/'))))) }
+  if (holders.folders.has(key)) return true
+  for (let end = key.indexOf('/'); end !== -1; end = key.indexOf('/', end + 1)) if (hasEntry(key.slice(0, end))) return true
+  return hasEntry(key)
+}
 
 /** Whether this realm holds an entry at `key` or anything inside it. */
 export function touchesLinks (key: string): boolean {

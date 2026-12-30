@@ -14,6 +14,7 @@ import { signalsFunctions } from './signals.js'
 import { intlFunctions } from './intl.js'
 import { preemptFunctions } from './preempt.js'
 import { readsOver } from './reads.js'
+import { shippedOver } from './shipped.js'
 
 const FAMILIES: readonly LocalFamily[] = [
   clocksFunctions, identityFunctions, futexFunctions, stackFunctions, contextsFunctions, closuresFunctions,
@@ -27,5 +28,6 @@ export function localFunctions (guest: Guest, families: readonly LocalFamily[] =
     if (fn !== undefined) table.set(name, fn)
   }
   readsOver(guest, table)
+  shippedOver(guest, table)
   return table
 }

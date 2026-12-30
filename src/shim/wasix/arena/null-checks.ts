@@ -2,6 +2,7 @@
 // address 0, where wasm has memory and Linux has none. The handler then runs inside the frame that faulted, so it may
 // leave by siglongjmp, which a handler of an engine's trap cannot. Libraries loaded later are not checked.
 
+import { withoutPlaces } from '../code-metadata.js'
 import { Reader } from '../module-info.js'
 import { blockType, constant, extended, FUNC_TYPE, I32, importedFunctions, instruction, joined, leb, type MemoryInstruction, SECTION, type Section, sections, typeCount, Unknown } from '../wasm-code.js'
 import { parameterCounts, Scratch } from './rewrite.js'
@@ -73,7 +74,7 @@ function rewritten (bytes: Uint8Array, start: number, end: number, params: numbe
 }
 
 function rewrite (bytes: Uint8Array): Uint8Array {
-  const all = sections(bytes)
+  const all = withoutPlaces(bytes, sections(bytes))
   const find = (id: number): Section | undefined => all.find((entry) => entry.id === id)
   const types = find(SECTION.TYPE)
   const functions = find(SECTION.FUNCTION)

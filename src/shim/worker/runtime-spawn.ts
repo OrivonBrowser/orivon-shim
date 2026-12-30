@@ -11,6 +11,7 @@ import type { StdinSource } from '../wasi/stdio.js'
 import { WasiTerminated } from '../wasi/termination.js'
 import { socketNetOf } from '../wasi-p2/addresses.js'
 import { componentImports } from '../wasi-p2/imports.js'
+import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { InputStream, OutputStream } from '../wasi-p2/io.js'
 import { type Instantiate, instantiateComponent } from '../wasi-p2/run.js'
 import { createOrivonClient } from './orivon-client.js'
@@ -84,6 +85,8 @@ export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: 
   // The link store (fs/links.ts) reaches the app's files as the rest of `fs` does; a program's Worker has no other orivon.
   if ((globalThis as { orivon?: unknown }).orivon === undefined) setOrivon(orivon as unknown as Orivon)
   const io = { stdin, stdout: sink('stdout'), stderr: sink('stderr') }
+  // Node's tmpdir always exists and the site's files start empty: a program told it in $TMPDIR finds it too.
+  if (start.env['TMPDIR'] === VIRTUAL_TMPDIR) await (orivon.fs as WasiFs | undefined)?.mkdir(VIRTUAL_TMPDIR.slice(VIRTUAL_ROOT.length + 1), { recursive: true }).catch(() => {})
   let run: () => Promise<number>
   try {
     run = start.program.kind === 'component'
@@ -98,9 +101,10 @@ export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: 
   try {
     parent.post({ type: 'exit', code: await run(), signal: null })
   } catch (error) {
-    const text = new TextEncoder().encode(`${String((error as Error)?.stack ?? error)}\n`)
-    parent.post({ type: 'output', stream: 'stderr', data: text }, [text.buffer])
-    parent.post({ type: 'exit', code: null, signal: signalFor(error) })
+    const signal = signalFor(error)
+    // The program's stderr has what it wrote and nothing else, as on Linux.
+    console.warn(`orivon WASI host: ${start.args[0] ?? 'the program'} ended by ${signal} after: ${String((error as Error)?.stack ?? error)}`)
+    parent.post({ type: 'exit', code: null, signal })
   }
 }
 

@@ -72,6 +72,8 @@ describe('children', () => {
   })
 
   it('are not started by a program that has ended, which would take their places for good', async () => {
-    expect((await run(['orphans'])).stdout).toBe('room 63\n')
+    // The ones it did start never end by themselves, and go on without it.
+    const result = await run(['orphans'], { onStart: (kernel) => { void kernel.left.then(() => { kernel.close() }) } })
+    expect(result.stdout).toBe('room 63\n')
   })
 })

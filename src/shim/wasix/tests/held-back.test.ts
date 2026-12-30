@@ -27,7 +27,7 @@ import { SharedReads } from '../shared-reads.js'
 
 let disk: RealDiskFs | undefined
 let vfs: Vfs | undefined
-afterEach(async () => { vfs?.release(); await disk?.cleanup(); disk = vfs = undefined; vi.restoreAllMocks() })
+afterEach(async () => { vfs?.release(); await disk?.cleanup(); disk = vfs = undefined; vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 const noCall = undefined as unknown as Call
 const [READ, WRITE] = [2n, 64n]
@@ -49,7 +49,7 @@ describe('a thread that reads a shipped file by itself', () => {
     fds.add(await open('/one', 0, READ), { minimum: 3 })
     const memory = new GuestMemory()
     memory.bind(new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }))
-    const guest = { run: { reads: fds.reads.buffer, files: vfs.sharedFiles()?.files }, memory, attend: () => {}, call: () => 99 } as unknown as Guest
+    const guest = { run: { reads: fds.reads.buffer, files: vfs.sharedFiles()?.files }, memory, channel: { lent: false }, attend: () => {}, call: () => 99 } as unknown as Guest
     const calls = Object.fromEntries(localFunctions(guest, [signalsFunctions])) as Record<string, (...args: never[]) => number>
     const read = (fd: number, length: number): number[] => {
       memory.u32(IOVS, BUFFER); memory.u32(IOVS + 4, length)
@@ -81,6 +81,13 @@ describe('a thread that reads a shipped file by itself', () => {
     const { read, seek } = await start()
     before('move', () => { read(3, 10) })
     seek(3, 100n, 1)
+    expect(seek(3, 0n, 1)).toBe(110)
+  })
+
+  it('loses no move of a thread, where the kernel seeks from where the file is, for a program that has it open too', async () => {
+    const { fds, read, seek } = await start()
+    before('move', () => { read(3, 10) })
+    expect(await (fds.need(3).file as Positioned).seek(100n, 1)).toBe(110)
     expect(seek(3, 0n, 1)).toBe(110)
   })
 })
@@ -154,7 +161,9 @@ describe('files that were only read, on their way to be closed', () => {
     await made.release()
   })
 
-  it('are closed behind the program, and before one is removed or renamed', async () => {
+  // Windows removes and renames no file that is open; elsewhere nothing waits for the close.
+  it.each([['Win32', ['closed f1', 'rm f1', 'closed f2', 'rename f2']], ['Linux x86_64', ['rm f1', 'rename f2']]] as const)('are closed behind the program, and before one is removed or renamed on Windows: %s', async (platform, order) => {
+    vi.stubGlobal('navigator', { platform, locks: navigator.locks })
     const calls: string[] = []
     disk = await createRealDiskFs()
     for (const name of ['f1', 'f2']) await writeFile(join(disk.root, name), 'x')
@@ -173,7 +182,10 @@ describe('files that were only read, on their way to be closed', () => {
     await fs.rm('f1')
     await (await fs.open('f2', 'r')).close()
     await fs.rename('f2', 'g2')
-    expect(calls).toEqual(['closed f1', 'rm f1', 'closed f2', 'rename f2'])
+    await vi.waitFor(() => { expect(calls).toHaveLength(4) })
+    // Where nothing waits for them, the two closes come after both, in whichever order.
+    expect(calls.slice(0, order.length)).toEqual(order)
+    expect([...calls].sort()).toEqual(['closed f1', 'closed f2', 'rename f2', 'rm f1'])
     fs.release()
   })
 })

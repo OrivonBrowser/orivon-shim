@@ -68,6 +68,10 @@ export function carry (far: LocalConnection, written: Conduit, read: Conduit): P
     } catch {
       // A connection that fails has ended.
     }
+    // An end that closes says so in a second message right behind: whoever polls finds both at once, as on Linux, or it is a shutdown.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([far.left, new Promise<void>((resolve) => { timer = setTimeout(resolve, 0) })])
+    clearTimeout(timer)
     read.end()
   })()
 

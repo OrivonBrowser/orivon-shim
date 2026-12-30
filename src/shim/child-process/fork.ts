@@ -7,6 +7,7 @@ import { refuseShim } from '../errors.js'
 import { asksForGc } from '../expose-gc.js'
 import { codedError } from '../node-errors.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
+import { programSet, type SetProgram } from '../programs.js'
 import { createWarnOnce } from '../warn-once.js'
 import { ChildProcess } from './child.js'
 import { childDirectory } from './directory.js'
@@ -14,7 +15,8 @@ import { moduleAddress } from './module-address.js'
 import { answerExit, inFolder, isNodePath, NODE_PATH, nodeForkStart } from './node-program.js'
 import { argsAndOptions, validateArguments, validateSpawnOptions } from './validate.js'
 import { spawnError } from './program.js'
-import { type SpawnOptions, applyLifetime, checkUser, environmentOf, launchChild, missingDirectory } from './spawn.js'
+import { type SpawnOptions, applyLifetime, checkUser, environmentOf, launchChild, missingDirectory, spawn } from './spawn.js'
+import { refuseClosed, refuseFolder } from './start-refusals.js'
 import { readStdio } from './stdio.js'
 
 const warnOnce = createWarnOnce('orivon child_process.fork')
@@ -29,6 +31,20 @@ export interface ForkOptions extends SpawnOptions {
 /** The address a script is loaded from, for a caller that needs only that. */
 export function moduleUrl (modulePath: string | URL, origin: string, api: string, subject: string): string {
   return moduleAddress(modulePath, undefined, origin, api, subject).url
+}
+
+/** The module's path as a program finds it: a `file:` URL's, or the site's own address below the app's folder. */
+function programPath (modulePath: string | URL): string {
+  if (typeof modulePath === 'string') return modulePath
+  const path = decodeURIComponent(modulePath.pathname)
+  return modulePath.protocol === 'file:' ? path : `${VIRTUAL_ROOT}${path}`
+}
+
+/** `fork` where the page has set `node` to a program: what Node does, a start of it with the module and a channel. */
+function forkOfSet (program: SetProgram, modulePath: string | URL, args: readonly string[], options: ForkOptions, stdio: SpawnOptions['stdio']): ChildProcess {
+  const own = globalThis.process as { execArgv?: readonly string[] }
+  const { execArgv = own.execArgv ?? [], execPath: _path, silent: _silent, ...rest } = options
+  return spawn(program.path, [...execArgv, programPath(modulePath), ...args], { ...rest, ...(stdio === undefined ? {} : { stdio }), shell: false })
 }
 
 let started: Promise<unknown> = Promise.resolve()
@@ -46,11 +62,11 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
   const cwd = childDirectory(options.cwd)
   const execPath = (globalThis as { process?: { execPath?: string } }).process?.execPath
   checkUser(options)
-  if (options.execPath !== undefined && options.execPath !== execPath && !isNodePath(options.execPath)) {
+  if (options.execPath !== undefined && options.execPath !== execPath && !isNodePath(options.execPath) && programSet(options.execPath) === undefined) {
     throw refuseShim('child_process.fork options.execPath', 'not-applicable',
       'execPath names a native program to run the module with; a forked module runs in a Web Worker (ADR-0040)')
   }
-  if (options.execArgv !== undefined && !options.execArgv.every((flag) => asksForGc([flag]) || flag.replace(/_/g, '-').startsWith('--unhandled-rejections='))) {
+  if (programSet(options.execPath ?? 'node') === undefined && options.execArgv !== undefined && !options.execArgv.every((flag) => asksForGc([flag]) || flag.replace(/_/g, '-').startsWith('--unhandled-rejections='))) {
     warnOnce('execArgv', 'a forked module runs in a Web Worker, which takes no native runtime flags')
   }
   const given = options.stdio ?? (options.silent === true ? 'pipe' : 'inherit')
@@ -58,6 +74,10 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
   const stdio = typeof given === 'string' ? [given, given, given, 'ipc' as const] : given
   const { modes, redirects, ipc, extra, length, refusal } = readStdio(stdio)
   if (!ipc) throw codedError(Error, 'ERR_CHILD_PROCESS_IPC_REQUIRED', 'Forked processes must have an IPC channel, missing value \'ipc\' in options.stdio')
+  const program = programSet(options.execPath ?? 'node')
+  refuseClosed({ redirects, extra })
+  if (options.cwd !== undefined) refuseFolder(cwd)
+  if (program !== undefined) return forkOfSet(program, modulePath, args, options, stdio)
   const origin = globalThis.location.origin
   // A relative path is read against the child's working folder, where the build may have served the file (bundler/child-modules.ts).
   const { url, file, built } = moduleAddress(modulePath, cwd, origin, 'child_process.fork', 'a forked module')
@@ -87,6 +107,6 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
     }).catch((error: unknown) => { child.fail(error as Error) })
   }
   if (options.cwd === undefined) launch()
-  else void missingDirectory(cwd).then((missing) => { if (missing) child.fail(spawnError('ENOENT', node, args)); else launch() })
+  else void missingDirectory(cwd).then((wrong) => { if (wrong !== undefined) child.fail(spawnError(wrong, node, args)); else launch() })
   return child
 }

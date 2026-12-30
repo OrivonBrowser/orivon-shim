@@ -8,6 +8,8 @@ import { addNullChecks } from '../../arena/null-checks.js'
 import { addArena } from '../../arena/rewrite.js'
 import { allowCallCasts, engineHasCasts } from '../../call-casts.js'
 import { placedFunctions } from '../../casts-table.js'
+import { catchesAll } from '../../catch-all.js'
+import { exportByTable } from '../../export-table.js'
 import { followOwnGrowth } from '../../memory-bounds.js'
 import { type ModuleInfo, readModuleInfo } from '../../module-info.js'
 import { addPreemptionChecks } from '../../preempt-checks.js'
@@ -64,8 +66,8 @@ export async function compileRunnable (bytes: Uint8Array, wasm: typeof WebAssemb
   if (checksLoops) ready = addPreemptionChecks(ready)
   const compiled = async (made: Uint8Array, checksLoops: boolean): Promise<Compiled> => {
     const read = readModuleInfo(made)
-    const info = { ...read, table: placedFunctions(made, read) }
-    return { checksLoops, info: casts ? info : { ...info, castsRefused: true }, module: await wasm.compile(made as Uint8Array<ArrayBuffer>) }
+    const info = { ...read, table: placedFunctions(made, read), catchesAll: catchesAll(made, read) }
+    return { checksLoops, info: casts ? info : { ...info, castsRefused: true }, module: await wasm.compile(exportByTable(made, read) as Uint8Array<ArrayBuffer>) }
   }
   try {
     return await compiled(ready, checksLoops)

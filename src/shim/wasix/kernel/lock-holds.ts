@@ -1,7 +1,7 @@
 // A file's locks as other kernels of the same site see them. Programs that share no kernel (two Workers, two tabs) share
 // the Web Locks of their origin, so a kernel holds one, exclusive, under the file's real path for as long as any lock of
-// its own is on the file. Locks the browser cannot hold are refused rather than given. A kernel in another session partition
-// shares no Web Locks, though it has the same files: it is not seen (../README.md, "File locks").
+// its own is on the file. Locks the browser cannot hold are refused rather than given. A Web Lock ends at a session partition: what a
+// kernel is given for the origin's locks reaches the child host's too (../../worker/far-locks.ts; ../README.md, "File locks").
 
 export type LockManagerLike = Pick<LockManager, 'request'>
 
@@ -20,11 +20,17 @@ export class WebHold {
   #release: (() => void) | undefined
   #asking: Asking | undefined
   /** Settles once a lock being given back is gone: a request made sooner would find it still held. */
-  #letting: Promise<unknown> = Promise.resolve()
+  #letting: Promise<unknown>
   /** Set when the browser refused a request, rather than making it wait. */
   failed = false
 
-  constructor (readonly manager: LockManagerLike, readonly name: string, readonly changed: () => void) {}
+  /** `after` is the `released` of the hold before this one under the same name, whose lock may not be gone yet. */
+  constructor (readonly manager: LockManagerLike, readonly name: string, readonly changed: () => void, after: Promise<unknown> = Promise.resolve()) {
+    this.#letting = after
+  }
+
+  /** Settles once no lock that was given back is still held. */
+  get released (): Promise<unknown> { return this.#letting }
 
   get held (): boolean { return this.#release !== undefined }
 
@@ -86,10 +92,10 @@ export class WebHold {
 
   /** Gives the lock back, or stops asking for it. */
   letGo (): void {
+    if (this.#release === undefined && this.#asking === undefined) return
     this.#asking?.abort.abort()
     this.#asking = undefined
-    if (this.#release === undefined) return
-    this.#release()
+    this.#release?.()
     this.#release = undefined
     this.#letting = this.#current.catch(() => {})
   }

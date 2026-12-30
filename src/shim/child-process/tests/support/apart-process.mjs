@@ -60,6 +60,7 @@ function divide (partition, folder) {
       this.#thread.postMessage({ ...message, ...url }, transfer)
     }
 
+    addEventListener (type, hear) { if (type === 'message') this.#thread.on('message', (data) => { hear({ data }) }) }
     terminate () { void this.#thread.terminate() }
   }
 }

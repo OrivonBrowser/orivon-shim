@@ -104,7 +104,7 @@ describe('finding a program', () => {
 
   it('shows a served program as a file in a folder programs are looked for in, asking the site once', async () => {
     const { kernel, fetchFile } = await family({ 'etc/kept': '' }, { '/bin/sh.wasm': WASM, '/usr/sh': WASM })
-    const call = { process: { cwd: '/', env: ['PATH=/opt'], fds: new Descriptors(), program: { bytes: WASM } } } as unknown as Call
+    const call = { kernel, process: { cwd: '/', env: ['PATH=/opt'], fds: new Descriptors(), program: { bytes: WASM } } } as unknown as Call
     const vfs = vfsFor(kernel)
     const stat = async (path: string) => await vfs.stat('/', path, true, call).then((found) => Number(found.size), (error) => (error as PathError).errno)
     expect(await stat('/bin/sh')).toBe(WASM.length)
@@ -116,8 +116,8 @@ describe('finding a program', () => {
 
     const open = async (path: string, rights: bigint, oflags = 0) => await openPath(vfs, call, { base: '/', path, follow: true, oflags, rights, fdflags: 0 })
     expect(await (await open('/bin/sh', 2n)).read(call, 100)).toEqual(WASM)
-    // The site's files are read and never written through a program.
-    expect(await errno(open('/bin/sh', 64n))).toBe(E.ROFS)
+    // The site's files are root's to a program: read, and never written through it.
+    expect(await errno(open('/bin/sh', 64n))).toBe(E.ACCES)
     expect(await errno(open('/bin/sh', 2n, 1 | 4))).toBe(E.EXIST)
   })
 
@@ -221,7 +221,7 @@ describe('exec in a vfork', () => {
     memory.bytes(100, 1).set(new TextEncoder().encode('p'))
     const process = (borrowed ?? { pid: 1, cwd: '/', env: [] }) as Process
     // The thread is its parent's, lent to `borrowed`.
-    return { kernel, process, thread: { borrowed, process: { pid: 1, job: { signals: {} } } }, memory } as unknown as Call
+    return { kernel, process, thread: { borrowed, channel: { lend: vi.fn() }, process: { pid: 1, job: { signals: {} } } }, memory } as unknown as Call
   }
   const loaded = async () => ({ program: {}, args: ['p'] })
 
@@ -232,6 +232,7 @@ describe('exec in a vfork', () => {
     expect(await (processesCalls.proc_exec4 as (...args: unknown[]) => unknown)(call, 100, 1, 0, 0, 0, 0, 0, 0, 0)).toBe(0)
     expect(replaceProgram).toHaveBeenCalledWith(child, {}, ['p'], [], call.thread)
     expect(call.thread.borrowed).toBeUndefined()
+    expect(call.thread.channel.lend).toHaveBeenLastCalledWith(false)
   })
 
   it('answers nothing outside a vfork, and ends the program that an older form could not replace', async () => {

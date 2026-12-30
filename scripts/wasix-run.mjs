@@ -1,10 +1,17 @@
 #!/usr/bin/env node
 // Runs a WASIX program on this host in plain Node:
-//   node scripts/wasix-run.mjs [--dir <folder>] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] [--fd3] [--host-process] [--argv0 <name>] [--path <p>] [--engine-stack <MiB>] <program.wasm> [args]
-// The folder is the program's `/` (a new empty one without --dir); a symbolic link in it that leads out of it is refused. ORIVON_WASIX_TRACE=1 prints each call with its
+//   node scripts/wasix-run.mjs [--dir <folder>] [--unmarked] [--env K=V] [--cwd /p] [--serve <folder>] [--ship <folder>] [--tty] [--fd3] [--host-process] [--argv0 <name>] [--path <p>] [--folds windows|macos] [--engine-stack <MiB>] <program.wasm> [args]
+// --ship gives the program the files of a folder as a page's `inPage.files` does: read-only, those in its `usr/` below `/usr/`, the others in the program's `/`.
+// The folder is the program's `/` (a new empty one without --dir); a symbolic link in it that leads out of it is refused. Every program in it is marked as one that may run, which reads
+// through all of it: --unmarked leaves that out, for a large folder whose programs start no others. ORIVON_WASIX_TRACE=1 prints each call with its
 // arguments and what it answered on stderr; ORIVON_WASIX_COUNT=1 says at the end how many of each there were, as `calls: {..}`.
+// ORIVON_WASIX_NOTES=1 prints what the host has to say (where a program crashed, what it does otherwise than Linux) on stderr: in a tab that goes to the
+// page's console. Without it only a terminal gets it, so that stderr read by a script or a test is the program's own.
 // ORIVON_WASIX_STALL=<seconds> writes what every thread waits for there once nothing has moved for that long, and at each
 // SIGUSR2.
+// --members gives it a browser with the newer calls of `orivon.net`: multicast groups, this computer's addresses, and DNS
+// records, asked of this computer's name servers. Its listeners and UDP sockets are IPv4 alone.
+// --folds has the folder's disk take `A` for `a`, as that system's does, and the browser be on that system.
 // --fd3 passes this process's own descriptor 3 on, a two-way stream as `spawn` with `stdio[3] = 'overlapped'` makes one: the
 // program has a stream there too, as one a site starts with 'pipe'. The two are the same but on Windows, where one made with
 // 'pipe' waits for a read before it writes, and where closing one way closes the other.
@@ -13,13 +20,20 @@
 // It ends its programs when it is told to end (SIGTERM, SIGINT, SIGHUP) or the process that started it goes, so nothing
 // is left behind holding a port. Windows tells neither.
 
-import { existsSync, fstatSync, lstatSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createHash } from 'node:crypto'
 import { Worker } from 'node:worker_threads'
+
+// An older engine lacks what the guests need and fails on a flag it does not know, which says nothing of the cause.
+if (Number(process.versions.node.split('.')[0]) < 22) {
+  process.stderr.write(`wasix-run: needs Node 22 or newer (24 or newer for every program); this is Node ${process.versions.node}\n`)
+  process.exit(1)
+}
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 // An installed package carries the kernel and the guest built (dist/wasix-run/) and no tsconfig.json; a checkout builds
@@ -29,8 +43,17 @@ const harness = join(root, 'src/shim/wasix/tests/support/run-program.ts')
 // The harness is bundled into a temporary folder, so it is told where this checkout's packaged programs are.
 process.env.ORIVON_WASIX_PACKAGED = join(root, 'src/shim/wasix/programs')
 
+/** Each file below `folder`, by the path a program finds it at. */
+function shippedFrom (folder) {
+  return Object.fromEntries(readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => {
+    const file = join(entry.parentPath, entry.name)
+    const path = relative(folder, file).split(sep).join('/')
+    return [path.startsWith('usr/') ? `/${path}` : path, new Uint8Array(readFileSync(file))]
+  }))
+}
+
 function usage () {
-  process.stderr.write('usage: wasix-run.mjs [--dir <folder>] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] [--fd3] [--members] [--host-process] [--argv0 <name>] [--path <p>] [--engine-stack <MiB>] <program.wasm> [args]\n')
+  process.stderr.write('usage: wasix-run.mjs [--dir <folder>] [--unmarked] [--env K=V] [--cwd /p] [--serve <folder>] [--ship <folder>] [--tty] [--fd3] [--members] [--host-process] [--argv0 <name>] [--path <p>] [--folds windows|macos] [--engine-stack <MiB>] <program.wasm> [args]\n')
   process.exit(64)
 }
 
@@ -40,7 +63,8 @@ let at = 0
 for (; at < argv.length && argv[at].startsWith('--'); at++) {
   const flag = argv[at]
   if (flag === '--') { at++; break }
-  if (flag === '--members') { options.members = true; continue }
+  if (flag === '--members') { options.members = options.realNames = true; continue }
+  if (flag === '--unmarked') { options.unmarked = true; continue }
   if (flag === '--fd3') { options.ipc = true; continue }
   if (flag === '--host-process') { options.hostProcess = true; continue }
   if (flag === '--tty') { options.terminal = { columns: process.stdout.columns ?? 80, rows: process.stdout.rows ?? 24 }; continue }
@@ -50,13 +74,20 @@ for (; at < argv.length && argv[at].startsWith('--'); at++) {
   else if (flag === '--env') options.env.push(value)
   else if (flag === '--cwd') options.cwd = value
   else if (flag === '--serve') options.serve = value
+  else if (flag === '--ship') options.ship = shippedFrom(value)
   else if (flag === '--argv0') options.argv0 = value
   else if (flag === '--path') options.path = value
+  else if (flag === '--folds' && ['windows', 'macos'].includes(value)) options.folds = value
   else if (flag === '--engine-stack' && /^[1-9]\d{0,3}$/.test(value)) options.engineStackMb = Number(value)
   else usage()
 }
 const file = argv[at]
 if (file === undefined) usage()
+// A folder that is not there would give the program an empty disk, and a file that is named as one ends in a stack trace.
+if (options.dir !== undefined && statSync(options.dir, { throwIfNoEntry: false })?.isDirectory() !== true) {
+  process.stderr.write(`wasix-run: --dir ${options.dir}: no such folder\n`)
+  process.exit(1)
+}
 if (process.env.ORIVON_WASIX_STALL !== undefined) {
   options.env.push(`ORIVON_WASIX_STALL=${process.env.ORIVON_WASIX_STALL}`)
   process.on('SIGUSR2', () => { if (kernel !== undefined) process.stderr.write(kernel.report()) })
@@ -217,28 +248,112 @@ const watcher = watchParent()
 const three = options.ipc === true ? descriptorThree() : undefined
 let joined
 const counts = process.env.ORIVON_WASIX_COUNT === '1' ? {} : undefined
+// What the host says goes to the console, here as in a page.
+const notes = process.env.ORIVON_WASIX_NOTES === '1' || process.stderr.isTTY === true
+if (!notes) for (const level of ['debug', 'info', 'log', 'warn', 'error', 'trace']) console[level] = () => {}
+else console.log = console.info = console.debug = console.error // Never on the stdout of the program.
 const { module, guestSource } = await bundledHarness()
-// In a terminal the program's own line editing and Ctrl-C are what run, so this one passes each key as it is typed.
-if (options.terminal !== undefined && process.stdin.isTTY) process.stdin.setRawMode(true)
+/** Runs `stty` on this process's terminal, and gives what it says; undefined where there is none (Windows). */
+function stty (...args) {
+  const { status, stdout } = spawnSync('stty', args, { stdio: ['inherit', 'pipe', 'ignore'] })
+  return status === 0 ? String(stdout).trim() : undefined
+}
+
+/** The modes of this process's terminal as Linux's `stty -g` writes them: four flags, then the control characters. */
+function terminalModes () {
+  const parts = process.platform === 'linux' ? stty('-g')?.split(':').map((part) => parseInt(part, 16)) : undefined
+  return parts === undefined || parts.length < 4 + 17 || parts.some(Number.isNaN) ? undefined : parts
+}
+
+// In a terminal the program's own line editing and Ctrl-C are what run, so this one passes each key as it is typed. The
+// program's terminal starts with the modes this one had, which then adds nothing to what the program writes.
+const inTerminal = options.terminal !== undefined && process.stdin.isTTY === true
+const modes = inTerminal ? terminalModes() : undefined
+if (inTerminal) {
+  process.stdin.setRawMode(true)
+  if (modes !== undefined) stty('-opost')
+}
+const ahead = modes === undefined ? undefined : typedAhead(modes)
+
+/**
+ * What was typed before, which this terminal has shown already: whole lines, where an end of file is a zero byte now that
+ * lines are off.
+ */
+function typedAhead ([, , , lflag, ...characters]) {
+  const [ICANON, VEOF] = [2, 4]
+  const typed = new Uint8Array(4096)
+  let descriptor
+  try {
+    descriptor = openSync('/dev/tty', constants.O_RDONLY | constants.O_NONBLOCK)
+    return typed.subarray(0, readSync(descriptor, typed)).map((byte) => byte === 0 && (lflag & ICANON) !== 0 ? characters[VEOF] : byte)
+  } catch {
+    return undefined // Nothing was, or this terminal is not the one this process belongs to.
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor)
+  }
+}
 if (options.terminal !== undefined) process.stdout.on('resize', () => {
   if (kernel !== undefined) module.terminalOf(kernel)?.resize({ columns: process.stdout.columns, rows: process.stdout.rows })
 })
+/** What this process has at its descriptors 0, 1 and 2, as preview1's filetypes: a file, a device, or neither. */
+function standardTypes () {
+  return [0, 1, 2].map((fd) => {
+    try {
+      const about = fstatSync(fd)
+      // The input reaches the program as a stream, which cannot seek: a redirected file said to be one fails every program
+      // that seeks in a file, as Java does before it reads.
+      if (about.isFile()) return fd === 0 ? undefined : 4
+      return about.isCharacterDevice() ? 2 : undefined
+    } catch { return undefined }
+  })
+}
+
+/** The program's bytes. A path that cannot be read ends here with the shell's words for it and its status. */
+function programBytes () {
+  try {
+    return new Uint8Array(readFileSync(file))
+  } catch (error) {
+    const why = { ENOENT: 'No such file or directory', EISDIR: 'Is a directory', EACCES: 'Permission denied' }[error.code]
+    if (why === undefined) throw error
+    process.stderr.write(`wasix-run: ${file}: ${why}\n`)
+    process.exit(error.code === 'ENOENT' ? 127 : 126)
+  }
+}
+
+const bytes = programBytes()
 let result
+const input = standardInput(module.InputQueue)
 try {
-  result = await module.runProgram(new Uint8Array(readFileSync(file)), {
+  result = await module.runProgram(bytes, {
+    quickDisk: true,
     // As a site numbers its programs: 1 is init's, and kill(-1) would be its group.
     pid: options.hostProcess ? process.pid : 2,
     parentPid: options.hostProcess ? process.ppid : process.pid,
     ...options,
     guestSource,
+    readFrom: file,
     onStart: (running) => {
       kernel = running
       if (three !== undefined) joined = joinStream(three, running.ipc)
       if (toldToEnd !== undefined) kernel.close()
+      if (modes === undefined) return
+      const { discipline } = module.terminalOf(running).tty
+      const [iflag, oflag, cflag, lflag, ...characters] = modes
+      const cc = new Uint8Array(discipline.modes.cc)
+      cc.set(characters.slice(0, cc.length))
+      const own = { ...discipline.modes, iflag, oflag, cflag, lflag, cc }
+      if (ahead !== undefined) {
+        const ECHO = 0o10
+        discipline.setModes({ ...own, lflag: lflag & ~ECHO })
+        input.push(ahead)
+      }
+      discipline.setModes(own)
     },
-    stdin: standardInput(module.InputQueue),
+    stdin: input,
+    ...(options.terminal === undefined ? { standardTypes: standardTypes() } : {}),
     stdout: write(process.stdout),
     stderr: write(process.stderr),
+    stalled: (report) => { process.stderr.write(report) },
     ...(process.env.ORIVON_WASIX_TRACE === '1' ? { trace: (line) => process.stderr.write(`${line}\n`) } : {}),
     ...(counts === undefined ? {} : { counted: (name) => { counts[name] = (counts[name] ?? 0) + 1 } })
   })
@@ -257,5 +372,6 @@ three?.destroy()
 if (!replaces || process.stdin.isTTY) process.stdin.destroy()
 if (result !== undefined) process.exitCode = result.signal === null ? result.code : 128 + result.signal
 if (toldToEnd !== undefined) process.exitCode = toldToEnd
+if (inTerminal) process.stdin.setRawMode(false)
 // Where it returns, this process ends by itself with the same status.
 replace(process.exitCode ?? 0)

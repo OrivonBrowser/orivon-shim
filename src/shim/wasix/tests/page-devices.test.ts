@@ -2,7 +2,7 @@
 // page is told back.
 
 import esbuild from 'esbuild'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { DeviceDescription, FromDevice, ToDevice } from '../kernel/input/protocol.js'
 import { fixture, type FixtureBuild } from './support/fixture.js'
 import { buildGuest } from './support/guest-bundle.mjs'
@@ -65,7 +65,8 @@ describe.each<FixtureBuild>(['exceptions', 'asyncify'])('an input device the pag
       ''
     ].join('\n'))
     expect(result.code).toBe(0)
-    expect(seen).toEqual(['open', 'rumble 49152 16384 500', 'play 0 1', 'play 0 2', 'play 0 0', 'close', 'open', 'close'])
+    // The last two were sent just before the program ended, over another port than its end is told on.
+    await vi.waitFor(() => { expect(seen).toEqual(['open', 'rumble 49152 16384 500', 'play 0 1', 'play 0 2', 'play 0 0', 'close', 'open', 'close']) })
     port2.close()
   })
 })

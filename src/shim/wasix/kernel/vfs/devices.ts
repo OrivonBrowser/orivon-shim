@@ -12,6 +12,8 @@ import { Positioned } from './positioned.js'
 /** The most random bytes one `getRandomValues` answers. */
 const RANDOM_CHUNK = 65536
 
+/** Debian's and Ubuntu's `tty`, the group `devpts` gives a new terminal. */
+const TTY_GROUP = 5
 /** Linux's major and minor numbers of the devices a program may ask about. */
 const NUMBERS: Readonly<Record<string, readonly [number, number]>> = {
   null: [1, 3], zero: [1, 5], full: [1, 7], random: [1, 8], urandom: [1, 9], tty: [5, 0], ptmx: [5, 2]
@@ -22,8 +24,9 @@ export function deviceStat (path: string): FullFilestat {
   const [major, minor] = NUMBERS[path.slice(path.lastIndexOf('/') + 1)] ?? [136, Number(path.slice(path.lastIndexOf('/') + 1)) || 0]
   return {
     dev: DEVICES_DEVICE, ino: inodeFor(path), filetype: Filetypes.CHARACTER_DEVICE, size: 0n, mtimNs: 0n,
-    // A pseudo terminal's end belongs to whoever opened it and is its user's alone to write.
-    mode: major === 136 ? 0o620 : 0o666, uid: major === 136 ? USER.uid : 0, rdev: BigInt((major << 8) | minor)
+    // A pseudo terminal's end belongs to whoever opened it and is in the group tty, which may write: a server that finds another
+    // owner or group gives it that one first, and gives up where it may not.
+    mode: major === 136 ? 0o620 : 0o666, uid: major === 136 ? USER.uid : 0, ...(major === 136 ? { gid: TTY_GROUP } : {}), rdev: BigInt((major << 8) | minor)
   }
 }
 
@@ -44,6 +47,9 @@ export class DeviceFile extends Positioned {
     super(flags, rightsBase)
     this.#name = name
   }
+
+  /** Whether epoll takes it, as Linux's `/dev/random` alone among these. */
+  get pollable (): boolean { return this.#name === 'random' }
 
   protected async fetch (_offset: number, max: number): Promise<Uint8Array> {
     if (this.#name === 'null') return new Uint8Array()

@@ -6,7 +6,7 @@ import { E, refuse } from '../errno.js'
 import type { Kernel, OpenFile } from '../types.js'
 import { vfsFor } from '../vfs/index.js'
 import { Positioned } from '../vfs/positioned.js'
-import { asyncOf, OWNER, signalOwner } from './sigio.js'
+import { asyncOf, OWNER, POLL, signalOwner } from './sigio.js'
 
 export const LEASE = { READ: 0, WRITE: 1, NONE: 2 } as const
 
@@ -25,7 +25,7 @@ function leasesOf (kernel: Kernel): Map<OpenFile, Lease> {
         if (holder === file || lease.path !== path || (lease.type === LEASE.READ && !written)) continue
         // What is left to the holder: a read lease where the newcomer only reads, none where it writes.
         lease.type = written ? LEASE.NONE : LEASE.READ
-        signalOwner(kernel, holder)
+        signalOwner(kernel, holder, undefined, POLL.MSG)
       }
     }
   }
@@ -36,7 +36,7 @@ export function leaseOf (kernel: Kernel, file: OpenFile): number {
   return leases.get(kernel)?.get(file)?.type ?? LEASE.NONE
 }
 
-export function setLease (kernel: Kernel, file: OpenFile, type: number, pid: number): void {
+export function setLease (kernel: Kernel, file: OpenFile, type: number, pid: number, fd: number): void {
   if (type !== LEASE.READ && type !== LEASE.WRITE && type !== LEASE.NONE) refuse(E.INVAL)
   const { events } = vfsFor(kernel)
   const path = events.pathOf(file)
@@ -52,5 +52,6 @@ export function setLease (kernel: Kernel, file: OpenFile, type: number, pid: num
   if (!all.has(file)) onReleased(file, () => { all.delete(file) })
   all.set(file, { type, path: path as string })
   const state = asyncOf(file)
+  state.fd = fd
   if (state.owner.id === 0) state.owner = { type: OWNER.PID, id: pid }
 }

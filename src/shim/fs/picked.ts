@@ -22,6 +22,7 @@ import { toFsError } from './errors.js'
 import { onWindows } from './host-system.js'
 import { renameWithOpenFiles } from './open-moves.js'
 import { followRename } from './open-paths.js'
+import { ownBytes } from './own-bytes.js'
 
 export interface PickedOps {
   readonly stat: (rel: string) => Promise<FileStat>
@@ -91,7 +92,7 @@ function directoryOps (handle: DirectoryHandle): PickedOps {
     },
     writeFile: async (rel, data) => {
       if (rel === '') rootIsDirectoryError('open')
-      await guarded(async () => { await handle.writeFile(rel, data) })
+      await guarded(async () => { await handle.writeFile(rel, ownBytes(data)) })
     },
     open: async (rel, flags) => {
       if (rel === '') { assertRootOpenAllowed(flags); return rootDirectoryHandle() }
@@ -234,8 +235,8 @@ export async function pickedRename (from: PickedTarget | undefined, to: PickedTa
     await renameWithOpenFiles(from.path, to.path, {
       rename: async (source, target) => { await folder.rename(inside(source), inside(target)) },
       rm: async (path) => { await folder.rm(inside(path)) },
-      exists: async (path) => await folder.stat(inside(path)).then(() => true, (error: unknown) => {
-        if ((error as { code?: unknown }).code === 'notFound') return false
+      stat: async (path) => await folder.stat(inside(path)).catch((error: unknown) => {
+        if ((error as { code?: unknown }).code === 'notFound') return undefined
         throw error
       })
     }, () => { followRename(from.path, to.path) })

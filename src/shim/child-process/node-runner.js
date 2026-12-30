@@ -27,6 +27,21 @@ function siteAddress (name, asked = name) {
 
 const load = (name) => import(/* @vite-ignore */ siteAddress(name))
 
+/** An ES module of the folder, by Node's own rules: what it imports is found from where it is. */
+async function loadFile (file) {
+  const native = (address) => import(/* @vite-ignore */ address)
+  const address = nodeRequire('url').pathToFileURL(file).href
+  // The loader of the app's files, which a `module` that is the engine's own has no need of.
+  await (nodeRequire('module')[Symbol.for('orivon.module.import')] ?? ((load, url) => load(url)))(native, address)
+}
+
+/** `--import`: a file of the folder, a package there, or else what the site serves. */
+async function preload (name) {
+  const file = /^(\.{0,2}\/|file:)/.test(name) ? name.startsWith('file:') ? nodeRequire('url').fileURLToPath(name) : path.resolve(proc.cwd(), name) : undefined
+  if (file !== undefined && (await fs.promises.stat(file).catch(() => undefined))?.isFile()) await loadFile(file)
+  else await load(name)
+}
+
 function compile (source, filename, loaded) {
   const require = nodeRequire('module').createRequire(filename)
   const module = { id: filename, filename, exports: {}, loaded: false, children: [], paths: [] }
@@ -59,10 +74,20 @@ async function runModule (source) {
   }
 }
 
+/** `-p`: a promise that is settled already shows what it holds, which nothing in the page can look up. */
+async function print (result) {
+  if (!(result instanceof Promise)) { console.log(result); return }
+  const waits = {}
+  const held = await Promise.race([result.then((value) => ({ value }), () => waits), Promise.resolve().then(() => {}).then(() => waits)])
+  if (held === waits) { console.log(result); return }
+  const text = nodeRequire('util').inspect(held.value)
+  console.log(text.includes('\n') || text.length > 60 ? `Promise {\n  ${text.replaceAll('\n', '\n  ')}\n}` : `Promise { ${text} }`)
+}
+
 async function runString (source) {
   if (spec.module) return await runModule(source)
   const result = evaluate(source)
-  if (spec.print) console.log(result)
+  if (spec.print) await print(result)
 }
 
 function readStdin () {
@@ -101,9 +126,9 @@ async function runFile (given) {
     return
   }
   const source = await fs.promises.readFile(file, 'utf8')
-  proc.argv[1] = file
+  proc.argv[1] = path.resolve(proc.cwd(), given)
   if (spec.check) { new Function(source.startsWith('#!') ? `//${source}` : source); return }
-  if (file.endsWith('.mjs') || (!file.endsWith('.cjs') && MODULE_SYNTAX.test(source))) { await runModule(source); return }
+  if (file.endsWith('.mjs') || (!file.endsWith('.cjs') && MODULE_SYNTAX.test(source))) { await loadFile(file); return }
   compile(source, file, true)()
 }
 
@@ -111,7 +136,7 @@ for (const name of spec.requires) {
   const require = nodeRequire('module').createRequire(`${proc.cwd()}/[require]`)
   require(name)
 }
-for (const name of spec.imports) await load(name)
+for (const name of spec.imports) await preload(name)
 
 if (spec.source !== undefined) await runString(spec.source)
 else if (spec.script !== undefined) await runFile(spec.script)

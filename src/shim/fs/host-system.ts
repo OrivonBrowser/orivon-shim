@@ -10,6 +10,15 @@ export function onWindows (): boolean {
   return /^win/i.test(platform())
 }
 
+/**
+ * Whether the disk may take `A` and `a` for one name, as Windows' do and macOS' as they come. By the system's name and not
+ * by trying: a file made to find out could be left behind, and on a disk of these systems that does tell them apart the
+ * same rule gives the same answers (name-lists.ts).
+ */
+export function mayFoldNames (): boolean {
+  return /^(?:win|mac)/i.test(platform())
+}
+
 /** macOS writes where it is told on a file opened to append, where Linux and Windows write at its end. */
 export function appendsWhereTold (): boolean {
   return /^mac/i.test(platform())

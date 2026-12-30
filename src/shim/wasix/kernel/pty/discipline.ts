@@ -1,7 +1,7 @@
 // Linux's `n_tty`: what typed bytes become before a program reads them. It edits lines (`ICANON`), echoes, sends the
 // terminal's signals and holds what is waiting to be read. The page's terminal and every pseudo terminal have one.
 
-import { CC, IFLAG, LFLAG, copyTermios, defaultTermios, type Termios } from './termios.js'
+import { CFLAG, CC, IFLAG, LFLAG, copyTermios, defaultTermios, type Termios } from './termios.js'
 import { Output } from './output.js'
 
 export const SIG = { INT: 2, QUIT: 3, TSTP: 20 } as const
@@ -83,6 +83,12 @@ export class LineDiscipline {
     const is = (index: number): boolean => byte === cc[index] && byte !== 0
     if (this.#literal) {
       this.#literal = false
+      // A newline taken as it is shows as the control character it is, where control characters are shown.
+      const both = LFLAG.ECHO | LFLAG.ECHOCTL
+      if (byte === NEWLINE && (lflag & both) === both) {
+        echo.push(0x5e, 0x4a)
+        return this.#add(byte, echo, false)
+      }
       return this.#add(byte, echo)
     }
     if ((iflag & IFLAG.IXON) !== 0) {
@@ -144,12 +150,12 @@ export class LineDiscipline {
     return this.#add(byte, echo)
   }
 
-  #add (byte: number, echo: number[]): boolean {
+  #add (byte: number, echo: number[], shown = true): boolean {
     if (this.canonical) {
       if (this.#line.length >= LINE_MOST) return false
       if (this.#line.length === 0) this.#start = this.output.column
     } else if (this.full) return false
-    if ((this.modes.lflag & LFLAG.ECHO) !== 0) this.#show(byte, echo)
+    if (shown && (this.modes.lflag & LFLAG.ECHO) !== 0) this.#show(byte, echo)
     if (this.canonical) { this.#line.push(byte); return false }
     this.#push(new Uint8Array([byte]))
     return true
@@ -268,6 +274,8 @@ export class LineDiscipline {
   setModes (modes: Termios): void {
     const wasCanonical = this.canonical
     this.modes = copyTermios(modes)
+    // Linux's pseudo terminals carry eight bits without parity, whatever is asked: a program sees that it was not taken.
+    this.modes.cflag = (this.modes.cflag & ~(CFLAG.CSIZE | CFLAG.PARENB)) | CFLAG.CS8 | CFLAG.CREAD
     // An end of file typed ahead is a NUL byte once lines are off, as on Linux.
     if (wasCanonical && !this.canonical) {
       for (const [index, chunk] of this.#queue.entries()) if (chunk === undefined) this.#queue[index] = new Uint8Array(1)

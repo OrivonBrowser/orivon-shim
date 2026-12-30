@@ -20,9 +20,10 @@ function thread (): { table: WebAssembly.Table, guest: Guest, call: (name: strin
     channel: { flags: 0 },
     rest: { left: () => {} },
     memory: { bytes: (at: number, length: number) => new Uint8Array(buffer, at, length) },
-    left: false
+    left: false,
+    level: () => {}
   } as unknown as Guest
-  closureRecordOf(guest).start([{ op: 'slots', count: 40 }] as unknown as LinkEntry[])
+  closureRecordOf(guest).start([{ op: 'slots', base: 10, count: 40 }] as unknown as LinkEntry[])
   const functions = codeFunctions(guest) as Record<string, (...args: number[]) => number>
   new Uint8Array(buffer).set(writes(45))
   return { table, guest, call: (name, ...args) => functions[name]!(...args) }

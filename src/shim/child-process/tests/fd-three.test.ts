@@ -71,7 +71,7 @@ function counted (length: number): Buffer {
   return bytes
 }
 
-/** The child's Worker closes itself, and the page ends it a second later (../../worker/end-later.ts). */
+/** The child's Worker closes itself, and the page ends one that does not (../../worker/end-later.ts). */
 const noneLeft = async (): Promise<void> => { await vi.waitFor(() => { expect(state.live).toBe(0) }, 10_000) }
 
 async function closed (child: ChildProcess): Promise<[number | null, string | null]> {

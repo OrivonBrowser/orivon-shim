@@ -176,6 +176,18 @@ describe('a file a program reads and writes', () => {
     expect(await readFile(join(root, 'db'), 'utf8')).toBe('012a')
   })
 
+  it.each([['the open file that reads', true], ['another one', false]])('has what is added at its end there, and not at its beginning: by %s', async (_, same) => {
+    const { root } = await start()
+    await writeFile(join(root, 'log'), 'begun:')
+    const file = await open('/log', 0, READ | WRITE, same ? Fdflags.APPEND : 0)
+    const adding = same ? file : await open('/log', 0, WRITE, Fdflags.APPEND)
+    expect(text(await file.readAt(0, 6))).toBe('begun:')
+    await adding.write(noCall, bytes('one,'))
+    await adding.write(noCall, bytes('two'))
+    expect(text(await file.readAt(0, 100))).toBe('begun:one,two')
+    expect(await readFile(join(root, 'log'), 'utf8')).toBe('begun:one,two')
+  })
+
   it('is asked of the store again once something came from outside', async () => {
     const { root } = await start()
     await writeFile(join(root, 'db'), 'old')

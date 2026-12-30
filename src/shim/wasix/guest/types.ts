@@ -7,6 +7,8 @@ import type { GuestMemory } from '../../wasi/memory.js'
 import type { AnyCallName, GuestOnlyName } from '../abi.js'
 import type { GuestChannel } from '../channel.js'
 import type { Entry, Run } from '../messages.js'
+import type { Session } from './dynamic/session.js'
+import type { LibraryEntry } from './dynamic/log.js'
 import type { ScalarKind } from './wasm-writer.js'
 
 export type ImportFunction = (...args: never[]) => unknown
@@ -37,7 +39,12 @@ export interface Guest {
    */
   call (name: AnyCallName, ...args: ReadonlyArray<number | bigint>): number
   /** Attends to the flags without a call: after a futex wait, and before a wait begins. */
-  attend (): void
+  attend (deliver?: (guest: Guest, signals: readonly number[]) => void): void
+  /**
+   * Repeats what other threads did to the function table and the libraries, and nothing else: no handler runs. Before a slot is taken
+   * to hold nothing, as the thread that filled it waited for nobody.
+   */
+  level (): void
   /**
    * Leaves the program for good, past any handler of its own: a WebAssembly trap, because a program's `catch_all` catches a
    * JavaScript exception thrown through it and never a trap.
@@ -45,6 +52,8 @@ export interface Guest {
   end (): never
   /** Set by the part that answers it; called by `attend`. */
   onSignals: (signals: readonly number[]) => void
+  /** Whether a call goes on that a handler interrupted, by what the C library counted before it (HandlerFrame.goesOn). */
+  goesOn?: (before: number | null) => boolean
   /** Set by the part that runs signal handlers: the signal that ends the program when it now exits with `code`. */
   endedBy?: (code: number) => number | undefined
   onLibraries: () => void
@@ -59,6 +68,8 @@ export interface Guest {
   cppTag?: object
   /** Called after each module of such a program is instantiated, before its constructors run. */
   onPlaced?: () => void
+  /** The modules placed so far, the program among them, and those it made itself (local/code.ts). */
+  modules?: number
   /** With `stackPointer`: the lowest byte of the first thread's stack. */
   stackLow?: number
   /** Above zero while a library's constructors run, called by the host. */
@@ -67,8 +78,16 @@ export interface Guest {
   onClosure?: (slot: number, closure: ClosureDescription) => void
   /** Another thread freed a closure slot: the thread that reserved it may hand it out again. */
   onClosureFree?: (slot: number) => void
+  /** Readies a program linked statically to open libraries; undefined where it is not linked for it (local/static-libraries.ts). */
+  libraries?: () => Session | undefined
+  /** Repeats what another thread did to the libraries of a program linked statically (local/static-libraries.ts). */
+  onLibrary?: (entry: LibraryEntry) => void
   /** Records a closure this thread prepared, for every other thread; the types are read from the program's memory. */
   publishClosure?: (slot: number, backing: number, environment: number, argumentsAt: number, argumentCount: number, resultsAt: number, resultCount: number) => number
+  /** Says that this thread gives up closure slots it reserved; answers how long the record is with that. */
+  publishClear?: (slots: readonly number[]) => number
+  /** Another thread gave up closure slots. */
+  onClosuresClear?: (slots: readonly number[]) => void
   /** Records that this thread freed a slot it did not reserve, for the one that did. */
   publishClosureFree?: (slot: number) => number
   /**

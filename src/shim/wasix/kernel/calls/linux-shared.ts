@@ -21,7 +21,7 @@ import type { LinuxCalls, LinuxHandler } from './linux.js'
 
 const PROT_WRITE = 2
 const MAP_ANON = 0x20
-const MADV = { DONTFORK: 10, DOFORK: 11 } as const
+const MADV = { DONTNEED: 4, REMOVE: 9, DONTFORK: 10, DOFORK: 11 } as const
 const IPC = { RMID: 0, SET: 1, STAT: 2, SHM_STAT: 13, SHM_STAT_ANY: 15, LOCK: 11, UNLOCK: 12, INFO: 3, SHM_INFO: 14, IPC_64: 0x100 } as const
 const SHM = { RDONLY: 0o10000, RND: 0o20000 } as const
 const SHMID_BYTES = 88
@@ -115,6 +115,8 @@ async function map (call: Call, fd: number, length: number, offset: number, flag
   const write = (prot & PROT_WRITE) !== 0
   if (!file.readable || (write && !file.writable)) return -E.ACCES
   if (write && file.writeSealed) return -E.PERM
+  // It has that part in its own memory, at a fixed address of its choice: one that is stored in cannot be here as well.
+  if (ownerOf(call.process).followed?.shows(file.node, offset, pagesOf(length) * PAGE, write) === true) return -E.NOMEM
   return await fileRegion(mappings, file.node, file, offset + pagesOf(length) * PAGE, write, (region) => {
     // The program ended while the file loaded: its mappings have gone already.
     if (call.thread.ended || call.process.status !== undefined) {
@@ -165,6 +167,12 @@ const letGoOfMemfd = (call: Call, at: bigint, length: bigint, mode: bigint): num
   return behind.length === 0 ? 0 : caughtUp(call, behind).then(() => 0)
 }
 
+/**
+ * Whether an address the library names as the arena's is the program's own: a program without the arena has its own memory there, once it has grown past 3 GiB,
+ * and the library, which tells the two apart by the address alone, knows it as its own when it hands it out and no more when it is asked about it.
+ */
+const isOwn = (call: Call): boolean => !usesArena(call.process.program)
+
 export const linuxShared: LinuxCalls = {
   99: (call, list, size) => {
     // `struct robust_list_head` is three words.
@@ -202,11 +210,18 @@ export const linuxShared: LinuxCalls = {
     const writing = mappingsFor(call.kernel).unmap(call.process, address(at), address(length))
     return writing === undefined ? 0 : writing.then(() => 0)
   },
-  10022: async (call, at, length) => await sync(call, address(at), address(length)),
-  10023: (call, at, from, to, flags) => mappingsFor(call.kernel).remap(call.process, address(at), address(from), address(to), (int(flags) & 1) !== 0),
+  10022: async (call, at, length) => isOwn(call) ? 0 : await sync(call, address(at), address(length)),
+  10023: (call, at, from, to, flags) => isOwn(call)
+    ? address(to) <= address(from) ? address(at) : -E.NOMEM
+    : mappingsFor(call.kernel).remap(call.process, address(at), address(from), address(to), (int(flags) & 1) !== 0),
   10024: (call, at, length, advice) => {
     const start = address(at)
     if (!inArena(start)) return -E.INVAL
+    if (isOwn(call)) {
+      // Dropped pages read as zero, which an engine counts on for the pages it hands out again.
+      if (int(advice) === MADV.DONTNEED || int(advice) === MADV.REMOVE) call.memory.bytes(start, address(length)).fill(0)
+      return 0
+    }
     const mappings = mappingsFor(call.kernel)
     const found = mappings.covering(call.process, start, address(length))
     if (int(advice) === MADV.DONTFORK || int(advice) === MADV.DOFORK) {

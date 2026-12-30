@@ -25,6 +25,8 @@ let threads: Array<{ end: () => Promise<void> }>
 let stall: (() => void) | undefined
 /** Set by a test: how many of the next folders in the lock's folder Windows refuses to make, while one of that name is still going. */
 let inUse = 0
+/** What a call that meets such a file is told. */
+let refusal = { code: 'denied', platformCode: 'EPERM' }
 
 beforeAll(async () => {
   const built = await esbuild.build({
@@ -38,7 +40,7 @@ beforeAll(async () => {
   writeFileSync(entry, built.outputFiles[0]?.text ?? '')
 })
 afterAll(() => { rmSync(scratch, { recursive: true, force: true }) })
-beforeEach(async () => { disk = await createRealDiskFs(); threads = []; stall = undefined; inUse = 0 })
+beforeEach(async () => { disk = await createRealDiskFs(); threads = []; stall = undefined; inUse = 0; refusal = { code: 'denied', platformCode: 'EPERM' } })
 afterEach(async () => { for (const thread of threads) await thread.end(); await disk.cleanup() })
 
 /** The disk, with a database write that can be made to hang: where a test stops a thread in mid-commit. */
@@ -61,7 +63,7 @@ function stalling (orivon: Orivon): Orivon {
     }
   }
   const mkdir: Orivon['fs']['mkdir'] = async (path, options) => {
-    if (path.includes('.lock/') && inUse-- > 0) throw Object.assign(new Error('the filesystem operation failed'), { name: 'OrivonError', code: 'internal', platformCode: 'EPERM' })
+    if (path.includes('.lock/') && inUse-- > 0) throw Object.assign(new Error('the filesystem operation failed'), { name: 'OrivonError', ...refusal })
     await orivon.fs.mkdir(path, options)
   }
   return { ...orivon, fs: { ...orivon.fs, open, mkdir } }
@@ -144,17 +146,32 @@ describe('two threads on one database file', () => {
     expect(await b.run('all', COUNT)).toEqual([{ n: 2 }])
   })
 
-  it('a file of the lock that is in use for a moment makes the lock busy, and timeout waits it out', async () => {
+  it('a file of the lock that is in use for a moment is asked for again, and one that stays so makes the lock busy', async () => {
     const [, b] = await seeded()
-    inUse = 1
+    inUse = Infinity
     expect(await b.run('exec', 'begin immediate')).toEqual(busy)
-    expect(inUse).toBeLessThan(1)
+    inUse = 3
     expect(await b.run('exec', 'begin immediate; rollback')).toBeUndefined()
+    expect(inUse).toBeLessThan(1)
     await b.run('close')
     await b.run('open', DB, { timeout: 5000 })
-    inUse = 3
+    // More tries than one call makes: `timeout` goes on where they end.
+    inUse = 12
     expect(await b.run('exec', 'insert into t (body) values (2)')).toBeUndefined()
     expect(await b.run('all', COUNT)).toEqual([{ n: 2 }])
+  })
+
+  it('a call for the lock that the host did not carry out in time makes the lock busy too, and what fails for good says why', async () => {
+    const [, b] = await seeded()
+    refusal = { code: 'timeout', platformCode: 'ETIMEDOUT' }
+    inUse = Infinity
+    expect(await b.run('exec', 'begin immediate')).toEqual(busy)
+    refusal = { code: 'limit', platformCode: 'ENOSPC' }
+    expect(await b.run('exec', 'begin immediate')).toMatchObject({ errcode: 13 })
+    refusal = { code: 'internal', platformCode: 'EIO' }
+    expect(await b.run('exec', 'begin immediate')).toMatchObject({ message: 'disk I/O error', errcode: 3850 })
+    inUse = 0
+    expect(await b.run('exec', 'begin immediate; rollback')).toBeUndefined()
   })
 
   it('a commit is busy while another thread reads, and timeout waits it out', async () => {

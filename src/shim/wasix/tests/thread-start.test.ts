@@ -5,13 +5,15 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { jspiWebAssembly as wasm } from '../../wasi/tests/support/jspi.js'
 import { GuestMemory } from '../../wasi/memory.js'
 import { placedFunctions } from '../casts-table.js'
+import { Flag, createChannel, KernelChannel } from '../channel.js'
+import { runGuest } from '../guest/enter.js'
 import { signaturesOf } from '../guest/local/functions.js'
 import { isScalar, makeProbe, type Signature, signatureKey } from '../guest/trampoline.js'
 import type { Guest } from '../guest/types.js'
 import { LIMITS } from '../kernel/limits.js'
 import { compileRunnable } from '../kernel/programs/prepare.js'
 import { WorkerPool } from '../kernel/workers.js'
-import type { GuestWorker } from '../messages.js'
+import type { FromGuest, GuestWorker, RunMessage } from '../messages.js'
 import { infoForThread, infoOfThread, type ModuleInfo, readModuleInfo } from '../module-info.js'
 import { fixture } from './support/fixture.js'
 import { enableEngineFeatures } from './support/run-program.js'
@@ -82,7 +84,7 @@ describe('the type of a function in the table', () => {
     const view = new GuestMemory()
     view.bind(memory)
     const counting = { ...wasm, Module: class { constructor (bytes: BufferSource) { compiled++; return new wasm.Module(bytes) } }, Instance: wasm.Instance }
-    const guest = { wasm: counting, memory: view, table, run: { memory, libraries: [], info }, instance: { exports: {} } } as unknown as Guest
+    const guest = { wasm: counting, level: () => {}, memory: view, table, run: { memory, libraries: [], info }, instance: { exports: {} } } as unknown as Guest
     return { guest, compiled: () => compiled }
   }
 
@@ -125,10 +127,17 @@ describe('what a thread is sent of its program', () => {
     expect(sent.functions).toEqual([])
   })
 
-  it('is all of it for one that loads libraries', () => {
+  it('is all of it for one that loads libraries, its names as bytes the threads share', () => {
     const info = { ...readModuleInfo(fixture('thread-side')), dynamic: {} } as unknown as ModuleInfo
-    expect(infoForThread(info)).toBe(info)
-    expect(infoOfThread(info)).toBe(info)
+    const sent = infoForThread(info)
+    expect(infoForThread(info)).toBe(sent)
+    expect(sent.listed).toBeInstanceOf(SharedArrayBuffer)
+    expect([sent.exports, sent.functions]).toEqual([[], []])
+    const got = infoOfThread(structuredClone(sent))
+    expect(got.exports).toEqual(info.exports)
+    expect(got.functions).toEqual(info.functions)
+    expect(got.types).toEqual(info.types)
+    expect(got.imports).toEqual(info.imports)
   })
 })
 
@@ -203,4 +212,24 @@ describe('the Workers that wait for a thread', () => {
     for (const worker of workers) held.give(worker)
     expect(alive()).toBe(LIMITS.idleWorkers)
   })
+})
+
+it('makes no instance where its program was over before it began, and says so', async () => {
+  const { module, info } = await compileRunnable(fixture('thread-side'), wasm, false, true)
+  const limits = info.imports.flatMap((entry) => entry.kind === 'memory' ? [entry.limits] : [])[0]
+  const memory = new wasm.Memory({ initial: limits?.minimum ?? 1, maximum: limits?.maximum ?? 65536, shared: true })
+  const channel = createChannel()
+  const kernel = new KernelChannel(channel)
+  kernel.raiseFlag(Flag.END)
+  const words = (count: number): SharedArrayBuffer => new SharedArrayBuffer(count * 8)
+  const message: RunMessage = {
+    type: 'run', module, info: infoForThread(info), memory, channel, pid: 1, tid: 2, entry: { kind: 'main' }, libraries: [], record: [], clockOffsets: words(4), cpuTimes: words(4096), cpuSlot: 0
+  }
+  const said: FromGuest[] = []
+  const made: WebAssembly.Module[] = []
+  const Instance = function (of: WebAssembly.Module, imports: WebAssembly.Imports): WebAssembly.Instance { made.push(of); return new wasm.Instance(of, imports) }
+  await runGuest(message, (one) => { said.push(one) }, { ...wasm, Module: wasm.Module, Memory: wasm.Memory, Instance } as unknown as typeof WebAssembly)
+  expect(said).toEqual([{ type: 'idle', unused: true }])
+  expect(made).not.toContain(module)
+  expect(kernel.bell).toBe(0)
 })

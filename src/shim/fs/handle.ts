@@ -60,6 +60,7 @@ import { closeBlockingSide, handleOverBlocking, openBlockingSide, openFiles, rea
 import { toFsError, type FsCall } from './errors.js'
 import { extraPipe, pipeSides, standardSides } from './std-descriptors.js'
 import { pickedOpen, pickedReopen, pickedTarget, READ_CHUNK } from './picked.js'
+import { ownBytes } from './own-bytes.js'
 import { progress } from './progress.js'
 import { isPicked, openTarget } from './sync-target.js'
 import { systemHandle } from './system-bin.js'
@@ -428,7 +429,7 @@ export class NodeFileHandle extends EventEmitter {
       if (ArrayBuffer.isView(request.given) && request.given.byteLength === 0) return { __proto__: null, bytesWritten: 0, buffer: request.given }
       if (this.isRoot) rootWriteError()
       const { bytes } = request
-      const data = request.offset === 0 && request.length === bytes.length ? bytes : bytes.subarray(request.offset, request.offset + request.length)
+      const data = ownBytes(request.offset === 0 && request.length === bytes.length ? bytes : bytes.subarray(request.offset, request.offset + request.length))
       let large = false
       const bytesWritten = await guarded(async () => await this.cursor.run(request.position, async (at) => {
         const written = seeksEnd(this.file)
@@ -1161,7 +1162,7 @@ export class SyncNodeFileHandle {
 
   write (buffer: Uint8Array, offset = 0, length: number = buffer.length - offset, position: number | null = null): NodeFsWriteResult {
     if (this.isRoot) rootWriteError()
-    const data = offset === 0 && length === buffer.length ? buffer : buffer.subarray(offset, offset + length)
+    const data = ownBytes(offset === 0 && length === buffer.length ? buffer : buffer.subarray(offset, offset + length))
     const bytesWritten = guardedSync(() => this.file.cursor.runSync(position, (at) => {
       const position = seeksEnd(this.file) ? this.handle.stat().size : at
       const written = this.handle.write({ position, data })

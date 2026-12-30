@@ -26,7 +26,7 @@ async function held (): Promise<{ call: TestCall, root: string, fd: number, chdi
   await mkdir(join(made.root, 'd', 'sub'), { recursive: true })
   const kernel = { ...testKernel(), options: { fs: made.orivon.fs } } as unknown as Kernel
   const call = testCall(kernel)
-  Object.assign(call.process, { fds: call.fds })
+  Object.assign(call.process, { fds: call.fds, env: [] })
   const fd = call.fds.add(vfsFor(kernel).openDirectory('/d'))
   const chdir = async (path: string): Promise<unknown> => {
     const bytes = new TextEncoder().encode(path)

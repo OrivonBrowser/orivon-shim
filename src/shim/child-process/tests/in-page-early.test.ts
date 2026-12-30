@@ -11,8 +11,8 @@ import { RUNTIME_GLOBAL, type BootEnv, type EarlyFacts } from '../../../shim-ele
 import { type ChildProcess, spawn } from '../index.js'
 import { DATA, data, extra, live, newKernel, ORIGIN, openPage, PROGRAM, program, removeSite, served, setUpSite, sha256, spawns } from './support/program-site.js'
 
-vi.mock('../../worker/launch.js', async (original) => ({
-  ...await original<typeof import('../../worker/launch.js')>(),
+vi.mock('../../worker/launch-wasix.js', async (original) => ({
+  ...await original<typeof import('../../worker/launch-wasix.js')>(),
   loadChildRuntime: () => undefined,
   createChildWorker: (await import('./support/program-site.js')).newKernel
 }))

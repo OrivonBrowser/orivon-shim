@@ -10,11 +10,13 @@ export interface FullFilestat extends Filestat {
   readonly btimNs?: bigint
   /** The permission bits, set-id and sticky included; the usual ones for its type where not given. */
   readonly mode?: number
-  /** 0 for what root owns; the program's user where not given. */
+  /** 0 for what root owns, the files the site serves among them; the program's user where not given. */
   readonly uid?: number
+  /** The group, where it is not the owner's. */
+  readonly gid?: number
   readonly rdev?: bigint
-  /** A file the site serves: nothing changes it. */
-  readonly readOnly?: true
+  /** The bytes, of a file the kernel holds whole: the same array each time, so what was compiled from it is found again. */
+  readonly whole?: () => Uint8Array
 }
 
 export const Filetypes = { CHARACTER_DEVICE: 2, DIRECTORY: 3, REGULAR_FILE: 4, SOCKET: 6, SYMBOLIC_LINK: 7 } as const

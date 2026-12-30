@@ -30,8 +30,6 @@ export type Place =
   | { readonly kind: 'memory', readonly mount: string, readonly key: string }
   /** A file, folder or link of `/proc` or `/sys` (made/). */
   | { readonly kind: 'made' }
-  /** `/proc/self/exe`. */
-  | { readonly kind: 'exe' }
   /** `/dev/ptmx` (no number) and `/dev/pts/N`. */
   | { readonly kind: 'pty', readonly number?: number }
   /** `/dev/mqueue` (`name` empty) and the message queues in it. */
@@ -69,7 +67,6 @@ export function placeOf (path: string): Place {
   if (path.startsWith(`${ABOVE_ROOT}/`)) return { kind: 'none' }
   const descriptor = /^\/(?:dev|proc\/self)\/fd\/(\d{1,6})$/.exec(path)
   if (descriptor !== null) return { kind: 'descriptor', fd: Number(descriptor[1]) }
-  if (path === '/proc/self/exe') return { kind: 'exe' }
   const mount = MEMORY_MOUNTS.find((at) => path === at || path.startsWith(`${at}/`))
   if (mount !== undefined) return { kind: 'memory', mount, key: path.slice(mount.length + 1) }
   const queue = /^\/dev\/mqueue(?:\/([^/]+))?$/.exec(path)

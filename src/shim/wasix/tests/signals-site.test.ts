@@ -2,8 +2,9 @@
 // child ends only when the program does. SIGKILL goes to its kernel, and the Worker is terminated if it does not
 // answer; any signal to a child that takes none ends it now.
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChildProcess } from '../../child-process/child.js'
+import { KILLED_WORKER_MS } from '../../worker/end-later.js'
 import type { FromWorker, ToWorker, WorkerLike } from '../../worker/protocol.js'
 
 function child (takesSignals: boolean): { child: ChildProcess, sent: ToWorker[], say: (message: FromWorker) => void, terminated: () => boolean } {
@@ -23,6 +24,8 @@ function child (takesSignals: boolean): { child: ChildProcess, sent: ToWorker[],
 }
 
 const exitOf = async (made: ChildProcess): Promise<unknown> => await new Promise((resolve) => made.once('exit', (code, signal) => resolve([code, signal])))
+
+afterEach(() => { vi.useRealTimers() })
 
 describe('kill on a child that takes signals', () => {
   it('sends the signal, and the child ends when the program does', async () => {
@@ -50,14 +53,18 @@ describe('kill on a child that takes signals', () => {
     expect(await exit).toEqual([null, 'SIGKILL'])
   })
 
-  it('terminates a Worker that does not answer SIGKILL within a second', async () => {
+  it('ends a child whose Worker does not answer SIGKILL within a second, and terminates that Worker once its threads had their time to go', async () => {
+    vi.useFakeTimers()
     const made = child(true)
-    const exit = exitOf(made.child)
-    const started = Date.now()
+    let ended: unknown
+    void exitOf(made.child).then((status) => { ended = status })
     made.child.kill('SIGKILL')
-    expect(await exit).toEqual([null, 'SIGKILL'])
+    await vi.advanceTimersByTimeAsync(900)
+    expect(ended).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(200)
+    expect([ended, made.terminated()]).toEqual([[null, 'SIGKILL'], false])
+    await vi.advanceTimersByTimeAsync(KILLED_WORKER_MS)
     expect(made.terminated()).toBe(true)
-    expect(Date.now() - started).toBeGreaterThanOrEqual(900)
   })
 
   it('refuses a name or a number that is no signal', () => {

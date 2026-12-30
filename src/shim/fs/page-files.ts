@@ -6,11 +6,13 @@
 // microtask and before every other call that could see it. README.md, "Descriptors on the page".
 
 import type { FileHandle } from '../../contracts/handles.js'
-import { onPageHiding, PAGE_CAP, askAgent, noteLarge, postAgent, readyAgent, startSyncAgent, writeLarge } from './sync-agent.js'
+import { onPageHiding, PAGE_CAP, askAgent, noteLarge, postAgent, readyAgent, spin, startSyncAgent, writeLarge } from './sync-agent.js'
 import { heldBytes } from './held-writes.js'
+import { whileHeldSync } from './while-held.js'
 import { callDeadline, refuseLate } from '../worker/call-deadline.js'
 import type { SyncFileHandleWire, SyncOrivonFs } from './sync-orivon.js'
 import { pageHooks } from './page-hooks.js'
+import { diskPathNow } from './disk-names.js'
 import { isRootPath } from './root-path.js'
 import { OrivonFsUnsupportedError } from './unsupported.js'
 
@@ -59,6 +61,12 @@ interface OpenPageFile {
 }
 
 let channel: SyncOrivonFs
+/** `twin`, whose looks at a file wait while somebody else has it: here, since a failure a descriptor holds is thrown once, and a caller that asks again would lose it. */
+const patient = (twin: SyncOrivonFs): SyncOrivonFs => ({
+  ...twin,
+  stat: (path) => whileHeldSync(() => twin.stat(path), spin),
+  readFile: (path) => whileHeldSync(() => twin.readFile(path), spin)
+})
 const registry = new Map<string, Shared>()
 const byId = new Map<number, OpenPageFile>()
 /** The descriptors with a message the helper has not acknowledged. */
@@ -250,7 +258,7 @@ function recover (): void {
 function hold (file: OpenPageFile): void {
   const helper = readyAgent()
   if (helper === undefined || file.holder === helper || file.shared.dir) return
-  postAgent({ op: 'open', id: file.id, path: file.shared.path, flags: reopen(file.flags) })
+  postAgent({ op: 'open', id: file.id, path: diskPathNow(file.shared.path), flags: reopen(file.flags) })
   file.holder = helper
   unacked.add(file)
 }
@@ -608,7 +616,7 @@ function descriptor (shared: Shared, flags: string): OpenPageFile {
 
 /** `open` of `path` for a blocked page: the checks and the empty file by path, then the helper's handle. */
 export function openPageFile (twin: SyncOrivonFs, path: string, flags: string): PageFileWire {
-  channel = twin
+  channel = patient(twin)
   pageHooks.settle(path)
   const stat = statOf(path)
   if (stat?.isDirectory === true) {
@@ -642,7 +650,7 @@ export function openPageFile (twin: SyncOrivonFs, path: string, flags: string): 
   if (made) {
     file.holder = helper
     try {
-      askAgent(channel, { op: 'open', id: file.id, path, flags }, 0)
+      askAgent(channel, { op: 'open', id: file.id, path: diskPathNow(path), flags }, 0)
     } catch (error) {
       file.holder = undefined
       closeFile(file)
@@ -657,7 +665,7 @@ export function openPageFile (twin: SyncOrivonFs, path: string, flags: string): 
  * so an open no synchronous call follows costs the page nothing.
  */
 export function attachPageFile (twin: SyncOrivonFs, path: string, flags: string): PageFileWire {
-  channel = twin
+  channel = patient(twin)
   const shared = registry.get(path) ?? sharedOf(path, false)
   if (shared.files.size > 0) invalidate(shared)
   return wireOf(descriptor(shared, flags))

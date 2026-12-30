@@ -40,10 +40,11 @@ function refused (run) {
 
 export const SCENARIOS = {
   async argv0 ({ spawn }, program) {
-    return [
-      (await done(watched(spawn(program, ['argv0'], { argv0: 'by another name' })))).stdout,
-      spawn(program, ['argv0'], { argv0: 'x' }).spawnargs
-    ]
+    const { stdout } = await done(watched(spawn(program, ['argv0'], { argv0: 'by another name' })))
+    // Waited for too: a child still starting when the scenario ends would start in a page already taken away.
+    const second = spawn(program, ['argv0'], { argv0: 'x' })
+    await done(watched(second))
+    return [stdout, second.spawnargs]
   },
 
   async pipes ({ spawn }, program) {

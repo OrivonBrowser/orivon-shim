@@ -44,14 +44,15 @@ function makeRoom (guest: Guest): void {
 /**
  * Answers the signal the program ends by after `error`, having run its handler. An `unreachable` is `abort` for most
  * compiled code, so it ends by SIGABRT unless the program handles SIGILL. Answers undefined when the handler left by a
- * jump the program goes on from.
+ * jump the program goes on from. `tell` hears of a trap a handler is about to have.
  */
-export function crashed (guest: Guest, error: unknown): number | undefined {
+export function crashed (guest: Guest, error: unknown, tell: (fault: { readonly message: string, readonly stack: string }) => void): number | undefined {
   const words = String((error as Partial<Error>)?.message ?? '')
   const signal = FAULTS.find(([fault]) => words.includes(fault))?.[1]
   const handler = guest.instance?.exports.__orivon_crash
   let ran = false
   if (typeof handler === 'function') {
+    tell({ message: words, stack: String((error as Partial<Error>)?.stack ?? '') })
     try {
       makeRoom(guest)
       ran = (handler as (signal: number) => number)(signal ?? SIGILL) === 1

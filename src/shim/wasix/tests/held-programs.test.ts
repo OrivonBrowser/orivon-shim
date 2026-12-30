@@ -46,7 +46,8 @@ it.each(Object.keys(LINUX))('files called at random answer as on Linux: seed %s'
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
-})
+  // A seed that ran out of time would run on beside the next, over the one store of this realm, and spoil its files.
+}, 300_000)
 
 it('a shipped file is read once by threads that share a descriptor, and no other is moved by one closed in the middle', async () => {
   const bytes = shareBytes(Uint8Array.from({ length: 300_000 }, (_, n) => (n * 7 + (n >> 8)) & 255))

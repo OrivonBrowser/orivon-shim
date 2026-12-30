@@ -7,7 +7,7 @@ import { resolve } from 'path/posix'
 import fsp from '../fs/promises.js'
 import { loadEngine, type CommandContext, type Engine, type ShellResult } from './engine.js'
 import type { Bash, ShellCommand, ShellNode } from './engine.generated.mjs'
-import { dashEcho, nice, nohup } from './builtins.js'
+import { bytewise, dashEcho, nice, nohup } from './builtins.js'
 import { env } from './env.js'
 import { shellFiles, type Sourced } from './files.js'
 import { notFound, shellWords } from './messages.js'
@@ -125,7 +125,8 @@ class Session {
       return why === undefined ? { stdout: '', stderr: '', exitCode: 0 } : { stdout: '', stderr: `${request.spelled}: ${String(request.line)}: cannot create ${path}: ${why}\n`, exitCode: 1 }
     })
     for (const [name, found] of bundled) {
-      const own = fixed(name, found)
+      const plain = fixed(name, found)
+      const own = name === 'printf' || name === 'echo' ? { ...plain, execute: bytewise(plain.execute.bind(plain)) } : plain
       bundled.set(name, { ...own, execute: async (args, context) => refusal(name, args, request.spelled) ?? statusOf(name, await own.execute(args, context)) })
     }
     const sed = bundled.get('sed') as ShellCommand
@@ -213,7 +214,9 @@ class Session {
           else this.io.write(target, data)
         },
         readInput: fed === undefined ? this.io.readInput : async () => fed,
-        feedInput: fed === undefined ? this.io.feedInput : (sink) => { sink.write(fed); sink.end() }
+        feedInput: fed === undefined ? this.io.feedInput : (sink) => { sink.write(fed); sink.end() },
+        // What a shell of the line leaves is the line's, where it writes to the line's own output.
+        ...(to?.errors === undefined || this.io.leave === undefined ? {} : { leave: this.io.leave })
       },
       result: (exitCode) => ({ stdout: Buffer.concat(collected.stdout).toString('latin1'), stderr: Buffer.concat(collected.stderr).toString(), exitCode, stdoutKind: 'bytes' })
     }
@@ -222,6 +225,7 @@ class Session {
   /** `sh` and `bash`, as a command of the line. */
   async nested (name: string, args: string[], context: CommandContext, to?: Direct): Promise<ShellResult> {
     let start = shellStart(name, args, undefined) as ShellStart
+    let spelled = name
     const { io, result } = this.inner(context, to)
     const asked = invocationOf(name, args)
     let script = start.script
@@ -236,9 +240,11 @@ class Session {
         if (text === undefined) return result(await this.missing(name, args, context, io))
         script = `${asked.set}${positional(others)}${text.replace(/^#!.*/, '')}`
         start = { ...start, argv0: file }
+        // What a script gets wrong is said in its own name.
+        spelled = file
       }
     }
-    const line = { ...this.line, request: { ...this.line.request, shell: start.shell, spelled: name } }
+    const line = { ...this.line, request: { ...this.line.request, shell: start.shell, spelled } }
     return result(await interpret(line, io, { script, cwd: context.cwd, env: environment(context), argv0: start.argv0 }))
   }
 
@@ -325,6 +331,18 @@ class Session {
       let error: NodeJS.ErrnoException | undefined
       child.on('error', (failure: NodeJS.ErrnoException) => { error = failure })
       child.on('close', (code: number | null, signal: string | null) => { done({ code, signal, ...(error === undefined ? {} : { error }) }) })
+      const { leave } = this.io
+      if (direct === undefined || leave === undefined) return
+      // A program that leaves others running has ended for the shell, whose output they go on writing to.
+      child.on('exit', (code: number | null, signal: string | null) => {
+        if (!child.leaves) return
+        leave({ holds: true, done: new Promise((resolve) => { child.on('close', resolve) }), kill: (name) => { child.killGroup(name) } })
+        const drained = (): void => {
+          if ([child.stdout, child.stderr].some((stream) => stream !== null && stream.readableLength > 0)) setTimeout(drained)
+          else done({ code, signal })
+        }
+        setTimeout(drained)
+      })
     })
     signal.removeEventListener('abort', stop)
     if (ended.error !== undefined) return await this.cannotRun(name, args, context, ended.error, direct)
@@ -341,7 +359,7 @@ class Session {
     const { shell, spelled } = this.line.request
     let message: string
     let exitCode = 126
-    if (error.code === 'ENOENT') {
+    if (error.code === 'ENOENT' || error.code === 'EACCES') {
       // A file of the app's that is no WebAssembly program is a script for the shell.
       const path = name.includes('/') ? resolve(context.cwd, name) : undefined
       const script = path === undefined ? undefined : await fsp.stat(path).then((stats) => (stats as { isFile: () => boolean }).isFile(), () => false)
@@ -353,8 +371,11 @@ class Session {
         if (result.stderr !== '') this.io.write('stderr', Buffer.from(this.words(result.stderr)))
         return { stdout: '', stderr: '', exitCode: result.exitCode }
       }
-      message = notFound(shell, name, this.line.request.line, spelled)
-      exitCode = 127
+      if (error.code === 'EACCES') message = `${spelled}: ${String(this.line.request.line)}: ${name}: Permission denied\n`
+      else {
+        message = notFound(shell, name, this.line.request.line, spelled)
+        exitCode = 127
+      }
     } else message = `${spelled}: ${String(this.line.request.line)}: ${name}: ${error.code === 'ENOEXEC' ? 'Exec format error' : error.message}\n`
     if (direct?.errors === undefined) return { stdout: '', stderr: message, exitCode }
     this.io.write(direct.errors, Buffer.from(message))
@@ -505,7 +526,9 @@ async function interpret (line: Line, io: Io, run: Script): Promise<number> {
     const env = Object.fromEntries(Object.entries(variables).filter(([name]) => /^[A-Za-z_]\w*$/.test(name) && !KEPT.has(name)))
     status = await interpret(line, io, { script: `${STATUS} ${String(status)}\n${action}\n${STATUS} ${String(status)}`, cwd: variables.PWD ?? run.cwd, env, argv0: run.argv0, jobs: session.jobs })
   }
-  if (run.jobs === undefined) await session.jobs.drain()
+  if (run.jobs !== undefined) return status
+  if (io.leave === undefined || io.signal.aborted) await session.jobs.drain()
+  else session.jobs.leave(io.leave)
   return status
 }
 

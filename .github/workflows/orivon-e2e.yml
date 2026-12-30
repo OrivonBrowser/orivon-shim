@@ -9,6 +9,9 @@ name: Orivon e2e
 # the shim and every spec that proves a row of its app-behaviour catalogue. This commit is held to the bar its bump in
 # Orivon would be, and the set follows Orivon as it adds specs, without a list here. ci.yml runs the checks that need
 # no Orivon.
+#
+# A change here that needs one in Orivon is tested with it: .github/orivon-branch names a branch of orivon-mvp, which is
+# taken in place of main for as long as it exists. It is merged and deleted once this version is published.
 on:
   pull_request:
   push:
@@ -43,12 +46,25 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Pin the commit of Orivon's main
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: shim
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: Pin the commit of Orivon
         id: main
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        run: |
+          branch="$(head -n 1 shim/.github/orivon-branch 2> /dev/null || true)"
+          rm -rf shim
+          if [[ "$branch" =~ ^[a-z0-9][a-z0-9/-]*$ ]] && git fetch --depth 1 origin "refs/heads/$branch"; then
+            git switch --detach FETCH_HEAD
+            echo "Orivon's branch $branch, in place of main" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       # Orivon's weights (test/spec-weights.json, seconds of a spec on a CI runner) pack the specs into shards of about
-      # 450 s each, at most 6: four shards today. A spec the weights lack counts as their median. An empty selection
+      # 450 s each, at most 16, as many as Orivon's own CI takes. A spec the weights lack counts as their median. An empty selection
       # fails here: a run that checks nothing must not pass.
       - name: Select the specs and split them across shards
         id: select
@@ -74,7 +90,7 @@ jobs:
             console.error("::error::Orivon's selector picked no spec for a new version of orivon-shim, so nothing would be checked.")
             process.exit(1)
           }
-          const shards = select.packShards(picked.files, read(select.WEIGHTS), { targetSeconds: 450, maxShards: 6 })
+          const shards = select.packShards(picked.files, read(select.WEIGHTS), { targetSeconds: 450, maxShards: 16 })
           const seconds = Math.round(shards.reduce((sum, shard) => sum + shard.seconds, 0))
           const summary = `Orivon ${process.env.ORIVON_SHA}: ${picked.files.length} spec files (${picked.mode}), about ${seconds} s, ${shards.length} shard(s); areas: ${picked.areas.join(', ')}.`
           console.log(summary)

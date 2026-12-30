@@ -61,6 +61,28 @@ describe('small writes', () => {
     expect(out.length).toBe(10_000)
     expect([out[0], out[9998], out[9999]]).toEqual([1, 9999 % 251, 7])
   })
+
+  it('come out as they went in, whatever is done with what was taken', () => {
+    const queue = new ByteQueue()
+    let state = 1
+    const random = (below: number): number => { state = (state * 48271) % 2147483647; return state % below }
+    let [written, read] = [0, 0]
+    for (let round = 0; round < 4000; round++) {
+      const data = Uint8Array.from({ length: random(4) === 0 ? 4096 + random(3) * 100 : random(700) }, (_, n) => (written + n) % 251)
+      queue.push(data)
+      written += data.length
+      data.fill(255)
+      const peeked = queue.take(random(5000), true)
+      const taken = queue.take(random(2) === 0 ? queue.length : random(5000))
+      for (const [part, times] of [[peeked, 0], [taken, 1]] as const) {
+        expect(part.every((byte, n) => byte === (read + n) % 251)).toBe(true)
+        read += part.length * times
+        // Whoever took it may write in it.
+        part.fill(254)
+      }
+      expect(queue.length).toBe(written - read)
+    }
+  })
 })
 
 /** A socket whose writes are taken one every `every` ms, or never. */
@@ -113,6 +135,40 @@ describe('a closed socket', () => {
     expect(events).toEqual(['end', 'closed'])
   })
 
+  /** A peer that says `question` before the program closes, and `later` after it. */
+  const heard = async (question: number, read: number, later: number): Promise<{ events: string[], taken: () => number }> => {
+    let say!: (bytes: number) => void
+    const { handle, taken, events } = slow(1)
+    Object.assign(handle, {
+      reset: async () => { events.push('reset') },
+      readable: new ReadableStream<Uint8Array>({ start: (controller) => { say = (bytes) => { controller.enqueue(new Uint8Array(bytes)) } } })
+    })
+    const connection = open(handle)
+    if (question > 0) say(question)
+    await vi.advanceTimersByTimeAsync(1)
+    connection.take(read, false)
+    connection.write(new Uint8Array(100))
+    let gone = false
+    void connection.close(false).then(() => { gone = true })
+    if (later > 0) say(later)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(gone).toBe(true)
+    return { events, taken }
+  }
+
+  it('is closed at once behind what was written, though its peer ends nothing', async () => {
+    const { events, taken } = await heard(8, 8, 0)
+    expect([taken(), ...events]).toEqual([100, 'end', 'closed'])
+  })
+
+  it('resets a peer that sends more after it, and one whose words were never read, behind what was written', async () => {
+    const more = await heard(8, 8, 5)
+    expect([more.taken(), ...more.events]).toEqual([100, 'end', 'reset', 'closed'])
+    // No end before the reset: the peer is not told that all it said was read.
+    const unread = await heard(8, 3, 0)
+    expect([unread.taken(), ...unread.events]).toEqual([100, 'reset', 'closed'])
+  })
+
   // A write in flight holds the abort back, so the handle is left open until the reset is in, or one more grace.
   it('gives up on a peer that takes nothing for the whole grace, and never with a clean end', async () => {
     const { handle, events } = slow(60_000)
@@ -145,7 +201,7 @@ describe('a closed socket', () => {
     void writer.write(new Uint8Array(3))
     void writer.close()
     let gone = false
-    void releaseBehindWrites({ writer, peerEnded: Promise.resolve(), release: () => {}, graceMs: STALL_MS }).then(() => { gone = true })
+    void releaseBehindWrites({ writer, release: () => {}, graceMs: STALL_MS }).then(() => { gone = true })
     await vi.advanceTimersByTimeAsync(500)
     expect(gone).toBe(false)
     await vi.advanceTimersByTimeAsync(1000)

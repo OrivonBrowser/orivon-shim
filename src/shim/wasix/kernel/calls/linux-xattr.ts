@@ -69,7 +69,6 @@ const setxattr = (holder: Holder): LinuxHandler => async (call, target, namePtr,
   if (length > SIZE_MOST) return -E['2BIG']
   const data = call.memory.bytes(pointer(value), length).slice()
   const subject = await subjectOf(call, holder, target)
-  if (subject.readOnly === true) return -E.ROFS
   const refused = refusal(subject, name, true)
   if (refused !== 0) return refused
   if (!permitted(subject, MAY.WRITE)) return -E.ACCES
@@ -118,7 +117,6 @@ const removexattr = (holder: Holder): LinuxHandler => async (call, target, nameP
   const name = nameAt(call, namePtr)
   if (typeof name === 'number') return name
   const subject = await subjectOf(call, holder, target)
-  if (subject.readOnly === true) return -E.ROFS
   const refused = refusal(subject, name, true)
   if (refused !== 0) return refused
   if (!permitted(subject, MAY.WRITE)) return -E.ACCES

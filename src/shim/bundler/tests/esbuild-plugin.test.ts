@@ -125,6 +125,8 @@ describe('orivonShimPlugin', () => {
     const { inputs } = await bundle("import 'node:sqlite'\nimport 'orivon-node-shim/sqlite-ready'")
     expect(inputs.some((input) => input.endsWith('src/shim/sqlite/index.ts'))).toBe(true)
     expect(inputs.some((input) => input.endsWith('src/shim/sqlite/ready.ts'))).toBe(true)
+    const programs = await bundle("import { setProgram } from 'orivon-node-shim/programs'\nimport { spawn } from 'child_process'\nglobalThis.run = () => { setProgram('x', {}); spawn('x') }")
+    expect(programs.inputs.some((input) => input.endsWith('src/shim/programs.ts'))).toBe(true)
     const entry = join(dir, 'bare-sqlite.js')
     writeFileSync(entry, "import 'sqlite'\n")
     const error = await esbuild.build({ entryPoints: [entry], bundle: true, platform: 'node', write: false, logLevel: 'silent', plugins: [orivonShimPlugin()] }).then(() => undefined, (e: esbuild.BuildFailure) => e)

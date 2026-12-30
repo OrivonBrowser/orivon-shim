@@ -5,6 +5,7 @@
 import type { FileStat } from '../../../../contracts/handles.js'
 import type { FileRecord } from '../../../fs/link-store.js'
 import { fileAt } from '../../../fs/links.js'
+import { onWindows } from '../../../fs/host-system.js'
 import { hasRecords, holdingWrites, loadRecord, mayHaveRecord, recordOf, setRecord } from '../../../fs/records.js'
 import { keyOf } from '../../../fs/store-keys.js'
 import { keepTimesNs, keptTimes } from '../../../fs/times.js'
@@ -14,8 +15,19 @@ import type { FullFilestat } from '../vfs/filestat.js'
 
 export type { FileRecord }
 
-/** A stat of a store that says the mode its file came with, which a mode set since stands for. */
-export interface StatWithMode extends FileStat { readonly mode?: number }
+/**
+ * A stat of a store that says the mode its file came with, which a mode set since stands for. `uid` is 0 for a file the site
+ * ships: to a program it is another user's, which it may read and never change.
+ */
+export interface StatWithMode extends FileStat { readonly mode?: number, readonly uid?: 0 }
+
+/**
+ * The mode a stat says, where it says one. Windows keeps none and answers these two whatever a file was made or set with
+ * (contracts/fs-entries.ts), so there they say nothing; a file the site ships says its own on every system.
+ */
+export function modeSaid ({ mode, isDirectory }: StatWithMode): { readonly mode?: number } {
+  return mode === undefined || (onWindows() && mode === (isDirectory ? 0o777 : 0o666)) ? {} : { mode }
+}
 
 export { hasRecords }
 
@@ -41,26 +53,42 @@ export async function changeRecord (key: string, stat: FileStat, patch: (record:
 /** Whether something is kept at the name `key`, of the file there or of one that was. */
 export const recordAt = (key: string): boolean => !isPickedPath(key) && mayHaveRecord(identity(key))
 
+/** Whether what is kept of the folder `key` leaves the way through it as it is: nothing, or a record that was read and lets its owner pass. */
+export function passable (key: string): boolean {
+  if (!recordAt(key)) return true
+  const record = recordOf(identity(key))
+  return record !== undefined && ((record.mode ?? 0o100) & 0o100) !== 0
+}
+
 /** A file or folder just made has nothing kept of an older one of its name. */
 export function newAt (key: string): void {
   if (recordAt(key)) setRecord(identity(key), null)
 }
 
-/** The mode of a file or folder just made; it is born now. */
-export async function keepCreated (key: string, mode: number): Promise<void> {
+/** The mode of a file or folder just made, which `made` describes: its birth time is the time the store gave it, as on Linux. */
+export async function keepCreated (key: string, mode: number, made: (() => Promise<FileStat>) | undefined): Promise<void> {
   if (isPickedPath(key)) return
-  holdingWrites(() => { setRecord(identity(key), { mode, birthtimeMs: Date.now() }) })
+  const guess = Date.now()
+  holdingWrites(() => { setRecord(identity(key), { mode, birthtimeMs: guess }) })
+  // The time the store gave comes with an answer nobody waits for: whoever looks at the file asks after this, and is answered after it.
+  made?.().then(({ mtimeMs }) => {
+    const at = identity(key)
+    const record = recordOf(at)
+    if (record?.birthtimeMs === guess) holdingWrites(() => { setRecord(at, { ...record, birthtimeMs: mtimeMs }) })
+  }).catch(() => {})
 }
 
 /** Sets a file's times; an undefined one stays what it is. */
-export async function keepSiteTimes (key: string, stat: FileStat, atimeNs: bigint | undefined, mtimeNs: bigint | undefined): Promise<void> {
+export async function keepSiteTimes (key: string, stat: FileStat, atimeNs: bigint | undefined, mtimeNs: bigint | undefined, changedNs?: bigint): Promise<void> {
   await recordFor(key)
-  holdingWrites(() => { keepTimesNs(identity(key), stat, atimeNs, mtimeNs) })
+  holdingWrites(() => { keepTimesNs(identity(key), stat, atimeNs, mtimeNs, changedNs) })
 }
 
 /** The fields of a stat the record answers, for a file the host describes as `stat`. */
 export async function recordedFields (key: string, stat: StatWithMode): Promise<Partial<FullFilestat>> {
-  const came = stat.mode === undefined ? {} : { mode: stat.mode }
+  const came = modeSaid(stat)
+  // Nothing a program kept of an earlier file of that name says anything of one the site ships.
+  if (stat.uid === 0) return came
   const record = await recordFor(key)
   if (record === undefined) return came
   const times = keptTimes(identity(key), stat)

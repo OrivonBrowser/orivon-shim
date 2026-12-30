@@ -102,7 +102,9 @@ async function receive (call: Call, fd: number, iovsPtr: number, count: number, 
     const got = await file.recv(call, total, wanted)
     // These calls have no control data: what came with the bytes is let go, as a plain read lets it go.
     if (wanted.peek !== true) got.attached?.drop()
-    const written = call.memory.scatter(iovecs, got.data)
+    // On a TCP stream MSG_TRUNC throws the bytes away and answers how many.
+    const discard = file instanceof TcpSocket && (flags & TRUE_LENGTH) !== 0
+    const written = discard ? got.data.length : call.memory.scatter(iovecs, got.data)
     call.memory.u32(lengthPtr, got.truncated === true && (flags & TRUE_LENGTH) !== 0 ? got.length as number : written)
     call.memory.u16(flagsPtr, got.truncated === true ? TRUNCATED : 0)
     if (addressPtr !== undefined) writeEndpoint(call.memory, addressPtr, file.filetype === SOCKET_STREAM ? undefined : got.from)
@@ -279,6 +281,7 @@ export const socketsCalls: CallFamily = {
     const socket = socketOf(call, fd)
     if (!isSizeOption(option)) fail('INVAL')
     socket.options.sizes.set(option, BigInt.asUintN(64, value))
+    socket.resized(option)
     return E.SUCCESS as number
   },
   sock_get_opt_time: (call, fd: number, option: number, resultPtr: number) => {

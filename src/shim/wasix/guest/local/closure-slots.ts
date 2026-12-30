@@ -1,7 +1,9 @@
 // Which table slots are closures' in this thread. A thread allocates from slots it reserved itself, so two threads never
 // hand out the same one: in a program that loads libraries, reserving them grows every thread's table alike. A slot
-// another thread frees goes back to the thread that reserved it, through the record every thread repeats.
+// another thread frees goes back to the thread that reserved it, through the record every thread repeats. A slot that held a
+// closure is used again once no thread holds the old one, which one that computes would call without looking at the record.
 
+import { CASTS_FETCH } from '../../call-casts.js'
 import { reserveTableSlots, sessionOf } from '../dynamic/index.js'
 import type { Guest } from '../types.js'
 import { closureRecordOf } from './closure-record.js'
@@ -16,14 +18,33 @@ class ClosureSlots {
   readonly #used = new Map<number, boolean>()
   /** Slots other threads prepared closures in. */
   readonly #others = new Set<number>()
+  /** Slots nobody holds anything in. */
   readonly #free: number[] = []
+  /** Slots of closures that are no more, which other threads may still hold. */
+  #left: number[] = []
+  /** Slots the others were told to empty, and how long the record was then. */
+  #clearing: Array<{ readonly slots: readonly number[], readonly at: number }> = []
 
   constructor (guest: Guest) {
     this.#guest = guest
   }
 
+  /** What was freed, where a batch of it can be used again. */
+  #again (): void {
+    if (this.#left.length >= BATCH && this.#guest.publishClear !== undefined) {
+      const slots = this.#left
+      this.#left = []
+      this.#clearing.push({ slots, at: this.#guest.publishClear(slots) })
+    }
+    if (this.#clearing.length === 0) return
+    const level = this.#guest.call('$dl_level')
+    for (const { slots } of this.#clearing.filter(({ at }) => at <= level)) this.#free.push(...slots)
+    this.#clearing = this.#clearing.filter(({ at }) => at > level)
+  }
+
   /** A free slot; undefined when the table cannot grow. */
   allocate (): number | undefined {
+    if (this.#free.length === 0) this.#again()
     let slot = this.#free.pop()
     if (slot === undefined) {
       try {
@@ -51,7 +72,9 @@ class ClosureSlots {
   free (slot: number): void {
     if (this.#used.get(slot) !== true) return
     this.#used.set(slot, false)
-    this.#free.push(slot)
+    // With every change waited for, all have the next closure of the slot before anybody can call it.
+    if (this.#guest.instance?.exports[CASTS_FETCH] === undefined) this.#free.push(slot)
+    else this.#left.push(slot)
   }
 
   /** A slot another thread made a closure in. */

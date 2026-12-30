@@ -146,16 +146,31 @@ page that imports `node:fs` and `http`, requires `path`, and imports a CommonJS 
   needs nothing more. Vite 7 leaves a `require()` in a page's own ES module as it is: the page's file goes in
   `build.commonjsOptions.include`, with `transformMixedEsModules: true`.
 
-No engine carries `AsyncLocalStorage`'s store, or the ids of `async_hooks`, across an `await`: the code that awaits
-has to. The esbuild plugin rewrites it (its `asyncContext` option). A site that uses either with another bundler adds
-one line, and a site that adds none reads an empty store after an `await`:
+**The aliases alone leave out what only a build can do**, so a site adds one line for its bundler:
 
-- **Vite 7 and 8**: `plugins: [orivonShim()]`, from `orivon-shim/vite`. It rewrites the app and its packages in a
-  build, in the dev server, its pre-bundled dependencies included, and in Workers. A site that sets its own
-  `worker.plugins` lists it there too.
-- **webpack 5**: `module.rules: [{ test: /\.[cm]?[jt]sx?$/, enforce: 'post', use: 'orivon-shim/webpack' }]`.
+- **Vite 7 and 8**: `plugins: [orivonShim()]`, from `orivon-shim/vite`. It brings the aliases, and works in a build, in
+  the dev server, its pre-bundled dependencies included, and in Workers. A site that sets its own `worker.plugins` lists
+  it there too.
+- **webpack 5**: `module.rules: [{ test: /\.[cm]?[jt]sx?$/, enforce: 'post', use: 'orivon-shim/webpack' }]`, beside the
+  aliases.
 
-Each names, in a warning, a file it could not read and a function it left as it was written, since the calls would change
+With it:
+
+- `spawnSync`, `execSync`, `execFileSync`, `DatabaseSync` and `better-sqlite3` work from a program's first line, and so do
+  synchronous reads and writes past 2 MiB: the program starts once the page's helper or the engine is up, and the files
+  the helper needs are laid at the root of the output (`orivon-shim-sync-agent.js`, `orivon-shim-sync-run.js`). With the
+  aliases alone each of those calls throws.
+- `fork`, `spawn('node', [script])` and `new Worker` of `worker_threads` find their script where the build can read its
+  name: it is a bundle of its own under `orivon-child/`. `__dirname`, `__filename`, `import.meta.dirname` and
+  `import.meta.filename` are the file's place below `/orivon/app`.
+- `node -e` and the shell and utilities a program may ask for are laid beside the pages (`orivon-node.js`,
+  `orivon-programs/`). A site with a manifest lists the files it serves in `assets`.
+- `AsyncLocalStorage`'s store and the ids of `async_hooks` follow an `await`, which no engine does and only the code that
+  awaits can.
+
+[What only the esbuild plugin does](src/shim/bundler/README.md#vite-and-webpack) is listed with its other differences.
+
+Each plugin names, in a warning, a file whose `await`s it could not read and a function it left as it was written, since the calls would change
 what it does ([`src/shim/async-context/`](src/shim/async-context/README.md) lists those).
 [`scripts/tests/dist-bundlers-context.test.ts`](scripts/tests/dist-bundlers-context.test.ts) builds and serves one
 program with each and reads the stores Node reads. Code run at run time (`require`, `import()`, `vm`) is rewritten
@@ -166,7 +181,9 @@ the page on a server, it is a stub whose members throw an `ElectronShimError` wh
 to `orivon-shim/electron/remote-main`, whose `initialize` and `enable` do nothing: main and the page share one realm. `node:sqlite` fetches
 `sqlite3.wasm` beside its module, and each of these bundlers copies the file into the build; a page that opens a
 database imports `orivon-shim/node/sqlite/ready` first, an ES module whose top-level `await` is the engine's start (the
-plugin's name for it is `orivon-node-shim/sqlite-ready`). A TypeScript project
+plugin's name for it is `orivon-node-shim/sqlite-ready`). A page that serves a program of its own under a name, `node`
+among them, says so with `setProgram` of `orivon-shim/node/programs` (the plugin's name for it is `orivon-node-shim/programs`;
+[what it takes](src/shim/child-process/README.md#the-program-behind-a-name)). A TypeScript project
 that imports `orivon-shim/node/<name>` by name gets `@types/node`'s types for it (`dist/types/`).
 
 `node scripts/plugin-bench.mjs` measures what a build with the esbuild plugin costs: the seconds under `esbuild-wasm`
@@ -200,6 +217,8 @@ starts has files and standard streams only ([`src/shim/wasi/`](src/shim/wasi/REA
 
 The same host runs such a program on this computer, with Node 24 or later: `npx --package=orivon-shim wasix-run
 [--dir <folder>] <program.wasm> [args]`, or `wasix-run` after `npm install --global orivon-shim`.
+A program's stderr has what the program wrote and nothing of the host's. Where a program crashed, and what the host does otherwise
+than Linux, is in the page's console; `wasix-run` prints it in a terminal, and elsewhere with `ORIVON_WASIX_NOTES=1` in its environment.
 
 ## This repository and Orivon
 
@@ -271,6 +290,7 @@ test run) or its command, then review the diff; never edit it by hand:
 | `ORIVON_WRITE_CRYPTO_KEYS_ENGINE=1` | `src/shim/crypto-engine/keys-wasm.generated.ts`: OpenSSL as WebAssembly for keys, MACs and derivation, linked by `scripts/build-crypto-keys-engine.ts`; needs `WASI_SDK_PATH` |
 | `ORIVON_WRITE_ZLIB_ENGINE=1` | `src/shim/zlib/engine.generated.ts`, Node's zlib (Chromium's fork) as WebAssembly, rebuilt from the Node release source; needs `WASI_SDK_PATH` ([`src/shim/zlib/README.md`](src/shim/zlib/README.md)) |
 | `ORIVON_WRITE_BROTLI_ENGINE=1` | `src/shim/brotli/engine.generated.ts`, the Brotli library as WebAssembly, rebuilt from its C sources; needs `WASI_SDK_PATH` and `BROTLI_SRC` ([`src/shim/brotli/README.md`](src/shim/brotli/README.md)) |
+| `ORIVON_WRITE_LINUX_ANSWERS=1` | `src/shim/fs/tests/cased-names-linux.generated.ts`, what Node on Linux says to the programs of `cased-names.test.ts`, for the systems whose disks fold case; on Linux alone |
 | `node scripts/build-support.ts` | the `electron.*` modules and `missing.electron` of `src/shim/support.json`, from `src/shim-electron/support-rows.ts` (`npm run check:support`) |
 | `node scripts/electron-exports.mjs <electron.d.ts>` | `scripts/data/electron-dts-excerpt.txt`, the lines of the `electron.d.ts` of the Electron the shim follows that the script reads, and from it `src/shim-electron/generated/electron-exports.json` and `exports.ts` (`npm run check:electron-exports`) |
 | `node scripts/root-certificates.mjs` | `src/shim/net/root-certificates.generated.ts`, the list `tls.rootCertificates` holds in the Node that runs it (`npm run check:root-certificates`, which compares only under the Node release the file names) |

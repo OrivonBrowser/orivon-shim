@@ -834,26 +834,27 @@ export async function doRename (from: PathLike, to: PathLike): Promise<void> {
   let told = false
   const heard = (from: string, to: string): void => { told ||= from === source && to === target }
   twinRenames.add(heard)
-  const moved = await renameOne(source, target, call, async () => {
-    const fs = appFs()
-    if (!onWindows()) {
-      await guarded(async () => { await fs.rename(source, target) }, call)
-      return
-    }
-    await loadRecords()
-    try {
+  const fs = appFs()
+  let moved = false
+  try {
+    if (!onWindows()) moved = await renameOne(source, target, call, async () => { await guarded(async () => { await fs.rename(source, target) }, call) })
+    else {
+      await loadRecords()
+      const refused = (error: unknown): never => { throw toFsError(error, call) }
+      // Each rename it takes is one of names, which may have links by then: a wait between two is made without the token of their store.
       await renameWithOpenFiles(source, target, {
-        rename: async (from, to) => { await fs.rename(from, to) },
-        rm: async (path) => { await fs.rm(path) },
-        exists: async (path) => await fs.stat(path).then(() => true, (error: unknown) => {
-          if ((error as { code?: unknown }).code === 'notFound') return false
-          throw error
-        })
-      }, () => { followRename(source, target); followed = true })
-    } catch (error) {
-      throw toFsError(error, call)
+        rename: async (from, to) => { moved = await renameOne(from, to, call, async () => { await fs.rename(from, to).catch(refused) }) },
+        rm: async (path) => { await removeOne(path, call, async () => { await fs.rm(path).catch(refused) }) },
+        stat: async (path) => await fs.stat(path).catch((error: unknown) => (error as { code?: unknown }).code === 'notFound' ? undefined : refused(error))
+      }, () => {
+        if (!moved) return
+        followRename(source, target)
+        followed = true
+      })
     }
-  }).finally(() => { twinRenames.delete(heard) })
+  } finally {
+    twinRenames.delete(heard)
+  }
   if (!moved) return
   if (!told) pageHooks.moved(source, target)
   if (!followed) followRename(source, target)

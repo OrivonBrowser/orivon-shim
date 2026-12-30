@@ -27,13 +27,18 @@ has, so a rejection nobody reads is not the Worker's unhandled one. The server r
 once, never reading the live handle for a name a Worker sends, and a synchronous reply refuses a handle that holds one. A Worker's call reaches the
 page's own function when it arrives, so what the page checks of the person (a payment's click) is checked then, not when the Worker started.
 
+**What a realm remembers of the names in folders is dated (`name-clock.ts`)**, where the disk may take two names for one
+([`../fs/README.md`](../fs/README.md)). A Worker sends the page 64 kB of shared memory with its first look at a folder; the page counts the
+changes there, and writes the number of each at the place of its name, in the memory of every realm it serves, before it answers the call that made it.
+Each `fs` call says whose it is (`namesOf`), through a Worker that serves another too, so that a realm is not told of its own.
+
 **`host.ts`/`host-protocol.ts`: the child host's own relay** (ADR-0046). A spawn or a fork runs in
 a Worker of the app's hidden host, never the page that started it; `host.ts` is what runs inside
 that host, one real Worker per child, relaying between the Worker's ordinary `./protocol.ts`
 traffic and the page's own dedicated port for that child (`host-protocol.ts`'s
 `ToHostChild`/`StartChildMessage` -- a different, extra hop in front of the same
 `ToWorker`/`FromWorker` protocol, not a replacement for it). The host runs in a session partition of its own, so the page and
-the child carry the app's channels for each other over that relay (`origin-link.ts`, [`../origin-channel.ts`](../origin-channel.ts)). `../child-process/host-client.ts` is
+the child carry the app's channels for each other over that relay (`origin-link.ts`, [`../origin-channel.ts`](../origin-channel.ts)). The locks of files a program of the page's own partition takes are held in the host's too (`far-locks.ts`). `../child-process/host-client.ts` is
 the page's own half: the connection handshake and the remote-Worker adapter that lets
 `launchChild()` route through a host exactly as it would start a local Worker. A spawn's own
 program (`../child-process/program.ts`'s `loadProgram`) is loaded by the host itself, never

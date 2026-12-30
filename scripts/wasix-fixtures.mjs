@@ -8,6 +8,8 @@
 // loads libraries, `shared:<name>` a library of it, compiled from the same source with -DLIB_<name>, and `needs:<name>` a
 // program linked with that library as `<name>.so`, compiled with -DNEEDS_<name> (name the library's build before it).
 // `forkpic` is a program with both libraries and fork, `forkpic-shared:<name>` a library of it.
+// A comment `/* wat <name>`, a module in WebAssembly's text form and `*/` give the source `static const unsigned char <name>[]`,
+// the module's bytes, made by the wasm-as of WASIXCC_BINARYEN_LOCATION: what a program that writes code would have written.
 // `published` is `exceptions` built with the WASIX C library as released, whose sysroots WASIXCC_PUBLISHED_SYSROOT_PREFIX names.
 //
 // The committed modules are built with Orivon's C library, not with a stock WASIX one: the `orivon-wasix` archive attached to
@@ -44,6 +46,15 @@ try {
     const builds = /^\/\/ builds:(.*)$/.exec(first)?.[1]?.trim().split(/\s+/) ?? ['exceptions']
     const linked = /^\/\/ link:(.*)$/m.exec(source.toString().split('\n', 2).join('\n'))?.[1]?.trim().split(/\s+/) ?? []
     const modules = {}
+    const written = [...source.toString().matchAll(/^\/\* wat (\w+)\n(.*?)\*\/$/gms)].map(([, called, wat]) => {
+      const [text, binary] = [join(scratch, `${called}.wat`), join(scratch, `${called}.made`)]
+      writeFileSync(text, wat)
+      // Imports are written each with its module's name: no engine reads the shorter form yet.
+      execFileSync(join(process.env.WASIXCC_BINARYEN_LOCATION ?? '', 'bin/wasm-as'), ['-all', '--disable-compact-imports', text, '-o', binary], { stdio: ['ignore', 'inherit', 'inherit'] })
+      return `static const unsigned char ${called}[] = {${[...readFileSync(binary)].join()}};\n`
+    })
+    const header = join(scratch, `${name}-modules.h`)
+    writeFileSync(header, written.join(''))
     for (const build of builds) {
       const library = /^(?:forkpic-)?shared:(\w+)$/.exec(build)?.[1]
       const forkpic = build.startsWith('forkpic')
@@ -54,7 +65,7 @@ try {
       const out = join(scratch, `${name}-${library ?? build}.wasm`)
       if (needed !== undefined) copyFileSync(join(scratch, `${name}-${needed}.wasm`), join(scratch, `${needed}.so`))
       const extra = library !== undefined ? ['-shared', `-DLIB_${library}`] : build === 'dynamic' || build === 'forkpic' ? ['-Wl,-pie'] : needed !== undefined ? ['-Wl,-pie', `-DNEEDS_${needed}`, join(scratch, `${needed}.so`)] : []
-      execFileSync(cpp ? compiler.replace(/wasixcc$/, 'wasix++') : compiler, ['-Oz', '-s', `-ffile-prefix-map=${folder}=`, ...extra, file, '-o', out, ...linked], {
+      execFileSync(cpp ? compiler.replace(/wasixcc$/, 'wasix++') : compiler, ['-Oz', '-s', `-ffile-prefix-map=${folder}=`, ...(written.length === 0 ? [] : ['-include', header]), ...extra, file, '-o', out, ...linked], {
         stdio: ['ignore', 'inherit', 'inherit'],
         env: {
           ...process.env,

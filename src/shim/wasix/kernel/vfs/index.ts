@@ -7,6 +7,7 @@ import type { Kernel } from '../types.js'
 import { Vfs } from './vfs.js'
 import { markPageSockets } from './page-marks.js'
 import { servePageDevices } from '../input/page-device.js'
+import { bootTime } from './made/machine.js'
 
 export { DirectoryFile } from './directory.js'
 export { writeFilestat } from './filestat.js'
@@ -23,6 +24,7 @@ export function vfsFor (kernel: Kernel): Vfs {
   let vfs = systems.get(kernel)
   if (vfs === undefined) {
     vfs = new Vfs(kernel.options.fs, new Served(kernel.options.fetchFile, kernel.options))
+    vfs.brought = kernel.options.brought
     vfs.onMoved = (moved) => {
       for (const process of kernel.processes.values()) if (process instanceof KernelProcess) process.followFolder(moved)
     }
@@ -31,7 +33,7 @@ export function vfsFor (kernel: Kernel): Vfs {
     }
     systems.set(kernel, vfs)
     if (kernel.options.sockets !== undefined) markPageSockets(vfs, kernel.options.sockets)
-    if (kernel.options.devices !== undefined) servePageDevices(vfs, kernel.options.devices)
+    if (kernel.options.devices !== undefined) servePageDevices(vfs, kernel.options.devices, bootTime(kernel))
   }
   return vfs
 }

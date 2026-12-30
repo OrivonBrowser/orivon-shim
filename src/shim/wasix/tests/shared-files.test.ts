@@ -55,7 +55,7 @@ async function world (wrap: (fs: StoreFs) => Partial<StoreFs> = () => ({})): Pro
   disk = made
   let held = 0
   const bounded: StoreFs['open'] = async (path, flags) => {
-    if (held >= 64) throw Object.assign(new Error('origin holds 64 file handles'), { code: 'limit' })
+    if (held >= 64) throw Object.assign(new Error('origin holds 64 file handles'), { code: 'limit', platformCode: 'EMFILE' })
     held++
     try {
       const handle = await made.orivon.fs.open(path, flags)
@@ -288,7 +288,8 @@ describe('more open files than the browser gives handles', () => {
       await done(reread)
       await done(file)
     }
-    expect(held()).toBe(0)
+    // The last is closed behind the program.
+    await vi.waitFor(() => { expect(held()).toBe(0) })
   })
 
   it('keeps a removed file readable, and one renamed over', async () => {

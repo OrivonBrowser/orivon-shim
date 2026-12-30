@@ -82,7 +82,7 @@ describe('the module a fork runs', () => {
 describe('the Worker made for a fork', () => {
   it('is a module Worker, so what it imports must be an ES module', async () => {
     const created: Array<{ url: string, options: Record<string, unknown> }> = []
-    vi.stubGlobal('Worker', class { constructor (url: string, options: Record<string, unknown>) { created.push({ url, options }) } })
+    vi.stubGlobal('Worker', class { constructor (url: string, options: Record<string, unknown>) { created.push({ url, options }) } addEventListener (): void {} })
     const { createChildWorker } = await vi.importActual<typeof import('../../worker/launch.js')>('../../worker/launch.js')
     createChildWorker('child process')
     expect(created).toHaveLength(1)

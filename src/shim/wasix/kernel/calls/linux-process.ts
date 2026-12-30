@@ -6,6 +6,7 @@ import type { KernelProcess, KernelThread } from '../process.js'
 import { RLIMIT, UNLIMITED } from '../jobs/attributes.js'
 import { processNamed } from '../jobs/groups.js'
 import { cpuMsOf, memoryKb, writeUsageOf } from '../jobs/usage.js'
+import { watchTime } from '../jobs/limits.js'
 import type { Call } from '../types.js'
 import type { LinuxCalls } from './linux.js'
 
@@ -74,7 +75,7 @@ function prctl (call: Call, option: number, two: bigint, three: bigint, four: bi
       return 0
     case PR.SET_NAME: setName(call, call.thread as KernelThread, pointer(two)); return 0
     case PR.GET_NAME: writeName(call, pointer(two), nameOfThread(call, call.thread as KernelThread)); return 0
-    case PR.GET_SECCOMP: return 0
+    case PR.GET_SECCOMP: return -E.INVAL
     case PR.CAPBSET_READ: return value >= 0 && value < CAPABILITIES ? 1 : -E.INVAL
     case PR.CAPBSET_DROP: case PR.SET_SECUREBITS: return -E.PERM
     case PR.GET_SECUREBITS: return 0
@@ -121,6 +122,7 @@ function prlimit (call: Call, pid: number, which: number, newPtr: number, oldPtr
     target.attributes.limits[which] = { soft, hard }
     if ((which === RLIMIT.AS || which === RLIMIT.DATA) && soft < before.soft) tellOfMemoryLimit(call)
     if (which === RLIMIT.NOFILE) target.fds.limit = Number(soft)
+    if (which === RLIMIT.CPU) watchTime(call.kernel, target)
   }
   if (oldPtr !== 0) {
     call.memory.u64(oldPtr, before.soft)

@@ -175,12 +175,12 @@ stay scheduled to its deadline.
 is closing a descriptor, and the origin's census must show it gone. One still connecting is abandoned with the
 `signal` the host passes to `orivon.net.connect`, so the dial stops and its slot among the origin's in-flight calls is free
 at once. One that connected has its handle closed; one that never wrote is closed at once. One that wrote is closed
-through its writable stream first and its handle only after the peer has ended its side or `dropGraceMs` (ten
-seconds without a write moving) has passed: a handle close travels the control channel, which can outrun a write still crossing the stream's
-port and drop it (`tests/tcp-dispose-race.test.ts`), and the Worker cannot see a write land, since a transferred
-stream settles when a chunk is posted. A peer that takes nothing for the whole grace is given up on with a reset, never a clean
-end, and a program's end waits for what its sockets still hold. The grace is also what frees a socket whose peer never ends its side, which
-would otherwise hold the slot for ever (Orivon's [`socket-release.test.ts`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/src/shim/wasi-p2/tests/socket-release.test.ts), against the real broker). A call that answers
+through its writable stream first and its handle a quarter of a second after that stream has closed: a handle close travels the
+control channel, which can outrun a write still crossing the stream's port and drop it (`tests/tcp-dispose-race.test.ts`).
+Its peer's own end is not waited for: what the peer sends after that is answered with a reset, as after a native close. A peer
+that takes nothing for `dropGraceMs` (ten seconds without a write moving) is given up on with a reset, never a clean
+end, and a program's end waits for what its sockets still hold. So no peer holds the slot for ever
+(Orivon's [`socket-release.test.ts`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/src/shim/wasi-p2/tests/socket-release.test.ts), against the real broker). A call that answers
 after the Worker is gone is closed by the page's server, not kept (`../worker/orivon-server.ts`).
 
 **A listen or UDP bind on a port the program just dropped waits until the broker has let it go**

@@ -1,10 +1,14 @@
 // The names Unix sockets of a family are found by. An abstract name is kept here; a path is a file of the family's file
 // system that `stat` calls a socket, found by the file and not by the path, so a rename keeps it and an unlink drops it.
 
+import { PathError } from '../../../wasi/fds.js'
 import { Oflags } from '../../../wasi/preview1/flags.js'
 import type { Call, Caller, Kernel } from '../types.js'
+import { allows, MAY } from '../meta/access.js'
 import { willCreate } from '../meta/create.js'
+import { recordFor } from '../meta/record.js'
 import { vfsFor } from '../vfs/index.js'
+import { Filetypes } from '../vfs/filestat.js'
 import { statIfPresent } from '../vfs/host.js'
 import { RegularFile } from '../vfs/file.js'
 import { MemoryFile } from '../vfs/memory.js'
@@ -12,6 +16,7 @@ import { openPath } from '../vfs/open.js'
 import { placeOf } from '../vfs/places.js'
 import { isPickedPath } from '../picked/place.js'
 import { SOCKET_MARK } from '../vfs/socket-files.js'
+import { recordOf, setRecord } from '../../../fs/records.js'
 import { Right } from '../vfs/positioned.js'
 import { isErrno } from '../vfs/errno.js'
 import { E, failWith, fail } from './errnos.js'
@@ -70,6 +75,9 @@ export async function claim (call: Call, name: UnixName, socket: UnixSocket): Pr
     await file.write(call, SOCKET_MARK)
     file.node.socket = true
     node = file.node
+    const { key } = file.node
+    // A listing that says kinds says no size: this is how it knows which file to look at.
+    if (key !== undefined) setRecord(key, { ...recordOf(key), socket: true })
   } else if (file instanceof MemoryFile) {
     file.node.socket = true
     node = file.node
@@ -81,18 +89,40 @@ export async function claim (call: Call, name: UnixName, socket: UnixSocket): Pr
   return () => { if (kept !== undefined && names.files.get(kept) === socket) names.files.delete(kept) }
 }
 
-/** The socket a name leads to. A path that is not there is NOENT; a name nobody holds is CONNREFUSED. */
+/** EACCES for a path the program may not write: Linux asks that before whether it is a socket. */
+function needWrite (mode: number | undefined): void {
+  if (mode !== undefined && !allows({ mode, filetype: Filetypes.SOCKET }, MAY.WRITE)) fail('ACCES')
+}
+
+/** The socket a name leads to. A path that is not there is NOENT, one that may not be written ACCES; a name nobody holds is CONNREFUSED. */
 export async function lookup (call: Caller, name: UnixName): Promise<UnixSocket> {
   const names = namesOf(call.kernel)
   if (name.kind === 'unnamed') fail('INVAL')
   if (name.kind === 'abstract') return names.abstract.get(name.name) ?? fail('CONNREFUSED')
   const vfs = vfsFor(call.kernel)
   const node = await vfs.at(call.process.cwd, name.path, true, async ({ place }) => {
-    if (place.kind === 'memory') return vfs.memory(place).need(place.key)
+    if (place.kind === 'memory') {
+      const file = vfs.memory(place).need(place.key)
+      needWrite(file.mode)
+      return file
+    }
     if (place.kind !== 'files') return undefined
     if (place.key !== '.' && await statIfPresent(vfs.fs, place.key) === undefined && placeOf(name.path).kind !== 'none') fail('NOENT')
+    needWrite((await recordFor(place.key))?.mode)
     return vfs.nodes.find(place.key)
     // A program's own call has its descriptors, which `/proc/self/fd` names; a send of the kernel's own has none.
   }, 'fds' in call ? call as Call : undefined)
   return (node === undefined ? undefined : names.files.get(node)) ?? fail('CONNREFUSED')
+}
+
+/** Whether anything is at the path. */
+export async function isThere (call: Call, name: UnixName): Promise<boolean> {
+  try {
+    await lookup(call, name)
+    return true
+  } catch (error) {
+    if (isErrno(error, 'ENOENT')) return false
+    if (error instanceof PathError && (error.errno === E.CONNREFUSED || error.errno === E.ACCES)) return true
+    throw error
+  }
 }

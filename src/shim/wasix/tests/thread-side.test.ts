@@ -2,7 +2,7 @@
 // the memory grows, a signal handler below call_dynamic, a guest that cannot be made.
 
 import esbuild from 'esbuild'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { GuestMemory } from '../../wasi/memory.js'
 import { createChannel } from '../channel.js'
 import { runGuest } from '../guest/enter.js'
@@ -48,18 +48,19 @@ describe('a thread\'s own side of the host', () => {
     expect(result.stdout).toBe('bad 0, handled 200\n')
   })
 
-  it('ends by a trap a program that recurses without end through an import', async () => {
+  it('ends as on Linux, by SIGSEGV, a program that recurses without end through an import', async () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const result = await runProgram(fixture('deep-recursion'), { guestSource })
-    expect(result.stdout).toBe('')
-    expect(result.stderr).toMatch(/call stack/i)
-    expect(result.signal).toBe(6)
+    expect(result).toEqual({ code: null, signal: 11, stdout: '', stderr: '' })
+    await vi.waitFor(() => { expect(warned.mock.calls.map(String).join()).toMatch(/call stack/i) })
+    warned.mockRestore()
   })
 
   it('says so when a guest cannot even be made', async () => {
     const posted: FromGuest[] = []
     const failing = { ...WebAssembly, Module: class { constructor () { throw new RangeError('out of memory') } } }
     const channel = createChannel()
-    await runGuest({ channel, info: { types: [], imports: [] }, memory: new WebAssembly.Memory({ initial: 1 }) } as unknown as RunMessage, (message) => { posted.push(message) }, failing as unknown as typeof WebAssembly)
+    await runGuest({ channel, info: { types: [], imports: [] }, libraries: [], memory: new WebAssembly.Memory({ initial: 1 }) } as unknown as RunMessage, (message) => { posted.push(message) }, failing as unknown as typeof WebAssembly)
     expect(posted).toEqual([{ type: 'idle', trap: expect.objectContaining({ message: 'out of memory' }) }])
   })
 })
@@ -71,15 +72,16 @@ describe('a fork', () => {
     const grown = new SharedArrayBuffer(131072)
     new Uint8Array(grown)[70000] = 1
     let looks = 0
+    const process = {
+      program: { info: { imports: [] } },
+      rawMemory: { get buffer () { return looks++ === 0 ? small : grown } },
+      signals: { ignored: new Set() }
+    }
     const call = {
       memory: { bytes: () => new Uint8Array(4), u32: () => {} },
-      thread: { entry: { kind: 'main' } },
+      thread: { entry: { kind: 'main' }, process },
       fds: { copy: () => ({ closeAll: async () => {} }) },
-      process: {
-        program: { info: { imports: [] } },
-        rawMemory: { get buffer () { return looks++ === 0 ? small : grown } },
-        signals: { ignored: new Set() }
-      },
+      process,
       kernel: { options: { wasm: WebAssembly }, startProcess: () => ({ pid: 2 }), withMemory: async (make: () => unknown) => make() }
     } as unknown as Call
     expect(await forkCalls.$fork_copy?.(call, 0 as never, 0 as never, 4 as never)).toBe(0)
@@ -90,7 +92,7 @@ describe('the stacks setjmp saved', () => {
   const take = (snapshots: Snapshots, own: WebAssembly.Memory, count: number, bytes: number): void => {
     const memory = new GuestMemory()
     memory.bind(own)
-    for (let i = 0; i < count; i++) snapshots.take(memory, 64, 0, { frames: new Uint8Array(bytes), globals: {}, handlers: [] })
+    for (let i = 0; i < count; i++) snapshots.take(memory, 64, 0, { frames: new Uint8Array(bytes), globals: {}, handlers: [], loop: 0 })
   }
 
   it('are not searched for in a large memory while they hold little of it', () => {

@@ -48,6 +48,9 @@ export const LEAST_BUFFER = 4096
 export const MOST_BUFFER = 4 * 1024 * 1024
 export const DEFAULT_BUFFER = 256 * 1024
 
+/** Where the address of the card `IP_MULTICAST_IF` chose by index is kept, apart from the address it was given. */
+export const MULTICAST_CARD = '0:32:card'
+
 /** What TTL reads before a program sets it. */
 export const DEFAULT_TTL = 64n
 

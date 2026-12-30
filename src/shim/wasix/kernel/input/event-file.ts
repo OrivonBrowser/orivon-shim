@@ -22,6 +22,7 @@ const EFFECTS = 16
 
 export interface EventOpener extends Opener {
   tell (message: FromDevice): void
+  steadyMs (): number
 }
 
 export class EventFile extends DeviceReader {
@@ -35,7 +36,7 @@ export class EventFile extends DeviceReader {
 
   #event (type: number, code: number, value: number): Uint8Array {
     // The wall clock unless the program asks for the steady one.
-    const ms = this.#monotonic ? performance.timeOrigin + performance.now() : Date.now()
+    const ms = this.#monotonic ? this.events.steadyMs() : Date.now()
     const bytes = new Uint8Array(EVENT_SIZE)
     const view = new DataView(bytes.buffer)
     view.setUint32(0, Math.floor(ms / 1000), true)

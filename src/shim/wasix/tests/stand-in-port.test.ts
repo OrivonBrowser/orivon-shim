@@ -6,6 +6,7 @@ import type { UdpSocket as OrivonUdpSocket } from '../../../contracts/handles.js
 import { createFakeUdpSocket, type FakeUdpSocket } from '../../tests/support/fake-udp-socket.js'
 import { parseAddress, type IpAddress, type SocketNet } from '../../wasi-p2/addresses.js'
 import { type Endpoint, STAND_IN } from '../kernel/sockets/address.js'
+import { E } from '../kernel/sockets/errnos.js'
 import { FamilyNet } from '../kernel/sockets/family.js'
 import { UdpSocket } from '../kernel/sockets/udp.js'
 import type { Call } from '../kernel/types.js'
@@ -53,6 +54,18 @@ describe('a port bound on the loopback and on the stand-in', () => {
     await loopback.send(call, new Uint8Array(1), { to: { address: parseAddress('127.0.0.1') as IpAddress, port: 7000 } })
     await settled()
     expect(wide.sent).toHaveLength(1)
+  })
+
+  it('sends nothing to other computers from the socket bound to the loopback, as Linux has it', async () => {
+    const { net, open } = computer()
+    const loopback = new UdpSocket(net, 4)
+    await loopback.bind(call, at('127.0.0.1'))
+    await new UdpSocket(net, 4).bind(call, stand)
+    const outside = { address: parseAddress('203.0.113.9') as IpAddress, port: 7000 }
+    await expect(loopback.send(call, new Uint8Array(1), { to: outside })).rejects.toMatchObject({ errno: E.INVAL })
+    await expect(loopback.connect(call, outside)).rejects.toMatchObject({ errno: E.INVAL })
+    await settled()
+    expect(open.at(-1)!.socket.sent).toHaveLength(0)
   })
 
   it('shares the wide socket where the stand-in was bound first', async () => {

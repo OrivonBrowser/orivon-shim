@@ -1,13 +1,14 @@
 // Giving back a connected orivon.net socket the program wrote to, without losing what it wrote. A handle close travels
 // the control channel, apart from the port that relays the stream's writes, and was measured to end the real socket
 // before an already-flushed write had landed (tests/tcp-dispose-race.test.ts). Closing the writable stream keeps the
-// FIN behind every write queued on it, and time is the only fence past that: a transferred stream settles when a chunk
-// is posted, so a write cannot be seen to land. The handle is closed after the peer has ended its side or the grace
-// has passed, never sooner than the fence. A peer that takes nothing for the whole grace is given up on with a reset,
-// so that it never reads a cut stream as a whole one. The handle is closed whether or not the reset is ever answered.
+// FIN behind every write queued on it, and the handle is closed a fence later, for a browser whose stream says it is closed
+// before the last of it has landed. The peer's own end is not waited for: with the handle closed the system answers
+// whatever else it sends with a reset, as after close() on Linux. A peer that takes nothing for the whole grace is given
+// up on with a reset, so that it never reads a cut stream as a whole one. The handle is closed whether or not the reset
+// is ever answered.
 
-/** The least a socket that wrote waits after its writer's close before its handle is closed, whatever its peer has done. */
-const WRITE_FENCE_MS = 250
+/** How long a socket that wrote waits after its writer's close before its handle is closed. */
+export const WRITE_FENCE_MS = 250
 /** How long a write that does not move is waited for: from the last byte taken, not from the close. */
 export const STALL_MS = 10_000
 /** How long a program's end waits for the reset of a given-up socket to reach the broker. */
@@ -15,8 +16,6 @@ const RESET_MS = 1_000
 
 export interface WrittenSocket {
   readonly writer: WritableStreamDefaultWriter<Uint8Array>
-  /** Settles once the peer has ended its side, or the socket has failed. */
-  readonly peerEnded: Promise<unknown>
   /** Closes the handle and gives up the read side. */
   readonly release: () => void
   /** The handle's own reset (`TcpSocket.reset`), which drops a write under way; without it the writer is aborted. */
@@ -28,17 +27,17 @@ export interface WrittenSocket {
 }
 
 /** Settles `promise`, or after `ms`; the timer goes with whichever comes first. */
-async function within (promise: Promise<unknown>, ms: number): Promise<void> {
+export async function within (promise: Promise<unknown>, ms: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined
   await Promise.race([promise.catch(() => {}), new Promise<void>((resolve) => { timer = setTimeout(resolve, ms) })])
   clearTimeout(timer)
 }
 
 /**
- * Settles once what was written has gone, or has been given up: the caller's program may end then. `release` follows
- * later, in the background.
+ * Settles once what was written has gone, or has been given up: the caller's program may end then. Behind a reset
+ * `release` may follow later, in the background.
  */
-export async function releaseBehindWrites ({ writer, peerEnded, release, reset, graceMs, fenceMs = WRITE_FENCE_MS, lastProgress }: WrittenSocket): Promise<void> {
+export async function releaseBehindWrites ({ writer, release, reset, graceMs, fenceMs = WRITE_FENCE_MS, lastProgress }: WrittenSocket): Promise<void> {
   const began = performance.now()
   let timer: ReturnType<typeof setTimeout> | undefined
   writer.close().catch(() => {})
@@ -62,7 +61,6 @@ export async function releaseBehindWrites ({ writer, peerEnded, release, reset, 
     await within(sent, RESET_MS)
     return
   }
-  const fence = new Promise<void>((resolve) => { setTimeout(resolve, Math.min(fenceMs, graceMs)) })
-  void Promise.all([within(peerEnded, graceMs), fence]).then(release)
-  await fence
+  await new Promise<void>((resolve) => { setTimeout(resolve, Math.min(fenceMs, graceMs)) })
+  release()
 }

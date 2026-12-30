@@ -41,6 +41,8 @@ function fake (): Fake {
     cpu: new CpuTimes(createCpuTimes()),
     memory: view,
     channel,
+    // A short wait that ended late is told to the kernel.
+    call: () => E.SUCCESS,
     attend: () => {
       if (channel.flags !== 0) attended.push(channel.takeSignals().length)
       if (arrives !== undefined) kernel.addSignal(arrives)
@@ -106,6 +108,20 @@ describe('futex_wait', () => {
     expect(performance.now() - before).toBeGreaterThanOrEqual(25)
     expect(f.bytes()[WOKEN]).toBe(0)
   })
+
+  it('waits for ever where the time is further off than the engine can add to its clock', async () => {
+    const f = fake()
+    timeoutOf(f.memory, 9_223_372_035_000_000_000n)
+    const waker = new Worker(`
+      const { workerData } = require('node:worker_threads')
+      setInterval(() => { Atomics.notify(new Int32Array(workerData), ${WORD / 4}, 1) }, 100)
+    `, { eval: true, workerData: f.memory.buffer })
+    const before = performance.now()
+    expect(f.futex(WORD, 0, TIMEOUT, WOKEN)).toBe(E.SUCCESS)
+    expect(f.bytes()[WOKEN]).toBe(1)
+    expect(performance.now() - before).toBeGreaterThanOrEqual(50)
+    await waker.terminate()
+  }, 10_000)
 
   it('takes what was flagged before it waits', () => {
     const f = fake()

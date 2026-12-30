@@ -97,10 +97,10 @@ export function diskTimes (atimeSeconds: number, mtimeSeconds: number): { atimeM
 const same = (one: number, other: number): boolean => Math.abs(one - other) < 0.001
 
 /**
- * Keeps `atime` and `mtime` for the file `identity`; an undefined one stays what it is. The change time is now. `host` is
+ * Keeps `atime` and `mtime` for the file `identity`; an undefined one stays what it is. The change time is `changed`. `host` is
  * the stat before the call and `written` the one after the disk was given what it takes, the same where it was given nothing.
  */
-function keep (identity: string, host: FileStat, atime: NewTime | undefined, mtime: NewTime | undefined, written: FileStat = host): void {
+function keep (identity: string, host: FileStat, atime: NewTime | undefined, mtime: NewTime | undefined, written: FileStat = host, changed = Date.now()): void {
   if (atime === undefined && mtime === undefined) return
   const key = keyOf(identity)
   const record = recordOf(key)
@@ -118,7 +118,7 @@ function keep (identity: string, host: FileStat, atime: NewTime | undefined, mti
   }
   // What the disk now says needs no record: both dates are its modification date.
   const repeats = written !== host && accessed.ns === undefined && modified.ns === undefined && same(accessed.ms, written.mtimeMs) && same(modified.ms, written.mtimeMs)
-  const next: FileRecord = { ...rest, birthtimeMs: record?.birthtimeMs ?? host.mtimeMs, ctimeMs: Date.now(), ...(repeats ? {} : { times }) }
+  const next: FileRecord = { ...rest, birthtimeMs: record?.birthtimeMs ?? host.mtimeMs, ctimeMs: changed, ...(repeats ? {} : { times }) }
   setRecord(key, onlyRepeats(next, written.mtimeMs) ? null : next)
 }
 
@@ -133,9 +133,9 @@ export function keepTimes (identity: string, host: FileStat, atimeSeconds: numbe
 }
 
 /** keepTimes for the nanoseconds a WASI program names: an undefined time is left as it is. */
-export function keepTimesNs (identity: string, host: FileStat, atimeNs: bigint | undefined, mtimeNs: bigint | undefined): void {
+export function keepTimesNs (identity: string, host: FileStat, atimeNs: bigint | undefined, mtimeNs: bigint | undefined, changedNs?: bigint): void {
   const time = (ns: bigint | undefined): NewTime | undefined => ns === undefined ? undefined : { ms: Number(ns / 1000n) / 1000, ns }
-  keep(identity, host, time(atimeNs), time(mtimeNs))
+  keep(identity, host, time(atimeNs), time(mtimeNs), host, time(changedNs)?.ms)
 }
 
 /** `EINVAL` for a time the host cannot hold. */

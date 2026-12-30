@@ -48,7 +48,7 @@ export async function startStdio (call: Call, modes: readonly number[], folder: 
     }
     return { fds, cwd, parentEnds }
   } catch (error) {
-    for (const fd of parentEnds) if (fd !== undefined) await call.fds.close(fd).catch(() => {})
+    for (const fd of parentEnds) if (fd !== undefined) try { await call.fds.close(fd) } catch {}
     await fds.closeAll()
     throw error
   }

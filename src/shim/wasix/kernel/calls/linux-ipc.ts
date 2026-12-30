@@ -185,6 +185,8 @@ async function receive (call: Call, id: number, at: number, size: number, type: 
     }
     const found = queue.messages[index] as Message
     if (found.data.length > size && (flags & MSG_NOERROR) === 0) refuse(E['2BIG'])
+    // A copy is never cut to fit.
+    if (found.data.length > size && (flags & MSG_COPY) !== 0) refuse(E.INVAL)
     // The memory is checked before the message leaves the queue, so that a bad pointer loses none.
     call.memory.bytes(at, 4 + Math.min(size, found.data.length))
     if ((flags & MSG_COPY) === 0) {
@@ -284,10 +286,11 @@ export const linuxIpc: LinuxCalls = {
     }
     if (cmd !== GETVAL && cmd !== SETVAL && cmd !== GETPID && cmd !== GETNCNT && cmd !== GETZCNT) return -E.INVAL
     need(call.process, set.perm, cmd === SETVAL ? WRITE : READ)
+    // Linux looks at the value before it looks for the semaphore.
+    if (cmd === SETVAL && (int(argument) < 0 || int(argument) > VALUE_MOST)) return -E.RANGE
     if (num < 0 || num >= set.count) return -E.INVAL
     if (cmd === SETVAL) {
       const value = int(argument)
-      if (value < 0 || value > VALUE_MOST) return -E.RANGE
       set.set(call.process, num, value)
       return 0
     }

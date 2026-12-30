@@ -11,7 +11,7 @@ const started: string[] = []
 beforeEach(() => {
   started.length = 0
   vi.resetModules()
-  vi.stubGlobal('Worker', class { constructor (address: string) { started.push(address) } })
+  vi.stubGlobal('Worker', class { constructor (address: string) { started.push(address) } addEventListener (): void {} })
 })
 
 const textOf = async (address: string): Promise<string> => await resolveObjectURL(address)!.text()

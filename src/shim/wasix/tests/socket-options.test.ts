@@ -89,6 +89,7 @@ const rows: readonly Row[] = [
   ['IPV6_TCLASS on a datagram socket', IPV6, 67, ['udp6'], '0/4', 'ok', '1/4', 'ok', '0/4'],
   ['IPV6_ADDR_PREFERENCES', IPV6, 72, v6, '1280/4', 'ok', '1025/4', 'ok', '1280/4'],
   ['IPV6_UNICAST_IF', IPV6, 76, v6, '0/4', 'ADDRNOTAVAIL', '0/4', 'ok', '0/4'],
+  ['IP_ROUTER_ALERT', IP, 5, both, '0/4', 'INVAL', '0/4', 'INVAL', '0/4'],
   ['IPV6_ROUTER_ALERT', IPV6, 22, v6, '0/4', 'NOPROTOOPT', '0/4', 'NOPROTOOPT', '0/4'],
   ['IPV6_HOPOPTS', IPV6, 54, v6, '0/0', 'PERM', '0/0', 'PERM', '0/0'],
   ['IPV6_HDRINCL', IPV6, 36, v6, 'NOPROTOOPT', 'NOPROTOOPT', 'NOPROTOOPT', 'NOPROTOOPT', 'NOPROTOOPT'],

@@ -1,10 +1,11 @@
 // A page for the synchronous helper's tests: the page's seven synchronous calls over a real folder with the browser's
 // 2 MiB cap, and the helper's own file run in a second thread over that folder, so it goes on while this one spins.
 
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { open, readdir, stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { Worker } from 'node:worker_threads'
+import { removeSync } from '../../../tests/support/remove-sync.js'
 import type { FromWorker, ToWorker, WorkerLike } from '../../../worker/protocol.js'
 import { SYNCHRONOUS } from '../../../worker/sync-channel.js'
 
@@ -66,6 +67,10 @@ export interface Page {
   readonly create: (url: string) => WorkerLike
   /** The calls the synchronous twin met, by name. */
   readonly calls: string[]
+  /** The calls of it that failed otherwise than for want of a file: name, path and errno. */
+  readonly failures: string[]
+  /** Asked before each synchronous call, by its name and path: an errno is answered, and nothing is done. */
+  refuses: ((name: string, path: string) => string | undefined) | undefined
   /** Ends the helper's thread, as its process dying does, and tells the page as the child host would. */
   kill (): Promise<void>
   close (): Promise<void>
@@ -75,6 +80,7 @@ export function openPage (root: string, options: { readonly dies?: string, reado
   const thread = new Worker(THREAD, { eval: true, workerData: { root, helper: readFileSync(HELPER, 'utf8'), dies: options.dies, full: options.full } })
   let heard: WorkerLike | undefined
   const calls: string[] = []
+  const failures: string[] = []
   const at = (path: string): string => join(root, path)
   const mapped = async <T>(run: () => Promise<T>): Promise<T> => {
     try {
@@ -85,42 +91,45 @@ export function openPage (root: string, options: { readonly dies?: string, reado
     }
   }
   const fail = (code: string, message: string, platformCode?: string): Error => Object.assign(new Error(message), { name: 'OrivonError', code, ...(platformCode === undefined ? {} : { platformCode }) })
-  const call = <T>(name: string, run: () => T): T => {
+  const call = <T>(name: string, path: string, run: () => T): T => {
     calls.push(name)
+    const refused = page.refuses?.(name, path)
+    if (refused !== undefined) throw refused === 'EPERM' ? fail('denied', 'the filesystem operation failed') : fail('internal', 'the filesystem operation failed', refused)
     try {
       return run()
     } catch (error) {
       const { code, message } = error as NodeJS.ErrnoException
       if (code === 'ENOENT') throw fail('notFound', 'missing', 'ENOENT')
+      failures.push(`${name} ${path} ${String(code)}`)
       if (code?.startsWith('E') === true) throw fail('invalid', message, code)
       throw error
     }
   }
   const entries = (path: string): number => statSync(path).isDirectory() ? readdirSync(path).reduce((sum, name) => sum + entries(join(path, name)), 1) : 1
-  const readFile = (path: string): Uint8Array => call('readFile', () => {
+  const readFile = (path: string): Uint8Array => call('readFile', path, () => {
     if (statSync(at(path)).size > CAP) throw fail('limit', 'the file exceeds the synchronous read size cap')
     return new Uint8Array(readFileSync(at(path)))
   })
   const twin = {
-    stat: (path: string) => call('stat', () => {
+    stat: (path: string) => call('stat', path, () => {
       // A browser that does not answer a stat of the app's root folder itself.
       if (options.refusesRoot === true && resolve(root, path) === root) throw fail('denied', 'the path is outside this app\'s files directory')
       const s = statSync(at(path)); return { size: s.size, isFile: s.isFile(), isDirectory: s.isDirectory(), mtimeMs: s.mtimeMs }
     }),
     readFile,
-    writeFile: (path: string, data: Uint8Array) => call('writeFile', () => {
+    writeFile: (path: string, data: Uint8Array) => call('writeFile', path, () => {
       if (data.length > CAP) throw fail('limit', 'the data exceeds the synchronous write size cap')
       // As the browser's whole-file write does, the folders above the file are made.
       mkdirSync(dirname(at(path)), { recursive: true })
       writeFileSync(at(path), data)
     }),
-    mkdir: (path: string, opts?: { recursive?: boolean }) => call('mkdir', () => { mkdirSync(at(path), opts) }),
-    readdir: (path: string) => call('readdir', () => readdirSync(at(path))),
-    rm: (path: string, opts?: { recursive?: boolean }) => call('rm', () => {
+    mkdir: (path: string, opts?: { recursive?: boolean }) => call('mkdir', path, () => { mkdirSync(at(path), opts) }),
+    readdir: (path: string) => call('readdir', path, () => readdirSync(at(path))),
+    rm: (path: string, opts?: { recursive?: boolean }) => call('rm', path, () => {
       if (opts?.recursive === true && entries(at(path)) > WALK) throw fail('limit', 'too large for a synchronous call')
-      rmSync(at(path), opts)
+      removeSync(at(path), opts?.recursive)
     }),
-    rename: (from: string, to: string) => call('rename', () => { renameSync(at(from), at(to)) })
+    rename: (from: string, to: string) => call('rename', from, () => { renameSync(at(from), at(to)) })
   }
   const holder = globalThis as unknown as Record<string, unknown>
   holder['orivon'] = {
@@ -155,9 +164,11 @@ export function openPage (root: string, options: { readonly dies?: string, reado
     thread.on('message', (message) => { worker.onmessage?.({ data: { type: 'ipc', message } } as MessageEvent<FromWorker>) })
     return worker
   }
-  return {
+  const page: Page = {
     create,
     calls,
+    failures,
+    refuses: undefined,
     kill: async () => {
       await thread.terminate()
       heard?.onmessage?.({ data: { type: 'exit', code: 1 } } as unknown as MessageEvent<FromWorker>)
@@ -167,4 +178,5 @@ export function openPage (root: string, options: { readonly dies?: string, reado
       await thread.terminate()
     }
   }
+  return page
 }

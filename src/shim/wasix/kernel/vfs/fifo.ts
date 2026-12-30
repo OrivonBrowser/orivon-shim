@@ -1,6 +1,7 @@
 // Named pipes. orivon.fs has none, so a FIFO is a name the kernel holds for the family, beside the site's files and the
 // memory mounts: it is gone when the family ends. An open waits for the other end, as Linux does.
 
+import { shippedOver } from './seen.js'
 import { budgetOf } from '../budget.js'
 import { E, fail as refuse } from '../errno.js'
 import { LIMITS } from '../limits.js'
@@ -8,7 +9,7 @@ import { writeInPieces } from '../pieces.js'
 import { FDFLAG_NONBLOCK } from '../stream.js'
 import type { Call, Readiness } from '../types.js'
 import { Changes } from '../changes.js'
-import { Conduit } from '../waiting/conduit.js'
+import { CAPACITY, Conduit } from '../waiting/conduit.js'
 import { IDLE, KernelFile, RIGHT } from '../waiting/open-file.js'
 import { fail } from './errno.js'
 import type { FullFilestat } from './filestat.js'
@@ -47,7 +48,11 @@ export class FifoNode extends Changes {
     if (reads && this.readers === 0) this.#conduit?.unread()
     if (writes && this.writers === 0) this.#conduit?.end()
     // With no descriptor of either end left, what was written goes, and its room is the family's again.
-    if (this.readers === 0 && this.writers === 0) this.#conduit?.breakOff()
+    if (this.readers === 0 && this.writers === 0) {
+      this.#conduit?.breakOff()
+      // Linux frees a FIFO's buffer with its last end: a size set on it goes too.
+      if (this.#conduit !== undefined) this.#conduit.capacity = CAPACITY
+    }
     this.changed()
   }
 
@@ -63,6 +68,10 @@ export class FifoFile extends KernelFile {
   get node (): FifoNode { return this.#node }
   /** The bytes a write takes now without waiting. */
   get room (): number { return this.#conduit.room }
+  get capacity (): number { return this.#conduit.capacity }
+  resize (capacity: number): void { this.#conduit.resize(capacity) }
+  /** Whether `other` is an end of the same pipe. */
+  joins (other: FifoFile): boolean { return other.#conduit === this.#conduit }
   readonly #conduit: Conduit
   readonly #reads: boolean
   readonly #writes: boolean
@@ -108,6 +117,7 @@ export class FifoFile extends KernelFile {
 
   async write (call: Call, data: Uint8Array): Promise<number> {
     if (!this.#writes) throw refuse(E.BADF)
+    if (data.length === 0) return 0
     return await this.#conduit.send(call, data, { dontWait: this.nonBlocking })
   }
 
@@ -129,7 +139,8 @@ export async function openFifo (node: FifoNode, call: Call, reads: boolean, writ
   const nonBlocking = (flags & FDFLAG_NONBLOCK) !== 0
   if (writes && !reads && nonBlocking && node.readers === 0) fail('ENXIO')
   const conduit = node.conduit(call)
-  const seen = node.writerOpens
+  // A writer that is there as this opens counts as one that came: when it leaves, a reader is told (Linux's f_pipe).
+  const seen = node.writers > 0 ? node.writerOpens - 1 : node.writerOpens
   const readerOpens = node.readerOpens
   if (reads) {
     node.readers++
@@ -179,14 +190,26 @@ export class Fifos {
     if (this.#bySlot.has(slot)) fail('EEXIST')
     if (this.#bySlot.size >= LIMITS.fifos) fail('ENOSPC')
     this.#bySlot.set(slot, new FifoNode())
+    shippedOver()
   }
 
   remove (place: Place): void {
     const slot = slotOf(place)
     const node = slot === undefined ? undefined : this.#bySlot.get(slot)
     if (node === undefined) return
-    node.nlink = 0
+    node.nlink--
     this.#bySlot.delete(slot as string)
+  }
+
+  /** A second name for the FIFO at `from`; the caller has seen that nothing has the name. */
+  link (from: Place, to: Place): void {
+    const node = this.at(from)
+    const slot = slotOf(to) ?? fail('EPERM')
+    if (node === undefined) return
+    if (this.#bySlot.size >= LIMITS.fifos) fail('ENOSPC')
+    node.nlink++
+    this.#bySlot.set(slot, node)
+    shippedOver()
   }
 
   move (from: Place, to: Place): void {
@@ -196,6 +219,7 @@ export class Fifos {
     this.#bySlot.delete(slotOf(from) as string)
     this.remove(to)
     this.#bySlot.set(slot, node)
+    shippedOver()
   }
 
   /** A folder was renamed: what is inside goes with it. */

@@ -144,7 +144,8 @@ describe('an epoll', () => {
     epoll.add(5, orphan, EPOLL.OUT, data, () => true)
     void writing.release()
     void gone.release()
-    expect(events(epoll)).toEqual([EPOLL.HUP, EPOLL.OUT | EPOLL.ERR])
+    // The second had room to write when it was added, and so was ready first.
+    expect(events(epoll)).toEqual([EPOLL.OUT | EPOLL.ERR, EPOLL.HUP])
   })
 
   it('tells the descriptor of one file that was added last first of what arrives, and in the order they were added of what was there', async () => {

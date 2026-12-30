@@ -1,15 +1,16 @@
-// The guest's clocks (guest/local/clocks.ts) count from the epoch, the monotonic one on `performance`'s own steady
-// scale and the wall clock on the computer's: this reads them in the kernel, and turns a nanosecond value of either
+// The guest's clocks (guest/local/clocks.ts): the wall clock counts from the epoch on the computer's clock, the monotonic one
+// from the computer's start (../clock-words.ts) on `performance`'s own steady scale. This reads them in the kernel, and turns a nanosecond value of either
 // into the kernel's `performance.now()`, by the clock as the process has set it.
 
 import { realtimeMs } from '../../wasi/time.js'
+import { startedOf } from '../clock-words.js'
 import { nowMs } from './posix-timers.js'
 
 /** Linux's REALTIME, REALTIME_COARSE, REALTIME_ALARM and TAI. */
 const WALL_CLOCKS: ReadonlySet<number> = new Set([0, 5, 8, 11])
 
 /** What a clock that counts no processor time reads now, in milliseconds. */
-export const clockReadsMs = (clock: number): number => WALL_CLOCKS.has(clock) ? realtimeMs() : nowMs()
+export const clockReadsMs = (clock: number, offsets: SharedArrayBuffer): number => WALL_CLOCKS.has(clock) ? realtimeMs() : nowMs() - startedOf(offsets)
 
 /** Linux's MONOTONIC_RAW, MONOTONIC_COARSE, BOOTTIME and BOOTTIME_ALARM: read as the monotonic clock. */
 const STEADY_CLOCKS: ReadonlySet<number> = new Set([4, 6, 7, 9])
@@ -18,12 +19,12 @@ const STEADY_CLOCKS: ReadonlySet<number> = new Set([4, 6, 7, 9])
 export function offsetMs (offsets: SharedArrayBuffer, clock: number): number {
   const set = new BigInt64Array(offsets)
   const as = WALL_CLOCKS.has(clock) ? 0 : STEADY_CLOCKS.has(clock) ? 1 : clock
-  return as < set.length ? Number(Atomics.load(set, as)) / 1e6 : 0
+  return as < 4 ? Number(Atomics.load(set, as)) / 1e6 : 0
 }
 
 /** `performance.now()` at the moment a process's monotonic clock reads `nanoseconds`. */
 export function fromMonotonic (nanoseconds: bigint, offsets: SharedArrayBuffer): number {
-  return Number(nanoseconds) / 1e6 - offsetMs(offsets, 1) - performance.timeOrigin
+  return Number(nanoseconds) / 1e6 - offsetMs(offsets, 1) + startedOf(offsets) - performance.timeOrigin
 }
 
 /** `performance.now()` at the moment a process's wall clock reads `nanoseconds` since the epoch. */

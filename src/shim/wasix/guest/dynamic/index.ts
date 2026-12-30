@@ -24,6 +24,7 @@ export async function instantiateDynamic (guest: Guest, link: Link): Promise<Web
   guest.cppTag = session.linker.cppTag
   guest.publishClosure = (...closure) => session.publishClosure(...closure)
   guest.publishClosureFree = (slot) => session.publishClosureFree(slot)
+  guest.publishClear = (slots) => session.publishClear(slots)
   session.start()
   return session.linker.mainInstance
 }

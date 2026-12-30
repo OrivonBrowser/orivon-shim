@@ -35,7 +35,7 @@ import { pageWaits, takeThreadWorker, threadEnded } from '../worker/page-wait.js
 import { startSpares } from '../worker/spares.js'
 import { ThreadEnd } from '../worker/thread-end.js'
 import { threadHub, type ThreadAllocation } from '../worker/thread-hub.js'
-import type { HostStart } from '../worker/host-protocol.js'
+import type { HostChildStart } from '../worker/host-protocol.js'
 import { ChildProcess } from './child.js'
 import { moduleAddress } from './module-address.js'
 import { inFolder } from './node-program.js'
@@ -350,8 +350,8 @@ export class Worker extends EventEmitter {
     // `workerData` must reach it), so it always launches as a local Worker,
     // never through the app's child host. `launchChild()`'s host branch,
     // the only reader of its `hostStart` argument, never runs when `viaHost`
-    // is false, so the cast below never has to be a real `HostStart` --
-    // `HostStart` no longer has a thread member at all.
+    // is false, so the cast below never has to be a real `HostChildStart` --
+    // `HostChildStart` no longer has a thread member at all.
     // Where a root makes this realm's threads (../worker/hosted-workers.ts), the request leaves before `new Worker` returns.
     const request = hub.requestWorker
     let createWorker = request === undefined ? undefined : (workerName: string): globalThis.Worker | LinkedWorker => hostedWorker(request, workerName)
@@ -361,7 +361,7 @@ export class Worker extends EventEmitter {
     // `new Worker` returns, and reads nothing first.
     const written = file !== undefined && !built && createWorker === undefined && file.startsWith(`${VIRTUAL_ROOT}/`) ? file : undefined
     const local = written === undefined ? () => threadStart : async () => await writtenScript(written, threadStart)
-    void launchChild(child, label, threadStart as unknown as HostStart, local, [portChannel.port2, control.port2, ...taken.list], false, createWorker, createWorker !== undefined)
+    void launchChild(child, label, threadStart as unknown as HostChildStart, local, [portChannel.port2, control.port2, ...taken.list], false, createWorker, createWorker !== undefined)
   }
 
   /** The thread's id, one counter per process, and -1 once it has exited, as Node's. */

@@ -9,8 +9,10 @@ import { E, fail } from '../errno.js'
 import { FDFLAG_NONBLOCK } from '../stream.js'
 import { deliver } from '../signals.js'
 import type { Call, Kernel, OpenFile, Readiness } from '../types.js'
+import { checkChange } from '../jobs/tty.js'
 import { attachedTo } from './control.js'
 import { REQUEST, readInt, ttyIoctl, writeInt } from './ioctl.js'
+import { LFLAG } from './termios.js'
 import { TTY_RIGHTS, TtyFile } from './tty-file.js'
 import { Tty } from './tty.js'
 
@@ -42,7 +44,7 @@ export class Pty {
 
   constructor (kernel: Kernel, number: number, closed: () => void) {
     this.#closed = closed
-    this.tty = new Tty(kernel, number, { columns: 80, rows: 24 }, {
+    this.tty = new Tty(kernel, number, { columns: 0, rows: 0 }, {
       // Nobody waits for an echo to fit: one there is no room for is dropped.
       echo: (bytes) => { if (this.room) this.output(bytes) },
       send: (bytes) => { this.#deliver(bytes) },
@@ -148,6 +150,8 @@ export class SlaveFile extends TtyFile {
 
   async writeFrom (call: Call, length: number, slice: (from: number, to: number) => Uint8Array): Promise<number> {
     const pty = this.#pty
+    // TOSTOP: a writer behind is stopped by SIGTTOU until it is in front.
+    if ((this.tty.discipline.modes.lflag & LFLAG.TOSTOP) !== 0) await call.wait([this.tty, call.process], () => checkChange(call.kernel, this.tty, call.process) ? true : undefined)
     let done = 0
     try {
       while (done < length) {

@@ -6,7 +6,7 @@ import { setFlagsFromString } from 'node:v8'
 import { Worker } from 'node:worker_threads'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { followMemoryGrowth, followOwnGrowth } from '../memory-bounds.js'
-import { growMemory, wordAt } from '../memory-size.js'
+import { boundMemory, growMemory, wordAt } from '../memory-size.js'
 import { readModuleInfo } from '../module-info.js'
 import { joined, leb } from '../wasm-code.js'
 
@@ -112,6 +112,22 @@ describe('the page that holds the size', () => {
     expect([exports.size(), exports.grow(MOST), exports.size()]).toEqual([PAGES + 3, -1, PAGES + 3])
   })
 
+  it('is not in a library that is rewritten ahead: it lies where its program has it, and that one is not known yet', () => {
+    const from = program()
+    const dylink = [8, ...new TextEncoder().encode('dylink.0'), 1, 4, 0, 0, 0, 0]
+    const library = joined([from.subarray(0, 8), [0, ...leb(dylink.length), ...dylink], from.subarray(8)])
+    const ahead = followOwnGrowth(library)
+    expect(ahead).not.toEqual(library)
+    expect(readModuleInfo(ahead).sizePage).toBeUndefined()
+    // Its program's page is this one, which it is told of when it is loaded.
+    const memory = new WebAssembly.Memory({ initial: 200, maximum: MOST, shared: true })
+    const module = new WebAssembly.Module(followMemoryGrowth(ahead, 199) as Uint8Array<ArrayBuffer>)
+    const { grow } = new WebAssembly.Instance(module, { env: { memory } }).exports as unknown as Exports
+    expect(grow(5)).toBe(200)
+    const written = new Int32Array(memory.buffer).reduce<number[][]>((all, value, at) => value === 0 ? all : [...all, [at * 4, value]], [])
+    expect(written).toEqual([[wordAt(199), 205]])
+  })
+
   it('is left out of a memory that has no room for it, and of a program that shares nothing', () => {
     expect(readModuleInfo(followOwnGrowth(program(PAGES))).sizePage).toBeUndefined()
     const alone = program().slice()
@@ -120,4 +136,14 @@ describe('the page that holds the size', () => {
     expect(WebAssembly.validate(alone)).toBe(true)
     expect(readModuleInfo(followOwnGrowth(alone)).sizePage).toBeUndefined()
   })
+})
+
+it('grows no further than the host allows now, and answers -1 as at the end of its own most', () => {
+  const { exports, memory, sizePage } = made(followOwnGrowth(program()))
+  const before = memory.grow(0)
+  expect(boundMemory(memory, sizePage, before + 10)).toBe(true)
+  expect([exports.grow(11), exports.grow(4), exports.grow(7), exports.grow(6), exports.grow(1), exports.grow(0)]).toEqual([-1, before, -1, before + 4, -1, before + 10])
+  boundMemory(memory, sizePage, before + 11)
+  expect([exports.grow(1), memory.grow(0)]).toEqual([before + 10, before + 11])
+  expect(boundMemory(memory, undefined, 5)).toBe(false)
 })

@@ -52,11 +52,12 @@ class WebWorker {
   onerror = null
   #thread
   #early = []
+  #heard = []
 
   constructor (address, options = {}) {
     setTimeout(() => {
       this.#thread = options.type === 'module' ? moduleThread(address) : new Worker(MAKER_SCOPE + readFileSync(address, 'utf8'), { eval: true, workerData: folder })
-      this.#thread.on('message', (data) => { this.onmessage?.({ data }) })
+      this.#thread.on('message', (data) => { this.onmessage?.({ data }); for (const hear of this.#heard) hear({ data }) })
       this.#thread.on('error', (error) => { this.onerror?.({ message: String(error.stack), preventDefault () {} }) })
       for (const [message, transfer] of this.#early) this.#thread.postMessage(message, transfer)
     }, 0)
@@ -68,6 +69,7 @@ class WebWorker {
     else this.#thread.postMessage(message, transfer)
   }
 
+  addEventListener (type, hear) { if (type === 'message') this.#heard.push(hear) }
   terminate () { void this.#thread?.terminate() }
 }
 

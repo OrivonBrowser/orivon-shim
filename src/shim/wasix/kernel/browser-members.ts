@@ -4,7 +4,6 @@
 import type { Datagram, LookupAddress, TcpServer, TcpSocket, UdpSocket } from '../../../contracts/handles.js'
 import type { SocketNet } from '../../wasi-p2/addresses.js'
 import { type IpAddress, formatAddress, isUnspecified } from '../../wasi-p2/addresses.js'
-import { diskName, programName } from '../../fs/disk-names.js'
 import type { StoreFs } from '../../fs/link-store.js'
 import { isPickedPath } from '../../worker/picked-client.js'
 
@@ -26,26 +25,39 @@ export function ipFamily (address: IpAddress, onlyV6: boolean): IpFamily {
 
 export const speaksIPv6 = (handle: { readonly localAddress: string }): boolean => handle.localAddress.includes(':')
 
-const families = new WeakMap<object, Map<'tcp' | 'udp', Promise<boolean>>>()
+/** What the probe heard: an IPv6 address, an IPv4 one in its place, that the computer has no IPv6, or another refusal. */
+type Probed = 'six' | 'ignored' | 'absent' | 'refused'
+
+const families = new WeakMap<object, Map<'tcp' | 'udp', Promise<Probed>>>()
+
+async function probeIPv6 (net: SocketNet, protocol: 'tcp' | 'udp'): Promise<Probed> {
+  let known = families.get(net)
+  if (known === undefined) families.set(net, known = new Map())
+  let answer = known.get(protocol)
+  if (answer === undefined) {
+    const opts: FamilyOptions = { port: 0, scope: 'local', family: 'ipv6' }
+    const open = async (): Promise<TcpServer | UdpSocket> => await (protocol === 'tcp' ? (net.listen as unknown as Listen)(opts) : (net.udpBind as unknown as Bind)(opts))
+    answer = open().then(async (handle) => {
+      const six = speaksIPv6(handle)
+      await handle.close().catch(() => {})
+      return six ? 'six' : 'ignored'
+    }, (error: unknown) => noIPv6(error) === undefined ? 'refused' : 'absent')
+    known.set(protocol, answer)
+  }
+  return await answer
+}
 
 /**
  * Whether the browser opens IPv6 at all, asked with one throwaway socket: an older one ignores `family` and answers an
  * IPv4 address. A rejection says the computer has none, or the site may not ask, and the real call then says which.
  */
 export async function takesFamily (net: SocketNet, protocol: 'tcp' | 'udp'): Promise<boolean> {
-  let known = families.get(net)
-  if (known === undefined) families.set(net, known = new Map())
-  let answer = known.get(protocol)
-  if (answer === undefined) {
-    const opts: FamilyOptions = { port: 0, scope: 'local', family: 'ipv6' }
-    answer = (protocol === 'tcp' ? (net.listen as unknown as Listen)(opts) : (net.udpBind as unknown as Bind)(opts)).then(async (handle) => {
-      const six = speaksIPv6(handle)
-      await handle.close().catch(() => {})
-      return six
-    }, () => true)
-    known.set(protocol, answer)
-  }
-  return await answer
+  return await probeIPv6(net, protocol) !== 'ignored'
+}
+
+/** Whether the computer is known to have no IPv6, `::1` among it. A site that may not ask is not told. */
+export async function lacksIPv6 (net: SocketNet): Promise<boolean> {
+  return await probeIPv6(net, 'tcp') === 'absent'
 }
 
 /** `family` is left out where it is the default, so an IPv4 socket is opened exactly as before. */
@@ -89,12 +101,12 @@ export async function ownAddresses (net: unknown): Promise<readonly LookupAddres
 type Rmdir = (path: string) => Promise<void>
 const noRmdir = new WeakSet<object>()
 
-/** Removes an empty folder of the app's in one step. False where the browser cannot, and nothing has happened then. */
+/** Removes an empty folder of the app's in one step; `fs` takes the program's names, as `listKinds`' does. False where the browser cannot, and nothing has happened then. */
 export async function removeFolder (fs: StoreFs, key: string): Promise<boolean> {
   const rmdir = (fs as unknown as { readonly rmdir?: Rmdir }).rmdir
   if (typeof rmdir !== 'function' || noRmdir.has(fs) || isPickedPath(key)) return false
   try {
-    await rmdir.call(fs, diskName(key))
+    await rmdir.call(fs, key)
     return true
   } catch (error) {
     if (!lacks(error)) throw error
@@ -106,12 +118,12 @@ export async function removeFolder (fs: StoreFs, key: string): Promise<boolean> 
 /** The names in a folder with what each is, or the names alone where the browser ignores the option. */
 export async function listKinds (fs: StoreFs, key: string): Promise<{ readonly names: readonly string[], readonly kinds?: ReadonlyMap<string, DirectoryEntry> }> {
   const readdir = (fs as unknown as { readonly readdir: (path: string, opts: { kinds: true }) => Promise<ReadonlyArray<string | DirectoryEntry>> }).readdir
-  const found = await readdir.call(fs, key === '.' ? key : diskName(key), { kinds: true })
+  const found = await readdir.call(fs, key, { kinds: true })
   const kinds = new Map<string, DirectoryEntry>()
   const names = found.map((entry) => {
-    if (typeof entry === 'string') return programName(entry)
-    const name = programName(entry.name)
-    kinds.set(name, { name, isFile: entry.isFile, isDirectory: entry.isDirectory })
+    if (typeof entry === 'string') return entry
+    const { name, isFile, isDirectory } = entry
+    kinds.set(name, { name, isFile, isDirectory })
     return name
   })
   return kinds.size === 0 && found.length > 0 ? { names } : { names, kinds }

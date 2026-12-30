@@ -2,7 +2,7 @@
 // a call answered while another waits, and the end of a program whose threads are each in a different wait.
 
 import esbuild from 'esbuild'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { fixture } from './support/fixture.js'
 import { buildGuest } from './support/guest-bundle.mjs'
 import { runProgram, type RunOptions, type RunResult } from './support/run-program.js'
@@ -29,10 +29,12 @@ describe('a program on the WASIX host', () => {
     expect((await run(['exit', '200'])).code).toBe(200)
   })
 
-  it('ends as one that aborted when it traps, saying why on its stderr', async () => {
+  it('ends as one that aborted when it traps, with its own words alone on its stderr and why on the console', async () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const result = await run(['trap'])
-    expect(result).toMatchObject({ code: null, signal: 6 })
-    expect(result.stderr).toMatch(/^about to trap\nRuntimeError: unreachable/)
+    expect(result).toMatchObject({ code: null, signal: 6, stderr: 'about to trap\n' })
+    expect(warned).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/program\.wasm \(process \d+\) ended by SIGABRT after: RuntimeError: unreachable/))
+    warned.mockRestore()
   })
 
   it('reads its input to the end', async () => {

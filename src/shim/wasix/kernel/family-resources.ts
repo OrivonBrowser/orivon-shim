@@ -2,6 +2,7 @@
 // here is newer than the contracts copy, and provisional.
 
 import { TAB_THREADS } from '../cpu-time.js'
+import { mostWorkers, tabWithRoom } from '../tab-share.js'
 import { type Resources, UNDECLARED } from './limits.js'
 
 interface Source {
@@ -18,9 +19,17 @@ const ANSWER_MS = 3000
 /**
  * What one family of programs may hold, read once by the page before it starts one: the `resources` grant's patterns
  * (`programs:2000`, `threads:2000`, `sharedMemoryBytes:1073741824`), never less than the browser's safe values. A
- * browser that does not know the declaration has its own fixed limits, and keeps the whole arena for shared memory.
+ * browser that does not know the declaration has its own fixed limits, and keeps the whole arena for shared memory. Each
+ * answer is for one start: it has a row of its own in the page's count, which `letGo` gives back (../tab-share.ts). Fails with ENOMEM
+ * where the page has no room for another program, and at once where the start is not `wanted` any more.
  */
-export async function familyResources (orivon: unknown): Promise<Resources> {
+export async function familyResources (orivon: unknown, wanted?: () => boolean): Promise<Resources> {
+  const granted = await grantedResources(orivon)
+  const tab = await tabWithRoom(wanted)
+  return tab === undefined ? granted : { ...granted, tab }
+}
+
+async function grantedResources (orivon: unknown): Promise<Resources> {
   // A host that never answers must not keep a program from starting.
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<Resources>((resolve) => { timer = setTimeout(() => { resolve(UNDECLARED) }, ANSWER_MS) })
@@ -66,14 +75,13 @@ async function read (source: Source): Promise<Resources> {
 }
 
 /**
- * The most threads one family gets here, whatever it declares, so that the tab is not the one to fail. Measured in
- * Chromium 159: a thread's Worker costs 3.4 MB (2.3 of it any Worker's), more as its program works, and on a computer
- * of 16 GB the tab crashes between 1,250 and 1,400 threads. A third of that is left free, and a third of a small
- * computer's memory, at 6 MB a thread. PROVISIONAL: a count of what one tab holds on other computers would settle it.
+ * The most threads one family gets here, whatever it declares, so that the tab is not the one to fail. A thread's Worker uses
+ * some 3.4 MB, more as its program works, and a third of a small computer's memory is left free, at 6 MB a thread. It maps five
+ * times that, of which the sandbox allows a page so much (../tab-share.ts): the count of the page may stop a family sooner.
  */
 export function threadCeiling (deviceMemory: number | undefined = (globalThis.navigator as { deviceMemory?: number } | undefined)?.deviceMemory): number {
   if (deviceMemory === undefined) return TAB_THREADS
-  return Math.min(TAB_THREADS, Math.max(64, Math.floor(deviceMemory * 1024 * 2 / 3 / 6)))
+  return Math.min(TAB_THREADS, mostWorkers(deviceMemory), Math.max(64, Math.floor(deviceMemory * 1024 * 2 / 3 / 6)))
 }
 
 const told = new Set<string>()

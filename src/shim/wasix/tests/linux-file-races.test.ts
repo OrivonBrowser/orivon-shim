@@ -39,7 +39,7 @@ function callOf (fs: unknown, texts: readonly string[], file?: unknown): { call:
     new Uint8Array(raw.buffer).set(new TextEncoder().encode(`${text}\0`), pointer)
     return BigInt(pointer)
   })
-  const call = { kernel: { options: { fs }, processes: new Map() }, process: { cwd: '/', attributes: createAttributes('/program', undefined, false) }, memory, fds: { need: () => ({ file }) } }
+  const call = { kernel: { options: { fs }, processes: new Map() }, process: { cwd: '/', env: [], attributes: createAttributes('/program', undefined, false) }, memory, fds: { need: () => ({ file }), get: () => file === undefined ? undefined : { file } } }
   return { call: call as unknown as Call, at }
 }
 

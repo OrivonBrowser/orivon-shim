@@ -1,6 +1,6 @@
 // Which realms are there, as a realm learns it before its program opens a
 // database: one that was killed with a lock is then known to be gone at once,
-// where its mark (lock-folder.ts) alone would say so only once it is stale.
+// where its mark (lock-protocol.ts) alone would say so only once it is stale.
 //
 // Every realm holds a Web Lock of its own name while it lives. A realm is born
 // under the lock `orivon-sqlite-birth`: it takes a birth number above that of
@@ -21,31 +21,13 @@
 
 import { askHelperRealms } from '../fs/sync-agent.js'
 import { type RealmView, realmToken, realmsKnown, setRealmsKnown } from '../worker/realm-views.js'
+import { HOLDER_LOCK, LAST_CALL_MS, holderLock, parsed, type RealmLocks, webLocks } from './realm-lock.js'
 
 /** How long a program may be held for this. */
 const BIRTH_MS = 1000
-/** How long after a realm ended its last file call may still be on its way. */
-export const LAST_CALL_MS = 100
 /** How far the two clocks may part before a list another realm read says nothing any more. */
 const CLOCK_MS = 100
 export const HOSTED = 'h'
-const LOCK = 'orivon-sqlite-holder:'
-
-interface Locks {
-  request (name: string, callback: (lock: unknown) => unknown): Promise<unknown>
-  request (name: string, options: { mode: 'shared', ifAvailable: boolean }, callback: (lock: unknown) => unknown): Promise<unknown>
-  query (): Promise<{ readonly held?: ReadonlyArray<{ readonly name?: string }> }>
-}
-
-export const webLocks = (): Locks | undefined => (globalThis as unknown as { navigator?: { locks?: Locks } }).navigator?.locks ?? undefined
-export const holderLock = (realm: string): string => `${LOCK}${realm}`
-
-/** A realm's name: `<birth number>-<token>-<manager>`. */
-interface Name { readonly born: number, readonly token: string, readonly manager: string }
-function parsed (realm: string): Name {
-  const [born = '', token = '', manager = ''] = realm.split('-')
-  return { born: parseInt(born, 36), token, manager }
-}
 
 let own: string | undefined
 /** What this realm read itself, and when. */
@@ -65,8 +47,8 @@ export function ownRealm (): string {
   return own
 }
 
-async function heldRealms (locks: Locks): Promise<string[]> {
-  return ((await locks.query()).held ?? []).flatMap(({ name }) => name?.startsWith(LOCK) === true ? [name.slice(LOCK.length)] : [])
+async function heldRealms (locks: RealmLocks): Promise<string[]> {
+  return ((await locks.query()).held ?? []).flatMap(({ name }) => name?.startsWith(HOLDER_LOCK) === true ? [name.slice(HOLDER_LOCK.length)] : [])
 }
 
 /** The number this lock manager's realms share, made by the first of them. */
@@ -99,7 +81,7 @@ export async function storedManager (): Promise<string | undefined> {
   })
 }
 
-async function birth (locks: Locks, manager: string, starter: string | undefined): Promise<void> {
+async function birth (locks: RealmLocks, manager: string, starter: string | undefined): Promise<void> {
   await locks.request('orivon-sqlite-birth', async () => {
     const born = Math.max(Date.now(), ...(await heldRealms(locks)).map((realm) => parsed(realm).born + 1).filter(Number.isFinite))
     const name = `${born.toString(36)}-${realmToken()}-${manager}`

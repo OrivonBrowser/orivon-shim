@@ -386,7 +386,7 @@ export class TcpSocket {
     }
     this.#context.written.delete(this)
     if (streams?.wrote() === true) {
-      const sent = releaseBehindWrites({ writer: streams.writer, peerEnded: streams.reader.closed, release, reset: socket?.reset?.bind(socket), graceMs: this.#context.dropGraceMs, lastProgress: streams.progress })
+      const sent = releaseBehindWrites({ writer: streams.writer, release, reset: socket?.reset?.bind(socket), graceMs: this.#context.dropGraceMs, lastProgress: streams.progress })
       this.#context.sending.add(sent)
       void sent.then(() => { this.#context.sending.delete(sent) })
     } else {

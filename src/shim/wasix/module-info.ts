@@ -55,6 +55,8 @@ export interface ModuleInfo {
   readonly dynamic: DynamicLinking | undefined
   /** The page that holds the word with the memory's size, in a program rewritten to have one (memory-size.ts). */
   readonly sizePage?: number
+  /** The functions whose callers in the module go through a table the dynamic linker fills, in its order (interposed.ts). */
+  readonly interposed?: readonly string[]
   /**
    * What the module's own segments put in its table, two numbers for each slot: the function's index and its type's, or -1 twice
    * for a slot they leave empty (casts-table.ts). Undefined for a program that loads libraries, whose table others fill too.
@@ -62,6 +64,8 @@ export interface ModuleInfo {
   readonly table?: Int32Array | undefined
   /** One of `types` without making the others: how a thread, which is sent them as bytes, looks at a few. */
   readonly typeAt?: (index: number) => FunctionType | undefined
+  /** False where no code of the program takes an exception it does not know (catch-all.ts); unsaid, some may. */
+  readonly catchesAll?: boolean
   /** Set where the module was compiled without calls of another type, as it was asked (call-casts.ts castHint). */
   readonly castsRefused?: boolean
 }
@@ -69,7 +73,21 @@ export interface ModuleInfo {
 /** A `ModuleInfo` on its way to a thread, its types as bytes where they are many: few threads ever look at one. */
 export interface ThreadInfo extends Omit<ModuleInfo, 'types'> {
   readonly types: readonly FunctionType[] | Uint32Array
+  /** The exports and the functions of a program that loads libraries, or of a library: JSON, one copy for all threads (`Listed`). */
+  readonly listed?: SharedArrayBuffer
 }
+
+/** The custom section of a library rewritten by interposed.ts: the names, in the order of its table. */
+export const INTERPOSED_SECTION = 'orivon.interposed'
+
+/** The name of its own by whose import a library says that its names go by the first definition (the C library's scrt1.c). */
+export const BY_NAME = '__orivon_by_name'
+
+/** Whether it says so. One that does not was linked with -Bsymbolic, as all were before the compiler left that to who asks for it. */
+export const goesByName = ({ imports }: ModuleInfo): boolean => imports.some(({ module, name }) => name === BY_NAME && module === 'GOT.mem')
+
+/** The exports as three lists, which read several times faster than an object for each. */
+interface Listed { readonly names: string[], readonly kinds: number[], readonly indices: number[], readonly functions: readonly number[] }
 
 const KINDS: readonly ValueKind[] = ['i32', 'i64', 'f32', 'f64', 'v128', 'ref']
 const forThreads = new WeakMap<ModuleInfo, ThreadInfo>()
@@ -91,9 +109,32 @@ function typeFrom (words: Uint32Array, index: number): FunctionType | undefined 
   return { parameters: kinds(at), results: kinds(at + 1 + (words[at] as number)) }
 }
 
+function listedOf ({ exports, functions }: ModuleInfo): SharedArrayBuffer {
+  const listed: Listed = { names: exports.map(({ name }) => name), kinds: exports.map(({ kind }) => EXTERNAL_KINDS.indexOf(kind)), indices: exports.map(({ index }) => index), functions }
+  const bytes = new TextEncoder().encode(JSON.stringify(listed))
+  const shared = new SharedArrayBuffer(bytes.length)
+  new Uint8Array(shared).set(bytes)
+  return shared
+}
+
 /** The program as the thread's Worker reads it, from what `infoForThread` made. */
 export function infoOfThread (sent: ThreadInfo): ModuleInfo {
-  const { types } = sent
+  const { types, listed } = sent
+  if (listed !== undefined) {
+    let all: Pick<ModuleInfo, 'exports' | 'functions'> | undefined
+    const read = (): Pick<ModuleInfo, 'exports' | 'functions'> => {
+      if (all !== undefined) return all
+      // A decoder takes no shared bytes.
+      const { names, kinds, indices, functions } = JSON.parse(new TextDecoder().decode(new Uint8Array(listed).slice())) as Listed
+      return all = { exports: names.map((name, at) => ({ name, kind: EXTERNAL_KINDS[kinds[at] as number] as ExportInfo['kind'], index: indices[at] as number })), functions }
+    }
+    const { listed: _, ...others } = sent
+    // orivon:locked-global -- the target is a new object of this module's, never a page global
+    return Object.defineProperties(infoOfThread(others), {
+      exports: { enumerable: true, get: () => read().exports },
+      functions: { enumerable: true, get: () => read().functions }
+    })
+  }
   if (!(types instanceof Uint32Array)) return sent as ModuleInfo
   let read: FunctionType[] | undefined
   const info = { ...sent, typeAt: (index: number) => typeFrom(types, index) } as unknown as ModuleInfo
@@ -102,14 +143,17 @@ export function infoOfThread (sent: ThreadInfo): ModuleInfo {
 
 /**
  * What a thread of the program needs of it, which is copied to its Worker each time one starts: without libraries no function is
- * looked for by its name but by `dlsym`, and a large program has tens of thousands.
+ * looked for by its name but by `dlsym`, and a large program has tens of thousands. With libraries any may be, by few threads:
+ * they are sent as bytes all threads share, which one that asks reads.
  */
 export function infoForThread (info: ModuleInfo): ThreadInfo {
-  if (info.dynamic !== undefined) return info
   let small = forThreads.get(info)
+  if (small === undefined && info.dynamic !== undefined) {
+    forThreads.set(info, small = { ...info, types: packed(info.types), functions: [], exports: [], listed: listedOf(info) })
+  }
   if (small === undefined) {
-    // guest/local/static-symbols.ts
-    const named = info.imports.some((entry) => entry.kind === 'function' && entry.name === 'dlsym')
+    // guest/local/static-symbols.ts, and code the program makes, which imports by name (guest/local/code.ts)
+    const named = info.imports.some((entry) => entry.kind === 'function' && ['dlsym', 'code_install', 'code_keep'].includes(entry.name))
     const exports = info.exports.filter((entry) => entry.kind === 'global' || (named && entry.kind === 'function'))
     forThreads.set(info, small = { ...info, types: packed(info.types), functions: [], exports })
   }
@@ -281,6 +325,7 @@ export function readModuleInfo (bytes: Uint8Array): ModuleInfo {
   let ownGlobals: Array<{ value: ValueKind, mutable: boolean }> = []
   let dynamic: DynamicLinking | undefined
   let sizePage: number | undefined
+  let interposed: string[] | undefined
   if (HEADER.some((byte, index) => bytes[index] !== byte)) throw new MalformedModule('these bytes are not a WebAssembly module')
   const file = new Reader(bytes, HEADER.length, bytes.length)
   while (file.at < file.end) {
@@ -309,9 +354,10 @@ export function readModuleInfo (bytes: Uint8Array): ModuleInfo {
       const name = reader.name()
       if (name === 'dylink.0') dynamic = dynamicSection(reader)
       else if (name === SIZE_SECTION) sizePage = reader.unsigned()
+      else if (name === INTERPOSED_SECTION) interposed = reader.list(() => reader.name())
     }
   }
   const functions = [...imports.flatMap((entry) => entry.kind === 'function' ? [entry.type] : []), ...own]
   const globals = [...imports.flatMap((entry) => entry.kind === 'global' ? [{ value: entry.value, mutable: entry.mutable }] : []), ...ownGlobals]
-  return { types, imports, exports, functions, globals, dynamic, ...(sizePage === undefined ? {} : { sizePage }) }
+  return { types, imports, exports, functions, globals, dynamic, ...(sizePage === undefined ? {} : { sizePage }), ...(interposed === undefined ? {} : { interposed }) }
 }

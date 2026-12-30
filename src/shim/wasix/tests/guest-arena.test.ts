@@ -46,7 +46,8 @@ describe('a call the guest answers, given a pointer into shared memory', () => {
     const calls = futexFunctions(guest) as unknown as Record<string, Local>
     const view = new DataView(arena.buffer)
     view.setUint8(0x200, 1)
-    view.setBigUint64(0x208, 1_000_000n, true)
+    // Longer than the waits a thread tells its kernel of when they end late: there is no kernel here to answer.
+    view.setBigUint64(0x208, 40_000_000n, true)
     expect(calls['futex_wait']?.(AT | 0, 0, (ARENA + 0x200) | 0, (ARENA + 0x300) | 0)).toBe(0)
     expect(view.getUint8(0x300)).toBe(0)
     view.setUint8(0x300, 9)
@@ -61,7 +62,7 @@ describe('a call the guest answers, given a pointer into shared memory', () => {
     memory.bind(own)
     memory.bindUpper(arena, ARENA)
     const snapshots = new Snapshots()
-    const snapshot = { frames: new Uint8Array(1000), globals: {}, handlers: [] }
+    const snapshot = { frames: new Uint8Array(1000), globals: {}, handlers: [], loop: 0 }
     snapshots.take(memory, AT, 0, snapshot)
     // Enough more, over one place in own memory, that the table is searched and drops what nothing names.
     for (let index = 0; index < 500; index++) snapshots.take(memory, 64, 0, snapshot)

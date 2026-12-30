@@ -5,6 +5,7 @@
 // the app's files, has a record in this realm only.
 
 import { announceStore, onStore } from './notices.js'
+import { kept } from './outside.js'
 import {
   encodeRecord, isRecordName, readRecordFile, readRecordFileSync, removeRecordFile, removeRecordFileSync, writeRecordFile,
   writeRecordFileSync, type FileRecord
@@ -28,6 +29,8 @@ const persisted = (key: string): boolean => key !== '' && !key.startsWith('/')
 
 /** Record names whose file has not been written yet: one that goes again before it is costs no call. */
 const unwritten = new Set<string>()
+/** How many record files are written at a time. */
+const WRITTEN_AT_ONCE = 4
 /** How long a change held back waits for others of the same file before it is written. */
 const HELD_MS = 100
 let holding = false
@@ -57,14 +60,19 @@ function writeLater (): void {
   } else if (pending.size === heldBack.size) queueMicrotask(() => { flushDueRecords().catch(() => {}) })
 }
 
+/** Every record file that is listed was read: nothing but another listing adds one that was not. */
+let allRead = false
+
 /** The names of a listing of the folder. */
 export function noteListed (names: readonly string[]): void {
   for (const name of names) if (isRecordName(name)) listed.add(name)
+  allRead = false
 }
 
 onStore((change) => {
   if (change.kind !== 'record' || pending.has(change.path)) return
   cache.set(change.path, change.record)
+  if (change.record !== null) kept(change.path, change.record.mode)
   if (change.record === null) listed.delete(recordNameFor(change.path))
   else listed.add(recordNameFor(change.path))
 })
@@ -76,7 +84,9 @@ function unread (key: string): string | undefined {
 }
 
 function take (found: { readonly path: string, readonly record: FileRecord } | undefined): void {
-  if (found !== undefined && !cache.has(found.path)) cache.set(found.path, found.record)
+  if (found === undefined || cache.has(found.path)) return
+  cache.set(found.path, found.record)
+  kept(found.path, found.record.mode)
 }
 
 /** Reads `key`'s record if there is one this realm has not read. */
@@ -97,10 +107,12 @@ export function recordOf (key: string): FileRecord | undefined {
 
 /** The record files this realm has not read: it takes them all before a removal or a rename, which must find what lies inside a folder. */
 function unreadFiles (): string[] {
-  if (listed.size === 0) return []
+  if (allRead || listed.size === 0) return []
   const read = new Set<string>()
   for (const [key, record] of cache) if (record !== null) read.add(recordNameFor(key))
-  return [...listed].filter((name) => !read.has(name))
+  const unread = [...listed].filter((name) => !read.has(name))
+  allRead = unread.length === 0
+  return unread
 }
 
 /** Reads every record not read yet and answers those refused, by record file name. */
@@ -152,6 +164,7 @@ export function setRecord (key: string, record: FileRecord | null): void {
   const onDisk = listed.has(name)
   if (record === null && !onDisk && (had === undefined || had === null)) return
   cache.set(key, record)
+  if (record !== null) kept(key, record.mode)
   if (!persisted(key)) return
   if (record === null) {
     listed.delete(name)
@@ -184,6 +197,13 @@ export function recordKeysUnder (folder: string): string[] {
   return [...cache].filter(([key, record]) => record !== null && under(key, folder)).map(([key]) => key)
 }
 
+/** Every path that something is kept of; undefined where a record could not be read, or there are more than `most`. */
+export async function recordedPaths (most: number): Promise<ReadonlyArray<readonly [string, number | undefined]> | undefined> {
+  if (listed.size > most) return undefined
+  await loadRecords()
+  return unreadFiles().length > 0 ? undefined : [...cache].flatMap(([key, record]) => record === null ? [] : [[key, record.mode] as const])
+}
+
 export const hasRecords = (): boolean => listed.size > 0 || cache.size > 0
 
 /** Whether something may be kept for `key`, without reading it. */
@@ -208,17 +228,24 @@ function taken (due: boolean): Array<[string, FileRecord | null]> {
 }
 
 async function writePending (due: boolean): Promise<void> {
-  const batch = taken(due)
-  for (const [index, [key, record]] of batch.entries()) {
-    try {
-      if (record === null) await removeRecordFile(recordNameFor(key))
-      else await writeRecordFile(recordNameFor(key), encodeRecord(key, record))
-    } catch (error) {
-      restore(batch, index)
-      throw error
+  // Each is a file of its own, and nothing is said of the order they come in.
+  const rest = taken(due).values()
+  const failures: unknown[] = []
+  await Promise.all(Array.from({ length: WRITTEN_AT_ONCE }, async () => {
+    for (const one of rest) {
+      const [key, record] = one
+      try {
+        if (record === null) await removeRecordFile(recordNameFor(key))
+        else await writeRecordFile(recordNameFor(key), encodeRecord(key, record))
+      } catch (error) {
+        restore([one], 0)
+        failures.push(error)
+        continue
+      }
+      announceStore({ kind: 'record', path: key, record })
     }
-    announceStore({ kind: 'record', path: key, record })
-  }
+  }))
+  if (failures.length > 0) throw failures[0]
 }
 
 async function queued (due: boolean): Promise<void> {

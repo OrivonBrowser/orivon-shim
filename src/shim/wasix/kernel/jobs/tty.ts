@@ -43,7 +43,8 @@ export function setForeground (kernel: Kernel, tty: Tty, caller: Process, pgid: 
   if (!controls(tty, caller)) throw fail(E.NOTTY)
   if (pgid <= 0) throw fail(E.INVAL)
   const members = membersOfGroup(kernel, pgid)
-  if (members.length === 0 || members.some((member) => jobOf(member).sid !== tty.session)) throw fail(E.PERM)
+  if (members.length === 0) throw fail(E.SRCH)
+  if (members.some((member) => jobOf(member).sid !== tty.session)) throw fail(E.PERM)
   tty.foreground = pgid
   tty.changed()
 }
@@ -88,6 +89,14 @@ export function jobIoctl (call: Call, tty: Tty, request: number, argument: numbe
     default:
       return undefined
   }
+}
+
+/** What `open` of a terminal does without O_NOCTTY: a session leader that has none, opening one that is nobody's, gets it. */
+export function takeOpened (kernel: Kernel, process: Process, tty: Tty): void {
+  const job = jobOf(process)
+  if (job.sid !== process.pid || tty.session !== 0 || controllingOf(kernel, process) !== undefined) return
+  tty.session = process.pid
+  tty.foreground = job.pgid
 }
 
 const membersOfSession = (kernel: Kernel, sid: number): number =>

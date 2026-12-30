@@ -46,11 +46,17 @@ export const integer = (kind: ValueKind): boolean => kind === 'i32' || kind === 
 /** Whether a value of `from` given as `to` is another number altogether: Linux reads another register. */
 export const unlike = (from: ValueKind, to: ValueKind): boolean => from !== to && !(integer(from) && integer(to))
 
+/**
+ * What a value of one kind is where another is looked for, as the stack of a 32-bit Linux holds it: the bits, their low half, or zeros above them. The linker of the C library's compiler converts a call by name so
+ * too (its libc/orivon/declared/README.md holds the rules): the two agree.
+ */
 const CONVERSIONS: Readonly<Record<string, readonly number[]>> = {
-  'i32>i64': [0xad], 'i64>i32': [0xa7], 'f32>f64': [0xbb], 'f64>f32': [0xb6], 'i32>f32': [0xb2], 'i64>f32': [0xb4],
-  'i32>f64': [0xb7], 'i64>f64': [0xb9], 'f32>i32': [0xfc, 0], 'f64>i32': [0xfc, 2], 'f32>i64': [0xfc, 4], 'f64>i64': [0xfc, 6]
+  'i32>i64': [0xad], 'i64>i32': [0xa7], 'i32>f32': [0xbe], 'i64>f32': [0xa7, 0xbe], 'i32>f64': [0xad, 0xbf], 'i64>f64': [0xbf],
+  'f32>i32': [0xbc], 'f64>i32': [0xbd, 0xa7], 'f32>i64': [0xbc, 0xad], 'f64>i64': [0xbd], 'f32>f64': [0xbc, 0xad, 0xbf], 'f64>f32': [0xbd, 0xa7, 0xbe]
 }
-const convert = (from: ValueKind, to: ValueKind): readonly number[] => from === to ? [] : CONVERSIONS[`${from}>${to}`] as readonly number[]
+/** A floating-point result comes back in a register that has no size: it is the same number. */
+const RESULTS: Readonly<Record<string, readonly number[]>> = { ...CONVERSIONS, 'f32>f64': [0xbb], 'f64>f32': [0xb6] }
+const convert = (from: ValueKind, to: ValueKind, by = CONVERSIONS): readonly number[] => from === to ? [] : by[`${from}>${to}`] as readonly number[]
 
 function zero (kind: ValueKind): number[] {
   if (kind === 'i32') return [CONST, 0]
@@ -107,9 +113,13 @@ export function converted (wants: FunctionType, has: FunctionType, callee: reado
   const result = wants.results[0]
   const answer = has.results[0]
   if (result === undefined) code.push(...answer === undefined ? [] : [0x1a])
-  else code.push(...answer === undefined ? zero(result) : convert(answer, result))
+  else code.push(...answer === undefined ? zero(result) : convert(answer, result, RESULTS))
   return code
 }
+
+/** The function in the slot of table 0 that the local `index` names: null where it holds none, or the table is not that long. */
+export const held = (index: number): number[] => [GET, ...leb(index), 0xfc, 0x10, 0, 0x49, IF, FUNCREF,
+  GET, ...leb(index), TABLE_GET, 0, ELSE, 0xd0, FUNCREF, END]
 
 /** Where a call no branch foresaw is sent: `resolve` names the slot of `table` that holds what makes it, or -1. */
 export interface Late {
@@ -128,7 +138,10 @@ export function slowStub (cache: Cache, wanted: Known, ordinal: number, say: num
   const slot = found + 1
   const call = (type: number): number[] => [GET, ...leb(index), CALL_INDIRECT, ...leb(type), 0]
   const is = (type: number): number[] => [GET, ...leb(found), GC, REF_TEST, ...constant(type)]
-  const code: number[] = [2, 1, FUNCREF, 1, 0x7f, GET, ...leb(index), TABLE_GET, 0, TEE, ...leb(found), 0x1a]
+  const code: number[] = [2, 1, FUNCREF, 1, 0x7f, ...held(index), TEE, ...leb(found), 0xd1, IF, VOID,
+    // Another thread may have filled the slot, which the host finds out; one that nobody did traps as it would have.
+    GET, ...leb(index), CONST, ...constant(late.number), CALL, ...leb(late.resolve), 0x1a,
+    GET, ...leb(index), TABLE_GET, 0, SET, ...leb(found), END]
   code.push(...is(wanted.index), IF, VOID)
   if (ordinal + 1 < 1 << TYPE_BITS) code.push(...entry(cache, index), ...key(index, ordinal), GC, ARRAY_SET, ...leb(cache.array))
   code.push(...given, ...call(wanted.index), RETURN, END)

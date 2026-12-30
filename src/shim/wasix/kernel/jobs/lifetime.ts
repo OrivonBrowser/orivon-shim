@@ -1,5 +1,5 @@
 // What a process's end does to the others: who adopts its children, which are told, which groups are left orphaned,
-// and when the family itself is over.
+// and whether any is left.
 
 import { KernelProcess } from '../process.js'
 import { deliver, SIGCHLD } from '../signals.js'
@@ -43,9 +43,5 @@ export function parentGone (kernel: Kernel, gone: KernelProcess): () => void {
   }
 }
 
+/** Whether any program is still running. */
 export const hasOthers = (kernel: Kernel): boolean => living(kernel).length > 0
-
-/** Once the first program has ended: nothing that made a session of its own is still running. */
-export function familyIsOver (kernel: Kernel, first: Process): boolean {
-  return living(kernel).every((process) => jobOf(process).sid === jobOf(first).sid)
-}

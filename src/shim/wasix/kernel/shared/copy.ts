@@ -76,6 +76,7 @@ export class Copy implements StoredCopies {
     this.#writer = place.writer
     this.#holds = [holdFile(place.file)]
     if (place.writer !== undefined && place.writer !== place.file) this.#holds.push(holdFile(place.writer))
+    this.node.copy?.giveUp()
     this.node.copies = [...this.node.copies ?? [], this]
   }
 
@@ -200,12 +201,13 @@ export class Copy implements StoredCopies {
       let some = false
       for (let index = 0; index < there.length; index++) {
         const byte = live[index] as number
-        const [held, file] = [seen === undefined ? there[index] as number : seen[at + index] as number, there[index] as number]
+        const file = there[index] as number
+        const held = seen === undefined ? file : seen[at + index] as number
         if (byte === held) {
-          // Another's store, which is in the file by now and which nobody tells of again.
-          if (seen !== undefined && file !== held) {
+          // Another's store, which is in the file by now and which nobody tells of again. Only what was `seen` can differ from it.
+          if (file !== held) {
             Atomics.compareExchange(live, index, held, file)
-            seen[at + index] = file
+            ;(seen as Uint8Array)[at + index] = file
           }
           continue
         }

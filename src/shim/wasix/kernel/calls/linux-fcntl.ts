@@ -5,13 +5,15 @@ import { E, refuse } from '../errno.js'
 import { IN } from '../events/masks.js'
 import { asyncOf, OWNER, signalOwner } from '../events/sigio.js'
 import { leaseOf, setLease } from '../events/leases.js'
-import type { Call, OpenFile } from '../types.js'
+import { membersOfGroup } from '../jobs/groups.js'
+import type { Call, Kernel, OpenFile } from '../types.js'
 import { onReleased } from '../descriptors.js'
 import { SIGNAL_MOST } from '../signals.js'
 import { DirectoryFile } from '../vfs/directory.js'
 import { vfsFor } from '../vfs/index.js'
 import { eventPath, placeOf } from '../vfs/places.js'
 import { PipeEnd } from '../waiting/pipe.js'
+import { FifoFile } from '../vfs/fifo.js'
 import { int, pointer } from './linux-files.js'
 import { fcntl as lock } from './linux-locks.js'
 import type { LinuxCalls } from './linux.js'
@@ -26,8 +28,9 @@ const PAGE = 4096
 const PIPE_MOST = 1 << 20
 
 const notices = new WeakMap<OpenFile, () => void>()
-/** The write-life hint of each open file. */
-const hints = new WeakMap<OpenFile, bigint>()
+/** The write-life hint of each file, which Linux keeps with the file and not the open of it. */
+const hints = new WeakMap<object, bigint>()
+const hinted = (file: OpenFile): object => (file as { node?: object }).node ?? file
 
 /** The files whose notice is taken down with their last descriptor. */
 const cleared = new WeakSet<OpenFile>()
@@ -60,6 +63,15 @@ export function setOwner (file: OpenFile, type: number, id: number): void {
   asyncOf(file).owner = { type, id }
 }
 
+/** An owner that is not there is ESRCH; 0 clears the owner. */
+export function present (kernel: Kernel, type: number, id: number): void {
+  if (id === 0) return
+  const there = type === OWNER.PGRP
+    ? membersOfGroup(kernel, id).length > 0
+    : kernel.processes.has(id) || (type === OWNER.TID && [...kernel.processes.values()].some((process) => [...process.threads.values()].some((thread) => thread.tid === id)))
+  if (!there) refuse(E.SRCH)
+}
+
 /** A positive number names a process, a negative one a group. */
 export function ownerOf (value: number): { type: number, id: number } {
   return value < 0 ? { type: OWNER.PGRP, id: -value } : { type: OWNER.PID, id: value }
@@ -70,13 +82,15 @@ export function getOwner (file: OpenFile): number {
   return type === OWNER.PGRP ? -id : id
 }
 
+const isPipe = (file: OpenFile): boolean => file instanceof PipeEnd || file instanceof FifoFile
+
 function resizePipe (file: OpenFile, asked: number): number {
-  if (!(file instanceof PipeEnd)) refuse(E.BADF)
+  if (!isPipe(file)) refuse(E.BADF)
   if (asked > 2 ** 31) refuse(E.INVAL)
   if (asked > PIPE_MOST) refuse(E.PERM)
   let size = PAGE
   while (size < asked) size *= 2
-  const pipe = file as PipeEnd
+  const pipe = file as PipeEnd | FifoFile
   pipe.resize(size)
   return size
 }
@@ -91,12 +105,14 @@ function extendedOwner (call: Call, file: OpenFile, at: number, set: boolean): n
   }
   const type = call.memory.readU32(at)
   if (type > OWNER.PGRP) refuse(E.INVAL)
-  setOwner(file, type, call.memory.readU32(at + 4) | 0)
+  const id = call.memory.readU32(at + 4) | 0
+  present(call.kernel, type, id)
+  setOwner(file, type, id)
   return 0
 }
 
-const COMMANDS: Readonly<Record<number, (call: Call, file: OpenFile, argument: bigint) => number>> = {
-  8: (_call, file, argument) => { const { type, id } = ownerOf(int(argument)); setOwner(file, type, id); return 0 },
+const COMMANDS: Readonly<Record<number, (call: Call, file: OpenFile, argument: bigint, fd: number) => number>> = {
+  8: (call, file, argument) => { const { type, id } = ownerOf(int(argument)); present(call.kernel, type, id); setOwner(file, type, id); return 0 },
   9: (_call, file) => getOwner(file),
   10: (_call, file, argument) => {
     const signal = int(argument)
@@ -107,17 +123,17 @@ const COMMANDS: Readonly<Record<number, (call: Call, file: OpenFile, argument: b
   11: (_call, file) => asyncOf(file).signal,
   15: (call, file, argument) => extendedOwner(call, file, pointer(argument), true),
   16: (call, file, argument) => extendedOwner(call, file, pointer(argument), false),
-  1024: (call, file, argument) => { setLease(call.kernel, file, int(argument), call.process.pid); return 0 },
+  1024: (call, file, argument, fd) => { setLease(call.kernel, file, int(argument), call.process.pid, fd); return 0 },
   1025: (call, file) => leaseOf(call.kernel, file),
   1026: (call, file, argument) => { notify(call, file, Number(BigInt.asUintN(32, argument))); return 0 },
   1031: (_call, file, argument) => resizePipe(file, Number(BigInt.asUintN(32, argument))),
-  1032: (_call, file) => file instanceof PipeEnd ? file.capacity : refuse(E.BADF),
-  // The hint of the file's data and that of this open file, which Linux keeps apart and no store here reads.
-  1035: (call, file, argument) => { call.memory.u64(pointer(argument), hints.get(file) ?? 0n); return 0 },
+  1032: (_call, file) => isPipe(file) ? (file as PipeEnd | FifoFile).capacity : refuse(E.BADF),
+  // No store here reads it.
+  1035: (call, file, argument) => { call.memory.u64(pointer(argument), hints.get(hinted(file)) ?? 0n); return 0 },
   1036: (call, file, argument) => {
     const hint = call.memory.readU64(pointer(argument))
     if (hint > 5n) refuse(E.INVAL)
-    hints.set(file, hint)
+    hints.set(hinted(file), hint)
     return 0
   }
 }
@@ -126,6 +142,6 @@ export const linuxFcntl: LinuxCalls = {
   25: async (call, fd, command, argument) => {
     const own = COMMANDS[int(command)]
     if (own === undefined) return await lock(call, int(fd), int(command), pointer(argument))
-    return own(call, call.fds.need(int(fd)).file, argument)
+    return own(call, call.fds.need(int(fd)).file, argument, int(fd))
   }
 }

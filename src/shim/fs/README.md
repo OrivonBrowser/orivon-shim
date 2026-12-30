@@ -107,6 +107,12 @@ and refuses the rest, but Node never refuses a file call for being one too many:
 calls of this realm are with the broker at once and the others wait here, in order, without limit. Half, so that
 net calls and other realms of the origin keep room.
 
+**A file that somebody else has open on Windows is asked for again** (`while-held.ts`), for up to a second: a database's (see
+[`../sqlite/README.md`](../sqlite/README.md), Locks), the two of `fs.rename`, and what a WASIX program opens, makes or removes. Of the last two,
+a file is waited for half a minute, since a scanner on a busy computer may have it for longer than a second; the console says how long it was. The
+browser says `denied` for it with no errno, so it is told by the browser's words, which an error in Node's words is still known by (`asThrown`
+in `errors.ts`); a site with no permission reads others.
+
 **A synchronous call the broker's per-origin limiter refuses is asked again** (`sync-orivon.ts`'s
 `guardedSync`): it backs off from 25 ms up to 200 ms for at most 40 attempts, then throws the error. The
 limiter refuses before anything runs, so asking again cannot repeat an effect, and a synchronous caller
@@ -392,7 +398,23 @@ realm holds the token once it has read it under its own name, and one that finds
 - *A dead holder is taken over.* A holder gives the token its next name at least once a second while it works; one whose name eight looks over 3 s
   find unchanged is dead, and one waiter's rename of that name wins. Before each call the holder checks that it proved itself within the last
   second, and a Worker's call carries that time to the page that makes it (`CALL_BY`), so a tab that was suspended does not finish a change
-  that was taken from it. A call waits 30 s at most, then fails `EBUSY`.
+  that was taken from it. A call waits for as long as the token goes from holder to holder,
+  however busy the computer; one that is nobody's for 30 s fails it `EBUSY`.
+- *A program's changes come one after the other*, so the realm that makes them for its kernel goes on holding the token for 50 ms after each
+  (`linger`), at most half a second in all, and gives it back at once to a realm that says it waits (the `wanted` notice) or when its page
+  goes. The next change is then made without taking it, and the realm's own looks at the state cost no call.
+- *A link a program makes is written out only once it is to stay.* Most are made of a file that has one name, and the first name goes a moment
+  later (git gives every object its name so). The token's content says that the link is made, for whoever looks, and the new name is taken by its
+  empty file: another realm meets that or a missing token, and waits for the token. If the first name is removed next, the file is renamed, and what the
+  token says of it follows without anybody waiting; anything else done with the store, or giving the token back, first writes both entries and moves the
+  bytes to the hidden file. A holder that dies in between leaves what it had answered: the next one makes the link whole from the token's content. Two
+  files that stand in for the entries (`t<id>`) keep room for them on the disk, so a full disk refuses the `link` itself. An empty file, and a site's first hard link, are written out at once.
+  The first name holds the bytes until then, so nothing in the file tells another realm of the link: a program that is given a lock (`fcntl`, `flock`) asks the store before its next path.
+- *What Windows refuses for a file somebody else has open* is waited for without the token: the first step of a removal or a rename on the app's own file
+  is made once (`atOnce`), and who asked for the change makes it again (`rename-over-open.ts`, `../wasix/kernel/vfs/past-held.ts`), so others change the
+  store in between and a realm that ends then leaves nothing half done. The steps after it, and the store's own files, are asked for again with the
+  token in hand and proven, for a second at most. *Not covered:* where one of those stays refused for longer, the change answers an error though its first step is
+  made, and the next holder finishes the rest.
 - *The token's content is the store's state*: a number that goes up with every change, the last 64 changes, whether the site ever made a hard
   link, and what the holder is about to do, written before it does it. At every step the bytes are under a name or in the hidden file, and the
   next holder finishes or undoes what is half done from what the files are: an entry whose file is missing or holds bytes is dropped, a hidden
@@ -590,18 +612,57 @@ are the only way the shim reaches `orivon.fs` with a program's path, the synchro
 what watchers hear are the program's names. A moved character takes three bytes of the disk's 255, so a very long name with one
 can be `ENAMETOOLONG` where Linux takes it.
 
-**Upper and lower case are the disk's.** Linux keeps `Name` and `name` as two files; the disks of Windows and macOS do not, for any
-program, and nothing here changes that: the second name opens the first file. `git` finds it out by itself at `init` and `clone`
-(`core.ignorecase`), as it does on those systems.
+**Names that differ by case only are two files** ([`cased-fs.ts`](cased-fs.ts), [`name-lists.ts`](name-lists.ts),
+[`case-names.ts`](case-names.ts)), though the disks of Windows and macOS take them for one, and macOS a letter written whole (U+00E9)
+and in parts (`e` and U+0301) too.
+
+- *On the disk* the first of them has its own name, whatever its case, so the page reads what a program wrote under the plain name. Only
+  one that would meet another there is kept apart: its capitals, and the bytes of what is not ASCII, at U+F000 plus their code, and
+  U+F000 at its end (`readme` beside `Readme` is `readme` and U+F000). No table says so: a listing reads it back. It stays under that name
+  when the other is removed. `meetingKey` takes more names together than any one disk does, which only keeps one apart for nothing.
+- *A name is there where its folder lists exactly it.* The disk cannot be asked by name, for it answers for the other file. So each
+  folder on the way is listed once and remembered: `readme` is `ENOENT` where only `Readme` is.
+- *When a list is old.* A name made, moved or removed is written down as changed in the memory of every other realm of the page before the
+  call that did it answers ([`name-clock.ts`](../worker/name-clock.ts)): shared memory, so a thread in synchronous code sees it at its next
+  call. A list made before that is old for that name and for the folder of that name, and good for every other, so programs that write in one large
+  folder do not have it listed at each file. The site's other tabs and its forked children are told on a channel, and what is remembered is
+  doubted when a child ends. What goes past the shim (the page's own `orivon.fs`, another program) shows where the disk's answer does not fit the
+  list, which is then read again; a list older than two seconds is used only while its folder has the date asked just before it was listed, and is
+  made again where none was. *Not covered:* where a program outside the site gives a file another case of its name, the old one still finds it until then.
+- *A folder that cannot be listed* for now, or that may not be, fails the call: the disk would answer for another's file. One with more names than
+  the browser lists in one blocking call (100,000) keeps its disk's rules in a page's synchronous calls.
+- *Making a file* is a call that fails where the disk has something it takes for the name (`wx`, `mkdir`), so nothing another program made a
+  moment ago is written over: `open` costs nothing more, a new `writeFile` two calls more. A `rename` onto a new name looks first, and those of
+  one page take turns by a web lock; a page's synchronous `writeFile`, whose channel opens no file, looks first too. Between that
+  look and the call another realm can still make the file. Where a folder on the way is not listed, the folder is asked for first: the disk might
+  lead into one of another case.
+- *By the system's name* and not by a test of the disk (`mayFoldNames`): a file made to find out could be left behind, and on a disk of
+  Windows or macOS that does tell cases apart the same rule gives the same answers. On Linux none of this runs, a folder there that
+  ignores case included.
+- *A picked folder* keeps its disk's rules, but a write or a rename that would change the file of another case is `EEXIST` and names it, and to
+  remove or move a file under another case of its name is `ENOENT` ([`picked-case.ts`](../../shim-electron/picked-case.ts)).
+- *Two files of one name*, a plain one that another program made beside the one kept apart: the plain one is shown, and a removal takes both.
+- *Limits:* a browser that does not list the site's root keeps the names in it as the disk does, and those of every folder below apart. A folder the site ships over one of another case that the
+  app has on the disk shows what is in both. A disk
+  of HFS+, which writes every letter in parts, lists a composed name as another. A name kept apart is longer, so one near 255 can be `ENAMETOOLONG`.
+
+`git` finds a disk that tells cases apart at `init` (`core.ignorecase` is false), as on Linux.
 
 **Windows will not move what is open**, so `fs.rename` there gets past it ([`rename-over-open.ts`](rename-over-open.ts),
 which the WASI hosts share; [`open-moves.ts`](open-moves.ts)): an open file in the way is moved aside, its name taken, and
 then removed, and the open files of a renamed folder are closed and opened again by their new names, their calls waiting
 meanwhile. This covers files this realm opened with `fs.open` or `fs.promises.open`, in the app's files or a picked folder.
 `renameSync` moves a file in the way aside too, `openSync`'s included, in the app's files. A file another Worker, page or
-program holds open, one opened by `openSync` alone in the way of `fs.rename`, and `renameSync` of a folder with an open file
-in it still fail there, with the browser's `code` `denied` and no errno. The renames of `fs.rename` take turns. Where the
-system refuses even to put a file moved aside back under its name, it stays whole beside it as `<name>.replaced-<id>`.
+program holds open in the way of `fs.rename`, or one opened by `openSync` alone, is waited for, and moved aside after some 60 ms;
+`renameSync` does the same, blocking its thread or, on the page, spinning. What cannot even be moved aside is waited for half a minute by
+`fs.rename` and a second by `renameSync`. A folder with a file in it that somebody has open
+all along is refused after a second, and `renameSync` of a folder with one this realm has open too, with the browser's `code`
+`denied` and no errno. The renames of `fs.rename` take turns.
+
+The file in the way is moved only once the file to be renamed is known to be free, by a rename of it to its own name: as long as a
+virus scanner has the new file of a save, the old one stays at its name. Where the system refuses even to put a file moved aside back
+under its name, or the tab ends between the two moves, it stays whole beside it as `<name>.replaced-<id>`. Nothing puts it back at the
+next visit: one left after its name was taken looks the same, and the name may be free because the program removed the file since.
 
 ## Large files on the page
 

@@ -10,7 +10,10 @@ export function refuse (errno: number): never {
   throw fail(errno)
 }
 
+/** "Not now", which every program with sockets that do not wait is told all the time: making an error costs more than most calls, for a stack nobody reads. */
+const AGAIN = new PathError(E.AGAIN as number)
+
 /** The failure that answers `errno`: throw it from any kernel function. */
 export function fail (errno: number): PathError {
-  return new PathError(errno)
+  return errno === E.AGAIN ? AGAIN : new PathError(errno)
 }

@@ -18,6 +18,7 @@ export function createGuest (run: Run, ring: () => void, wasm: typeof WebAssembl
   const trap = trapFunction(wasm)
   let left = false
   let failure: unknown
+  let quiet = false
   let instance: WebAssembly.Instance
   const cpu = new CpuTimes(run.cpuTimes)
   cpu.begin(run.cpuSlot)
@@ -42,14 +43,20 @@ export function createGuest (run: Run, ring: () => void, wasm: typeof WebAssembl
       guest.attend()
       return result
     },
-    attend () {
+    attend (deliver = deliverSignals) {
       const flags = channel.flags
       if (flags === 0) return
       if ((flags & Flag.END) !== 0) guest.end()
       if ((flags & Flag.LINK) !== 0) guest.onLibraries()
       // Until the program is instantiated, which linking its libraries takes calls to do, there is no handler to run:
       // a signal stays pending for the first call after.
-      if ((flags & Flag.SIGNAL) !== 0 && instance !== undefined) deliverSignals(guest, channel.takeSignals())
+      if ((flags & Flag.SIGNAL) !== 0 && instance !== undefined && !quiet) deliver(guest, channel.takeSignals())
+    },
+    level () {
+      if ((channel.flags & Flag.LINK) === 0) return
+      const before = quiet
+      quiet = true
+      try { guest.onLibraries() } finally { quiet = before }
     },
     end () {
       left = true

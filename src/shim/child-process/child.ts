@@ -8,10 +8,12 @@ import { Buffer } from 'buffer'
 import { EventEmitter } from 'events'
 import { Readable, Writable } from 'stream'
 import { codedError } from '../node-errors.js'
+import { doubtNames } from '../fs/name-lists.js'
+import { told } from '../fs/outside.js'
 import { ChildInput } from './child-input.js'
 import { lineSink } from '../wasi/stdio.js'
 import { holdPipe, holdProcess, type ChildHandle } from './child-hold.js'
-import { registerChild, releaseChild } from './pids.js'
+import { registerChild, releaseChild, releaseLeft } from './pids.js'
 import { IGNORED_SIGNALS, signalName, signalNumber } from './signals.js'
 import { HandleChannel, sendArguments } from './send-handle.js'
 import { PipeEnd } from './extra-pipe.js'
@@ -22,7 +24,8 @@ import { isSignalReport, signalMessage, HANDLED_SIGNALS, type SignalReport } fro
 import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
 import { handleFrame, type HandleFrame } from '../async-context/handle-frame.js'
 import { createPickedServer, type PickedServer } from './picked-serve.js'
-import { endLater } from '../worker/end-later.js'
+import { endLater, KILLED_WORKER_MS, leaves } from '../worker/end-later.js'
+import { sayNote } from '../worker/notes.js'
 import type { OrivonServer } from '../worker/orivon-server.js'
 import { isInternalMessage, type FromWorker, type StreamName, type ToWorker, type WorkerLike } from '../worker/protocol.js'
 
@@ -63,31 +66,43 @@ function failedStart (message: unknown, script: string | undefined): string {
 
 class OutputStream extends Readable {
   readonly [CHILD_PIPE] = true
-  #ack: (() => void) | undefined
+  /** Pieces the reader has not come to: there is more than one where the child's other stream had to keep its place. */
+  #acks: Array<() => void> = []
+  /** The child writes no more. */
+  #over = false
+  /** Tells the child that nobody reads any more. */
+  readonly #unread: () => void
   /** The pipe's hold on the realm that started the child (child-hold.ts). */
   hold: ChildHandle | undefined
 
   ref (): this { this.hold?.set(true); return this }
   unref (): this { this.hold?.set(false); return this }
 
-  constructor () {
+  constructor (unread: () => void) {
     super({ autoDestroy: true, emitClose: true })
+    this.#unread = unread
   }
 
   deliver (data: Uint8Array, ack: () => void): void {
     // One nobody reads any more holds nothing back.
-    if (this.destroyed || this.push(Buffer.from(data))) ack()
-    else this.#ack = ack
+    if (this.destroyed || this.#over || this.push(Buffer.from(data))) ack()
+    else this.#acks.push(ack)
+  }
+
+  /** The end of the child's output, told once. */
+  over (): void {
+    if (this.#over) return
+    this.#over = true
+    this.push(null)
   }
 
   override _read (): void {
-    const ack = this.#ack
-    this.#ack = undefined
-    ack?.()
+    for (const ack of this.#acks.splice(0)) ack()
   }
 
   override _destroy (error: Error | null, callback: (error?: Error | null) => void): void {
     this._read()
+    if (!this.#over) this.#unread()
     callback(error)
   }
 }
@@ -127,13 +142,17 @@ export class ChildProcess extends EventEmitter {
     (message) => { if (this.connected) this.#post({ type: 'ipc-shim', message }) })
   #killing = false
   #killTimer: ReturnType<typeof setTimeout> | undefined
-  /** The ended child's Worker stays for the children it left running. */
+  /** The ended child's Worker stays for the children it left running: what they write goes where the child's did. */
   #lingering = false
+  /** What those write is told: they are a WASIX program's, or the built-in shell's. */
+  #carries = false
   #started = false
   /** The signals the running child says it listens for: they are delivered to it, not forced on it. */
   readonly #handled = new Set<string>()
   /** Set for a program that hears every signal but SIGKILL, and takes a new terminal size (a WASIX one). */
   #takesSignals = false
+  /** Its Worker, made here, says when it is to be ended: a WASIX program's, from before the program runs (../worker/end-later.ts). */
+  #saysOver = false
   /** Whether the child's runtime takes and reports signals on this package's own messages. */
   #ownSignals = false
   /** Output still being written into a descriptor or a stream: 'exit' waits for it. */
@@ -153,13 +172,16 @@ export class ChildProcess extends EventEmitter {
     this.spawnfile = options.spawnfile
     this.spawnargs = options.spawnargs
     this.connected = options.ipc
+    // Node's child has `send` and `disconnect` only with a channel, and libraries ask for one that way.
+    // orivon:locked-global -- the target is this child object, never a page global
+    if (!options.ipc && options.hears !== true && options.thread !== true) for (const name of ['send', 'disconnect']) Object.defineProperty(this, name, { value: undefined, configurable: true, writable: true })
     if (options.ipc) this.channel = { ref: () => { this.#handles?.channel?.set(true) }, unref: () => { this.#handles?.channel?.set(false) }, refCounted: () => {}, unrefCounted: () => {} }
     const [stdinMode, stdoutMode, stderrMode] = options.stdio
     const source = this.#options.redirects?.[0]
     this.input = new ChildInput((message) => { this.#post(message) }, { inherit: stdinMode === 'inherit' && source === undefined, messages: options.thread === true })
     this.stdin = stdinMode === 'pipe' ? this.#stdinStream() : null
-    this.stdout = stdoutMode === 'pipe' ? new OutputStream() : null
-    this.stderr = stderrMode === 'pipe' ? new OutputStream() : null
+    this.stdout = stdoutMode === 'pipe' ? new OutputStream(() => { this.#unread('stdout') }) : null
+    this.stderr = stderrMode === 'pipe' ? new OutputStream(() => { this.#unread('stderr') }) : null
     this.stdio = [this.stdin, this.stdout, this.stderr]
     while (this.stdio.length < (options.stdioLength ?? 3)) this.stdio.push(null)
     for (const { fd, redirect } of this.#options.extra ?? []) this.#openPipe(fd, redirect)
@@ -179,6 +201,14 @@ export class ChildProcess extends EventEmitter {
     // A child with no input of its own reads an end; one wired to a descriptor or a stream reads that.
     if (source !== undefined) readFrom(source, (data, taken) => { this.input.write(data, taken) }, () => { this.input.end() })
     else if (stdinMode !== 'pipe' && !this.input.inherited) this.input.end()
+  }
+
+  /** pids.ts's `writesInto`. */
+  writesInto (): readonly StreamName[] {
+    const own = (globalThis as { process?: { stdout?: unknown, stderr?: unknown } }).process
+    const redirects = [this.#options.redirects?.[1], this.#options.redirects?.[2], ...(this.#options.extra ?? []).map(({ redirect }) => redirect)]
+    return (['stdout', 'stderr'] as const).filter((stream, index) => this.#options.stdio[index + 1] === 'inherit' ||
+      redirects.some((redirect) => redirect?.kind === 'stream' && redirect.stream === own?.[stream]))
   }
 
   /** A pipe past stderr: a stream of the parent's in `stdio`, or wired to what was named there. */
@@ -212,8 +242,9 @@ export class ChildProcess extends EventEmitter {
   }
 
   /** The Worker is running the child: flush what was written before it existed. */
-  attach (worker: WorkerLike, server: OrivonServer): void {
+  attach (worker: WorkerLike, server: OrivonServer, saysOver = false): void {
     this.#worker = worker
+    this.#saysOver = saysOver
     this.#server = server
     worker.onmessage = (event: MessageEvent<FromWorker>) => { this.#frame.call(() => { this.#receive(event.data) }) }
     worker.onerror = (event) => {
@@ -221,6 +252,8 @@ export class ChildProcess extends EventEmitter {
       // Before 'started', the Worker never ran the child: a spawn failure, with its reason.
       this.#frame.call(() => {
         if (!this.#started) {
+          // Its script did not run: it will say nothing.
+          this.#saysOver = false
           this.#neverStarted(Object.assign(new Error(failedStart(event.message, this.#options.script)), { code: 'ENOEXEC' }), -8)
         } else this.#finish(null, 'SIGABRT')
       })
@@ -232,6 +265,9 @@ export class ChildProcess extends EventEmitter {
   /** Node's order for a child that never started: the exit code, then 'error', then 'close'. A listener of 'error' that asks whether the child is over finds that it is. */
   #neverStarted (error: Error, code: number): void {
     this.exitCode = code
+    // Node's has no number from the start; a page has to look for the program first, and gives it back here.
+    releaseChild(this.pid)
+    this.pid = undefined
     this.emit('error', error)
     this.#finish(code, null, false)
   }
@@ -248,7 +284,11 @@ export class ChildProcess extends EventEmitter {
 
   /** Stops the child now; 'exit' follows asynchronously, as it does in Node. */
   kill (signal?: string | number): boolean {
-    if (signal === 0) return !this.#ended && !this.#killing
+    if (signal === 0) {
+      if (this.#ended || this.#killing) return false
+      this.killed = true
+      return true
+    }
     const name = signalName(signal)
     if (this.#ended || this.#killing) return false
     // The program may handle the signal and go on, so the child ends only when it says so, with a code or by the signal.
@@ -268,17 +308,27 @@ export class ChildProcess extends EventEmitter {
     }
     this.#killing = true
     this.killed = true
-    // A WASIX program's kernel ends its processes and lets every thread's Worker go, which a Worker ended from outside
-    // does late. One that computes on the kernel's own thread cannot answer, so it is terminated.
-    if (this.#takesSignals) {
-      this.#post({ type: 'signal', signal: signalNumber(name) })
-      this.#killTimer = setTimeout(() => { this.#terminate(name) }, KILL_GRACE_MS)
-    } else this.#terminate(name)
+    if (this.#takesSignals) this.#killHard(name, false)
+    else this.#terminate(name)
     return true
   }
 
+  /**
+   * SIGKILL of a WASIX program through its kernel, which lets every thread's Worker go: a Worker ended from outside does
+   * so late, or leaves them for good. One that computes on the kernel's own thread cannot answer in time: the child ends all the
+   * same, and its Worker has a minute more to hear it.
+   */
+  #killHard (name: string, group: boolean): void {
+    this.#post({ type: 'signal', signal: signalNumber(name), ...(group ? { group: true as const } : {}) })
+    this.#killTimer ??= setTimeout(() => {
+      if (this.#ended) { endLater(this.#worker, KILLED_WORKER_MS); this.#gone() } else this.#terminate(name)
+    }, KILL_GRACE_MS)
+  }
+
   #terminate (signal: string): void {
-    this.#worker?.terminate()
+    if (this.#takesSignals && this.#options.thread !== true) endLater(this.#worker, KILLED_WORKER_MS)
+    else if (this.#saysOver && this.#worker !== undefined) leaves(this.#worker)
+    else this.#worker?.terminate()
     queueFromEventLoop(() => {
       this.#frame.run(() => {
         // Node tells of the spawn before the exit, also of a child killed before it ran anything.
@@ -288,12 +338,29 @@ export class ChildProcess extends EventEmitter {
     })
   }
 
-  /** `process.kill(-pid)` of a child that leads a group: every process of it hears the signal. */
+  /** `process.kill(-pid)`: every process of the child's group hears the signal, those it left running too. */
   killGroup (signal?: string | number): boolean {
+    if (this.#ended && this.#lingering) {
+      if (signal === 0) return true
+      const name = signalName(signal)
+      if (name === 'SIGKILL') this.#killHard(name, true)
+      else this.#post({ type: 'signal', signal: signalNumber(name), group: true })
+      return true
+    }
     const name = signal === 0 ? undefined : signalName(signal)
-    if (name === undefined || name === 'SIGKILL' || !this.#takesSignals || this.#ended || this.#killing) return this.kill(signal)
+    if (name === undefined || !this.#takesSignals || this.#ended || this.#killing) return this.kill(signal)
+    if (name === 'SIGKILL') {
+      this.#killing = true
+      this.#killHard(name, true)
+      return true
+    }
     this.#post({ type: 'signal', signal: signalNumber(name), group: true })
     return true
+  }
+
+  /** A pipe of the child's that was destroyed here: its next write there fails. Before the child runs, what it is is not known. */
+  #unread (stream: StreamName): void {
+    if (this.#takesSignals && (!this.#ended || this.#lingering)) this.#post({ type: 'output-closed', stream })
   }
 
   /** `using child = spawn(...)`: ends it as `kill()` does. */
@@ -303,6 +370,12 @@ export class ChildProcess extends EventEmitter {
   resize (columns: number, rows: number): void {
     if (this.#takesSignals && !this.#ended) this.#post({ type: 'resize', columns, rows })
   }
+
+  /** Whether the program runs, or ran: 'spawn' has been told. */
+  get started (): boolean { return this.#started }
+
+  /** Whether the child has ended and programs of its own run on. */
+  get leaves (): boolean { return this.#lingering }
 
   /** True once the child has ended or is being killed: nothing more should start it. */
   get stopped (): boolean { return this.#ended || this.#killing }
@@ -354,11 +427,14 @@ export class ChildProcess extends EventEmitter {
       emitClose: true,
       write: (chunk: Buffer | string, encoding: BufferEncoding, callback: (error?: Error | null) => void) => {
         const bytes = typeof chunk === 'string' ? Buffer.from(chunk, encoding) : chunk
-        this.input.write(new Uint8Array(bytes), () => { callback() })
+        this.input.write(new Uint8Array(bytes), callback)
       },
-      final: (callback: (error?: Error | null) => void) => { this.input.end(() => { callback() }) }
+      final: (callback: (error?: Error | null) => void) => { this.input.end(() => { callback() }) },
+      // A destroyed pipe is a closed one: the child reads its end.
+      destroy: (error, callback) => { if (!stream.writableFinished) this.input.end(); callback(error) }
     })
-    return Object.assign(stream, { [CHILD_PIPE]: true })
+    // Node's pipes have these. This one holds nothing: a write on its way is what the child's own handle covers.
+    return Object.assign(stream, { [CHILD_PIPE]: true, ref: () => stream, unref: () => stream })
   }
 
   #receive (message: FromWorker): void {
@@ -368,21 +444,28 @@ export class ChildProcess extends EventEmitter {
       this.#picks.receive(message)
       return
     }
-    if (message.type === 'gone') { this.#lingering = false; this.#release(); void this.#writing.then(() => { this.#releaseFiles() }); return }
+    // Of what a program left running too. Not Node's: 'listening', 'unlistening' and 'refused'.
+    if (message.type === 'net-news') { this.emit(message.news.event, message.news.event === 'refused' ? message.news.what : message.news.at); return }
+    if ((message.type === 'exit' || message.type === 'gone') && message.saysOver === true) this.#saysOver = true
+    if (message.type === 'gone') { this.#gone(); return }
+    if (message.type === 'note') { sayNote(message); return }
     if (this.#ended) {
-      // A daemon of a WASIX program waits for what it writes to be taken, as any program does.
-      if (!this.#lingering || !this.#takesSignals) return
-      if (message.type === 'output') this.#output(message.stream, message.data)
-      else if (message.type === 'pipe' && message.data !== undefined) this.#post({ type: 'pipe-ack', fd: message.fd, bytes: message.data.length })
+      if (this.#lingering && this.#carries) this.#carry(message)
       return
     }
-    if (message.type === 'exit' && message.orphans === true) this.#lingering = true
-    if (message.type === 'started') { this.#started = true; this.#takesSignals = message.takesSignals === true; this.#ownSignals = message.ownSignals === true; this.emit('spawn') }
-    else if (message.type === 'output') this.#output(message.stream, message.data)
-    else if (message.type === 'stdin-ack') this.input.acked(message.bytes)
-    else if (message.type === 'pipe') this.#pipes.get(message.fd)?.receive(message.data)
-    else if (message.type === 'pipe-ack') this.#pipes.get(message.fd)?.acked(message.bytes)
-    else if (message.type === 'pipe-closed') this.#pipes.get(message.fd)?.broken()
+    if (message.type === 'exit' && message.orphans === true) {
+      this.#lingering = true
+      this.#carries = this.#takesSignals || message.heard === true
+    }
+    if (message.type === 'started') {
+      this.#started = true
+      this.input.started()
+      this.#takesSignals = message.takesSignals === true
+      this.#ownSignals = message.ownSignals === true
+      if (this.stdout?.destroyed === true) this.#unread('stdout')
+      if (this.stderr?.destroyed === true) this.#unread('stderr')
+      this.emit('spawn')
+    } else if (this.#carry(message)) return
     else if (message.type === 'ipc-shim') {
       const own = message.message
       if (!this.#passing.receive(own, (msg, handle) => { this.emit('message', msg, handle) }) && isSignalReport(own)) this.#heard(own)
@@ -421,6 +504,43 @@ export class ChildProcess extends EventEmitter {
     }
   }
 
+  /** What crosses between the page and the child's descriptors, for the child or a program it left: true for such a message. */
+  #carry (message: FromWorker): boolean {
+    // What it did to the files is asked after from here on: this may be its word for it, before any notice.
+    if (message.type === 'output' || message.type === 'ipc' || message.type === 'exit') told()
+    if (message.type === 'output') this.#output(message.stream, message.data)
+    else if (message.type === 'output-end') (message.stream === 'stdout' ? this.stdout as OutputStream | null : this.stderr as OutputStream | null)?.over()
+    else if (message.type === 'stdin-ack') this.input.acked(message.bytes)
+    else if (message.type === 'stdin-closed') this.input.broken()
+    else if (message.type === 'pipe') this.#pipes.get(message.fd)?.receive(message.data)
+    else if (message.type === 'pipe-ack') this.#pipes.get(message.fd)?.acked(message.bytes)
+    else if (message.type === 'pipe-closed') this.#pipes.get(message.fd)?.broken()
+    else return false
+    return true
+  }
+
+  /** The last program the ended child left running is over. */
+  #gone (): void {
+    if (!this.#lingering) return
+    this.#lingering = false
+    clearTimeout(this.#killTimer)
+    this.#killTimer = undefined
+    doubtNames()
+    releaseLeft(this.pid)
+    this.input.close()
+    this.#release()
+    this.#endOutput()
+    void this.#writing.then(() => { this.#releaseFiles() })
+  }
+
+  /** Nothing of the child runs any more: what still reads from it hears the end. */
+  #endOutput (): void {
+    this.#inherit.stdout.flush()
+    this.#inherit.stderr.flush()
+    for (const pipe of this.#pipes.values()) pipe.close()
+    for (const stream of [this.stdout, this.stderr]) (stream as OutputStream | null)?.over()
+  }
+
   // The guest writes this, so only a signal it may handle is taken: SIGKILL and SIGSTOP never are.
   #heard ({ signal, listening }: SignalReport): void {
     if (!listening) this.#handled.delete(signal); else if (HANDLED_SIGNALS.includes(signal)) this.#handled.add(signal)
@@ -436,7 +556,7 @@ export class ChildProcess extends EventEmitter {
       this.#writing = Promise.all([this.#writing, written])
       return
     }
-    if (target instanceof OutputStream && !this.#ended) { target.deliver(data, ack); return }
+    if (target instanceof OutputStream) { target.deliver(data, ack); return }
     if (mode === 'inherit') void this.#inherit[stream].sink(data)
     ack()
   }
@@ -444,7 +564,7 @@ export class ChildProcess extends EventEmitter {
   /** Ends the Worker and what served it. */
   #release (): void {
     const worker = this.#worker
-    if (this.#takesSignals && this.#options.thread !== true) endLater(worker)
+    if ((this.#takesSignals && this.#options.thread !== true) || this.#saysOver) endLater(worker)
     else worker?.terminate()
     void this.#server?.dispose()
     this.#picks?.dispose()
@@ -454,22 +574,28 @@ export class ChildProcess extends EventEmitter {
     for (const redirect of this.#options.redirects ?? []) releaseFile(redirect)
   }
 
-  /** Records the end once: 'exit', then 'close' when every stdio stream has closed. */
+  /** Records the end once: 'exit', then 'close' when every stdio stream has closed, which waits for the programs the child left with one. */
   #finish (code: number | null, signal: string | null, emitExit = true): void {
     if (this.#ended) return
     this.#ended = true
+    doubtNames()
     clearTimeout(this.#killTimer)
-    releaseChild(this.pid)
-    this.input.close()
+    this.#killTimer = undefined
+    releaseChild(this.pid, this.#lingering)
+    // What a program the child left reads goes on where it comes from a file, and ends where the page wrote it.
+    if (!this.#lingering) this.input.close()
+    else if (this.stdin !== null) this.input.end()
     this.#passing.peerGone()
     this.exitCode = code
     this.signalCode = signal
     const wasConnected = this.connected
     this.#closeChannel()
-    if (!this.#lingering) this.#release()
     this.#inherit.stdout.flush()
     this.#inherit.stderr.flush()
-    for (const pipe of this.#pipes.values()) pipe.close()
+    if (!this.#lingering) {
+      this.#release()
+      for (const pipe of this.#pipes.values()) pipe.close()
+    }
     const redirected = this.#options.redirects?.some((redirect, index) => index > 0 && redirect !== undefined) === true ||
       this.#options.extra?.some(({ redirect }) => redirect !== undefined) === true
     const announce = (): void => {
@@ -487,6 +613,8 @@ export class ChildProcess extends EventEmitter {
     if (wasConnected) fromEventLoop(() => { this.emit('disconnect') })
     // The process is gone at its exit; its pipes hold until they are read to their end.
     this.#handles?.process.release()
+    // As Node's: a listener of 'exit' finds that nothing more can be written.
+    this.stdin?.destroy()
     if (emitExit) this.emit('exit', code, signal)
     // As Node's, 'close' waits for every pipe past stderr too.
     const outputs = this.#outputStreams().filter((stream) => !this.#shut.has(stream))
@@ -500,11 +628,10 @@ export class ChildProcess extends EventEmitter {
     if (open === 0) queueFromEventLoop(() => { close('run') })
     for (const stream of outputs) {
       stream.once('close', closed)
-      // A pipe past stderr ends by its own end, which `close()` above gave it.
-      if (stream === this.stdout || stream === this.stderr) stream.push(null)
       // As Node's flushStdio: a stream nobody reads is drained, so 'close' still fires.
       if (stream.listenerCount('data') === 0 && stream.listenerCount('readable') === 0) stream.resume()
     }
-    this.stdin?.destroy()
+    // The end of a stream the child itself held comes now; one that a program it left holds, once that lets it go.
+    if (!this.#lingering) this.#endOutput()
   }
 }

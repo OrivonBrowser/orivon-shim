@@ -537,6 +537,7 @@ describe('a site whose app starts a program first', () => {
     const global = made.held.global as unknown as { crossOriginIsolated: boolean, Worker: unknown }
     global.crossOriginIsolated = true
     global.Worker = class {
+      addEventListener (): void {}
       onerror: unknown = null
       constructor (url: URL) { made.log.push(`worker: ${url.pathname}`) }
       postMessage (message: { type: string }): void { made.log.push(`told: ${message.type}`) }

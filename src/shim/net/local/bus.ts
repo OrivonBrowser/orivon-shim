@@ -8,6 +8,7 @@
 
 import type { TcpSocket } from '../../../contracts/handles.js'
 import { codedError } from '../../node-errors.js'
+import { told } from '../../fs/outside.js'
 import { originChannel, originHub, type OriginChannel } from '../../origin-channel.js'
 import { kHandleRef, ownLiveness, trackHandle } from '../handle-ref.js'
 
@@ -133,6 +134,7 @@ function endpoint (id: string, wire: OriginChannel<Message>, side: 'a' | 'b', re
   }
 
   wire.onmessage = ({ data: message }) => {
+    told()
     if (message.t === 'data') {
       queue.push(message.b)
       serve()
@@ -222,7 +224,7 @@ let registry: OriginChannel<Ask> | undefined
 function registryChannel (): OriginChannel<Ask> {
   if (registry === undefined) {
     registry = originChannel<Ask>(REGISTRY)
-    registry.onmessage = ({ data: ask, across }) => { if (ask.t === 'connect') owned.get(ask.key)?.(ask.id, across) }
+    registry.onmessage = ({ data: ask, across }) => { told(); if (ask.t === 'connect') owned.get(ask.key)?.(ask.id, across) }
   }
   return registry
 }
@@ -300,6 +302,7 @@ export async function connectTo (key: string, signal: AbortSignal): Promise<Loca
       })
     }
     wire.onmessage = (message) => {
+      told()
       if (message.data.t !== 'accept') return
       across = message.across
       settle(true)

@@ -6,6 +6,7 @@
 // Kept on `globalThis`: the runtime that is told and the app's bundle that asks hold a copy of this module each.
 
 import { originHub } from '../origin-channel.js'
+import { startedNow, tellStarted } from './computer-start.js'
 
 export interface RealmView {
   /** The lock manager the view was read from. */
@@ -26,6 +27,8 @@ export interface RealmsKnown {
   readonly starter?: string
   /** The forked child this realm belongs to, which carries its channels to the page (../origin-channel.ts). */
   readonly carrier?: string
+  /** When the computer is taken to have started (computer-start.ts). */
+  readonly started?: number
   readonly views: readonly RealmView[]
 }
 
@@ -37,18 +40,18 @@ export const realmsKnown = (): RealmsKnown => (holder[KEY] as RealmsKnown | unde
 
 export function setRealmsKnown (known: RealmsKnown | undefined): void {
   if (known === undefined) return
+  tellStarted(known.started)
   holder[KEY] = known
   if (known.carrier !== undefined) originHub().starter = known.carrier
 }
 
-/** What the start of another realm carries, where there is something to say. */
-export function realmsForStart (): { readonly realms?: RealmsKnown } {
+/** What the start of another realm carries. */
+export function realmsForStart (): { readonly realms: RealmsKnown } {
   const { hosted, views } = realmsKnown()
-  if (hosted !== true && views.length === 0) return {}
   // A realm's own list is its first.
   const starter = views[0]?.by
   const { carrier } = originHub()
-  return { realms: { views, ...(hosted === true ? { hosted } : {}), ...(starter === undefined ? {} : { starter }), ...(carrier === undefined ? {} : { carrier }) } }
+  return { realms: { views, started: startedNow(), ...(hosted === true ? { hosted } : {}), ...(starter === undefined ? {} : { starter }), ...(carrier === undefined ? {} : { carrier }) } }
 }
 
 /** A name of this realm's own, which its synchronous helper carries too. */

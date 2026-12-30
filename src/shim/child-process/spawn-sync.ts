@@ -52,6 +52,8 @@ export interface SpawnSyncWireResult {
   readonly status: number | null
   readonly signal: string | null
   readonly error?: SpawnSyncWireError
+  /** The child never ran: there is no output to report. */
+  readonly unstarted?: true
 }
 
 /**
@@ -84,13 +86,13 @@ function wireErrorOf (error: unknown): SpawnSyncWireError {
 }
 
 /** Node's own wording for spawnSync's maxBuffer overflow -- ENOBUFS, with its own errno/syscall (measured), distinct from exec's own ERR_CHILD_PROCESS_STDIO_MAXBUFFER (exec.ts's collect()). */
-function maxBufferError (command: string): Error & { code: string, errno: number, syscall: string } {
-  return Object.assign(new Error(`spawnSync ${command} ENOBUFS`), { code: 'ENOBUFS', errno: -105, syscall: `spawnSync ${command}` })
+function maxBufferError ({ command, args }: SpawnSyncRequest): Error & { code: string, errno: number, syscall: string } {
+  return Object.assign(new Error(`spawnSync ${command} ENOBUFS`), { code: 'ENOBUFS', errno: -105, syscall: `spawnSync ${command}`, path: command, spawnargs: [...args] })
 }
 
 /** Node's own wording for spawnSync's timeout kill -- ETIMEDOUT, with its own errno/syscall (measured). */
-function timeoutError (command: string): Error & { code: string, errno: number, syscall: string } {
-  return Object.assign(new Error(`spawnSync ${command} ETIMEDOUT`), { code: 'ETIMEDOUT', errno: -110, syscall: `spawnSync ${command}` })
+function timeoutError ({ command, args }: SpawnSyncRequest): Error & { code: string, errno: number, syscall: string } {
+  return Object.assign(new Error(`spawnSync ${command} ETIMEDOUT`), { code: 'ETIMEDOUT', errno: -110, syscall: `spawnSync ${command}`, path: command, spawnargs: [...args] })
 }
 
 export async function runSpawnSync (
@@ -109,6 +111,12 @@ export async function runSpawnSync (
   try {
     child = spawn(request.command, [...request.args], options)
   } catch (error) {
+    // A command no system call takes is a failed start here, not a throw.
+    const { code, errno, syscall } = error as { code?: string, errno?: number, syscall?: string }
+    if (syscall === 'spawn' && code !== undefined) {
+      const named = Object.assign(new Error(`spawnSync ${request.command} ${code}`), { code, errno, syscall: `spawnSync ${request.command}`, path: request.command, spawnargs: [...request.args] })
+      return { pid: 0, stdout: null, stderr: null, status: null, signal: null, error: wireErrorOf(named), unstarted: true }
+    }
     return { pid: undefined, stdout: null, stderr: null, status: null, signal: null, error: wireErrorOf(error) }
   }
   // The Worker blocked on this call has no handle of its own to this
@@ -116,6 +124,13 @@ export async function runSpawnSync (
   // so a Worker killed mid-spawnSync does not leave it running forever
   // (finding 20).
   registerChild?.(() => { child.kill(request.killSignal) })
+
+  /** Its streams are closed with it, as Node's: what it started and left holds nothing back. */
+  const kill = (): void => {
+    child.kill(request.killSignal)
+    child.stdout?.destroy()
+    child.stderr?.destroy()
+  }
 
   const chunks: Record<'stdout' | 'stderr', Buffer[]> = { stdout: [], stderr: [] }
   // Node counts stdout and stderr TOGETHER against one maxBuffer, and keeps
@@ -135,12 +150,17 @@ export async function runSpawnSync (
       combinedSize += chunk.length
       if (name === 'stderr') stderrSink?.sink(chunk)
       if (combinedSize > request.maxBuffer) {
-        bufferFailure = maxBufferError(request.command)
-        child.kill(request.killSignal)
+        bufferFailure = maxBufferError(request)
+        kill()
       }
     })
   }
 
+  // As Node's: input nobody read is an error of the call beside the status the child ended with.
+  let inputFailure: Error | undefined
+  child.stdin?.on('error', () => {
+    inputFailure ??= Object.assign(new Error(`spawnSync ${request.command} EPIPE`), { code: 'EPIPE', errno: -32, syscall: `spawnSync ${request.command}`, path: request.command, spawnargs: [...request.args] })
+  })
   if (request.input !== undefined) child.stdin?.end(Buffer.from(request.input))
   else child.stdin?.end()
 
@@ -151,12 +171,14 @@ export async function runSpawnSync (
   let timer: ReturnType<typeof setTimeout> | undefined
   if (request.timeout !== undefined && request.timeout > 0) {
     timer = setTimeout(() => {
-      timeoutFailure = timeoutError(request.command)
-      child.kill(request.killSignal)
+      timeoutFailure = timeoutError(request)
+      kill()
     }, request.timeout)
   }
 
   let spawnFailure: Error | undefined
+  let started = false
+  child.once('spawn', () => { started = true })
   return await new Promise((resolve) => {
     // 'close' always follows, whether the child ran and exited/was killed or
     // never started at all (child.ts's own fail()/#finish() guarantee this),
@@ -167,14 +189,16 @@ export async function runSpawnSync (
     child.once('close', (code: number | null, signal: string | null) => {
       if (timer !== undefined) clearTimeout(timer)
       stderrSink?.flush()
-      const failure = spawnFailure ?? timeoutFailure ?? bufferFailure
+      const failure = spawnFailure ?? timeoutFailure ?? bufferFailure ?? inputFailure
       resolve({
-        pid: child.pid,
+        // Node's is 0 where nothing started.
+        pid: child.pid ?? 0,
         stdout: stdio === 'pipe' ? new Uint8Array(Buffer.concat(chunks.stdout)) : null,
         stderr: stdio === 'pipe' ? new Uint8Array(Buffer.concat(chunks.stderr)) : null,
-        status: failure === undefined ? code : null,
+        status: spawnFailure === undefined ? code : null,
         signal,
-        ...(failure === undefined ? {} : { error: wireErrorOf(failure) })
+        ...(failure === undefined ? {} : { error: wireErrorOf(failure) }),
+        ...(!started && spawnFailure !== undefined ? { unstarted: true as const } : {})
       })
     })
   })

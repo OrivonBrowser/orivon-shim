@@ -19,11 +19,14 @@ vi.setConfig({ testTimeout: 60_000 })
 const require = createRequire(import.meta.url)
 const wasmPath = require.resolve('@sqlite.org/sqlite-wasm/sqlite3.wasm')
 const DB = 'app.sqlite3'
+/** The tests' setup says Linux, whose rules a real Windows disk does not keep: there every realm is told what it runs on. */
+const SYSTEM = process.platform === 'win32' ? 'Win32' : undefined
 let scratch: string
 let entry: string
 let root: string
 let page: Page | undefined
 let threads: Worker[]
+let server: { dispose: () => Promise<void> } | undefined
 
 beforeAll(async () => {
   scratch = mkdtempSync(join(tmpdir(), 'orivon-sqlite-page-wait-'))
@@ -37,16 +40,22 @@ beforeAll(async () => {
   writeFileSync(entry, built.outputFiles[0]?.text ?? '')
 })
 afterAll(() => { rmSync(scratch, { recursive: true, force: true }) })
-beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'orivon-sqlite-wait-')); threads = []; vi.resetModules() })
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'orivon-sqlite-wait-')); threads = []; held = new Map(); if (SYSTEM !== undefined) vi.stubGlobal('navigator', { platform: SYSTEM }); vi.resetModules() })
 afterEach(async () => {
   for (const thread of threads) await thread.terminate()
+  await server?.dispose()
+  server = undefined
   await page?.close()
   page = undefined
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   delete (globalThis as { document?: unknown }).document
   delete (globalThis as { addEventListener?: unknown }).addEventListener
   rmSync(root, { recursive: true, force: true })
 })
+
+/** How many handles the page holds for its threads of each file. */
+let held: Map<string, number>
 
 /** The page's asynchronous files, which its threads' calls are made on while it does not wait. */
 function filesOf (folder: string): object {
@@ -69,6 +78,7 @@ function filesOf (folder: string): object {
     rename: async (from: string, to: string) => { await told(async () => { await rename(at(from), at(to)) }) },
     open: async (path: string, flags: string) => await told(async () => {
       const handle = await open(at(path), flags)
+      held.set(path, (held.get(path) ?? 0) + 1)
       return {
         id: String(++ids),
         read: async ({ position, length }: { position: number, length: number }) => { const b = new Uint8Array(length); const { bytesRead } = await handle.read(b, 0, length, position); return b.slice(0, bytesRead) },
@@ -76,16 +86,17 @@ function filesOf (folder: string): object {
         stat: async () => shape(await handle.stat()),
         truncate: async (length: number) => { await handle.truncate(length) },
         sync: async () => { await handle.sync() },
-        close: async () => { await handle.close() }
+        close: async () => { held.set(path, (held.get(path) ?? 0) - 1); await handle.close() }
       }
     })
   }
 }
 
-interface Holder { hold (): Promise<void>, readonly said: string[] }
+/** `holdInWait`: the thread holds the database, and lets it go, all while the page waits. */
+interface Holder { hold (): Promise<void>, holdInWait (): void, readonly said: string[] }
 
 /** The page, and a realm beside it that has the database open and waits to be told to hold it. */
-async function beside (helper: boolean, holder: 'its own thread' | 'a child', ms: number): Promise<{ DatabaseSync: typeof import('../database.js').DatabaseSync, holder: Holder }> {
+async function beside (helper: boolean, holder: 'its own thread' | 'a child', ms: number, platform = SYSTEM): Promise<{ DatabaseSync: typeof import('../database.js').DatabaseSync, holder: Holder }> {
   page = openPage(root)
   ;(globalThis as { document?: unknown }).document = {}
   const wait = await import('../../worker/page-wait.js')
@@ -100,25 +111,39 @@ async function beside (helper: boolean, holder: 'its own thread' | 'a child', ms
     agent.startSyncAgent(page.create)
     await agent.syncAgentReady()
   }
-  const data: HoldData = { root, wasmPath, path: DB, ms }
+  const data: HoldData = { root, wasmPath, path: DB, ms, ...(platform === undefined ? {} : { platform }) }
   let thread: Worker
   if (holder === 'its own thread') {
     const { port1, port2 } = new MessageChannel()
     const mail = wait.createPageMail()
-    serveOrivon(port1, { fs: filesOf(root) }, undefined, mail)
+    server = serveOrivon(port1, { fs: filesOf(root) }, undefined, mail)
     thread = new Worker(entry, { workerData: { ...data, served: { port: port2, mail } }, transferList: [port2 as never] })
   } else thread = new Worker(entry, { workerData: data })
   threads.push(thread)
   const said: string[] = []
+  thread.on('message', (message: string) => { said.push(message) })
   const heard = async (word: string): Promise<void> => {
     await new Promise<void>((resolve, reject) => {
+      const listen = (message: string): void => {
+        if (message !== word) return
+        thread.off('message', listen)
+        thread.off('error', reject)
+        resolve()
+      }
       thread.on('error', reject)
-      thread.on('message', (message: string) => { said.push(message); if (message === word) resolve() })
+      thread.on('message', listen)
     })
   }
   await heard('ready')
   vi.spyOn(Atomics, 'wait').mockImplementation(() => { throw new TypeError('Atomics.wait cannot be called in this context') })
-  return { DatabaseSync, holder: { said, hold: async () => { const holds = heard('holds'); thread.postMessage('hold'); await holds } } }
+  return {
+    DatabaseSync,
+    holder: {
+      said,
+      hold: async () => { const holds = heard('holds'); thread.postMessage('hold'); await holds },
+      holdInWait: () => { thread.postMessage('hold'); wait.waitOnPage(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400) }
+    }
+  }
 }
 
 /** What Node's own SQLite finds once every realm is done. */
@@ -136,7 +161,12 @@ describe.each([['with the helper', true], ['without the helper', false]] as cons
     expect(db.prepare('select count(*) as n from t').get()).toEqual({ n: 1 })
     await holder.hold()
     const from = performance.now()
-    db.prepare("insert into t (body) values ('page')").run()
+    try {
+      db.prepare("insert into t (body) values ('page')").run()
+    } catch (error) {
+      // SQLite says no more than that a call of the disk failed.
+      throw new Error(`${String(error)}; the page's files answered: ${page?.failures.join(', ') ?? ''}`, { cause: error })
+    }
     // It waited for the other's commit, and not for its own timeout.
     expect(performance.now() - from).toBeGreaterThan(100)
     expect(performance.now() - from).toBeLessThan(3000)
@@ -152,6 +182,55 @@ describe.each([['with the helper', true], ['without the helper', false]] as cons
     // The thread was not disturbed: the page is back at its event loop when it commits.
     await vi.waitFor(() => { expect(holder.said).toContain('let go') }, 5000)
     db.close()
+    expect(rows()).toEqual(['first', 'held'])
+  })
+})
+
+describe('a database a thread of the page has open', () => {
+  it.each([
+    ['2 commits', 2, false],
+    ['10 commits', 10, false],
+    ['2 commits, opened again while the page waits', 2, true],
+    ['10 commits, opened again while the page waits', 10, true]
+  ] as const)('is given back for each of %s, where the system lets no file take the name of an open one', async (_, commits, inWait) => {
+    // On Windows a thread learns to have the file open under a lock only (page-commit-open.test.ts): this one never does.
+    const { DatabaseSync, holder } = await beside(false, 'its own thread', 10, 'Linux')
+    let refused = 0
+    const own = page as Page
+    own.refuses = (name, path) => name === 'rename' && path.startsWith(`${DB}.`) && !path.includes('.lock') && (held.get(DB) ?? 0) > 0 ? (refused++, 'EPERM') : undefined
+    const db = new DatabaseSync(DB, { timeout: 5000 })
+    const wanted = ['first']
+    const letGo = async (times: number): Promise<void> => { await vi.waitFor(() => { expect(holder.said.filter((word) => word === 'let go').length).toBe(times) }, 5000) }
+    let holds = 0
+    for (let commit = 1; commit <= commits; commit++) {
+      expect(held.get(DB)).toBe(1)
+      db.prepare('insert into t (body) values (?)').run(`page ${commit}`)
+      wanted.push(`page ${commit}`)
+      // Refused once, and never after the thread's file was given back.
+      expect(refused).toBe(commit)
+      expect(held.get(DB)).toBe(0)
+      // The thread writes on, to the file that has the name now, and the page after it.
+      if (inWait) {
+        holder.holdInWait()
+        await letGo(++holds)
+        wanted.push('held')
+      }
+      await holder.hold()
+      await letGo(++holds)
+      wanted.push('held')
+    }
+    expect(db.prepare('select count(*) as n from t').get()).toEqual({ n: wanted.length })
+    db.close()
+    expect(rows()).toEqual(wanted)
+  })
+
+  it('is never written whole, which a program or a child would find empty for a moment', async () => {
+    const { holder } = await beside(false, 'its own thread', 10)
+    const calls = (page as Page).calls
+    calls.length = 0
+    await holder.hold()
+    await vi.waitFor(() => { expect(holder.said).toContain('let go') }, 5000)
+    expect(calls).not.toContain('writeFile')
     expect(rows()).toEqual(['first', 'held'])
   })
 })

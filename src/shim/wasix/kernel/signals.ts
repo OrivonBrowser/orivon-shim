@@ -12,7 +12,7 @@ import { heldUntilReady } from './early-signals.js'
 import { stirSignalFiles } from './events/signal-file.js'
 import { RLIMIT } from './jobs/attributes.js'
 import { jobOf } from './jobs/groups.js'
-import { isLent } from './lend.js'
+import { isLent, lendsOn } from './lend.js'
 import type { KernelProcess } from './process.js'
 import { QUIET_SIGNALS, SIGSTOP, STOP_SIGNALS } from './jobs/state.js'
 import { isBlocked, isHandled, isIgnored, resume, SIGCONT, stop, hasStopped } from './jobs/stop.js'
@@ -129,15 +129,20 @@ function takerOf (process: Process, signal: number): Thread | undefined {
  * A signal whose default action ends the program, sent to one whose C library has said that it neither handles, blocks
  * nor ignores it: Linux ends such a program at once, unless it has stopped, and it says nothing on its way out.
  */
-function endsAtOnce (process: Process, signal: number): boolean {
+function endsAtOnce (process: Process, signal: number, thread: Thread | undefined): boolean {
   // The library reports only the signals below 32: what a program does with a realtime one is its own to say.
   if (signal >= 32 || IGNORED_BY_DEFAULT.has(signal) || !jobOf(process).signals.told) return false
-  if (isHandled(process, signal) || isBlocked(process, signal) || isIgnored(process, signal)) return false
-  return ![...process.threads.values()].some((thread) => blocks(thread, signal) || inSet(threadSignals(thread).awaited, signal))
+  if (isHandled(process, signal) || isIgnored(process, signal)) return false
+  if (isBlocked(process, signal) && processSignals(process).saysMasks !== true) return false
+  const meant = thread === undefined ? [...process.threads.values()] : [thread]
+  if (meant.some((one) => inSet(threadSignals(one).awaited, signal))) return false
+  // As Linux: a signal sent to the process ends it unless every thread blocks it, one sent to a thread unless that one does.
+  if (meant.length === 0) return !isBlocked(process, signal)
+  return meant.some((one) => !inSet((one.borrowed === process ? callerSignals(one) : threadSignals(one)).blocked, signal))
 }
 
 /** A child of a program that handles signals catches them before it has said so itself. */
-const catches = (process: Process): boolean => process.signals.handled || processSignals(process).early !== undefined
+export const catches = (process: Process): boolean => process.signals.handled || processSignals(process).early !== undefined
 
 /** Whether the signal's own action leaves nothing to tell the program, which the kernel has then done itself. */
 function actedAlone (kernel: Kernel, process: Process, signal: number): boolean {
@@ -203,7 +208,7 @@ export function deliver (kernel: Kernel, process: Process, signal: number, threa
   if (signal <= 0 || signal > SIGNAL_MOST || process.status !== undefined) return true
   if (signal === SIGKILL) { kernel.endProcess(process, { signal }); return true }
   const job = jobOf(process)
-  if (!hasStopped(job) && endsAtOnce(process, signal)) { kernel.endProcess(process, { signal }); return true }
+  if (!hasStopped(job) && endsAtOnce(process, signal, thread)) { kernel.endProcess(process, { signal }); return true }
   // A signal for a thread that lent nothing runs its handler at once, where the child's actions are a table of its own.
   const free = job.signals.ownVforkActions === true && thread !== undefined && !isLent(thread)
   if (job.signals.saysAfterVfork && !free && lends(process) && (isHandled(process, signal) || isIgnored(process, signal))) {
@@ -227,7 +232,7 @@ export function deliver (kernel: Kernel, process: Process, signal: number, threa
 // is sent to the parent meanwhile waits, as it does under Linux, until the parent has its own state back (lend.ts).
 const held = new WeakMap<Process, Array<() => void>>()
 
-const lends = (process: Process): boolean => [...process.threads.values()].some(isLent)
+const lends = (process: Process): boolean => lendsOn(process) || [...process.threads.values()].some(isLent)
 
 /** Delivers what waited while `process` lent its thread; the C library says when it has taken its state back. */
 export function deliverHeld (process: Process): void {
@@ -257,6 +262,13 @@ function takeBack (kernel: Kernel, thread: Thread, signal: number): void {
   for (const info of sent) enqueue(own.queue, info)
   process.changed()
   stirSignalFiles(kernel, signal)
+}
+
+/** Drops what is queued, for the process or one of its threads, of the signals `ignored` names. */
+export function discardPending (process: Process, ignored: (signal: number) => boolean): void {
+  for (const queue of [processSignals(process).queue, ...[...process.threads.values()].map((thread) => threadSignals(thread).queue)]) {
+    for (let i = queue.length - 1; i >= 0; i--) if (ignored((queue[i] as { signal: number }).signal)) queue.splice(i, 1)
+  }
 }
 
 /** A thread has ended: what was sent to the whole process and marked on it goes to another, as it stays pending on Linux. */

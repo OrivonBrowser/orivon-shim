@@ -30,7 +30,7 @@ function sysinfo (call: Call, at: number): number {
   const { running: busy, threads } = running(call.kernel)
   call.memory.bytes(at, 312).fill(0)
   const load = Math.min(0xffffffff, busy * 65536)
-  const words = [Math.floor(uptimeSeconds()), load, load, load, Math.floor(total / unit), Math.floor(free / unit)]
+  const words = [Math.floor(uptimeSeconds(call.kernel)), load, load, load, Math.floor(total / unit), Math.floor(free / unit)]
   words.forEach((word, i) => { call.memory.u32(at + i * 4, word) })
   new DataView(call.memory.bytes(at + 40, 2).buffer, call.memory.bytes(at + 40, 2).byteOffset, 2).setUint16(0, Math.min(0xffff, threads), true)
   call.memory.u32(at + 52, unit)

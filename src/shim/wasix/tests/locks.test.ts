@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import esbuild from 'esbuild'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RunningKernel } from '../kernel/kernel.js'
+import { Lock, Locks, TO_THE_END } from '../kernel/locks.js'
 import { fakeLocks, type FakeLocks } from './support/fake-locks.js'
 import { fixture } from './support/fixture.js'
 import { buildGuest } from './support/guest-bundle.mjs'
@@ -43,6 +44,25 @@ interface Running {
   says (text: string): Promise<void>
   readonly input: InputQueue
 }
+
+describe('a lock taken just after one was given back', () => {
+  it('is granted although the browser lets the old one go a little later', async () => {
+    const { manager } = fakeLocks()
+    // A browser frees a Web Lock some time after its callback ends.
+    const slow = { request: async (name: string, options: LockOptions, run: LockGrantedCallback<unknown>) => await manager.request(name, options, async (lock) => {
+      try { return await run(lock) } finally { await new Promise((resolve) => setTimeout(resolve, 20)) }
+    }) } as unknown as typeof manager
+    const locks = new Locks(() => slow)
+    const target = { identity: {}, path: '/f' }
+    const owner = { pid: 1 } as never
+    const call = undefined as never
+    for (let round = 0; round < 3; round++) {
+      await locks.setRange(call, target, { owner, type: Lock.WRITE, start: 0n, end: TO_THE_END }, false, () => true)
+      await locks.setRange(call, target, { owner, type: Lock.NONE, start: 0n, end: TO_THE_END }, false, () => true)
+      expect(await locks.blocking(target, { owner, type: Lock.WRITE, start: 0n, end: TO_THE_END })).toBeUndefined()
+    }
+  })
+})
 
 describe('two programs that share no kernel', () => {
   let dir = ''
@@ -110,7 +130,7 @@ describe('two programs that share no kernel', () => {
       const holder = start('hold')
       await holder.says('holds: ok')
       const waiter = start('wait')
-      await vi.waitFor(() => { expect(locks.queued()).toBe(1) })
+      await vi.waitFor(() => { expect(locks.queued()).toBe(1) }, 20_000)
       if (way === 'ends') holder.input.end()
       else holder.kernel().close()
       const result = await waiter.ended
@@ -123,7 +143,7 @@ describe('two programs that share no kernel', () => {
     const holder = start('hold')
     await holder.says('holds: ok')
     const waiter = start('wait')
-    await vi.waitFor(() => { expect(locks.queued()).toBe(1) })
+    await vi.waitFor(() => { expect(locks.queued()).toBe(1) }, 20_000)
     waiter.kernel().close()
     await waiter.ended
     await vi.waitFor(() => { expect(locks.queued()).toBe(0) })

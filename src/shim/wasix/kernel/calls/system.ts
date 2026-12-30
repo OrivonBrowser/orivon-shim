@@ -6,7 +6,7 @@
 import { E } from '../errno.js'
 import { pathText } from '../programs/arguments.js'
 import { familyNet } from '../sockets/family.js'
-import { CIDR_SIZE, localAddresses, writeCidr } from '../sockets/local-addresses.js'
+import { CIDR_SIZE, listedAddresses, writeCidr } from '../sockets/local-addresses.js'
 import type { Call, CallFamily } from '../types.js'
 
 /** The bits of `stream_security`: unencrypted, any, classic and double encryption. */
@@ -42,7 +42,7 @@ export const systemCalls: CallFamily = {
   // As Wasmer: the count is written first, and a list with too little room is OVERFLOW.
   port_addr_list: async (call, list: number, countPtr: number) => {
     const room = call.memory.readU32(countPtr)
-    const found = await localAddresses(familyNet(call.kernel))
+    const found = await listedAddresses(familyNet(call.kernel))
     call.memory.u32(countPtr, found.length)
     if (found.length > room) return E.OVERFLOW
     found.forEach((address, i) => { writeCidr(call.memory, list + i * CIDR_SIZE, address) })

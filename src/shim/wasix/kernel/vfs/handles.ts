@@ -8,7 +8,8 @@
 // waited for a place there to reopen one would wait for itself.
 
 import type { FileHandle, FileStat } from '../../../../contracts/handles.js'
-import { isLimit, retryLimited } from '../../../limit-retry.js'
+import { isLasting, isLimit, retryLimited } from '../../../limit-retry.js'
+import { carriedOutBefore } from '../../../worker/call-deadline.js'
 import type { WasiFs } from '../../../wasi/context.js'
 import { isPickedPath } from '../picked/place.js'
 import { fail, isErrno } from './errno.js'
@@ -61,7 +62,8 @@ export class Handles {
         if (full) this.most = Math.max(1, this.#held)
         return real
       } catch (error) {
-        if (!isLimit(error)) throw error
+        // A full disk is refused with the same code, and is none of the bound on handles.
+        if (!isLimit(error) || isLasting(error)) throw error
         // A refusal for calls made too fast is waited out with every handle kept: one given back is lost where another
         // process writes the file meanwhile.
         if (isBusy(error)) return await ask(run)
@@ -129,6 +131,14 @@ export class Handles {
   }
 
   /**
+   * Gives back the handles on the file at `key` that are idle, on Windows, where they keep another file from taking the name. Each opens
+   * whatever has the name when it is next used, so the name must stay the file's own, as a database's does (../../../sqlite/name-wanted.ts).
+   */
+  giveBackNamed (key: string): Promise<unknown> | undefined {
+    return onWindows() ? Promise.allSettled([...this.#all].map((handle) => handle.idle && handle.node?.key === key && handle.giveBack(true))) : undefined
+  }
+
+  /**
    * The file at `key` is about to lose its name: whatever has it open holds it from here on, and writes where it is told, since a
    * handle is turned by opening the name again. Call the answer once the name is gone, or stays after all.
    */
@@ -141,6 +151,11 @@ export class Handles {
       if (others > 0) this.#leaving.set(key, others)
       else this.#leaving.delete(key)
     }
+  }
+
+  /** The file at `key` may be another than the one its open files have, put there by a rename: they go on with the new one. `lookAt` asks the store, whatever is remembered. */
+  async again (key: string, lookAt: (key: string) => Promise<FileStat>): Promise<void> {
+    for (const handle of [...this.#all]) if (handle.node?.key === key) await handle.again(lookAt)
   }
 
   /** Whether the file at `key` is losing that name at this moment. */
@@ -160,6 +175,7 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
   #pinned = false
   #append = false
   #closed = false
+  #users = 1
   readonly #readable: boolean
   readonly #writable: boolean
 
@@ -213,13 +229,31 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
     return this.#readable ? 'a+' : 'a'
   }
 
-  async giveBack (): Promise<void> {
+  /** Another file was put in the place of the one it has open: that one is opened when next used. */
+  async again (lookAt: (key: string) => Promise<FileStat>): Promise<void> {
+    while (this.#changing !== undefined) await this.#changing.catch(() => {})
+    const key = this.node?.key
+    const real = this.#real
+    // Given back already: the file it opens is not the one it left.
+    if (real === undefined) this.#left = undefined
+    if (key === undefined || real === undefined) return
+    const mine = await retryLimited(async () => await real.stat())
+    const there = await retryLimited(async () => await lookAt(key)).catch(() => undefined)
+    if (there === undefined || (there.size === mine.size && there.mtimeMs === mine.mtimeMs)) return
+    while (this.#busy > 0) await this.owner.settled()
+    await this.giveBack()
+    this.#left = undefined
+  }
+
+  /** `named` where another file may take the name meanwhile, which is then the one to open. */
+  async giveBack (named = false): Promise<void> {
     await this.#change(async () => {
       const real = this.#real as FileHandle
       // Read first: a write on its way counts once more when it ends.
       this.#leftChanges = this.node?.changes
       this.#left = await retryLimited(async () => await real.stat())
       await real.close()
+      if (named) this.#left = undefined
       this.#real = undefined
       this.owner.freed()
     })
@@ -246,7 +280,7 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
       // Another of the file's names went meanwhile, and took its bytes back from the hidden file they were in.
       if (isErrno(error, 'ENOENT') && this.node?.key !== undefined && this.node.key !== key) return await this.#reopen()
       if (isErrno(error, 'ENOENT') || isErrno(error, 'EISDIR')) fail('ESTALE')
-      if (isLimit(error)) fail('EMFILE')
+      if (isLimit(error) && !isLasting(error)) fail('EMFILE')
       throw error
     }
   }
@@ -304,12 +338,18 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
     return this.#append === append
   }
 
-  async read (opts: { position: number, length: number }): Promise<Uint8Array> {
-    return await this.#use(async (real) => await real.read(opts))
+  /** A write under a database's lock is refused where it would be carried out when the lock may be another's. */
+  async #inTime<T> (run: () => Promise<T>): Promise<T> {
+    const deadline = this.node?.lockedBy?.deadline
+    return await (deadline === undefined ? run() : carriedOutBefore(deadline, run))
   }
 
-  async write (opts: { position: number, data: Uint8Array }): Promise<number> {
-    return await this.#use(async (real) => await real.write(opts))
+  read (opts: { position: number, length: number }): Promise<Uint8Array> {
+    return this.#use((real) => real.read(opts))
+  }
+
+  write (opts: { position: number, data: Uint8Array }): Promise<number> {
+    return this.#use((real) => this.#inTime(() => real.write(opts)))
   }
 
   /**
@@ -318,7 +358,7 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
    */
   async writeAs (append: boolean, opts: { position: number, data: Uint8Array }): Promise<number | undefined> {
     for (;;) {
-      const written = await this.#use(async (real) => (this.#append === append ? await real.write(opts) : undefined))
+      const written = await this.#use(async (real) => (this.#append === append ? await this.#inTime(async () => await real.write(opts)) : undefined))
       if (written !== undefined) return written
       if (await this.appending(append)) continue
       if (append) return undefined
@@ -327,8 +367,8 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
     }
   }
 
-  async stat (): Promise<FileStat> {
-    return await this.#use(async (real) => await real.stat())
+  stat (): Promise<FileStat> {
+    return this.#use((real) => real.stat())
   }
 
   async truncate (length: number): Promise<void> {
@@ -361,7 +401,11 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
     }
   }
 
+  /** One more open file uses it. */
+  share (): void { this.#users++ }
+
   async close (): Promise<void> {
+    if (--this.#users > 0) return
     // A call that comes after this finds the file closed: it is not opened again.
     this.#closed = true
     await this.#changing?.catch(() => {})

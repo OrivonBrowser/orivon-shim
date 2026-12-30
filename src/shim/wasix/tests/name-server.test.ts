@@ -7,6 +7,7 @@ import { dnsMessage, dnsSource } from '../kernel/browser-members.js'
 import { readQuery, replyFrom } from '../kernel/dns/message.js'
 import { NAME_SERVER, serveNames } from '../kernel/dns/server.js'
 import { FamilyNet } from '../kernel/sockets/family.js'
+import { LinkEnd, streamsOf } from '../kernel/sockets/link.js'
 import type { Listener } from '../kernel/sockets/tcp.js'
 import type { Reachable } from '../kernel/sockets/udp.js'
 import { fakeResolve } from './support/fake-dns.js'
@@ -91,14 +92,14 @@ describe('the name server', () => {
   it('serves TCP, each message behind its length', async () => {
     const family = await served()
     const listener = family.find<Listener>('tcp', NAME_SERVER)!
-    const into = new TransformStream<Uint8Array, Uint8Array>()
-    const out = new TransformStream<Uint8Array, Uint8Array>()
-    await listener.queue.offer({ readable: into.readable, writable: out.writable } as never, new AbortController().signal)
+    const [client, server] = LinkEnd.pair({ address: NAME_SERVER.address, port: 40_000 }, NAME_SERVER)
+    const { readable, writable } = streamsOf(client, family.budget)
+    await listener.queue.offer(server, new AbortController().signal)
     const message = query('big.records.test', 16)
     const framed = Uint8Array.from([message.length >> 8, message.length & 0xff, ...message])
-    const writer = into.writable.getWriter()
+    const writer = writable.getWriter()
     void writer.write(framed.slice(0, 5)).then(async () => { await writer.write(framed.slice(5)) })
-    const { value } = await out.readable.getReader().read()
+    const { value } = await readable.getReader().read()
     expect((value![0]! << 8) | value![1]!).toBe(value!.length - 2)
     expect(flags(value!.subarray(2))).toMatchObject({ truncated: false, answers: 20 })
   })

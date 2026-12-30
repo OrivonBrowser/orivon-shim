@@ -1,0 +1,246 @@
+$ stty -a
+speed 38400 baud; rows 0; columns 0; line = 0;
+intr = ^C; quit = ^\; erase = ^?; kill = ^U; eof = ^D; eol = <undef>;
+eol2 = <undef>; swtch = <undef>; start = ^Q; stop = ^S; susp = ^Z; rprnt = ^R;
+werase = ^W; lnext = ^V; discard = ^O; min = 1; time = 0;
+-parenb -parodd -cmspar cs8 -hupcl -cstopb cread -clocal -crtscts
+-ignbrk -brkint -ignpar -parmrk -inpck -istrip -inlcr -igncr icrnl ixon -ixoff
+-iuclc -ixany -imaxbel -iutf8
+opost -olcuc -ocrnl onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0
+isig icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt
+echoctl echoke -flusho -extproc
+0
+$ stty 
+speed 38400 baud; line = 0;
+-brkint -imaxbel
+0
+$ stty raw
+0
+$ stty 
+speed 38400 baud; line = 0;
+min = 1; time = 0;
+-brkint -icrnl -imaxbel
+-opost
+-isig -icanon
+0
+$ stty sane
+0
+$ stty 
+speed 38400 baud; line = 0;
+0
+$ stty rows 50 columns 200
+0
+$ stty -a
+speed 38400 baud; rows 50; columns 200; line = 0;
+intr = ^C; quit = ^\; erase = ^?; kill = ^U; eof = ^D; eol = <undef>;
+eol2 = <undef>; swtch = <undef>; start = ^Q; stop = ^S; susp = ^Z; rprnt = ^R;
+werase = ^W; lnext = ^V; discard = ^O; min = 1; time = 0;
+-parenb -parodd -cmspar cs8 -hupcl -cstopb cread -clocal -crtscts
+-ignbrk brkint -ignpar -parmrk -inpck -istrip -inlcr -igncr icrnl -ixon -ixoff
+-iuclc -ixany imaxbel -iutf8
+opost -olcuc -ocrnl onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0
+isig icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt
+echoctl echoke -flusho -extproc
+0
+$ stty size
+50 200
+0
+$ stty -echo bogus
+stty: invalid argument 'bogus'
+Try 'stty --help' for more information.
+1
+$ stty intr ^Q
+0
+$ stty -raw
+0
+$ stty intr undef min 5 -icanon
+0
+$ stty 
+speed 38400 baud; line = 0;
+intr = <undef>; min = 5; time = 0;
+-icanon
+0
+$ stty -g
+2526:5:bf:8a39:0:1c:7f:15:4:0:5:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0
+0
+$ stty rows
+stty: missing argument to 'rows'
+Try 'stty --help' for more information.
+1
+$ stty rows x
+stty: invalid integer argument: 'x'
+1
+$ stty rows 33 cols 77
+0
+$ stty size
+33 77
+0
+$ stty cbreak
+0
+$ stty 
+speed 38400 baud; line = 0;
+intr = <undef>; min = 5; time = 0;
+-icanon
+0
+$ stty -cbreak
+0
+$ stty ek
+0
+$ stty speed
+38400
+0
+$ stty 9600
+0
+$ stty 
+speed 9600 baud; line = 0;
+intr = <undef>;
+0
+$ stty -a -g
+stty: the options for verbose and stty-readable output styles are
+mutually exclusive
+1
+$ stty nl
+0
+$ stty -a
+speed 9600 baud; rows 33; columns 77; line = 0;
+intr = <undef>; quit = ^\; erase = ^?; kill = ^U; eof = ^D; eol = <undef>;
+eol2 = <undef>; swtch = <undef>; start = ^Q; stop = ^S; susp = ^Z; rprnt = ^R;
+werase = ^W; lnext = ^V; discard = ^O; min = 5; time = 0;
+-parenb -parodd -cmspar cs8 -hupcl -cstopb cread -clocal -crtscts
+-ignbrk brkint ignpar -parmrk -inpck istrip -inlcr -igncr -icrnl ixon -ixoff
+-iuclc -ixany imaxbel -iutf8
+opost -olcuc -ocrnl -onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0
+isig icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt
+echoctl echoke -flusho -extproc
+0
+$ stty -nl
+0
+$ stty 
+speed 9600 baud; line = 0;
+intr = <undef>;
+0
+$ stty cooked
+0
+$ stty -a
+speed 9600 baud; rows 33; columns 77; line = 0;
+intr = <undef>; quit = ^\; erase = ^?; kill = ^U; eof = ^D; eol = <undef>;
+eol2 = <undef>; swtch = <undef>; start = ^Q; stop = ^S; susp = ^Z; rprnt = ^R;
+werase = ^W; lnext = ^V; discard = ^O; min = 5; time = 0;
+-parenb -parodd -cmspar cs8 -hupcl -cstopb cread -clocal -crtscts
+-ignbrk brkint ignpar -parmrk -inpck istrip -inlcr -igncr icrnl ixon -ixoff
+-iuclc -ixany imaxbel -iutf8
+opost -olcuc -ocrnl onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0
+isig icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt
+echoctl echoke -flusho -extproc
+0
+$ stty -cooked
+0
+$ stty 
+speed 9600 baud; line = 0;
+intr = <undef>; min = 1; time = 0;
+-brkint -icrnl -imaxbel
+-opost
+-isig -icanon
+0
+$ stty sane evenp
+stty: 'standard input': unable to perform all requested operations
+1
+$ stty 
+speed 9600 baud; line = 0;
+0
+$ stty -evenp
+0
+$ stty 500:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0
+0
+$ stty -g
+500:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0
+0
+$ stty 500:5
+stty: invalid argument '500:5'
+Try 'stty --help' for more information.
+1
+$ stty -F /nothing
+stty: /nothing: No such file or directory
+1
+$ stty -a size
+stty: when specifying an output style, modes may not be set
+1
+$ stty time 300
+stty: invalid integer argument: '300': Numerical result out of range
+1
+$ stty eof x eol M erase 8 kill ^?
+0
+$ stty 
+speed 38400 baud; line = 0;
+erase = 8; kill = ^?; eof = x; eol = M;
+-brkint -imaxbel
+0
+$ stty dec
+0
+$ stty -a
+speed 38400 baud; rows 33; columns 77; line = 0;
+intr = ^C; quit = ^\; erase = ^?; kill = ^U; eof = x; eol = M; eol2 = <undef>;
+swtch = <undef>; start = ^Q; stop = ^S; susp = ^Z; rprnt = ^R; werase = ^W;
+lnext = ^V; discard = ^O; min = 1; time = 0;
+-parenb -parodd -cmspar cs8 -hupcl -cstopb cread -clocal -crtscts
+-ignbrk -brkint -ignpar -parmrk -inpck -istrip -inlcr -igncr icrnl ixon -ixoff
+-iuclc -ixany -imaxbel -iutf8
+opost -olcuc -ocrnl onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0
+isig icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt
+echoctl echoke -flusho -extproc
+0
+$ stty crt
+0
+$ stty pass8
+0
+$ stty -pass8
+stty: 'standard input': unable to perform all requested operations
+1
+$ stty -a
+speed 38400 baud; rows 33; columns 77; line = 0;
+intr = ^C; quit = ^\; erase = ^?; kill = ^U; eof = x; eol = M; eol2 = <undef>;
+swtch = <undef>; start = ^Q; stop = ^S; susp = ^Z; rprnt = ^R; werase = ^W;
+lnext = ^V; discard = ^O; min = 1; time = 0;
+-parenb -parodd -cmspar cs8 -hupcl -cstopb cread -clocal -crtscts
+-ignbrk -brkint -ignpar -parmrk -inpck istrip -inlcr -igncr icrnl ixon -ixoff
+-iuclc -ixany -imaxbel -iutf8
+opost -olcuc -ocrnl onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0
+isig icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt
+echoctl echoke -flusho -extproc
+0
+$ stty ispeed 77
+stty: invalid ispeed '77'
+Try 'stty --help' for more information.
+1
+$ stty -sane
+stty: invalid argument '-sane'
+Try 'stty --help' for more information.
+1
+$ stty litout
+0
+$ stty -a
+speed 38400 baud; rows 33; columns 77; line = 0;
+intr = ^C; quit = ^\; erase = ^?; kill = ^U; eof = x; eol = M; eol2 = <undef>;
+swtch = <undef>; start = ^Q; stop = ^S; susp = ^Z; rprnt = ^R; werase = ^W;
+lnext = ^V; discard = ^O; min = 1; time = 0;
+-parenb -parodd -cmspar cs8 -hupcl -cstopb cread -clocal -crtscts
+-ignbrk -brkint -ignpar -parmrk -inpck -istrip -inlcr -igncr icrnl ixon -ixoff
+-iuclc -ixany -imaxbel -iutf8
+-opost -olcuc -ocrnl onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0
+isig icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt
+echoctl echoke -flusho -extproc
+0
+$ stty -tabs
+0
+$ stty 
+speed 38400 baud; line = 0;
+eof = x; eol = M;
+-brkint -imaxbel
+-opost tab3
+0
+$ stty 
+speed 38400 baud; line = 0;
+eof = x; eol = M;
+-brkint -imaxbel
+-opost tab3
+0

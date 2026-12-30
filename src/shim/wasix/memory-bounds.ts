@@ -2,7 +2,7 @@
 // and bulk memory instructions trap "out of bounds" on the new part. The pointer can reach it at once, through a lock or
 // a queue. So each such instruction is turned into a call of a small function appended to the module, which first brings
 // the thread's size up to date: `memory.grow 0` when the address is past the size the thread knows, and then the
-// instruction. Nothing else moves: no index changes.
+// instruction. No index changes, and what names a place in a function by its bytes is moved along (code-metadata.ts).
 //
 // Plain loads and stores are guarded by the memory's pages themselves on x86. On ARM an engine checks a store against the
 // size the thread knows, and where it could not reserve the pages it checks both. They are too many to be turned into
@@ -14,9 +14,10 @@
 // more: written, they would be the computer's memory. A C library clears what it hands out again without knowing what was
 // used of it, so that half a gigabyte reserved, given back and reserved again would else be half a gigabyte.
 
-import { readModuleInfo, Reader } from './module-info.js'
-import { firstPages, SIZE_SECTION, wordAt } from './memory-size.js'
-import { type Access, type Bulk, BULK, constant, extended, FUNC_TYPE, HEADER_BYTES, importedFunctions, instruction, joined, leb, pastPlain, type MemoryInstruction, PREFIX, ATOMIC_FENCE, I32, importKind, SECTION, type Section, sections, typeCount, blockType, Unknown } from './wasm-code.js'
+import { Moved } from './code-metadata.js'
+import { type ModuleInfo, readModuleInfo, Reader } from './module-info.js'
+import { firstPages, MOST_WORD, SIZE_SECTION, wordAt } from './memory-size.js'
+import { type Access, type Bulk, BULK, constant, extended, FUNC_TYPE, HEADER_BYTES, importedFunctions, instruction, joined, leb, pastPlain, type MemoryInstruction, PREFIX, ATOMIC_FENCE, I32, importKind, SECTION, type Section, sections, typeCount, blockType, Unknown, Writer } from './wasm-code.js'
 
 /** A fill below this is done as it is: looking first costs a small one more than it can save. */
 const ZEROS_FROM = 1 << 20
@@ -60,20 +61,43 @@ function shapeOf (found: MemoryInstruction | undefined): Omit<Shape, 'bytes'> | 
 }
 
 /**
- * False where a function holds no instruction to rewrite: nowhere a prefix byte followed by such an opcode. Most hold
- * none, and looking for the pair costs a tenth of reading each instruction.
+ * Where the next instruction to rewrite may be: the next prefix byte followed by such an opcode, with `sizes` also a
+ * `memory.size` or `memory.grow`, or `end`. Most functions hold none, and the engine looks for a byte many times faster than
+ * instructions are read. Asked with `at` growing.
  */
-function mayReach (bytes: Uint8Array, start: number, end: number, sizes: boolean): boolean {
-  for (let at = start; at < end - 1; at++) {
-    const op = bytes[at] as number
-    if (sizes && (op === MEMORY_SIZE || op === MEMORY_GROW) && bytes[at + 1] === 0) return true
-    if (op !== PREFIX.ATOMIC && op !== PREFIX.MISC) continue
-    const next = bytes[at + 1] as number
-    // An opcode written longer than it needs is left to the reader.
-    if (next >= 0x80) return true
-    if (op === PREFIX.ATOMIC ? next !== ATOMIC_FENCE && next <= 0x4e : next === BULK.INIT || next === BULK.COPY || next === BULK.FILL) return true
+function candidates (bytes: Uint8Array, end: number, sizes: boolean): (at: number) => number {
+  const find = (byte: number, at: number): number => {
+    const found = bytes.indexOf(byte, at)
+    return found < 0 || found >= end - 1 ? end : found
   }
-  return false
+  /** The next `op` of memory 0, whose number is the byte behind it. */
+  const plain = (op: number, at: number): number => {
+    let found = find(op, at)
+    while (found < end && bytes[found + 1] !== 0) found = find(op, found + 1)
+    return found
+  }
+  let [atomic, misc] = [-1, -1]
+  let [size, grow] = sizes ? [-1, -1] : [end, end]
+  return (at) => {
+    for (;;) {
+      if (atomic < at) atomic = find(PREFIX.ATOMIC, at)
+      if (misc < at) misc = find(PREFIX.MISC, at)
+      if (size < at) size = plain(MEMORY_SIZE, at)
+      if (grow < at) grow = plain(MEMORY_GROW, at)
+      const near = Math.min(atomic, misc, size, grow)
+      if (near === end || near === size || near === grow) return near
+      const next = bytes[near + 1] as number
+      // An opcode written longer than it needs is left to the reader.
+      if (next >= 0x80 || (near === atomic ? next !== ATOMIC_FENCE && next <= 0x4e : next === BULK.INIT || next === BULK.COPY || next === BULK.FILL)) return near
+      at = near + 1
+    }
+  }
+}
+
+/** One number for instructions that do the same: their opcode, alignment and offset, or segment. */
+function sameness (found: MemoryInstruction): number {
+  if (found.kind === 'bulk') return -1 - (found.code * 2 ** 32 + found.segment)
+  return ((found.op[1] as number) * 64 + found.align) * 2 ** 32 + found.offset
 }
 
 const get = (index: number): number[] => [0x20, index]
@@ -129,12 +153,18 @@ function sizeHelper (page: number): Uint8Array {
   return joined([leb(code.length), code])
 }
 
-/** `memory.grow`, and the word made to say what the memory has now where it says less. */
+/** `memory.grow`, which fails past the most the host allows now, and the word made to say what the memory has where it says less. */
 function growHelper (page: number): Uint8Array {
   const [pages, before, now, told] = [0, 1, 2, 3]
   const word = [2, 0]
   const code = [
     1, 3, I32,
+    0x02, VOID,
+    ...get(pages), 0x45, 0x0d, 0,
+    ...number(wordAt(page) + MOST_WORD), I32_LOAD, ...word, 0x22, told, 0x45, 0x0d, 0,
+    MEMORY_SIZE, 0, ...get(pages), 0x6a, ...get(told), 0x4d, 0x0d, 0,
+    ...number(-1), 0x0f,
+    END,
     ...get(pages), MEMORY_GROW, 0, ...set(before),
     0x02, VOID,
     ...get(before), ...number(-1), 0x46, 0x0d, 0,
@@ -149,6 +179,9 @@ function growHelper (page: number): Uint8Array {
   return joined([leb(code.length), code])
 }
 
+/** Made once: each module a program writes as it runs may hold a fill. */
+let clearing: readonly number[] | undefined
+
 /** The function that stands in for one instruction: no locals but its operands, and one to clear pages with. */
 function helper ({ bytes, params, reach, offset, size, fills, learns }: Shape, page: number | undefined): Uint8Array {
   const code: number[] = fills ? [1, 1, 0x7f] : [0]
@@ -159,7 +192,7 @@ function helper ({ bytes, params, reach, offset, size, fills, learns }: Shape, p
     else code.push(...get(length), 0x6a, 0x41, 1, 0x6b)
     code.push(0x41, 16, 0x76, 0x3f, 0, 0x4f, 0x04, 0x40, 0x41, 0, 0x40, 0, 0x1a, 0x0b)
   }
-  if (fills) code.push(...clearPages())
+  if (fills) code.push(...clearing ??= clearPages())
   params.forEach((_, index) => code.push(...get(index)))
   const after = learns && page !== undefined ? [...number(wordAt(page)), I32_LOAD, 2, 0, MEMORY_SIZE, 0, 0x4b, IF, VOID, ...CATCH_UP, END] : []
   const body = joined([code, bytes, after, [END]])
@@ -180,19 +213,20 @@ function rewrite (bytes: Uint8Array, page: number | undefined): Rewritten {
   const functions = find(SECTION.FUNCTION)
   const code = find(SECTION.CODE)
   if (types === undefined || functions === undefined || code === undefined) return same
-  // A module that code makes while it runs is small and mostly has none: nothing more of it is read.
-  if (!mayReach(bytes, code.body, code.end, page !== undefined)) return same
-
-  const firstType = typeCount(bytes, types)
   const reader = new Reader(bytes, code.body, code.end)
   const count = reader.unsigned()
-  const firstHelper = importedFunctions(bytes, find(SECTION.IMPORT)) + count
+  const next = candidates(bytes, code.end, page !== undefined)
+  // A module that code makes while it runs is small and mostly has none: nothing more of it is read.
+  if (next(reader.at) === code.end) return same
 
+  const firstType = typeCount(bytes, types)
+  const imported = importedFunctions(bytes, find(SECTION.IMPORT))
+  const firstHelper = imported + count
+  const moved = new Moved()
   const helpers: Helper[] = []
-  const numbers = new Map<string, number>()
-  const bodies: Uint8Array[] = []
+  const numbers = new Map<number | string, number>()
   let learns = false
-  const helperFor = (key: string, make: () => Helper): number => {
+  const helperFor = (key: number | string, make: () => Helper): number => {
     let at = numbers.get(key)
     if (at === undefined) numbers.set(key, at = helpers.push(make()) - 1)
     return at
@@ -206,54 +240,62 @@ function rewrite (bytes: Uint8Array, page: number | undefined): Rewritten {
         ? helperFor('size', () => ({ params: [], results: [I32], body: sizeHelper(page) }))
         : helperFor('grow', () => ({ params: [I32], results: [I32], body: growHelper(page) }))
     }
-    const shape = shapeOf(instruction(body))
+    const found = instruction(body)
+    const shape = shapeOf(found)
     if (shape === undefined) return undefined
     if (shape.learns) learns = true
-    const own = bytes.subarray(at, body.at)
-    return helperFor(own.join(), () => ({ params: shape.params, results: shape.results, body: helper({ ...shape, bytes: own }, page) }))
+    return helperFor(sameness(found as MemoryInstruction), () => ({ params: shape.params, results: shape.results, body: helper({ ...shape, bytes: bytes.subarray(at, body.at) }, page) }))
   }
+  const out = new Writer(code.end - code.body + 1024)
+  /** Whatever is before this is written: functions with nothing to rewrite are copied together. */
+  let written = reader.at
   for (let index = 0; index < count; index++) {
     const sizeAt = reader.at
     const size = reader.unsigned()
     const start = reader.at
     const end = start + size
     if (end > code.end) return same
-    if (!mayReach(bytes, start, end, page !== undefined)) {
-      reader.at = end
-      bodies.push(bytes.subarray(sizeAt, end))
-      continue
-    }
+    reader.at = end
+    if (next(start) >= end) continue
     const body = new Reader(bytes, start, end)
     const locals = body.unsigned()
     for (let local = 0; local < locals; local++) { body.unsigned(); blockType(body) }
-    const parts: Array<Uint8Array | number[]> = []
-    let copied = start
-    for (;;) {
+    let from = -1
+    let by = 0
+    while (next(body.at) < end) {
       const at = body.at = pastPlain(bytes, body.at, end)
       if (at >= end) break
       const helperAt = standIn(body, at)
       if (helperAt === undefined) continue
-      parts.push(bytes.subarray(copied, at), [0x10, ...leb(firstHelper + helperAt)])
-      copied = body.at
+      if (from < 0) {
+        out.copy(bytes, written, sizeAt)
+        written = start
+        from = out.size()
+      }
+      out.copy(bytes, written, at)
+      written = body.at
+      const before = out.at
+      out.byte(0x10)
+      out.number(firstHelper + helperAt)
+      by += out.at - before - (body.at - at)
+      moved.note(imported + index, body.at - start, by)
     }
-    reader.at = end
-    if (parts.length === 0) {
-      bodies.push(bytes.subarray(sizeAt, end))
-      continue
-    }
-    const changed = joined([...parts, bytes.subarray(copied, end)])
-    bodies.push(joined([leb(changed.length), changed]))
+    if (from < 0) continue
+    out.copy(bytes, written, end)
+    written = end
+    out.sized(from)
   }
   if (helpers.length === 0) return same
+  out.copy(bytes, written, reader.at)
 
   const signatures = helpers.map(({ params, results }) => [FUNC_TYPE, params.length, ...params, results.length, ...results])
-  const codeBody = joined([leb(count + helpers.length), ...bodies, ...helpers.map(({ body }) => body)])
+  const codeBody = joined([leb(count + helpers.length), out.written(), ...helpers.map(({ body }) => body)])
   const replaced = new Map<Section, Uint8Array>([
     [types, extended(bytes, types, signatures)],
     [functions, extended(bytes, functions, helpers.map((_, index) => leb(firstType + index)))],
     [code, joined([[SECTION.CODE, ...leb(codeBody.length)], codeBody])]
   ])
-  return { learns, bytes: joined([bytes.subarray(0, HEADER_BYTES), ...all.map((entry) => replaced.get(entry) ?? bytes.subarray(entry.start, entry.end))]) }
+  return { learns, bytes: joined([bytes.subarray(0, HEADER_BYTES), ...all.map((entry) => replaced.get(entry) ?? moved.section(bytes, entry))]) }
 }
 
 /** The program with a page more at its start, `page`, and a section that names it. */
@@ -289,11 +331,17 @@ export function followMemoryGrowth (bytes: Uint8Array, page?: number): Uint8Arra
   }
 }
 
-/** The same for the program itself, which gets the page where it has something to look there for. */
+const isLibrary = (info: ModuleInfo): boolean => info.dynamic !== undefined && !info.exports.some(({ name }) => name === '_start')
+
+/**
+ * The same for the program itself, which gets the page where it has something to look there for. A library that is rewritten
+ * ahead comes here too and gets none: where the page lies is its program's to say, and any other address is that program's data.
+ * It learns of the page when it is loaded.
+ */
 export function followOwnGrowth (bytes: Uint8Array): Uint8Array {
   try {
     const info = readModuleInfo(bytes)
-    const page = firstPages(info)
+    const page = isLibrary(info) ? undefined : firstPages(info)
     if (page !== undefined) {
       const { bytes: made, learns } = rewrite(bytes, page)
       if (learns || info.dynamic !== undefined) return withPage(made, page)

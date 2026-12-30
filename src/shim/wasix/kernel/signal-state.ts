@@ -13,6 +13,9 @@ export interface SignalInfo {
   readonly uid?: number
   /** `si_value`, or for SIGCHLD `si_status`. */
   readonly value?: number
+  /** The signal of an open file: what happened, as `poll` bits, and the descriptor it was asked for on. */
+  readonly band?: number
+  readonly fd?: number
   /** A timer's signal: its number and how many expirations it stands for beyond one. */
   readonly timer?: number
   readonly overrun?: number
@@ -51,6 +54,8 @@ export interface ThreadSignals {
 export interface ProcessSignalState {
   /** Blocked by every thread, or waited for: whoever unblocks or waits takes it. */
   readonly queue: SignalInfo[]
+  /** The C library says what each thread blocks, so the mask it reports for the whole process is only its last caller's. */
+  saysMasks?: boolean
   /** SIGCHLD is ignored or has SA_NOCLDWAIT: a child that ends is gone at once. */
   reaps: boolean
   /** Set while an exec has no thread: what the new program's first one will block. */
@@ -73,7 +78,7 @@ export function threadSignals (thread: Thread): ThreadSignals {
 
 /**
  * What the program on a thread blocks and has queued. A vfork child has its own, begun with its parent's mask: what it
- * sets or takes leaves the thread it borrows as it was.
+ * sets or takes leaves the thread it borrows, and a vfork child that lent it on, as they were.
  */
 export function callerSignals (thread: Thread): ThreadSignals {
   const child = thread.borrowed
@@ -82,6 +87,9 @@ export function callerSignals (thread: Thread): ThreadSignals {
   if (state === undefined) lent.set(child, state = fresh(threadSignals(thread).blocked))
   return state
 }
+
+/** Begins what a vfork child has of its own, with the mask of the one that made it. */
+export function beginLent (child: Process, blocked: bigint): void { lent.set(child, fresh(blocked)) }
 
 export function processSignals (process: Process): ProcessSignalState {
   let state = processes.get(process)

@@ -6,6 +6,7 @@
 
 import { digestOf } from '../wasix/kernel/programs/prepare.js'
 import type { LaterFile } from './protocol.js'
+import { ungzipped } from './gzip-copy.js'
 
 /** The bytes held of files fetched, beyond the one being read. */
 export const KEPT_BYTES = 64 * 1024 * 1024
@@ -129,7 +130,7 @@ export class LaterFiles {
       return await found.bytes
     }
     const part = file.pieces?.parts[index]
-    const held: Held = { path: file.path, size: 0, bytes: this.#fetched(part?.url ?? file.url as string, part?.sha256 ?? file.sha256, ahead) }
+    const held: Held = { path: file.path, size: 0, bytes: this.#fetched(part?.url ?? file.url as string, part?.sha256 ?? file.sha256, ahead, file.gzip === true) }
     this.#held.set(key, held)
     try {
       const bytes = await held.bytes
@@ -174,7 +175,7 @@ export class LaterFiles {
   }
 
   /** The cached answer first: its name is its sum. A wrong or refused one is asked of the server again. */
-  async #fetched (url: string, sha256: string, ahead: boolean): Promise<Uint8Array> {
+  async #fetched (url: string, sha256: string, ahead: boolean, gzip: boolean): Promise<Uint8Array> {
     let why = ''
     for (const cache of ['force-cache', 'reload'] as const) {
       const stop = new AbortController()
@@ -187,7 +188,8 @@ export class LaterFiles {
         alive()
         const response = await (this.#options.fetch ?? fetch)(url, { cache, signal: stop.signal, ...(ahead ? { priority: 'low' } : {}) })
         if (!response.ok) { why = `could not be read: the site answered ${String(response.status)}`; continue }
-        const bytes = await bodyOf(response, alive)
+        const body = await bodyOf(response, alive)
+        const bytes = gzip ? await ungzipped(body) : body
         if (await digestOf(bytes) === sha256) return bytes
         why = 'is not the file asked for: its SHA-256 differs'
       } catch (error) {

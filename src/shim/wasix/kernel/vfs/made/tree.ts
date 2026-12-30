@@ -1,6 +1,7 @@
 // The made files by path. `/proc` and `/sys` are all the host's; in `/etc`, `/usr`, `/var` and `/run` a file of the
 // site always comes first, and what is here stands where the site has none.
 
+import { withBrought } from './brought.js'
 import { etcTree } from './etc.js'
 import { procTree } from './proc/root.js'
 import { sysTree } from './sys.js'
@@ -29,6 +30,10 @@ export const hasFallback = (path: string): boolean => /^\/(?:etc|usr|var|run)(?:
 
 /** The node at `path`, its last part's link not followed; undefined where there is none. */
 export async function findMade (asker: Asker, path: string): Promise<MadeNode | undefined> {
+  return await withBrought(asker.kernel.options.brought, path, async () => await makeAt(asker, path))
+}
+
+async function makeAt (asker: Asker, path: string): Promise<MadeNode | undefined> {
   let node: MadeNode | undefined = ROOT
   let followed = 0
   for (const part of path.split('/')) {

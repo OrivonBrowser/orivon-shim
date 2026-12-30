@@ -7,8 +7,11 @@
 // isolated, where such a program starts nowhere. Nothing here rejects, and nothing is asked of the site to find out.
 
 import { programPreopens, VIRTUAL_ROOT } from '../shim/virtual-root.js'
+import { endsWhenOver, rowEnds } from '../shim/worker/end-later.js'
 import type { AheadFile, HeldStart } from '../shim/worker/protocol.js'
 import type { BootConfig } from './boot-contract.js'
+import { UNDECLARED } from '../shim/wasix/kernel/limits.js'
+import { tabForStart } from '../shim/wasix/tab-share.js'
 import { tabOf } from './hidden-frame.js'
 import type { BootEnv, EarlyFacts, ProgramStep } from './seams.js'
 
@@ -38,6 +41,7 @@ export async function askForProgram (facts: EarlyFacts | undefined, before: () =
 function drop (facts: EarlyFacts, kernel: Worker): void {
   if (facts.worker !== kernel) return
   kernel.terminate()
+  rowEnds(facts.told?.held.resources)
   delete facts.worker
 }
 
@@ -46,6 +50,7 @@ type Early = NonNullable<BootConfig['early']>
 function prepareOf (env: BootEnv, origin: string, early: Early): { url: string, files: AheadFile[], held: HeldStart } {
   const own = (env.global as { process?: { pid?: number } }).process?.pid ?? 1
   const url = new URL(early.command, `${origin}/`)
+  const tab = tabForStart()
   return {
     url: url.href,
     files: early.files.map((file) => ({ url: new URL(file.url, `${origin}/`).href, sha256: file.sha256, path: file.path.slice(VIRTUAL_ROOT.length + 1) })),
@@ -58,7 +63,8 @@ function prepareOf (env: BootEnv, origin: string, early: Early): { url: string, 
       // The number the first child of this page gets. Where the app has started another child by then, the program is started anew.
       pid: own + 1,
       ppid: own,
-      pipes: [...early.pipes]
+      pipes: [...early.pipes],
+      ...(tab === undefined ? {} : { resources: { ...UNDECLARED, tab } })
     }
   }
 }
@@ -69,7 +75,7 @@ export const programStep: ProgramStep = (env) => {
   const origin = page?.location?.origin
   if (early === undefined || page?.crossOriginIsolated !== true || origin === undefined || page.Worker === undefined || tabOf(env.global) !== undefined) return undefined
   try {
-    const kernel = new page.Worker(new URL(early.kernel, `${origin}/`), { type: 'module', name: 'program worker' })
+    const kernel = endsWhenOver(new page.Worker(new URL(early.kernel, `${origin}/`), { type: 'module', name: 'program worker' }))
     const facts: EarlyFacts = { worker: kernel }
     kernel.onerror = (event) => {
       event.preventDefault()

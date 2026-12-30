@@ -87,13 +87,18 @@ export function mapsText (program: string, size: number, mapped: readonly Mappin
   ])
 }
 
-/** `/proc/<pid>/smaps`: each line of `maps` with its sizes, every page of it the program's own. */
+/** `/proc/<pid>/smaps`: each line of `maps` with its sizes, every page of it the program's own, in the rows a Linux 6 writes. */
 export function smapsText (maps: string): string {
   return maps.split('\n').filter((line) => line !== '').map((line) => {
-    const [from, to] = line.split(' ')[0]!.split('-').map((each) => Number.parseInt(each, 16))
+    const [range, perms] = line.split(' ') as [string, string]
+    const [from, to] = range.split('-').map((each) => Number.parseInt(each, 16))
     const kb = Math.floor((to! - from!) / 1024)
     const row = (name: string, value: number): string => `${`${name}:`.padEnd(16)}${String(value).padStart(8)} kB`
-    return lines([line, row('Size', kb), row('KernelPageSize', PAGE / 1024), row('MMUPageSize', PAGE / 1024), row('Rss', kb), row('Pss', kb), row('Shared_Clean', 0), row('Shared_Dirty', 0),
-      row('Private_Clean', 0), row('Private_Dirty', kb), row('Referenced', kb), row('Anonymous', kb), row('Swap', 0), row('SwapPss', 0), row('Locked', 0), 'VmFlags: rd wr mr mw me ac'])
+    const none = (...names: string[]): string[] => names.map((name) => row(name, 0))
+    const flags = [perms[0] === 'r' ? 'rd ' : '', perms[1] === 'w' ? 'wr ' : '', perms[2] === 'x' ? 'ex ' : '', perms[3] === 's' ? 'sh ' : '', 'mr mw me ', perms[3] === 's' ? 'ms ' : 'ac '].join('')
+    return lines([line, row('Size', kb), row('KernelPageSize', PAGE / 1024), row('MMUPageSize', PAGE / 1024), row('Rss', kb), row('Pss', kb), row('Pss_Dirty', kb),
+      ...none('Shared_Clean', 'Shared_Dirty', 'Private_Clean'), row('Private_Dirty', kb), row('Referenced', kb), row('Anonymous', kb),
+      ...none('KSM', 'LazyFree', 'AnonHugePages', 'ShmemPmdMapped', 'FilePmdMapped', 'Shared_Hugetlb', 'Private_Hugetlb', 'Swap', 'SwapPss', 'Locked'),
+      `${'THPeligible:'.padEnd(16)}${'0'.padStart(8)}`, `VmFlags: ${flags}`])
   }).join('')
 }

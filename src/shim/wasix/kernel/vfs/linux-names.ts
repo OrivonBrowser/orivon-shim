@@ -6,6 +6,7 @@
 import type { FileStat } from '../../../../contracts/handles.js'
 import type { WasiFs } from '../../../wasi/context.js'
 import { type ErrnoName, isErrno } from './errno.js'
+import { changesHeard } from './seen.js'
 import { onWindows } from './system.js'
 
 function refusal (name: ErrnoName): Error {
@@ -15,7 +16,17 @@ function refusal (name: ErrnoName): Error {
 /** The folders remembered at once. */
 const MOST_FOLDERS = 4096
 
-export function withLinuxNames (fs: WasiFs, windows = onWindows()): WasiFs {
+export interface LinuxNames extends WasiFs {
+  /**
+   * On Windows: whether nothing at `key` is surely ENOENT, and not ENOTDIR for a file on the way, by what is known without a
+   * call: `known` says of a path above whether it is a folder, null for nothing there.
+   */
+  readonly isMissing?: (key: string, known: (key: string) => boolean | null | undefined) => boolean
+  /** A folder was removed by a call that does not go through here. */
+  readonly folderGone?: () => void
+}
+
+export function withLinuxNames (fs: WasiFs, windows = onWindows()): LinuxNames {
   if (!windows) return fs
 
   const present = async (key: string): Promise<FileStat | undefined> => {
@@ -28,14 +39,23 @@ export function withLinuxNames (fs: WasiFs, windows = onWindows()): WasiFs {
   }
 
   // A program looks for many files that are not there in the same few folders, and each call counts against the site's
-  // budget: what was seen to be a folder is not asked about again until something is moved or removed.
+  // budget: what was seen to be a folder is not asked about again until something is moved or removed, or another realm
+  // has changed something.
   const folders = new Set<string>()
+  let heard = changesHeard()
+  const isFolder = (key: string): boolean => {
+    if (heard !== changesHeard()) {
+      heard = changesHeard()
+      folders.clear()
+    }
+    return folders.has(key)
+  }
 
   /** Whether the nearest thing that is there above `key` is a file. */
   const throughFile = async (key: string): Promise<boolean> => {
     for (let end = key.lastIndexOf('/'); end > 0; end = key.lastIndexOf('/', end - 1)) {
       const folder = key.slice(0, end)
-      if (folders.has(folder)) return false
+      if (isFolder(folder)) return false
       const above = await present(folder)
       if (above === undefined) continue
       if (!above.isDirectory) return true
@@ -71,6 +91,16 @@ export function withLinuxNames (fs: WasiFs, windows = onWindows()): WasiFs {
   }
 
   return {
+    isMissing: (key, known) => {
+      for (let end = key.lastIndexOf('/'); end > 0; end = key.lastIndexOf('/', end - 1)) {
+        const folder = key.slice(0, end)
+        if (isFolder(folder)) return true
+        const above = known(folder)
+        if (above !== null) return above === true
+      }
+      return true
+    },
+    folderGone: () => { folders.clear() },
     stat: async (path) => await told(path, async () => await fs.stat(path)),
     open: async (path, flags) => await told(path, async () => await fs.open(path, flags)),
     readdir: (async (path: string) => await told(path, async () => await fs.readdir(path))) as WasiFs['readdir'],

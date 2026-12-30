@@ -15,7 +15,7 @@ import { buildGuest } from '../../../wasix/tests/support/guest-bundle.mjs'
 import { enableEngineFeatures, guestFile } from '../../../wasix/tests/support/run-program.js'
 import { NodeKernelWorker } from '../../../worker/tests/support/kernel-worker.js'
 import type { ToWorker } from '../../../worker/protocol.js'
-import type { InPageOption } from '../../in-page.js'
+import type { InPageOption } from '../../in-page-option.js'
 
 export const ORIGIN = 'https://app.test'
 export const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
@@ -32,6 +32,8 @@ export let root = ''
 export let live = 0
 /** The paths the page has asked of the site. */
 export const fetched: string[] = []
+/** The kernels' Workers that were made. */
+export const kernels: Worker[] = []
 /** What each kernel's Worker was started with. */
 export const spawns: Array<Extract<ToWorker, { type: 'spawn' }>> = []
 export const served = new Map<string, Uint8Array>([[PROGRAM, program], ['/files/tool.data', data], ['/files/extra', extra]])
@@ -39,6 +41,9 @@ export const served = new Map<string, Uint8Array>([[PROGRAM, program], ['/files/
 /** The program's option as a start of it names it: with the file it is told to run, unless `files` says otherwise. */
 export const inPage = (files: NonNullable<InPageOption['files']> = [{ path: DATA, url: '/files/tool.data', sha256: sha256(data) }], of: Uint8Array = program): InPageOption =>
   ({ sha256: sha256(of), files })
+
+/** With `fail`, no Worker has the memory to make a digest. */
+export const digests = { fail: false }
 
 /** Terminating a kernel's thread ends its guests' with it. */
 class CountedWorker extends NodeKernelWorker {
@@ -50,6 +55,7 @@ class CountedWorker extends NodeKernelWorker {
 
   override postMessage (message: ToWorker, transfer?: Transferable[]): void {
     if (message.type === 'spawn') spawns.push(message)
+    if (message.type === 'digest' && digests.fail) { queueMicrotask(() => { this.onmessage?.({ data: { type: 'digest', id: message.id } }) }); return }
     super.postMessage(message, transfer)
   }
 
@@ -59,7 +65,11 @@ class CountedWorker extends NodeKernelWorker {
   }
 }
 
-export const newKernel = (_name?: string, _wasix?: boolean, window = false): Worker => new CountedWorker(window) as unknown as Worker
+export const newKernel = (_name?: string, _wasix?: boolean, window = false): Worker => {
+  const made = new CountedWorker(window) as unknown as Worker
+  kernels.push(made)
+  return made
+}
 
 export async function setUpSite (): Promise<void> {
   enableEngineFeatures()

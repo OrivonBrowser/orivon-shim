@@ -2,17 +2,22 @@
 
 import { inodeFor } from '../../../../../wasi/fds.js'
 import { Inotify } from '../../../events/inotify.js'
+import { SignalFile } from '../../../events/signal-file.js'
+import { TimerFile } from '../../../events/timer-file.js'
 import { EVENTS, IN } from '../../../events/masks.js'
 import type { KernelProcess, KernelThread } from '../../../process.js'
+import { argumentBytes } from '../../../programs/arguments.js'
 import { mappingsFor } from '../../../shared/mappings.js'
 import type { Kernel, OpenFile, Process } from '../../../types.js'
 import { DirectoryFile } from '../../directory.js'
 import { FILES_DEVICE } from '../../filestat.js'
-import { BytesFile } from '../../file.js'
-import { MemoryFile } from '../../memory.js'
-import { Positioned } from '../../positioned.js'
+import { fail } from '../../errno.js'
+import { Positioned, Right } from '../../positioned.js'
+import { openProgram, programPath } from '../../started-from.js'
+import { vfsFor } from '../../index.js'
 import { machineOf } from '../machine.js'
-import { noteReopened, openedPath } from '../opened.js'
+import { openedPath } from '../opened.js'
+import { anonymousInode } from '../../../anonymous.js'
 import { file, folder, lines, link, text, type Asker, type MadeDirectory, type MadeNode } from '../node.js'
 import { factsOf, statLine, statmLine } from './facts.js'
 import { mountinfoText, mountsText, mountstatsText } from './mounts.js'
@@ -21,11 +26,13 @@ import { limitsText, mapsText, smapsText, statusText } from './status.js'
 
 const NAMESPACES = ['cgroup', 'ipc', 'mnt', 'net', 'pid', 'pid_for_children', 'time', 'time_for_children', 'user', 'uts']
 
+const READS = Right.FD_READ | Right.FD_SEEK
+
 const living = (process: Process): KernelProcess => process as KernelProcess
 
 /** What the link of `/proc/<pid>/fd/N` reads, as Linux names each kind. */
 export function descriptorName (open: OpenFile): string {
-  const number = inodeFor(String(identity(open)))
+  const number = anonymousInode(open)
   if (open instanceof DirectoryFile) return open.path ?? '/ (deleted)'
   const at = openedPath(open)
   if (at !== undefined) return at
@@ -33,26 +40,22 @@ export function descriptorName (open: OpenFile): string {
     case 'pipe': return `pipe:[${number}]`
     case 'socket':
     case 'stream': return `socket:[${number}]`
-    case 'event': return 'anon_inode:[eventfd]'
+    case 'event': return open instanceof TimerFile ? 'anon_inode:[timerfd]'
+      : open instanceof SignalFile ? 'anon_inode:[signalfd]'
+        : open instanceof Inotify ? 'anon_inode:inotify' : 'anon_inode:[eventfd]'
     case 'epoll': return 'anon_inode:[eventpoll]'
     case 'terminal': return (open as { readonly path?: string }).path ?? '/dev/pts/0'
     default: return `anon_inode:[${open.kind}]`
   }
 }
 
-const identities = new WeakMap<OpenFile, number>()
-let nextIdentity = 1
-function identity (open: OpenFile): number {
-  let found = identities.get(open)
-  if (found === undefined) identities.set(open, found = nextIdentity++)
-  return found
-}
-
-function reopened (open: OpenFile, flags: number, rights: bigint): OpenFile | undefined {
-  if (!(open instanceof MemoryFile)) return undefined
-  const again = open.reopen(flags, rights)
-  noteReopened(again, open)
-  return again
+/** The link of a descriptor may be read and written as far as the descriptor may. */
+function accessMode (open: OpenFile): number {
+  if ((open as { readonly pathOnly?: boolean }).pathOnly === true) return 0
+  const [reads, writes] = [(open.rights.base & Right.FD_READ) !== 0n, (open.rights.base & Right.FD_WRITE) !== 0n]
+  if (open.kind === 'directory') return 0o500
+  // An epoll instance and its like are neither read nor written, and open for both.
+  return (reads === writes ? 0o700 : 0) | (reads ? 0o500 : 0) | (writes ? 0o300 : 0)
 }
 
 function descriptors (target: KernelProcess, info: boolean): MadeDirectory {
@@ -62,10 +65,10 @@ function descriptors (target: KernelProcess, info: boolean): MadeDirectory {
     child: (name) => {
       const open = /^\d{1,6}$/.test(name) ? target.fds.get(Number(name)) : undefined
       if (open === undefined) return undefined
-      if (!info) return link(() => descriptorName(open.file), { file: () => open.file, reopen: (flags, rights) => reopened(open.file, flags, rights) })
+      if (!info) return link(() => descriptorName(open.file), { file: () => open.file, about: () => ({ size: 64n, mode: accessMode(open.file) }) })
       return file(() => {
         const position = open.file instanceof Positioned ? open.file.tell() : 0
-        return lines([`pos:\t${position}`, `flags:\t0${fdinfoFlags(open.file, open.closeOnExec).toString(8)}`, 'mnt_id:\t1', `ino:\t${inodeFor(String(identity(open.file)))}`, ...watchLines(open.file)])
+        return lines([`pos:\t${position}`, `flags:\t0${fdinfoFlags(open.file, open.closeOnExec).toString(8)}`, 'mnt_id:\t1', `ino:\t${anonymousInode(open.file)}`, ...watchLines(open.file)])
       })
     }
   }
@@ -86,7 +89,17 @@ function fdinfoFlags (open: OpenFile, closeOnExec: boolean): number {
   return access | ((open.flags & 1) !== 0 ? 0o2000 : 0) | ((open.flags & 4) !== 0 ? 0o4000 : 0) | (closeOnExec ? 0o2000000 : 0)
 }
 
-const nul = (all: readonly string[]): string => all.map((each) => `${each}\0`).join('')
+/**
+ * The arguments or the environment as they stand in the program's memory: a program that writes over one, to hide it or to name itself, has
+ * changed what others read. One that has yet to ask for them has what it was started with.
+ */
+function startText (of: KernelProcess, which: 'args' | 'env'): Uint8Array {
+  const block = of.startText[which]
+  if (block === undefined) return argumentBytes(of[which].map((each) => `${each}\0`).join(''))
+  const bytes = of.memory.bytes(block.start, block.end - block.start).slice()
+  // A name written over the end of the arguments: Linux gives it alone.
+  return which === 'args' && bytes.length > 0 && bytes.at(-1) !== 0 && bytes.includes(0) ? bytes.subarray(0, bytes.indexOf(0) + 1) : bytes
+}
 
 /** `struct { unsigned long key, value; }` as a 32-bit program reads it, ended by AT_NULL. */
 function auxv (who: KernelProcess): Uint8Array {
@@ -99,10 +112,9 @@ function auxv (who: KernelProcess): Uint8Array {
 function entries (kernel: Kernel, target: KernelProcess, thread: KernelThread | undefined): Record<string, MadeNode | (() => MadeNode)> {
   const facts = () => factsOf(kernel, target, thread)
   const dead = target.status !== undefined
-  const fileName = (): string => dead ? '' : target.program.path
   return {
-    cmdline: file(() => dead ? '' : nul(target.args)),
-    environ: file(() => dead ? '' : nul(target.env)),
+    cmdline: file(() => dead ? '' : startText(target, 'args')),
+    environ: file(() => dead ? '' : startText(target, 'env')),
     comm: file(() => `${facts().comm}\n`, (_asker, data) => {
       const name = new TextDecoder().decode(data).slice(0, 15)
       if (thread !== undefined) thread.name = name
@@ -111,8 +123,8 @@ function entries (kernel: Kernel, target: KernelProcess, thread: KernelThread | 
     stat: file(() => statLine(facts())),
     statm: file(() => statmLine(facts())),
     status: file((asker) => statusText(target, facts(), machineOf(asker.kernel).processors)),
-    maps: file(() => dead ? '' : mapsText(target.program.path, target.rawMemory.buffer.byteLength, mappingsFor(kernel).of(target))),
-    smaps: file(() => dead ? '' : smapsText(mapsText(target.program.path, target.rawMemory.buffer.byteLength, mappingsFor(kernel).of(target)))),
+    maps: file(() => dead ? '' : mapsText(programPath(target.program), target.rawMemory.buffer.byteLength, mappingsFor(kernel).of(target))),
+    smaps: file(() => dead ? '' : smapsText(mapsText(programPath(target.program), target.rawMemory.buffer.byteLength, mappingsFor(kernel).of(target)))),
     smaps_rollup: file(() => {
       const kb = Math.floor(facts().size / 1024)
       const row = (name: string, value: number): string => `${`${name}:`.padEnd(16)}${String(value).padStart(8)} kB`
@@ -133,11 +145,16 @@ function entries (kernel: Kernel, target: KernelProcess, thread: KernelThread | 
     setgroups: text('allow\n'),
     personality: file(() => `${target.attributes.persona.toString(16).padStart(8, '0')}\n`),
     wchan: file(() => facts().state === 'S' ? 'do_wait' : '0'),
-    io: file(() => lines(['rchar: 0', 'wchar: 0', 'syscr: 0', 'syscw: 0', 'read_bytes: 0', 'write_bytes: 0', 'cancelled_write_bytes: 0'])),
+    // Without what a thread read of a shipped file by itself (shared-reads.ts).
+    io: file(() => lines([`rchar: ${target.io.readBytes}`, `wchar: ${target.io.writtenBytes}`, `syscr: ${target.io.reads}`, `syscw: ${target.io.writes}`, 'read_bytes: 0', 'write_bytes: 0', 'cancelled_write_bytes: 0'])),
     schedstat: file(() => `${facts().userTime * 10_000_000} 0 1\n`),
     auxv: file(() => auxv(target)),
-    exe: () => link(fileName, {
-      file: () => dead ? undefined : new BytesFile(target.program.bytes, inodeFor(target.program.path), 0, 2n | 4n)
+    exe: () => link(() => dead ? '' : programPath(target.program), {
+      file: () => dead ? undefined : openProgram(vfsFor(kernel), target.program, 0, READS),
+      reopen: (flags, rights) => {
+        if ((rights & Right.FD_WRITE) !== 0n) fail('ETXTBSY')
+        return dead ? undefined : openProgram(vfsFor(kernel), target.program, flags, rights)
+      }
     }),
     cwd: () => link(() => target.cwd),
     root: () => link('/'),

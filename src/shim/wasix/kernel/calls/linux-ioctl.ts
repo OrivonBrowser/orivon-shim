@@ -6,7 +6,7 @@ import { FDFLAG_NONBLOCK } from '../stream.js'
 import type { Call, Descriptor, OpenFile } from '../types.js'
 import { asyncChanged, O_ASYNC } from '../events/sigio.js'
 import { Positioned } from '../vfs/positioned.js'
-import { getOwner, ownerOf, setOwner } from './linux-fcntl.js'
+import { getOwner, ownerOf, present, setOwner } from './linux-fcntl.js'
 import type { LinuxCalls } from './linux.js'
 
 const FIONREAD = 0x541b
@@ -17,6 +17,7 @@ const FIOASYNC = 0x5452
 /** `FIOSETOWN` and `SIOCSPGRP`, then the two that read: who hears SIGIO, a group as a negative number. */
 const SET_OWNER: ReadonlySet<number> = new Set([0x8901, 0x8902])
 const GET_OWNER: ReadonlySet<number> = new Set([0x8903, 0x8904])
+const OWNERLESS: ReadonlySet<OpenFile['kind']> = new Set(['file', 'directory', 'pipe', 'device'])
 /** A file's extents, which no file here can tell. */
 const FS_IOC_FIEMAP = 0xc020660b
 
@@ -34,10 +35,13 @@ async function waiting (call: Call, file: OpenFile, argument: number): Promise<n
   return 0
 }
 
-async function everyFile (call: Call, descriptor: Descriptor, request: number, argument: number): Promise<number> {
+async function everyFile (call: Call, descriptor: Descriptor, request: number, argument: number, fd: number): Promise<number> {
   const { file } = descriptor
+  // The four are a socket's own requests: Linux knows none of them on a file, a pipe or a device.
+  if ((SET_OWNER.has(request) || GET_OWNER.has(request)) && OWNERLESS.has(file.kind)) return -E.NOTTY
   if (SET_OWNER.has(request)) {
     const { type, id } = ownerOf(call.memory.readU32(argument) | 0)
+    present(call.kernel, type, id)
     setOwner(file, type, id)
     return 0
   }
@@ -54,7 +58,7 @@ async function everyFile (call: Call, descriptor: Descriptor, request: number, a
     case FIONCLEX: descriptor.closeOnExec = false; return 0
     case FIOASYNC:
       file.flags = flag(call, argument) ? file.flags | O_ASYNC : file.flags & ~O_ASYNC
-      asyncChanged(call.kernel, file)
+      asyncChanged(call.kernel, file, fd)
       return 0
     case FS_IOC_FIEMAP: return file instanceof Positioned ? -E.NOTSUP : -E.NOTTY
     default: return -E.NOTTY
@@ -67,6 +71,6 @@ export const linuxIoctl: LinuxCalls = {
     const asked = Number(BigInt.asUintN(32, request))
     const at = Number(BigInt.asUintN(32, argument))
     if (descriptor.file.pathOnly === true) return -E.BADF
-    return await descriptor.file.ioctl?.(call, asked, at) ?? await everyFile(call, descriptor, asked, at)
+    return await descriptor.file.ioctl?.(call, asked, at) ?? await everyFile(call, descriptor, asked, at, Number(BigInt.asIntN(32, fd)))
   }
 }

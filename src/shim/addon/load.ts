@@ -13,7 +13,7 @@ import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { type SyncWasiFs, createWasiHost, type WasiFs } from '../wasi/host.js'
 import { synchronousWasi } from '../wasi/instantiate.js'
 import { namedSyncFs, type NamedSyncFs } from '../fs/named-fs.js'
-import { SYNCHRONOUS } from '../worker/sync-channel.js'
+import { trySyncFs } from '../fs/sync-orivon.js'
 import { importedMemory } from './imported-memory.js'
 import { addonPath, addonUrls, isWasm, urlsAt } from './resolve.js'
 
@@ -26,8 +26,7 @@ const NO_FS = new Proxy({}, { get: () => { throw new Error('a native addon has n
 
 /** A forked child's orivon has a synchronous twin when the app is cross-origin isolated. A page's twin has no `open`, which a module's file calls need, so it counts as none. */
 function synchronousFs (): SyncWasiFs | undefined {
-  const orivon = (globalThis as { orivon?: Record<PropertyKey, unknown> }).orivon
-  const fs = (orivon?.[SYNCHRONOUS] as { fs?: SyncWasiFs & { open?: unknown } } | undefined)?.fs
+  const fs = trySyncFs()
   return typeof fs?.open === 'function' ? namedSyncFs(fs as unknown as NamedSyncFs) as SyncWasiFs : undefined
 }
 

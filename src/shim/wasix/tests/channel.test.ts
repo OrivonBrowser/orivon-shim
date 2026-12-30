@@ -138,6 +138,31 @@ describe('a call across two threads', () => {
   })
 })
 
+describe('a write the thread goes on from', () => {
+  it('is no call it waits in, is begun once, and leaves room for the next once it is answered', () => {
+    const buffer = createChannel()
+    const kernel = new KernelChannel(buffer)
+    const guest = new GuestChannel(buffer, () => {})
+    const post = (write: number): void => {
+      let counted = false
+      guest.post(7, 3, write, (into) => { into.set([write, 2, 3]) }, () => {
+        // Whoever hears of it finds it.
+        counted = kernel.posted()?.write === write
+      })
+      expect(counted).toBe(true)
+    }
+    post(1)
+    expect([kernel.read(), kernel.take()]).toEqual([undefined, undefined])
+    expect(kernel.takePosted()).toEqual({ place: 7, write: 1, data: Uint8Array.of(1, 2, 3) })
+    // To do it may end the program, which does what is posted first.
+    expect([kernel.posted(), kernel.takePosted(), kernel.take()]).toEqual([undefined, undefined, undefined])
+    kernel.answer(0)
+    expect(kernel.posted()).toBeUndefined()
+    post(2)
+    expect(kernel.takePosted()?.write).toBe(2)
+  })
+})
+
 describe('signals and flags', () => {
   const ends = (): { guest: GuestChannel, kernel: KernelChannel } => {
     const buffer = createChannel()

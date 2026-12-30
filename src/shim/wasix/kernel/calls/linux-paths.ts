@@ -10,13 +10,18 @@ import { live } from '../call.js'
 import { discardFile } from '../descriptors.js'
 import type { Call } from '../types.js'
 import { openUnnamed } from '../vfs/anonymous.js'
+import { barred } from '../vfs/barred.js'
 import { makeFifo } from '../vfs/names.js'
 import { openPath } from '../vfs/open.js'
 import { fail, isErrno } from '../vfs/errno.js'
 import { Filetypes } from '../vfs/filestat.js'
 import { vfsFor } from '../vfs/index.js'
+import { noteOrigin } from '../vfs/made/opened.js'
 import { PathDirectory, PathFile } from '../vfs/path-file.js'
-import { baseOf } from './files-args.js'
+import { originAt } from '../vfs/started-from.js'
+import { Positioned } from '../vfs/positioned.js'
+import { baseOf, offsetOf } from './files-args.js'
+import { wholeSize } from './files-fd.js'
 import { from, pathAt } from './linux-files.js'
 import type { LinuxCalls, LinuxHandler } from './linux.js'
 import { bytesOfText } from '../../../fs/name-bytes.js'
@@ -52,14 +57,16 @@ const tellOfMoves: LinuxHandler = (call, at) => {
 async function openPathOnly (call: Call, base: string, path: string, flags: number): Promise<number> {
   const vfs = vfsFor(call.kernel)
   const follow = (flags & O.NOFOLLOW) === 0
-  const found = await vfs.resolve(base, path, follow, call)
+  // The look first: it may be what finds that a name there is a link another program made, which the way to it then follows.
   const stat = await vfs.stat(base, path, follow, call)
+  const found = await vfs.resolve(base, path, follow, call)
   const directory = stat.filetype === Filetypes.DIRECTORY
   if ((flags & O.DIRECTORY) !== 0 && !directory) return -E.NOTDIR
   const file = directory
     ? new PathDirectory(found.path, 0, vfs.directories, async (now) => await vfs.stat('/', now, true, call))
     : new PathFile(stat.filetype, async (by) => await vfs.stat('/', found.path, false, by),
       stat.filetype === Filetypes.SYMBOLIC_LINK ? async (by) => await vfs.readlink('/', found.path, by) : undefined)
+  if (!directory) noteOrigin(file, originAt(vfs, found.path, found.place))
   return call.fds.add(file, { closeOnExec: (flags & O.CLOEXEC) !== 0 })
 }
 
@@ -82,7 +89,7 @@ const openat: LinuxHandler = async (call, dirfd, pathPtr, flagsArg) => {
 const mknodat: LinuxHandler = async (call, dirfd, pathPtr, modeArg, _dev, types) => {
   const S_IF = typeBits(typesAsked(call.process, types))
   const kind = int(modeArg) & S_IF.MASK
-  if (kind === S_IF.CHR || kind === S_IF.BLK || kind === S_IF.SOCK) return -E.PERM
+  if (kind === S_IF.CHR || kind === S_IF.BLK || kind === S_IF.SOCK || kind === S_IF.DIR) return -E.PERM
   if (kind !== 0 && kind !== S_IF.REG && kind !== S_IF.FIFO) return -E.INVAL
   const path = pathAt(call, pathPtr)
   if (path === '') return -E.NOENT
@@ -102,13 +109,37 @@ const mknodat: LinuxHandler = async (call, dirfd, pathPtr, modeArg, _dev, types)
   if ((await vfs.stat('/', folder, true, call)).filetype !== Filetypes.DIRECTORY) fail('ENOTDIR')
   await needWrite((at) => vfs.memory(at), found.path)
   if (kind === S_IF.FIFO && found.place.kind === 'files' && isPickedPath(found.place.key)) return -E.PERM
+  // A FIFO is the family's and no file of the site's, and still a name in its folder.
+  if (kind === S_IF.FIFO && found.place.kind === 'files' && await barred(vfs)) return -E.ACCES
   willCreate(call.thread, int(modeArg))
   if (kind === S_IF.FIFO) {
     makeFifo(vfs, found)
     const fifo = vfs.fifos.at(found.place)
     if (fifo !== undefined) fifo.mode = takeMode(call, 0o666)
   } else {
-    const file = await openPath(vfs, call, { base: '/', path: found.path, follow: false, oflags: 1 | 4, rights: WRITE_RIGHTS, fdflags: 0 })
+    const file = await openPath(vfs, call, { base: '/', path: found.path, follow: false, oflags: 1 | 4, rights: WRITE_RIGHTS, fdflags: 0, silent: true })
+    await discardFile(file)
+  }
+  return 0
+}
+
+/** `truncate`: nothing is opened, as a watch sees it, and what is no file is refused at once, a FIFO nobody reads too. */
+const truncate: LinuxHandler = async (call, pathPtr, length) => {
+  if (BigInt.asIntN(64, length) < 0n) return -E.INVAL
+  const path = pathAt(call, pathPtr)
+  if (path === '') return -E.NOENT
+  const vfs = vfsFor(call.kernel)
+  const { cwd } = call.process
+  const { filetype } = await vfs.stat(cwd, path, true, call)
+  if (filetype === Filetypes.DIRECTORY) return -E.ISDIR
+  if (filetype !== Filetypes.REGULAR_FILE) return -E.INVAL
+  const file = await openPath(vfs, call, { base: cwd, path, follow: true, oflags: 0, rights: WRITE_RIGHTS, fdflags: 0, silent: true })
+  try {
+    if (!(file instanceof Positioned)) return -E.INVAL
+    const size = offsetOf(length)
+    wholeSize(call, size)
+    await file.setSize(size)
+  } finally {
     await discardFile(file)
   }
   return 0
@@ -143,6 +174,7 @@ export const linuxPaths: LinuxCalls = {
   39: afterLookup(0, 15),
   40: afterLookup(1),
   41: rootOnly,
+  45: truncate,
   50: fchdir,
   10180: tellOfMoves,
   51: afterLookup(0),

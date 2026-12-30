@@ -1,6 +1,8 @@
 // The most one family of programs may hold, so that a program can never make the kernel grow without bound.
 // Provisional: what real programs use, measured, would settle each number.
 
+import type { Tab } from '../tab-share.js'
+
 export const LIMITS = {
   /** Processes alive at once, the dead a parent has not collected included, where the site was granted no more. */
   processes: 64,
@@ -42,7 +44,7 @@ export const LIMITS = {
   searchFolders: 1024,
   /** The modules kept compiled, by the bytes they were compiled from. */
   keptModuleBytes: 1 << 28,
-  /** What one write hands the site at a time, and the most an open stream holds that the site has not taken. */
+  /** The most the site is handed of a program's output at a time. */
   siteWriteBytes: 1 << 16,
   /** Bytes the pipes and sockets of a family hold between them; past it a write waits as for its own full buffer. */
   familyBufferBytes: 1 << 26,
@@ -56,8 +58,8 @@ export const LIMITS = {
   mappings: 65530,
   /** inotify instances of one family, as Linux's `max_user_instances`. */
   inotifyInstances: 128,
-  /** Paths one family watches, as Linux's `max_user_watches`. */
-  watches: 8192,
+  /** Paths one family watches, as Linux's `max_user_watches` on a computer of 16 GB: a watcher of a project's folder has one for each file in it. */
+  watches: 1 << 17,
   /** System V semaphore sets, and the semaphores in them together. */
   semaphoreSets: 4096,
   semaphores: 1 << 17,
@@ -77,13 +79,13 @@ export interface Resources {
   readonly sharedMemoryBytes: number
   /** The browser knows the manifest member, so a developer can be told to declare more. */
   readonly declarable?: boolean
+  /** Where this start counts what it holds of what its page's renderer can (../tab-share.ts); unsaid, nothing is counted. */
+  readonly tab?: Tab | undefined
 }
 
 /** Where the start says nothing (a host that is not a page): the arena may then fill its whole address range. */
 export const UNDECLARED: Resources = { programs: LIMITS.processes, threads: LIMITS.threads, sharedMemoryBytes: 1 << 30 }
 
-/** How long what the first program left running has to make a session of its own before the family ends. */
-export const DAEMON_GRACE_MS = 500
 /** How long a thread of an ended program has to leave its Worker before the Worker is terminated. */
 export const LEAVE_MS = 250
 /**

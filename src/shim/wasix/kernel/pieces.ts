@@ -2,13 +2,14 @@
 // what the program asked for, never all of it.
 
 import type { Iovec } from '../../wasi/memory.js'
+import { pieceOf } from './bytes.js'
 import { Gone } from './call.js'
 import { LIMITS } from './limits.js'
 import type { Call } from './types.js'
 
-/** The bytes of `iovecs` from `at`, `length` of them. */
+/** The bytes of `iovecs` from `at`, `length` of them, for one queue or file: nobody changes them after. */
 export function gatherAt (call: Call, iovecs: readonly Iovec[], at: number, length: number): Uint8Array {
-  const out = new Uint8Array(length)
+  const out = pieceOf(length)
   let skip = at
   let filled = 0
   for (const iov of iovecs) {

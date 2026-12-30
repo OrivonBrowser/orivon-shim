@@ -3,7 +3,7 @@
 
 import { machineOf } from '../vfs/made/machine.js'
 import { E, fail } from '../errno.js'
-import type { KernelProcess } from '../process.js'
+import type { KernelProcess, KernelThread } from '../process.js'
 import { absent, jobOf, living, parentPidOf, processNamed } from '../jobs/groups.js'
 import type { Call } from '../types.js'
 import type { LinuxCalls } from './linux.js'
@@ -31,6 +31,19 @@ const target = (call: Call, pid: number): KernelProcess => {
   if (pid === FIRST_THREAD || call.process.threads.has(pid)) return call.process as KernelProcess
   if (pid !== 0 && !call.kernel.processes.has(pid)) throw fail(E[absent(pid)])
   return processNamed(call.kernel, call.process, pid) as KernelProcess
+}
+
+/** The thread other than the first that a processor mask is asked of, if it is one: 0 is the caller. */
+const ownMask = (call: Call, pid: number): KernelThread | undefined => {
+  const found = (pid === 0 ? call.thread : call.process.threads.get(pid)) as KernelThread | undefined
+  return found === undefined || found.tid === call.process.pid ? undefined : found
+}
+
+/** A thread's processors, or a process's: what its first thread has. */
+export const affinityOf = (call: Call, pid: number): ReadonlySet<number> | undefined => {
+  const process = target(call, pid)
+  const thread = ownMask(call, pid)
+  return thread?.affinity === undefined ? process.attributes.affinity : thread.affinity.set
 }
 
 /** The first program's parent, which is no process of the family: its scheduling can be read, and is the usual one. */
@@ -93,25 +106,28 @@ function setAffinity (call: Call, pid: number, size: number, maskPtr: number): n
   const chosen = new Set<number>()
   for (let cpu = 0; cpu < count && cpu >> 3 < bytes.length; cpu++) if ((bytes[cpu >> 3]! & (1 << (cpu & 7))) !== 0) chosen.add(cpu)
   if (chosen.size === 0) return -E.INVAL
-  process.attributes.affinity = chosen.size === count ? undefined : chosen
+  const thread = ownMask(call, pid)
+  const set = chosen.size === count ? undefined : chosen
+  if (thread === undefined) process.attributes.affinity = set
+  else thread.affinity = { set }
   return 0
 }
 
 function getAffinity (call: Call, pid: number, size: number, maskPtr: number): number {
-  const process = target(call, pid)
+  const affinity = affinityOf(call, pid)
   const count = processorsOf(call)
   const length = Math.ceil(count / 64) * 8
   if (size < length || size % 4 !== 0) return -E.INVAL
   const out = call.memory.bytes(maskPtr, length)
   out.fill(0)
   for (let cpu = 0; cpu < count; cpu++) {
-    if (process.attributes.affinity?.has(cpu) !== false) out[cpu >> 3] = out[cpu >> 3]! | (1 << (cpu & 7))
+    if (affinity?.has(cpu) !== false) out[cpu >> 3] = out[cpu >> 3]! | (1 << (cpu & 7))
   }
   return length
 }
 
 function getcpu (call: Call, cpuPtr: number, nodePtr: number): number {
-  const { affinity } = (call.process as KernelProcess).attributes
+  const affinity = affinityOf(call, 0)
   if (cpuPtr !== 0) call.memory.u32(cpuPtr, affinity === undefined ? 0 : Math.min(...affinity))
   if (nodePtr !== 0) call.memory.u32(nodePtr, 0)
   return 0

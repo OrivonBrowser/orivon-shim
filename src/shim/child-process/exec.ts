@@ -9,7 +9,7 @@ import { Buffer } from 'buffer'
 import { codedError } from '../node-errors.js'
 import { ChildProcess } from './child.js'
 import { type SpawnOptions, spawn, validateCommand } from './spawn.js'
-import { argsAndOptions, validateMaxBuffer } from './validate.js'
+import { argsAndOptions, validateMaxBuffer, validateSpawnOptions } from './validate.js'
 
 export interface ExecOptions extends SpawnOptions {
   readonly encoding?: BufferEncoding | 'buffer' | null
@@ -40,6 +40,13 @@ function parseArguments (rest: unknown[]): { args: string[], options: ExecOption
   return { args, options, callback }
 }
 
+/** What `spawn` is handed: the time limit is `collect`'s own, which closes the streams too. */
+function untimed<T extends ExecOptions> (options: T): Omit<T, 'timeout'> {
+  const { timeout, ...others } = options
+  validateSpawnOptions({ timeout })
+  return others
+}
+
 function collect (child: ChildProcess, options: ExecOptions, command: string, callback: ExecCallback | undefined): void {
   const maxBuffer = options.maxBuffer ?? DEFAULT_MAX_BUFFER
   const encoding = options.encoding === undefined ? 'utf8' : options.encoding
@@ -49,8 +56,19 @@ function collect (child: ChildProcess, options: ExecOptions, command: string, ca
   const size = { stdout: 0, stderr: 0 }
   let failure: ExecError | undefined
   let done = false
+  let killed = false
+  // As Node's: the streams are closed with the kill, so what the command itself started and left holds nothing back. The
+  // signal goes first, so that the command ends by it and not by the write that finds nobody reading.
+  const kill = (): void => {
+    killed = true
+    child.kill(options.killSignal ?? 'SIGTERM')
+    child.stdout?.destroy()
+    child.stderr?.destroy()
+  }
+  const timer = options.timeout !== undefined && options.timeout > 0 ? setTimeout(kill, options.timeout) : undefined
   const joined = (parts: Array<Buffer | string>): Output => text ? parts.join('') : Buffer.concat(parts as Buffer[])
   const finish = (error: ExecError | null): void => {
+    clearTimeout(timer)
     if (done) return
     done = true
     const stdout = joined(chunks.stdout)
@@ -68,7 +86,7 @@ function collect (child: ChildProcess, options: ExecOptions, command: string, ca
       if (length > room) {
         chunks[name].push(chunk.slice(0, room))
         failure = Object.assign(codedError(RangeError, 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', `${name} maxBuffer length exceeded`), { cmd: command })
-        child.kill(options.killSignal ?? 'SIGTERM')
+        kill()
         return
       }
       chunks[name].push(chunk)
@@ -80,7 +98,7 @@ function collect (child: ChildProcess, options: ExecOptions, command: string, ca
     if (failure !== undefined) { finish(failure); return }
     if (code === 0 && signal === null) { finish(null); return }
     const stderr = joined(chunks.stderr).toString()
-    finish(Object.assign(new Error(`Command failed: ${command}\n${stderr}`), { code, killed: child.killed, signal, cmd: command }))
+    finish(Object.assign(new Error(`Command failed: ${command}\n${stderr}`), { code, killed: child.killed || killed, signal, cmd: command }))
   })
 }
 
@@ -98,7 +116,9 @@ export function execFile (file: string, options: ExecOptions, callback?: ExecCal
 export function execFile (file: string, args: readonly string[] | undefined, options: ExecOptions | undefined, callback?: ExecCallback): ChildProcess
 export function execFile (file: string, ...rest: unknown[]): ChildProcess {
   const { args, options, callback } = parseArguments(rest)
-  const child = spawn(file, args, { ...options, stdio: 'pipe' })
+  // As Node's: `execFile` hands on neither `argv0` nor `detached`.
+  const { argv0: _argv0, detached: _detached, ...handed } = untimed(options) as typeof options & { argv0?: string, detached?: boolean }
+  const child = spawn(file, args, { ...handed, stdio: 'pipe' })
   collect(child, options, [file, ...args].join(' '), callback)
   return child
 }
@@ -111,7 +131,7 @@ export function exec (command: string, ...rest: unknown[]): ChildProcess {
   validateCommand(command)
   validateMaxBuffer(options.maxBuffer)
   // As Node's: the line goes to a shell, whichever `options.shell` names.
-  const child = spawn(command, [], { ...options, shell: typeof options.shell === 'string' ? options.shell : true, stdio: 'pipe' })
+  const child = spawn(command, [], { ...untimed(options), shell: typeof options.shell === 'string' ? options.shell : true, stdio: 'pipe' })
   collect(child, options, command, callback)
   return child
 }

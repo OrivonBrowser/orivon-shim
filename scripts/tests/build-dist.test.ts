@@ -55,16 +55,23 @@ function filesUnder (dir: string): string[] {
 }
 
 describe('the Node modules', () => {
-  it('writes an ES entry, a CommonJS twin and types for every Node row of the alias table, and no other entry but the SQLite ready module', () => {
+  it('writes an ES entry, a CommonJS twin and types for every Node row of the alias table, and no other entry but the SQLite ready module, setProgram, better-sqlite3 and the parts of the hold', () => {
     const files = filesUnder(out)
     for (const row of nodeRows) {
       expect(files).toContain(`node/${row.specifier}.js`)
       expect(files).toContain(`types/${row.specifier}.d.ts`)
       expect(files).toContain(`cjs/${row.specifier}.cjs`)
     }
-    const entries = files.filter((file) => file.startsWith('node/') && file.endsWith('.js') && file !== 'node/sqlite/ready.js')
+    const entries = files.filter((file) => file.startsWith('node/') && file.endsWith('.js') && file !== 'node/sqlite/ready.js' && file !== 'node/programs.js' && file !== 'node/better-sqlite3.js' && !file.startsWith('node/hold/'))
+    expect(files.filter((file) => file.startsWith('node/hold/'))).toEqual(['child', 'spare', 'sqlite', 'start', 'sync'].map((part) => `node/hold/${part}.js`))
+    expect(files).toEqual(expect.arrayContaining(['cjs/better-sqlite3.cjs', 'types/better-sqlite3.d.ts', 'orivon-shim-sync-run.js']))
     expect(entries).toHaveLength(nodeRows.length)
     expect(files).not.toContain('node/electron.js')
+    expect(files).toEqual(expect.arrayContaining(['node/programs.js', 'types/programs.d.ts']))
+  })
+
+  it('gives setProgram to a page of any bundler, and nothing else beside it', async () => {
+    expect(Object.keys(await load(join(out, 'node/programs.js')))).toEqual(['setProgram'])
   })
 
   it('gives each entry the exports its source has', async () => {

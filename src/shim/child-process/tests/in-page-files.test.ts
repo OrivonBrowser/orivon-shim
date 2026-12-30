@@ -16,8 +16,8 @@ import { offerPageFs } from '../../worker/page-wait.js'
 import { type ChildProcess, spawn } from '../index.js'
 import { inPage, openPage, removeSite, root, served, setUpSite, sha256, spawns } from './support/program-site.js'
 
-vi.mock('../../worker/launch.js', async (original) => ({
-  ...await original<typeof import('../../worker/launch.js')>(),
+vi.mock('../../worker/launch-wasix.js', async (original) => ({
+  ...await original<typeof import('../../worker/launch-wasix.js')>(),
   loadChildRuntime: () => undefined,
   createChildWorker: (await import('./support/program-site.js')).newKernel
 }))

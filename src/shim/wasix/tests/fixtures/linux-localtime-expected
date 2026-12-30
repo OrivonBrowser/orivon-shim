@@ -1,0 +1,5 @@
+lstat: 0 link 1
+stat: 0 file 1
+readlink: 1
+realpath: 1
+the same file: 1

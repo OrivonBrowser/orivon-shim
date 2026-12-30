@@ -4,7 +4,7 @@
 import { E } from '../errno.js'
 import { baseOf } from './files-args.js'
 import type { KernelProcess, KernelThread } from '../process.js'
-import { deliver, deliverHeld } from '../signals.js'
+import { discardPending, deliver, deliverHeld } from '../signals.js'
 import { takenBack } from '../lend.js'
 import { jobNumberOf, jobOf, processNamed, setpgid, setsid } from '../jobs/groups.js'
 import { PidfdFile } from '../jobs/pidfd.js'
@@ -93,6 +93,9 @@ async function waitid (call: Call, type: number, id: number, infoPtr: number, op
 }
 
 function jobSignals (call: Call, ignored: bigint, handled: bigint, blocked: bigint, flags: bigint): number {
+  // What waits for a signal the program now ignores is dropped, as on Linux.
+  const newly = Number(BigInt.asIntN(32, ignored)) & ~jobOf(call.process).signals.ignored
+  if (newly !== 0) discardPending(call.process, (signal) => signal < 32 && (newly & 1 << (signal - 1)) !== 0)
   jobOf(call.process).signals = {
     ignored: Number(BigInt.asIntN(32, ignored)),
     handled: Number(BigInt.asIntN(32, handled)),
@@ -102,11 +105,9 @@ function jobSignals (call: Call, ignored: bigint, handled: bigint, blocked: bigi
     saysAfterVfork: (flags & 2n) !== 0n,
     ownVforkActions: (flags & 4n) !== 0n
   }
-  // The parent of a vfork says this once it has its own actions and mask back.
-  if ((call.thread as KernelThread).borrowed === undefined) {
-    takenBack(call.thread)
-    deliverHeld(call.process)
-  }
+  // The parent of a vfork, itself a vfork's child or not, says this once it has its own actions and mask back.
+  takenBack(call.thread)
+  deliverHeld(call.process)
   return 0
 }
 

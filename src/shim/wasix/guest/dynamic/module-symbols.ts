@@ -12,11 +12,11 @@ export const Symbol = {
 
 export class ModuleSymbols {
   readonly info: ModuleInfo
-  readonly #exports = new Map<string, ExportInfo>()
+  /** Made for the first name asked: a thread of a large program often asks none. */
+  #exports: Map<string, ExportInfo> | undefined
 
   constructor (info: ModuleInfo) {
     this.info = info
-    for (const entry of info.exports) this.#exports.set(entry.name, entry)
   }
 
   flags (name: string): number {
@@ -29,6 +29,7 @@ export class ModuleSymbols {
   }
 
   functionType (name: string): FunctionType | undefined {
+    this.#exports ??= new Map(this.info.exports.map((entry) => [entry.name, entry]))
     const entry = this.#exports.get(name)
     if (entry === undefined || entry.kind !== 'function') return undefined
     return this.info.types[this.info.functions[entry.index] as number]

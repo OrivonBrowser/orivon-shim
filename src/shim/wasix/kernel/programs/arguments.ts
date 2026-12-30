@@ -10,7 +10,8 @@ import { LIMITS } from '../limits.js'
 export { bytesOfText as argumentBytes }
 
 export const MAX_ARGUMENT_BYTES = LIMITS.argumentBytes
-const MAX_STRINGS = 1 << 16
+// What Linux takes of empty strings: ARG_MAX holds an 8-byte pointer of each besides its bytes.
+const MAX_STRINGS = LIMITS.argumentBytes / 8
 
 export function text (memory: GuestMemory, ptr: number, length: number): string {
   if (unsigned(length) > MAX_ARGUMENT_BYTES) throw new PathError(E['2BIG'])

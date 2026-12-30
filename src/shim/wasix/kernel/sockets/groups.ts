@@ -88,9 +88,14 @@ export class Groups {
     if (at !== -1) this.#held.splice(at, 1)
   }
 
-  /** Whether a datagram from `source` sent to `group` is this socket's by one of its memberships. */
-  hears (group: IpAddress | undefined, source: IpAddress): boolean {
-    return this.#held.some((m) => (group === undefined || sameAddress(m.group, group)) &&
+  /** Whether it joined the group on that card; on any where it is not known which. */
+  has (group: IpAddress, card: number | undefined): boolean {
+    return this.#held.some((m) => sameAddress(m.group, group) && (card === undefined || m.card === card))
+  }
+
+  /** Whether a datagram from `source` sent to `group` by `card` is this socket's by one of its memberships; neither is known of one from outside, nor always the card. */
+  hears (source: IpAddress, group?: IpAddress, card?: number): boolean {
+    return this.#held.some((m) => (group === undefined || sameAddress(m.group, group)) && (card === undefined || m.card === card) &&
       (m.mode === 'include') === m.sources.some((s) => sameAddress(unmapped(s), unmapped(source))))
   }
 }

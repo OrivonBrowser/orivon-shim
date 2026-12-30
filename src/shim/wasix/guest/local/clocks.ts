@@ -2,8 +2,11 @@
 
 import { Errno } from '../../../wasi/errno.js'
 import { realtimeMs } from '../../../wasi/time.js'
+import { startedOf } from '../../clock-words.js'
 import { E } from '../../errno.js'
+import { latestWords, neverBack, STEADY, WALL } from '../../latest-time.js'
 import type { LocalFamily } from '../types.js'
+import { yielding } from './yields.js'
 
 const REALTIME = 0
 const MONOTONIC = 1
@@ -28,14 +31,20 @@ function nanoseconds (milliseconds: number): bigint {
 const processor = (id: number): boolean => id < 0 && id > -0x2000000 && ((id & 7) === 2 || (id & 7) === 6)
 
 export const clocksFunctions: LocalFamily = (guest) => {
-  // The monotonic clock. Every Worker shares it: its own origin plus its own time since. It never goes back.
-  const now = (): number => performance.timeOrigin + performance.now()
+  // The monotonic clock, from the computer's start. Every Worker shares it: its own origin plus its own time since.
+  const origin = performance.timeOrigin - startedOf(guest.run.clockOffsets)
+  const now = (): number => origin + performance.now()
+
+  const yields = yielding(guest)
 
   // What `clock_time_set` added, in nanoseconds: an offset for this process, not the machine's clock (the reference's way).
   const offsets = new BigInt64Array(guest.run.clockOffsets)
+  const latest = new BigInt64Array(guest.run.clockLatest ?? latestWords())
+  const wall = (): bigint => nanoseconds(realtimeMs())
+  const steady = (): bigint => nanoseconds(now())
   const read = (id: number): bigint | undefined => {
-    if (id === REALTIME) return nanoseconds(realtimeMs())
-    if (id === MONOTONIC) return nanoseconds(now())
+    if (id === REALTIME) return neverBack(latest, WALL, wall)
+    if (id === MONOTONIC) return neverBack(latest, STEADY, steady)
     // Time on the engine less time blocked (cpu-time.ts).
     if (id === PROCESS_CPUTIME) return nanoseconds(guest.cpu.total())
     if (id === THREAD_CPUTIME) return nanoseconds(guest.cpu.thread(guest.run.cpuSlot))
@@ -82,6 +91,7 @@ export const clocksFunctions: LocalFamily = (guest) => {
     },
     sched_yield: () => {
       guest.attend()
+      yields()
       return Errno.SUCCESS
     }
   }

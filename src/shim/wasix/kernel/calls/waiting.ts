@@ -3,7 +3,8 @@
 import { unsigned } from '../../../wasi/memory.js'
 import { E, fail } from '../errno.js'
 import type { Call, CallFamily, OpenFile } from '../types.js'
-import { Epoll, type EpollData } from '../waiting/epoll.js'
+import { type Ahead, aheadMessage, MOST_AHEAD } from '../../shared-reads.js'
+import { Epoll, EPOLL, type EpollData, type EpollReport } from '../waiting/epoll.js'
 import { poll } from '../waiting/poll.js'
 
 const EVENT_SIZE = 32
@@ -43,6 +44,22 @@ function readEvent (call: Call, ptr: number): { events: number, data: EpollData 
   }
 }
 
+/** Sends what there is to read of the files an epoll names with its answer, where a program reads next. Not to a vfork child, whose descriptors are not its thread's. */
+function offerInput (call: Call, reports: readonly EpollReport[]): void {
+  const { reads } = call.fds
+  if (reads === undefined || call.thread.borrowed !== undefined) return
+  const ahead: Ahead[] = []
+  let room = MOST_AHEAD
+  for (const { events, file } of reports) {
+    // An end or an error is the kernel's to tell.
+    const offered = events === EPOLL.IN || events === (EPOLL.IN | EPOLL.OUT) ? file.ahead?.(reads, room) : undefined
+    if (offered === undefined) continue
+    ahead.push(offered)
+    room -= offered.data.length
+  }
+  if (ahead.length > 0) call.thread.channel.carry(aheadMessage(ahead))
+}
+
 export const waitingCalls: CallFamily = {
   poll_oneoff: async (call, inPtr: number, outPtr: number, count: number, countPtr: number) => {
     await poll(call, inPtr, outPtr, count, countPtr)
@@ -56,6 +73,8 @@ export const waitingCalls: CallFamily = {
   epoll_ctl: (call, epfd: number, op: number, fd: number, eventPtr: number) => {
     const epoll = epollOf(call, epfd)
     const { file } = call.fds.need(fd)
+    // Said before anything about what is watched, as Linux does.
+    if (file === epoll) throw fail(E.INVAL)
     if (op === DELETE) {
       epoll.remove(fd, file)
       return E.SUCCESS
@@ -89,6 +108,7 @@ export const waitingCalls: CallFamily = {
       call.memory.u64(at + 24, data.data2)
     })
     call.memory.u32(countPtr, reports.length)
+    offerInput(call, reports)
     return E.SUCCESS
   }
 }

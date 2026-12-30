@@ -40,3 +40,11 @@ export function bytesOfText (value: string): Uint8Array {
   }
   return out
 }
+
+/** The longest name a folder of Linux holds, in bytes. */
+const MAX_NAME = 255
+/** A name of fewer characters has no more bytes than that: three each at the most. */
+const MAY_BE_LONG = /[^/]{86}/
+
+/** Whether a name in `path` is longer than Linux takes, so that a look for it is refused and does not find nothing. */
+export const hasLongName = (path: string): boolean => MAY_BE_LONG.test(path) && path.split('/').some((name) => bytesOfText(name).length > MAX_NAME)

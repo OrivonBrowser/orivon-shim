@@ -4,7 +4,7 @@ import type { Call, OpenFile } from '../../types.js'
 import type { ListingEntry } from '../directory.js'
 import { fail } from '../errno.js'
 import { Filetypes, type FullFilestat } from '../filestat.js'
-import { MadeFile, bytesOf, madeStat } from './file.js'
+import { MadeFile, bytesOf, madeStat, unreadSize } from './file.js'
 import type { MadeNode } from './node.js'
 import { findMade, hasFallback, isHostOnly, madeNames } from './tree.js'
 import { bytesOfText } from '../../../../fs/name-bytes.js'
@@ -21,9 +21,10 @@ export async function madeStatOf (call: Call | undefined, path: string, follow: 
 }
 
 async function statNode (call: Call, node: MadeNode, path: string, follow: boolean): Promise<FullFilestat | undefined> {
-  if (node.kind === 'dir') return madeStat(path, Filetypes.DIRECTORY)
-  if (node.kind === 'file') return madeStat(path, Filetypes.REGULAR_FILE, node.sized === true ? bytesOf(await node.read(call)).length : 0)
-  if (!follow) return madeStat(path, Filetypes.SYMBOLIC_LINK, bytesOfText(node.target(call)).length)
+  if (node.kind === 'dir') return { ...madeStat(path, Filetypes.DIRECTORY), ...node.about }
+  if (node.kind === 'file') return { ...madeStat(path, Filetypes.REGULAR_FILE, node.sized === true ? bytesOf(await node.read(call)).length : unreadSize(path)), ...node.about }
+  // Linux says no size of the links in /proc; those of descriptors have one of their own.
+  if (!follow) return { ...madeStat(path, Filetypes.SYMBOLIC_LINK, path.startsWith('/proc/') ? 0 : bytesOfText(node.target(call)).length), ...node.about?.() }
   const open = node.file?.(call)
   if (open !== undefined) return await open.stat(call)
   const next = node.through?.(call)

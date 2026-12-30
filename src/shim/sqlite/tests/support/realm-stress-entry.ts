@@ -13,20 +13,23 @@ import { DatabaseSync } from '../../database.js'
 import { loadSqliteEngine } from '../../engine.js'
 import { lockTiming } from '../../lock-timing.js'
 import { installDiskSyncFs } from './disk-sync-fs.js'
+import { saysPlatform, windowsNames } from './windows-names.js'
 
-export interface RealmData { kind: 'page' | 'page with its helper' | 'thread' | 'child', name: string, root: string, wasmPath: string, path: string, /** The least a row's text is long. */ row: number, /** Whether the program sets write-ahead mode. */ log: boolean, ms: number, staleMs: number, port?: MessagePort }
+export interface RealmData { kind: 'page' | 'page with its helper' | 'thread' | 'child', name: string, root: string, wasmPath: string, path: string, /** The least a row's text is long. */ row: number, /** Whether the program sets write-ahead mode. */ log: boolean, /** No file takes the name of an open one. */ windows: boolean, ms: number, staleMs: number, port?: MessagePort }
 export interface RealmSays { committed?: string, read?: true, busy?: true, torn?: string, error?: string, over?: true }
 
 const data = (workerData ?? JSON.parse(process.argv[2] ?? '{}')) as RealmData
 const say = (message: RealmSays): void => { if (parentPort === null) process.send?.(message); else parentPort.postMessage(message) }
 const turn = async (ms: number): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, ms)) }
 
+if (data.windows) saysPlatform('Win32')
 await loadSqliteEngine({ wasmBinary: readFileSync(data.wasmPath) })
 Object.assign(lockTiming, { staleMs: data.staleMs })
 if (data.kind === 'thread') (globalThis as unknown as { orivon: unknown }).orivon = createOrivonClient(data.port!)
 else if (data.kind === 'child') installDiskSyncFs(data.root)
 else {
   const page = openPage(data.root)
+  if (data.windows) windowsNames(page, data.root, data.path)
   // A page's main thread may not block.
   Atomics.wait = (() => { throw new TypeError('Atomics.wait cannot be called in this context') }) as typeof Atomics.wait
   if (data.kind === 'page with its helper') {

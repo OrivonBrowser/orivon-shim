@@ -71,22 +71,37 @@ export const PRIVATE_SIGNATURES = {
   $dl_needed: '',
   $dl_open: 'iiiii',
   $dl_bytes: 'ii',
-  $dl_place: 'iii',
-  $dl_commit: '',
-  $dl_symbol: 'iii',
-  $dl_slots: 'i',
+  /** The next four are followed by JSON in the channel's data: (its length). */
+  $dl_commit: 'i',
+  $dl_functions: 'ii',
+  $dl_unload: 'i',
+  $dl_give: 'i',
+  /** (handle), or 0 to be told alone what holds libraries. */
+  $dl_close: 'i',
+  /** A table slot a closed library left, or the end of the longest table, negative. */
+  $dl_slot: '',
+  $dl_slots: 'ii',
   $dl_log: 'i',
   $dl_applied: 'i',
   $dl_fail: 'iii',
   $dl_closure: 'iiiiiii',
-  $dl_closure_free: 'i'
+  $dl_closure_free: 'i',
+  /** Followed by JSON, as `$dl_commit`: closure slots that are given up. */
+  $dl_clear: 'i',
+  $dl_level: '',
+  /** A write the thread goes on from without an answer: (the file's place, the bytes in the channel's data, the write's number). */
+  $post: 'iii',
+  /** A thread that does nothing but yield asks whether the family waits for the browser; answered once it does not, or AGAIN after a moment. */
+  $yield: '',
+  /** A wait on a futex for some milliseconds ended much later than it said. */
+  $clock: ''
 } as const satisfies Readonly<Record<string, string>>
 
 export type CallName = keyof typeof SIGNATURES
 export type PrivateCallName = keyof typeof PRIVATE_SIGNATURES
 export type AnyCallName = CallName | PrivateCallName
 /** What a program imports from `orivon_32v1` that a guest answers itself, so it has no number on the channel. */
-export type GuestOnlyName = 'dl_modules' | 'dl_address' | 'dl_next' | 'preempt' | 'context_own_stack' | 'code_slots' | 'code_fill' | 'code_install'
+export type GuestOnlyName = 'dl_modules' | 'dl_address' | 'dl_next' | 'dl_close' | 'preempt' | 'context_own_stack' | 'code_slots' | 'code_fill' | 'code_install' | 'code_keep'
 
 export const CALL_NAMES: readonly AnyCallName[] = [...Object.keys(SIGNATURES), ...Object.keys(PRIVATE_SIGNATURES)] as AnyCallName[]
 const NUMBERS: ReadonlyMap<string, number> = new Map(CALL_NAMES.map((name, index) => [name, index]))

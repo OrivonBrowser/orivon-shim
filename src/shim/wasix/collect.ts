@@ -1,5 +1,7 @@
 // What makes an isolate collect (kernel/reclaim.ts says why), used by the kernel and by a guest.
 
+import type { TabShare } from './tab-share.js'
+
 /**
  * An engine begins a collection once buffers took 64 MB since the last one, and works at it the harder the more they took. With
  * 1 GiB, 24 ended programs of 100 MB came to 130 MB at their highest on Linux; with 520 MB, to 650 and up to 1,250. The second
@@ -11,8 +13,18 @@ const ENOUGH = [1024 * 1024 * 1024, 520 * 1024 * 1024]
 /** With the option and the method the compiler's library of this package does not know yet. */
 const Resizable = ArrayBuffer as unknown as new (length: number, options: { maxByteLength: number }) => ArrayBuffer & { transfer?: (length: number) => ArrayBuffer }
 
-/** The engine collects in steps, between other tasks: where nothing goes on any more, it may stop halfway. */
-export function collectSoon (): void {
+/** The pages of the first of them, which count towards what the sandbox lets a page have for the moment they are there. */
+const PAGES = (ENOUGH[0] as number) / 65_536
+
+/**
+ * The engine collects in steps, between other tasks: where nothing goes on any more, it may stop halfway. Many threads of a page may do
+ * this at once, so each counts its buffer in `share`, and collects at once instead where the page has no room for one more.
+ */
+export function collectSoon (share?: TabShare): void {
+  if (share === undefined) begin(); else if (!share.briefly(PAGES, begin)) collectNow()
+}
+
+function begin (): void {
   for (const length of ENOUGH) {
     try {
       // Its pages are never touched, so they cost address space and no memory. One that may be resized has pages of its own from

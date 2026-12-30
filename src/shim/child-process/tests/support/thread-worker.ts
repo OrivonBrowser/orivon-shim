@@ -38,7 +38,7 @@ export function createThreadWorker (): WorkerLike {
     onmessage: null,
     onerror: null,
     postMessage (message: ToWorker, transfer: readonly unknown[] = []) {
-      const url = 'url' in message ? pathToFileURL(join(threadFolder.path, new URL(message.url).pathname)).href : undefined
+      const url = 'url' in message ? pathToFileURL(join(threadFolder.path, new URL(message.url as string).pathname)).href : undefined
       thread.postMessage(url === undefined ? message : { ...message, url }, transfer as never)
     },
     terminate () { void thread.terminate() }

@@ -7,6 +7,7 @@ import { pageRunner, startSyncAgent } from '../fs/sync-agent.js'
 import { trySyncFs } from '../fs/sync-orivon.js'
 import { servedAddresses } from '../polyfills/page-file-url.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
+import { letGoKeptLocks } from './host-locks.js'
 import { decodeReply } from '../worker/sync-channel.js'
 import type { SpawnSyncRequest, SpawnSyncWireResult } from './spawn-sync.js'
 
@@ -33,6 +34,7 @@ export function spawnSyncOnPage (): ((request: SpawnSyncRequest) => SpawnSyncWir
     return undefined
   }
   return (request) => {
+    letGoKeptLocks()
     const mode = request.stdio ?? 'pipe'
     const answer = run(trySyncFs()!, { ...request, cwd: folderOf(request.cwd), served: servedAddresses(), stdio: 'pipe', forwardStderr: false }, request.timeout)
     if (answer === 'timeout') {
@@ -43,7 +45,7 @@ export function spawnSyncOnPage (): ((request: SpawnSyncRequest) => SpawnSyncWir
         stderr: mode === 'pipe' ? Buffer.alloc(0) : null,
         status: null,
         signal: typeof request.killSignal === 'string' ? request.killSignal : 'SIGTERM',
-        error: { name: 'Error', message: `spawnSync ${command} ETIMEDOUT`, code: 'ETIMEDOUT', errno: -110, syscall: `spawnSync ${command}` }
+        error: { name: 'Error', message: `spawnSync ${command} ETIMEDOUT`, code: 'ETIMEDOUT', errno: -110, syscall: `spawnSync ${command}`, path: command, spawnargs: [...request.args] }
       }
     }
     const result = decodeReply(answer) as SpawnSyncWireResult

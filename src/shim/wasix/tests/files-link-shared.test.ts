@@ -3,14 +3,15 @@
 
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { STORE_CHANGE } from '../../worker/sync-channel.js'
 import type { Call } from '../kernel/types.js'
 import type { Vfs } from '../kernel/vfs/vfs.js'
 import { gate, site, type Before, type Site } from './support/two-kernels.js'
 
 let here: Site
 
-afterEach(async () => { await here.end() })
+afterEach(async () => { vi.unstubAllGlobals(); await here.end() })
 
 const noCall = undefined as unknown as Call
 const open = async (vfs: Vfs, path: string, rights = 2n) => await here.of(vfs).openPath(vfs, noCall, { base: '/', path, follow: true, oflags: 0, rights, fdflags: 0 })
@@ -76,6 +77,42 @@ describe('a link another kernel is making', () => {
     await linking
     const later = await here.family()
     expect([await read(later, 'd/t1'), await read(later, 'd/g')]).toEqual(['FIRST file', 'FIRST file'])
+  })
+})
+
+describe('a link another kernel made before it gave a lock back', () => {
+  it('counts for who has the lock next, though the notice of it is still on its way', async () => {
+    here = await site()
+    const serves = await here.family()
+    await link(serves, 'd/t2', 'd/other')
+    const change = (globalThis as { [STORE_CHANGE]?: (order: readonly string[]) => Promise<unknown> })[STORE_CHANGE] as (order: readonly string[]) => Promise<unknown>
+    vi.stubGlobal('BroadcastChannel', class { postMessage (): void {} close (): void {} })
+    const next = await here.family()
+    expect((await next.stat('/', 'd/t1', true, undefined)).nlink).toBe(1n)
+    // As the page makes it for a program: written out only once it is to stay.
+    await change(['linking', 'd/t1', 'd/g'])
+    const flock = 32
+    here.of(next).answered(next.fresh, noCall, 'syscall', [flock], 0)
+    expect((await next.stat('/', 'd/t1', true, undefined)).nlink).toBe(2n)
+  })
+})
+
+describe('a file held open whose bytes another kernel put back under its last name', () => {
+  it('has the size by that name that was set through the descriptor', async () => {
+    here = await site()
+    const a = await here.family()
+    await link(a, 'd/t1', 'd/g')
+    const file = await open(a, 'd/g', 2n | 64n)
+    const b = await here.family()
+    await here.of(b).unlinkFile(b, undefined, '/', 'd/t1')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    here.of(a).answered(a.fresh, noCall, 'syscall', [32], 0)
+    expect((await a.stat('/', 'd/g', false, undefined)).size).toBe(10n)
+    await (file as unknown as { setSize: (length: number) => Promise<void> }).setSize(4)
+    expect((await a.stat('/', 'd/g', false, undefined)).size).toBe(4n)
+    await file.write(noCall, new TextEncoder().encode('longer than it was'))
+    expect((await a.stat('/', 'd/g', false, undefined)).size).toBe(18n)
+    await file.release()
   })
 })
 

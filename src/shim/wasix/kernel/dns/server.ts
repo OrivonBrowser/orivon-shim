@@ -8,6 +8,7 @@ import type { Endpoint } from '../sockets/address.js'
 import type { FamilyNet, Target } from '../sockets/family.js'
 import { Groups } from '../sockets/groups.js'
 import type { Reachable } from '../sockets/udp.js'
+import { streamsOf } from '../sockets/link.js'
 import type { Listener } from '../sockets/tcp.js'
 import { RCODE, emptyReply, readQuery, replyFrom, type Query, MOST_MESSAGE } from './message.js'
 
@@ -102,7 +103,10 @@ export function serveNames (net: FamilyNet): void {
   const tcp: Listener = {
     ...base,
     protocol: 'tcp',
-    queue: { offer: async (handle) => { void server.serve(handle.readable, handle.writable) } }
+    queue: { offer: async (end) => {
+      const { readable, writable } = streamsOf(end, net.budget)
+      void server.serve(readable, writable)
+    } }
   }
   const withdraw = [net.offer(udp), net.offer(tcp)]
   // A Worker's `orivon.net` answers every name, so that the page lacks this one is learned from its first answer.

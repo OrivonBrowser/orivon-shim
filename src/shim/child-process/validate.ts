@@ -39,10 +39,21 @@ interface Checked {
   readonly shell?: unknown
   readonly timeout?: unknown
   readonly killSignal?: unknown
+  readonly signal?: unknown
   readonly detached?: unknown
   readonly windowsHide?: unknown
   readonly windowsVerbatimArguments?: unknown
   readonly serialization?: unknown
+}
+
+/** Linux's longest name of a file, and its longest path with the byte that ends it. */
+const [NAME_MAX, PATH_MAX] = [255, 4096]
+
+/** What no system call takes is thrown at the call, as Node's `spawn` throws every failure but a few. */
+export function checkCommandLength (command: string): void {
+  const bytes = (text: string): number => new TextEncoder().encode(text).length
+  if (bytes(command) < PATH_MAX && command.split('/').every((name) => name.length <= NAME_MAX && bytes(name) <= NAME_MAX)) return
+  throw Object.assign(new Error('spawn ENAMETOOLONG'), { code: 'ENAMETOOLONG', errno: -36, syscall: 'spawn' })
 }
 
 export function validateSpawnOptions (options: Checked): void {
@@ -69,7 +80,12 @@ export function validateSpawnOptions (options: Checked): void {
   if (timeout !== undefined && timeout !== null && !(Number.isInteger(timeout) && (timeout as number) >= 0)) {
     throw codedError(RangeError, 'ERR_OUT_OF_RANGE', `The value of "timeout" is out of range. It must be an unsigned integer. ${receivedValue(timeout)}`)
   }
-  if (killSignal !== undefined && killSignal !== null && killSignal !== 0) signalName(killSignal)
+  if (killSignal !== undefined && killSignal !== null && killSignal !== 0) {
+    if (typeof killSignal !== 'string' && typeof killSignal !== 'number') throw invalidOption('killSignal', 'one of type string or number', killSignal)
+    signalName(killSignal)
+  }
+  const { signal } = options
+  if (signal !== undefined && (signal === null || typeof signal !== 'object' || !('aborted' in signal))) throw invalidOption('signal', 'an instance of AbortSignal', signal)
   for (const name of ['detached', 'windowsHide', 'windowsVerbatimArguments'] as const) {
     const value = options[name]
     if (value !== undefined && value !== null && typeof value !== 'boolean') throw invalidOption(name, 'of type boolean', value)

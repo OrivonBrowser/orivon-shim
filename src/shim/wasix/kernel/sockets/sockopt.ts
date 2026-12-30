@@ -6,7 +6,7 @@ import type { Call } from '../types.js'
 import { fail, failWith, E } from './errnos.js'
 import { SOL_SOCKET } from './linux-numbers.js'
 import { addressFromBytes } from './address.js'
-import { Option, DEFAULT_TTL } from './options.js'
+import { Option, DEFAULT_TTL, MULTICAST_CARD } from './options.js'
 import { groupReq, mreq, mreq6, mreqSource } from './sockopt-groups.js'
 import type { Change } from './udp-groups.js'
 import type { Socket } from './socket.js'
@@ -111,6 +111,8 @@ interface Entry {
   /** Which kinds of socket have it; the rest answer `elsewhere`. */
   readonly kinds?: readonly Kind[]
   readonly elsewhere?: keyof typeof E
+  /** An IPv6 option that takes a value too short to be an int, and reads it as 0. */
+  readonly lenient?: boolean
 }
 
 const key = (level: number, name: number): string => `${level}:${name}`
@@ -147,6 +149,11 @@ function int (level: number, name: number, rules: Rules = {}, more: Partial<Entr
 }
 
 const flag = (level: number, name: number, more: Partial<Entry> = {}, start = 0): [string, Entry] => int(level, name, { flag: true, start }, more)
+/** The two are one switch on Linux, set to the one asked last: the other reads 0, and turning either off turns both off. */
+function stampKind (name: number, other: number): [string, Entry] {
+  const [id, entry] = unstamped(flag(SOL_SOCKET, name))
+  return [id, { ...entry, set: (asked) => { entry.set?.(asked); asked.socket.options.kept.delete(key(SOL_SOCKET, other)) } }]
+}
 let saidUnstamped = false
 /** A timestamp option is kept and no message carries a time: said once to whoever turns one on. */
 function unstamped ([name, entry]: [string, Entry]): [string, Entry] {
@@ -159,6 +166,10 @@ function unstamped ([name, entry]: [string, Entry]): [string, Entry] {
       console.warn('orivon WASIX host: the socket keeps the timestamp option, but no received or sent message carries a time')
     }
   }]
+}
+/** A switch Linux takes as 0 or 1 and refuses any other value of. */
+function strict (level: number, name: number, more: Partial<Entry> = {}, start = 0): [string, Entry] {
+  return int(level, name, { least: 0, most: 1, start }, more)
 }
 /** One of WASIX's flags, which the socket underneath may act on. */
 function wasiFlag (level: number, name: number, option: number, more: Partial<Entry> = {}): [string, Entry] {
@@ -185,6 +196,7 @@ function buffer (name: number, receive: boolean): [string, Entry] {
       const value = Math.max(receive ? LEAST_RCV : LEAST_SND, 2 * Math.min(int() >>> 0, MOST_ASKED))
       socket.options.kept.set(key(SOL_SOCKET, name), value)
       socket.options.sizes.set(size, BigInt(value))
+      socket.resized(size)
     }
   }]
 }
@@ -236,7 +248,7 @@ function tcpInfo (socket: TcpSocket): Uint8Array {
   const view = new DataView(out.buffer)
   const state = socket.tcpState()
   out[0] = state
-  if (state === 1) {
+  if (socket.madeConnection) {
     const rtt = Math.max(1, Math.round(socket.connectMs * 1000))
     view.setUint32(8, 200_000, true) // tcpi_rto
     view.setUint32(68, rtt, true) // tcpi_rtt
@@ -282,8 +294,8 @@ const SOCKET_ENTRIES: ReadonlyArray<[string, Entry]> = [
   flag(SOL_SOCKET, SO.WIFI_STATUS),
   flag(SOL_SOCKET, SO.NOFCS),
   flag(SOL_SOCKET, SO.LOCK_FILTER),
-  unstamped(flag(SOL_SOCKET, SO.TIMESTAMP)),
-  unstamped(flag(SOL_SOCKET, SO.TIMESTAMPNS)),
+  stampKind(SO.TIMESTAMP, SO.TIMESTAMPNS),
+  stampKind(SO.TIMESTAMPNS, SO.TIMESTAMP),
   // `struct so_timestamping`: the flags, then a clock index nothing here has.
   unstamped([key(SOL_SOCKET, SO.TIMESTAMPING), {
     get: ({ socket }) => words([keptInt(socket, SOL_SOCKET, SO.TIMESTAMPING, 0), 0]),
@@ -342,25 +354,26 @@ const SOCKET_ENTRIES: ReadonlyArray<[string, Entry]> = [
     get: ({ socket }) => socket.peekOffset,
     set: ({ socket, int }) => { socket.peekOffset = Math.max(-1, int()) }
   }],
+  // The two name one device, by its name and by its index: either reads what the other set. An ordinary user sets it once.
   [key(SOL_SOCKET, SO.BINDTODEVICE), {
-    get: ({ socket }) => socket.options.kept.get(key(SOL_SOCKET, SO.BINDTODEVICE)) ?? new Uint8Array(0),
+    get: ({ socket }) => new TextEncoder().encode(['', 'lo\0', 'eth0\0'][socket.options.device]),
     set: ({ socket, bytes }) => {
       const end = bytes.indexOf(0)
       const name = new TextDecoder().decode(end === -1 ? bytes : bytes.subarray(0, end))
-      if (name === '') { socket.options.kept.delete(key(SOL_SOCKET, SO.BINDTODEVICE)); socket.options.device = 0; return }
-      if (name !== 'lo' && name !== 'eth0') fail('NODEV')
-      socket.options.device = name === 'lo' ? 1 : 2
-      socket.options.kept.set(key(SOL_SOCKET, SO.BINDTODEVICE), new TextEncoder().encode(`${name}\0`))
+      if (name !== '' && name !== 'lo' && name !== 'eth0') fail('NODEV')
+      if (socket.options.device !== 0) fail('PERM')
+      socket.options.device = name === '' ? 0 : name === 'lo' ? 1 : 2
     }
   }],
-  int(SOL_SOCKET, SO.BINDTOIFINDEX, { least: 0, most: 2 }, {
+  [key(SOL_SOCKET, SO.BINDTOIFINDEX), {
+    get: ({ socket }) => socket.options.device,
     set: ({ socket, int }) => {
       const index = int()
+      if (socket.options.device !== 0) fail('PERM')
       if (index < 0 || index > 2) fail('INVAL')
-      socket.options.kept.set(key(SOL_SOCKET, SO.BINDTOIFINDEX), index)
       socket.options.device = index
     }
-  }),
+  }],
   [key(SOL_SOCKET, SO.LINGER), {
     get: ({ socket }) => {
       const ns = socket.options.times.get(Option.LINGER)
@@ -382,6 +395,7 @@ const SOCKET_ENTRIES: ReadonlyArray<[string, Entry]> = [
       const value = asked === 0 ? 1 : asked < 0 ? 0x7fffffff : asked
       socket.options.kept.set(key(SOL_SOCKET, SO.RCVLOWAT), value)
       socket.options.sizes.set(Option.RECV_LOWAT, BigInt(value))
+      socket.resized(Option.RECV_LOWAT)
     }
   }),
   read(SOL_SOCKET, SO.SNDLOWAT, () => 1),
@@ -399,6 +413,21 @@ const SOCKET_ENTRIES: ReadonlyArray<[string, Entry]> = [
   read(SOL_SOCKET, SO.PEERGROUPS, ({ kind }) => kind === 'unix' ? new Uint8Array(0) : failWith(ENODATA))
 ]
 
+/** `IP_OPTIONS` as Linux takes them: a whole list, each but the end and the no-op with a length that fits, and nothing after the end. */
+function ipOptions (bytes: Uint8Array): Uint8Array {
+  if (bytes.length > 40) fail('INVAL')
+  const out = new Uint8Array((bytes.length + 3) & ~3)
+  for (let at = 0; at < bytes.length;) {
+    const type = bytes[at] as number
+    if (type === 0) break
+    const size = type === 1 ? 1 : bytes[at + 1] ?? 0
+    if ((type !== 1 && size < 2) || at + size > bytes.length) fail('INVAL')
+    out.set(bytes.subarray(at, at + size), at)
+    at += size
+  }
+  return out
+}
+
 /** An IP-level option only a socket over IP has. */
 const ip = (name: number, rules: Rules = {}, more: Partial<Entry> = {}): [string, Entry] => int(IP, name, rules, { ...inet, ...more })
 const ipFlag = (name: number, start = 0): [string, Entry] => ip(name, { flag: true, start })
@@ -406,7 +435,8 @@ const ipFlag = (name: number, start = 0): [string, Entry] => ip(name, { flag: tr
 function unicastInterface (level: number, name: number): [string, Entry] {
   return int(level, name, {}, {
     ...inet,
-    set: ({ socket, int }) => {
+    set: ({ socket, int, bytes }) => {
+      if (bytes.length !== 4) fail('INVAL')
       const value = int()
       if (value !== 0 && value !== 1 << 24 && value !== 2 << 24) fail('ADDRNOTAVAIL')
       socket.options.kept.set(key(level, name), value)
@@ -454,9 +484,9 @@ function multicastTtl (level: number, name: number): [string, Entry] {
     ...inet,
     get: ({ socket }) => Number(socket.options.sizes.get(Option.MULTICAST_TTL_V4) ?? 1n),
     set: ({ socket, kind, int }) => {
+      if (kind === 'tcp' && level === IPV6) fail('NOPROTOOPT')
       let value = int()
       if (value === -1) value = 1
-      if (kind === 'tcp' && level === IPV6) fail('NOPROTOOPT')
       if (kind === 'tcp' || value < 0 || value > 255) fail('INVAL')
       socket.options.sizes.set(Option.MULTICAST_TTL_V4, BigInt(value))
     }
@@ -488,7 +518,14 @@ function multicastIf (): [string, Entry] {
     set: async ({ socket, kind, bytes }) => {
       if (kind === 'tcp' || bytes.length < 4) fail('INVAL')
       const address = bytes.length >= 8 ? bytes.slice(4, 8) : bytes.slice(0, 4)
-      if (address.some((b) => b !== 0) && !await (socket as UdpSocket).isOwn(addressFromBytes(4, address))) fail('ADDRNOTAVAIL')
+      // An `ip_mreqn` with an index names the card by it, whatever its address says; the address alone is what reads back.
+      const index = bytes.length >= 12 ? new DataView(bytes.buffer, bytes.byteOffset).getUint32(8, true) : 0
+      if (index !== 0) {
+        socket.options.kept.set(MULTICAST_CARD, await (socket as UdpSocket).cardAddress(index) ?? fail('ADDRNOTAVAIL'))
+      } else {
+        if (address.some((b) => b !== 0) && !await (socket as UdpSocket).isOwn(addressFromBytes(4, address))) fail('ADDRNOTAVAIL')
+        socket.options.kept.delete(MULTICAST_CARD)
+      }
       socket.options.kept.set(key(IP, IPO.MULTICAST_IF), address)
     }
   }]
@@ -517,10 +554,10 @@ const IP_ENTRIES: ReadonlyArray<[string, Entry]> = [
     set: ({ socket, kind, int }) => { socket.options.kept.set(key(IP, IPO.TOS), kind === 'tcp' ? int() & 0xfc : int() & 0xff) }
   }],
   hops(IP, IPO.TTL),
-  [key(IP, IPO.HDRINCL), { ...inet, get: () => 0 }],
+  refused(IP, IPO.HDRINCL, 'NOPROTOOPT', inet),
   ipFlag(IPO.RECVOPTS), ipFlag(IPO.RETOPTS), ipFlag(IPO.PKTINFO), ipFlag(IPO.RECVERR), ipFlag(IPO.RECVTTL), ipFlag(IPO.RECVTOS),
   ipFlag(IPO.FREEBIND), ipFlag(IPO.PASSSEC), ipFlag(IPO.ORIGDSTADDR), ipFlag(IPO.CHECKSUM), ipFlag(IPO.BIND_ADDRESS_NO_PORT),
-  ipFlag(IPO.RECVERR_RFC4884),
+  strict(IP, IPO.RECVERR_RFC4884, inet),
   ip(IPO.MINTTL, { least: 0, most: 255 }),
   ip(IPO.MTU_DISCOVER, { start: 1, least: 0, most: 5 }),
   ip(IPO.RECVFRAGSIZE, { flag: true }, {
@@ -533,13 +570,19 @@ const IP_ENTRIES: ReadonlyArray<[string, Entry]> = [
   offOnly(IP, IPO.TRANSPARENT, 'PERM', inet),
   refused(IP, IPSEC_POLICY, 'PERM', { ...inet, get: undefined }),
   refused(IP, XFRM_POLICY, 'PERM', { ...inet, get: undefined }),
-  [key(IP, IPO.NODEFRAG), { ...inet, get: () => 0 }],
+  refused(IP, IPO.NODEFRAG, 'NOPROTOOPT', inet),
   multicastTtl(IP, IPO.MULTICAST_TTL),
   loop(IP, IPO.MULTICAST_LOOP, Option.MULTICAST_LOOP_V4),
-  ip(IPO.MULTICAST_ALL, { flag: true, start: 1 }),
+  // Only a socket of the IPv4 family starts with it on.
+  [key(IP, IPO.MULTICAST_ALL), {
+    ...inet,
+    get: ({ socket }) => keptInt(socket, IP, IPO.MULTICAST_ALL, socket.family === 4 ? 1 : 0),
+    set: strict(IP, IPO.MULTICAST_ALL)[1].set
+  }],
   unicastInterface(IP, IPO.UNICAST_IF),
+  // Only a raw socket takes a router alert, so Linux 6.18 reads 0 on every other one.
   [key(IP, IPO.ROUTER_ALERT), { ...inet, get: () => 0, set: () => { fail('INVAL') } }],
-  bytesOption(IP, IPO.OPTIONS, () => new Uint8Array(0), (bytes) => { if (bytes.length > 40) fail('INVAL'); return bytes }),
+  bytesOption(IP, IPO.OPTIONS, () => new Uint8Array(0), ipOptions),
   multicastIf(),
   member(IP, IPO.ADD_MEMBERSHIP, (b) => mreq('join', b)), member(IP, IPO.DROP_MEMBERSHIP, (b) => mreq('leave', b)),
   member(IP, IPO.ADD_SOURCE_MEMBERSHIP, (b) => mreqSource('join', b)), member(IP, IPO.DROP_SOURCE_MEMBERSHIP, (b) => mreqSource('leave', b)),
@@ -563,13 +606,20 @@ const IPV6_ENTRIES: ReadonlyArray<[string, Entry]> = [
   }],
   hops(IPV6, IP6.UNICAST_HOPS),
   multicastTtl(IPV6, IP6.MULTICAST_HOPS),
-  loop(IPV6, IP6.MULTICAST_LOOP, Option.MULTICAST_LOOP_V6),
+  [key(IPV6, IP6.MULTICAST_LOOP), {
+    ...loop(IPV6, IP6.MULTICAST_LOOP, Option.MULTICAST_LOOP_V6)[1],
+    set: ({ socket, int }) => {
+      const value = int()
+      if (value !== 0 && value !== 1) fail('INVAL')
+      socket.setFlag(Option.MULTICAST_LOOP_V6, value === 1)
+    }
+  }],
   v6(IP6.MULTICAST_IF, {}, {
     set: ({ socket, kind, int }) => {
       // A stream has no multicast.
       if (kind === 'tcp') fail('NOPROTOOPT')
       const value = int()
-      if (value < 0 || value > 2) fail('INVAL')
+      if (value < 0 || value > 2) fail('NODEV')
       socket.options.kept.set(key(IPV6, IP6.MULTICAST_IF), value)
     }
   }),
@@ -579,21 +629,22 @@ const IPV6_ENTRIES: ReadonlyArray<[string, Entry]> = [
   v6(IP6.TCLASS, { least: -1, most: 255, reads: (value, kind) => value === -1 ? 0 : kind === 'tcp' ? value & 0xfc : value }),
   addressPreferences(),
   v6(IP6.MINHOPCOUNT, { least: 0, most: 255 }),
-  v6Flag(IP6.RECVERR), v6Flag(IP6.RECVPKTINFO), v6Flag(IP6.RECVHOPLIMIT), v6Flag(IP6.RECVTCLASS), v6Flag(IP6.DONTFRAG),
-  v6Flag(IP6.AUTOFLOWLABEL, 1), v6Flag(IP6.ORIGDSTADDR), v6Flag(IP6.FREEBIND), v6Flag(IP6.RECVFRAGSIZE), v6Flag(IP6.RECVPATHMTU),
+  v6Flag(IP6.RECVERR), v6Flag(IP6.RECVPKTINFO), v6Flag(IP6.RECVHOPLIMIT), v6Flag(IP6.RECVTCLASS), v6(IP6.DONTFRAG, { flag: true }, { lenient: true }),
+  v6(IP6.AUTOFLOWLABEL, { flag: true, start: 1 }, { lenient: true }), v6Flag(IP6.ORIGDSTADDR), v6Flag(IP6.FREEBIND), v6(IP6.RECVFRAGSIZE, { flag: true }, { lenient: true }), v6Flag(IP6.RECVPATHMTU),
   v6Flag(IP6.RECVHOPOPTS), v6Flag(IP6.RECVRTHDR), v6Flag(IP6.RECVDSTOPTS), v6Flag(IP6.MULTICAST_ALL, 1), v6Flag(IP6.ROUTER_ALERT_ISOLATE),
   // RFC 2292's names for what to receive: accepted, and nothing arrives under them.
   ...IP6_2292.map((name) => v6Flag(name)),
-  [key(IPV6, 6), { ...inet, set: () => {} }],
+  // RFC 2292's PKTOPTIONS: a stream reads an empty list of them.
+  [key(IPV6, 6), { ...inet, get: ({ kind }) => kind === 'tcp' ? new Uint8Array(0) : failWith(E.NOPROTOOPT as number), set: () => {} }],
   // Raw sockets' alone.
-  refused(IPV6, IP6.ROUTER_ALERT, 'NOPROTOOPT', inet),
+  [key(IPV6, IP6.ROUTER_ALERT), { ...inet, get: () => 0, set: ({ int }) => { int(); fail('NOPROTOOPT') } }],
   // Extension headers on the way out need a right an ordinary user has not got.
   ...[IP6.HOPOPTS, IP6.DSTOPTS, IP6.RTHDRDSTOPTS].map((name) => refused(IPV6, name, 'PERM', { ...inet, get: () => new Uint8Array(0) })),
   refused(IPV6, IP6.IPSEC_POLICY, 'PERM', { ...inet, get: undefined }),
   refused(IPV6, IP6.XFRM_POLICY, 'PERM', { ...inet, get: undefined }),
   offOnly(IPV6, IP6.TRANSPARENT, 'PERM', inet),
   [key(IPV6, IP6.PATHMTU), { ...inet, get: () => fail('NOTCONN') }],
-  refused(IPV6, IP6.RTHDR, 'INVAL', { ...inet, get: () => new Uint8Array(0) }),
+  [key(IPV6, IP6.RTHDR), { ...inet, lenient: true, get: () => new Uint8Array(0), set: ({ bytes }) => { if (bytes.length > 0) fail('INVAL') } }],
   [key(IPV6, IP6.MTU), {
     ...inet,
     get: ({ socket }) => socket.pathMtu() ?? fail('NOTCONN'),
@@ -605,33 +656,51 @@ const IPV6_ENTRIES: ReadonlyArray<[string, Entry]> = [
   [key(ICMPV6, 1), { ...inet, set: () => {} }]
 ]
 
+/** At most 255 retries, each wait twice the last and none over two minutes, the first a second. */
+function deferred (seconds: number): number {
+  let total = 0
+  for (let step = 1, retries = 0; total < seconds && retries < 255; retries++, step = Math.min(step * 2, 120)) total += step
+  return total
+}
+
 const tcp = (name: number, rules: Rules = {}, more: Partial<Entry> = {}): [string, Entry] => int(TCP, name, rules, { kinds: ['tcp'], elsewhere: 'NOPROTOOPT', ...more })
 const tcpFlag = (name: number, start = 0): [string, Entry] => tcp(name, { flag: true, start })
 
 const TCP_ENTRIES: ReadonlyArray<[string, Entry]> = [
-  [key(TCP, TCPO.NODELAY), { ...tcpOnly, elsewhere: 'NOTSUP', get: ({ socket }) => socket.options.flag(Option.NO_DELAY) ? 1 : 0, set: ({ socket, int }) => { socket.setFlag(Option.NO_DELAY, int() !== 0) } }],
-  tcp(TCPO.MAXSEG, { least: 88, most: 32767 }, { elsewhere: 'NOTSUP', get: ({ socket }) => (socket as TcpSocket).tcpState() === 1 ? keptInt(socket, TCP, TCPO.MAXSEG, 1448) : keptInt(socket, TCP, TCPO.MAXSEG, 536) }),
+  [key(TCP, TCPO.NODELAY), { ...tcpOnly, elsewhere: 'NOPROTOOPT', get: ({ socket }) => socket.options.flag(Option.NO_DELAY) ? 1 : 0, set: ({ socket, int }) => { socket.setFlag(Option.NO_DELAY, int() !== 0) } }],
+  // 0 takes a set size away; anything else under a segment's least is refused.
+  [key(TCP, TCPO.MAXSEG), {
+    ...tcpOnly,
+    get: ({ socket }) => keptInt(socket, TCP, TCPO.MAXSEG, 0) || ((socket as TcpSocket).madeConnection ? 1448 : 536),
+    set: ({ socket, int }) => {
+      const value = int()
+      if (value !== 0 && (value < 88 || value > 32767)) fail('INVAL')
+      socket.options.kept.set(key(TCP, TCPO.MAXSEG), value)
+    }
+  }],
   tcp(TCPO.CORK, { flag: true }, { set: ({ socket, int }) => { const on = int() !== 0 ? 1 : 0; socket.options.kept.set(key(TCP, TCPO.CORK), on); if (on === 0) (socket as TcpSocket).uncork() } }),
-  tcpFlag(TCPO.QUICKACK, 1), tcpFlag(TCPO.THIN_LINEAR_TIMEOUTS), tcpFlag(TCPO.FASTOPEN_CONNECT), tcpFlag(TCPO.FASTOPEN_NO_COOKIE),
-  tcpFlag(TCPO.SAVE_SYN), tcpFlag(TCPO.INQ),
-  [key(TCP, TCPO.THIN_DUPACK), { ...tcpOnly, get: () => 0, set: () => {} }],
-  tcp(TCPO.FASTOPEN, { least: 0, flag: false }),
+  tcpFlag(TCPO.QUICKACK, 1),
+  ...[TCPO.THIN_LINEAR_TIMEOUTS, TCPO.FASTOPEN_CONNECT, TCPO.FASTOPEN_NO_COOKIE, TCPO.INQ].map((name) => strict(TCP, name, { kinds: ['tcp'], elsewhere: 'NOPROTOOPT' })),
+  tcp(TCPO.SAVE_SYN, { least: 0, most: 2 }),
+  [key(TCP, TCPO.THIN_DUPACK), { ...tcpOnly, get: () => 0, set: ({ int }) => { const value = int(); if (value !== 0 && value !== 1) fail('INVAL') } }],
+  // The queue is no longer than the computer's `somaxconn`.
+  tcp(TCPO.FASTOPEN, { least: 0, reads: (value) => Math.min(value, 4096) }),
   tcp(TCPO.TX_DELAY),
   tcp(TCPO.NOTSENT_LOWAT),
   tcp(TCPO.KEEPIDLE, { start: 7200, least: 1, most: 32767 }),
   tcp(TCPO.KEEPINTVL, { start: 75, least: 1, most: 32767 }),
   tcp(TCPO.KEEPCNT, { start: 9, least: 1, most: 127 }),
   tcp(TCPO.SYNCNT, { start: 6, least: 1, most: 127 }),
-  tcp(TCPO.LINGER2, { start: 60, reads: (value) => value < 0 ? -1 : value > 120 ? 120 : value }),
+  tcp(TCPO.LINGER2, { start: 60, reads: (value) => value < 0 ? -1 : value === 0 ? 60 : value > 120 ? 120 : value }),
   // Kept as Linux keeps it, as a number of retries, and read back as the time they take: 1, 3, 7, 15 ... seconds.
-  tcp(TCPO.DEFER_ACCEPT, { reads: (value) => { let total = 0; for (let step = 1; total < value && step <= 64; step *= 2) total += step; return total } }),
+  tcp(TCPO.DEFER_ACCEPT, { reads: deferred }),
   tcp(TCPO.WINDOW_CLAMP, { reads: (value) => value === 0 ? 0 : Math.max(value, 1152) }),
   tcp(TCPO.USER_TIMEOUT, { least: 0 }),
-  refused(TCP, TCPO.REPAIR, 'PERM', tcpOnly),
+  [key(TCP, TCPO.REPAIR), { ...tcpOnly, get: () => 0, set: ({ int }) => { int(); fail('PERM') } }],
   refused(TCP, TCPO.REPAIR_QUEUE, 'PERM', { ...tcpOnly, get: () => fail('INVAL') }),
   [key(TCP, TCPO.QUEUE_SEQ), { ...tcpOnly, get: () => fail('INVAL'), set: () => { fail('INVAL') } }],
   [key(TCP, TCPO.TIMESTAMP), { ...tcpOnly, get: () => Math.floor(performance.now()) | 0, set: () => { fail('PERM') } }],
-  [key(TCP, TCPO.ULP), { ...tcpOnly, get: () => new Uint8Array(0), set: () => { fail('NOENT') } }],
+  [key(TCP, TCPO.ULP), { ...tcpOnly, get: () => new Uint8Array(0), set: ({ bytes }) => { fail(bytes.length === 0 ? 'INVAL' : 'NOENT') } }],
   [key(TCP, TCPO.FASTOPEN_KEY), { ...tcpOnly, get: () => new Uint8Array(0), set: ({ bytes }) => { if (bytes.length !== 16 && bytes.length !== 32) fail('INVAL') } }],
   [key(TCP, TCPO.ZEROCOPY_RECEIVE), { ...tcpOnly, get: () => fail('INVAL') }],
   [key(TCP, TCPO.SAVED_SYN), { ...tcpOnly, get: () => new Uint8Array(0) }],
@@ -646,6 +715,7 @@ const TCP_ENTRIES: ReadonlyArray<[string, Entry]> = [
       return out
     },
     set: ({ socket, bytes }) => {
+      if (bytes.length === 0) fail('INVAL')
       const end = bytes.indexOf(0)
       const name = new TextDecoder().decode(end === -1 ? bytes : bytes.subarray(0, end))
       if (!CONGESTION.includes(name)) fail('NOENT')
@@ -676,23 +746,28 @@ function entryOf (socket: Socket, kind: Kind, level: number, name: number, readi
   if (level !== SOL_SOCKET && (kind === 'unix' || kind === 'netlink')) fail('NOTSUP')
   // A level the socket does not have is one thing to read and another to set.
   if (reading && level !== SOL_SOCKET && level !== IP && level !== IPV6 && !(level === TCP && kind === 'tcp') && !(level === UDP && kind === 'udp')) fail('NOTSUP')
-  if (level === IPV6 && socket.family !== 6) fail('NOPROTOOPT')
+  if (level === IPV6 && socket.family !== 6) fail(reading ? 'NOTSUP' : 'NOPROTOOPT')
   const entry = TABLE.get(key(level, name)) ?? fail('NOPROTOOPT')
   if (entry.kinds !== undefined && !entry.kinds.includes(kind)) fail(entry.elsewhere ?? 'NOPROTOOPT')
   return entry
 }
+
+/** The IPv4 options Linux refuses a value of no bytes for; the rest read it as 0. */
+const NEEDS_A_BYTE: ReadonlySet<number> = new Set([IPO.TTL, IPO.ROUTER_ALERT, IPO.FREEBIND, IPO.TRANSPARENT, IPO.MINTTL, IPO.MULTICAST_TTL, IPO.MULTICAST_LOOP, IPO.MULTICAST_ALL, IPO.UNICAST_IF])
 
 export async function setOption (call: Call, socket: Socket, level: number, name: number, ptr: number, length: number): Promise<void> {
   const kind = kindOf(socket)
   const entry = entryOf(socket, kind, level, name)
   if (entry.set === undefined) fail('NOPROTOOPT')
   if (length < 0 || length > 4096) fail('INVAL')
-  if (ptr === 0 && length > 0) fail('FAULT')
-  const bytes = length === 0 ? new Uint8Array(0) : call.memory.bytes(ptr, length).slice()
+  // Linux reads a null value at the IPv6 level as 0, but for the old list of options, and faults it elsewhere.
+  if (ptr === 0 && length > 0 && (level !== IPV6 || name === 6)) fail('FAULT')
+  const bytes = length === 0 || ptr === 0 ? new Uint8Array(length) : call.memory.bytes(ptr, length).slice()
   const int = (): number => {
     if (bytes.length >= 4) return new DataView(bytes.buffer).getInt32(0, true)
-    if ((level === IP || level === IPV6) && bytes.length >= 1) return bytes[0] as number
-    return fail('INVAL')
+    // The IPv4 level takes a single byte, and nothing as 0.
+    if (level === IP) return bytes[0] ?? (NEEDS_A_BYTE.has(name) ? fail('INVAL') : 0)
+    return entry.lenient === true ? 0 : fail('INVAL')
   }
   await entry.set({ call, socket, kind, bytes, int })
 }
@@ -700,16 +775,18 @@ export async function setOption (call: Call, socket: Socket, level: number, name
 export function getOption (call: Call, socket: Socket, level: number, name: number, ptr: number, lengthPtr: number): void {
   const kind = kindOf(socket)
   const entry = entryOf(socket, kind, level, name, true)
-  if (entry.get === undefined) fail('NOPROTOOPT')
-  if (lengthPtr === 0 || ptr === 0) fail('FAULT')
+  if (lengthPtr === 0) fail('FAULT')
   const room = call.memory.readU32(lengthPtr)
-  if (room > 0x7fffffff) fail('INVAL')
-  const value = entry.get({ socket, kind, room })
+  // A negative room is refused, but at the IPv6 level, where Linux takes it as a large one.
+  if (room > 0x7fffffff && level !== IPV6) fail('INVAL')
+  // A name nothing reads is refused after its length was looked at.
+  const value = entry.get === undefined ? fail('NOPROTOOPT') : entry.get({ socket, kind, room })
   let bytes: Uint8Array
   if (value instanceof Uint8Array) bytes = value
   else if (level === IP && room > 0 && room < 4 && value >= 0 && value <= 255) bytes = Uint8Array.of(value)
   else bytes = new Uint8Array(Int32Array.of(value).buffer)
   const size = Math.min(room, bytes.length)
+  if (ptr === 0 && size > 0) fail('FAULT')
   call.memory.bytes(ptr, size).set(bytes.subarray(0, size))
   call.memory.u32(lengthPtr, size)
 }

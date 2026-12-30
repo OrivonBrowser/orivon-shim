@@ -179,10 +179,10 @@ describe('recvmmsg', () => {
     } as unknown as SocketNet
     const call = testCall()
     const socket = new UdpSocket(new FamilyNet(net), 4)
-    await socket.bind(call, { address: anyAddress(4), port: 0 })
+    await socket.connect(call, { address: { tag: 'ipv4', val: [192, 0, 2, 1] }, port: 9 })
     socket.flags = NONBLOCK
     incoming.enqueue({ data: bytes(3), address: '192.0.2.1', port: 9, family: 'IPv4' })
-    refusing.enqueue({ address: '192.0.2.9', port: 9, code: 'denied' })
+    refusing.enqueue({ address: '192.0.2.1', port: 9, code: 'denied' })
     await expect.poll(() => { const { available, error } = socket.readiness(); return [available, error] }).toEqual([3, E.ACCES])
 
     // Two `struct mmsghdr` of one buffer each.

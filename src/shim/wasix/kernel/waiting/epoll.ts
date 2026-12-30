@@ -4,6 +4,9 @@
 
 import { Filetype } from '../../../wasi/memory.js'
 import { E, fail } from '../errno.js'
+import { LOOK, type SharedReads } from '../../shared-reads.js'
+import { Place } from '../placed.js'
+import { DeviceFile } from '../vfs/devices.js'
 import type { OpenFile, Readiness } from '../types.js'
 import { IDLE, KernelFile, RIGHT } from './open-file.js'
 
@@ -13,6 +16,8 @@ export const EPOLL = {
 
 /** Epolls one inside another, at most: Linux's. */
 const DEEPEST = 4
+/** How many files are watched at least before one more has the closed ones among them looked for. */
+const FEWEST_SWEPT = 64
 
 export interface EpollData {
   readonly ptr: number
@@ -24,6 +29,7 @@ export interface EpollData {
 export interface EpollReport {
   readonly events: number
   readonly data: EpollData
+  readonly file: OpenFile
 }
 
 interface Interest {
@@ -48,8 +54,16 @@ const STATE = EPOLL.ERR | EPOLL.HUP | EPOLL.RDHUP
 export class Epoll extends KernelFile {
   readonly kind = 'epoll' as const
   readonly filetype = Filetype.UNKNOWN
-  /** In the order they are next looked at: one just reported goes to the back. */
   readonly #interests = new Set<Interest>()
+  /**
+   * The ones a wait looks at, in that order: one just reported goes to the back. A file that tells of every change is among
+   * them from a change until it is found not ready, so a wait costs what is ready and not what is watched.
+   */
+  readonly #due = new Set<Interest>()
+  /** Where a thread sees that a wait would find nothing. */
+  readonly #place = new Place(() => ({ look: this.#due.size === 0 ? LOOK.IDLE : LOOK.ASK, room: 0 }))
+  /** At how many interests the closed ones are next looked for. */
+  #sweepAt = FEWEST_SWEPT
   #edge = 0
   /** One subscription for each file, however many descriptors of it are watched: a change is told once. */
   readonly #watched = new Map<OpenFile, { stop: () => void, interests: Interest[] }>()
@@ -57,6 +71,8 @@ export class Epoll extends KernelFile {
   constructor () {
     super(RIGHT.POLL | RIGHT.FDSTAT_SET_FLAGS)
   }
+
+  placeIn (reads: SharedReads): number | undefined { return this.#place.in(reads) }
 
   readiness (): Readiness {
     return this.#readyWith(new Map())
@@ -75,11 +91,17 @@ export class Epoll extends KernelFile {
   }
 
   add (fd: number, file: OpenFile, events: number, data: EpollData, held: () => boolean): void {
-    if (file.kind === 'file' || file.kind === 'directory') throw fail(E.PERM)
+    // What cannot be polled on Linux: files, folders, and the devices that are always ready, /dev/random apart.
+    if (file.kind === 'file' || file.kind === 'directory' || (file instanceof DeviceFile && !file.pollable)) throw fail(E.PERM)
     if (file === this) throw fail(E.INVAL)
     if (file instanceof Epoll && (file.#reaches(this) || file.#depth() >= DEEPEST)) throw fail(E.LOOP)
-    this.#forgetClosed()
-    if (this.#find(fd, file) !== undefined) throw fail(E.EXIST)
+    if (this.#interests.size >= this.#sweepAt) {
+      this.#forgetClosed()
+      this.#sweepAt = Math.max(FEWEST_SWEPT, this.#interests.size * 2)
+    }
+    const before = this.#find(fd, file)
+    if (before?.held() === true) throw fail(E.EXIST)
+    if (before !== undefined) this.#drop(before)
     const interest: Interest = { fd, file, held, events, data, fresh: true, disabled: false, listed: false, reported: NOTHING_REPORTED }
     const watched = this.#watched.get(file)
     if (watched === undefined) this.#watched.set(file, { stop: file.onChange(() => this.#heard(file)), interests: [interest] })
@@ -87,13 +109,16 @@ export class Epoll extends KernelFile {
       watched.interests.push(interest)
       for (const each of watched.interests) each.listed ||= bitsOf(each, file.readiness()) !== 0
     }
+    interest.listed ||= !(file instanceof Epoll) && bitsOf(interest, file.readiness()) !== 0
     this.#interests.add(interest)
+    this.#due.add(interest)
     this.#stir()
   }
 
   modify (fd: number, file: OpenFile, events: number, data: EpollData): void {
     const interest = this.#need(fd, file)
     Object.assign(interest, { events, data, fresh: true, disabled: false, reported: NOTHING_REPORTED })
+    this.#due.add(interest)
     this.#stir()
   }
 
@@ -111,10 +136,13 @@ export class Epoll extends KernelFile {
 
   /** At most `max` events, taken: an edge or a one-shot interest does not report them again. */
   take (max: number): EpollReport[] {
-    return this.#look(max, true)
+    const reports = this.#look(max, true)
+    this.#place.tell()
+    return reports
   }
 
   override release (): void {
+    this.#place.close()
     for (const interest of [...this.#interests]) this.#drop(interest)
   }
 
@@ -127,34 +155,42 @@ export class Epoll extends KernelFile {
     if (interests.length > 1) {
       const now = file.readiness()
       for (const interest of [...interests].reverse()) {
-        if (interest.listed || bitsOf(interest, now) === 0) continue
-        interest.listed = true
-        this.#interests.delete(interest)
-        this.#interests.add(interest)
+        if (!interest.listed && bitsOf(interest, now) !== 0) {
+          interest.listed = true
+          this.#due.delete(interest)
+        }
+        this.#due.add(interest)
       }
+    } else for (const interest of interests) {
+      // It waits among the others with nothing to tell: its place is that of its arrival, not of when it was added.
+      if (!interest.listed && this.#due.has(interest) && !(file instanceof Epoll) && bitsOf(interest, file.readiness()) !== 0) {
+        interest.listed = true
+        this.#due.delete(interest)
+      }
+      this.#due.add(interest)
     }
     this.#stir()
   }
 
   #stir (): void {
+    this.#place.tell()
     this.#edge++
     this.changed()
   }
 
   #find (fd: number, file: OpenFile): Interest | undefined {
-    for (const interest of this.#interests) if (interest.fd === fd && interest.file === file) return interest
-    return undefined
+    return this.#watched.get(file)?.interests.find((interest) => interest.fd === fd)
   }
 
   #need (fd: number, file: OpenFile): Interest {
-    this.#forgetClosed()
     const interest = this.#find(fd, file)
-    if (interest === undefined) throw fail(E.NOENT)
+    if (interest === undefined || !interest.held()) throw fail(E.NOENT)
     return interest
   }
 
   #drop (interest: Interest): void {
     if (!this.#interests.delete(interest)) return
+    this.#due.delete(interest)
     const watched = this.#watched.get(interest.file)
     if (watched === undefined) return
     watched.interests.splice(watched.interests.indexOf(interest), 1)
@@ -183,13 +219,18 @@ export class Epoll extends KernelFile {
 
   /** `seen` holds what each file said during this one look, so that no file, a set below among them, is asked twice. */
   #look (max: number, consume: boolean, seen = new Map<OpenFile, Readiness>()): EpollReport[] {
-    this.#forgetClosed()
     const reports: EpollReport[] = []
-    for (const interest of [...this.#interests]) {
+    for (const interest of [...this.#due]) {
       // Past the most asked for, a wait still looks for the edges that are no longer true.
       if (reports.length >= max && !(consume && (interest.events & EPOLL.ET) !== 0)) continue
-      if (interest.disabled) continue
+      if (!interest.held()) { this.#drop(interest); continue }
       const { file } = interest
+      // Looked at again once it says that it changed.
+      const rests = consume && file.tellsAll === true
+      if (interest.disabled) {
+        if (rests) this.#due.delete(interest)
+        continue
+      }
       let now = seen.get(file)
       if (now === undefined) {
         now = file instanceof Epoll ? file.#readyWith(seen) : file.readiness()
@@ -203,18 +244,23 @@ export class Epoll extends KernelFile {
           interest.listed = false
           interest.reported = { input: now.inputEdge, output: now.outputEdge, state: 0 }
         }
+        if (rests) this.#due.delete(interest)
         continue
       }
       if (reports.length >= max) continue
       const state = events & STATE
-      if ((interest.events & EPOLL.ET) !== 0 && !interest.fresh && !isNew(interest, now, state)) continue
-      reports.push({ events, data: interest.data })
+      if ((interest.events & EPOLL.ET) !== 0 && !interest.fresh && !isNew(interest, now, state)) {
+        if (rests) this.#due.delete(interest)
+        continue
+      }
+      reports.push({ events, data: interest.data, file })
       if (!consume) continue
       interest.fresh = false
       interest.reported = { input: now.inputEdge, output: now.outputEdge, state }
+      interest.listed = (interest.events & EPOLL.ET) === 0
       if ((interest.events & EPOLL.ONESHOT) !== 0) interest.disabled = true
-      this.#interests.delete(interest)
-      this.#interests.add(interest)
+      this.#due.delete(interest)
+      this.#due.add(interest)
     }
     return reports
   }
@@ -229,7 +275,8 @@ export function bitsOf ({ events, file }: { readonly events: number, readonly fi
   let bits = 0
   if (now.readable && !hollow) bits |= events & EPOLL.IN
   if (now.writable) bits |= events & EPOLL.OUT
-  if (now.readClosed === true) bits |= events & EPOLL.RDHUP
+  // RDHUP is a socket's: a pipe with no writer left says HUP alone.
+  if (now.readClosed === true && file.kind !== 'pipe') bits |= events & EPOLL.RDHUP
   if (now.priority === true) bits |= events & EPOLL.PRI
   if (now.hangup && !brokenPipe) bits |= EPOLL.HUP
   if (now.error !== 0) bits |= EPOLL.ERR

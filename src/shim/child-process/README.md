@@ -38,6 +38,9 @@ host for a host-routed one ([`../worker/host.ts`](../worker/host.ts)) -- since a
 host connection at all: a thread stays local to whatever created it, so a `SharedArrayBuffer` or a
 shared `WebAssembly.Memory`/`Module` in its `workerData` never has to cross into another process.
 
+`host-locks.ts` is the same page's way to the locks of files the host's programs hold ([`../wasix/README.md`](../wasix/README.md), "File locks"): one
+connection over the same bridge, made when a program of the page's own partition first locks a file.
+
 **A child's pid is the number `process.kill` reaches it by** (`pids.ts`). The page is pid 1 and a child takes the next number from 2,
 given back when it ends; `process.kill(pid, signal)` and `process._kill` look the pid up in the realm that started the child (a
 forked child that starts children of its own sees those, never the page's or a sibling's) through the slot
@@ -138,34 +141,63 @@ at the call.
 
 ## A program of the site's own, in the page
 
-`spawn(path, args, { inPage: { sha256, files, ahead } })`, which Node does not have, runs a WASIX program the site serves in the
-page and ends it with the page (`in-page.ts`); without it a child runs in the app's child host until the app's last page
-closes. The child is an ordinary `ChildProcess`, on the Worker of a WASIX program's kernel. The program and its `files`
-are fetched from the site's own origin and checked against their SHA-256 before anything runs; `files` are read-only at
-their paths under `/orivon/app`, those that are WebAssembly programs or `#!` scripts executable (0755), and only those of
-the start itself. What the app has at such a path itself, a link included, is not seen while the program runs and stays as
-it is; a shipped file gets no second name (`link` is `EXDEV`), and a folder that holds one is not renamed (`EACCES`).
+`spawn(path, args, { inPage })`, which Node does not have, runs a WASIX program the site serves in the page and ends it with the
+page (`in-page.ts`); without it a child runs in the app's child host until the app's last page closes. The child is an ordinary
+`ChildProcess`, on the Worker of a WASIX program's kernel. `in-page-option.ts` checks the option at the call (`in-page-files.ts`
+its files, `in-page-checks.ts` what each member is made of):
 
-A file listed with its `size` (and `mtime`, `executable`) is there for the program from the start, listed and `stat`ed
+| Member | What it says |
+|---|---|
+| `sha256` | The program's hash. Nothing of it runs before all of its bytes are read and have this hash |
+| `sums` | `{ length, size, sha256: [...] }`: the SHA-256 of each `size` bytes of the program, the last piece being what is left. The program is then checked while it comes and not after, by the Worker that will run it. What the list says decides, and nothing says that `sha256` beside it names the same bytes: what was read so is kept for starts that give the same list, and is no answer to one, or to a file of `files`, that names the program by its hash alone. |
+| `url` | Where the site serves it, where that is not the command. A list is a program in several parts, whose bytes one after another are the program: a file of a site holds 64 MiB at most |
+| `path` | Where the program is a file to itself and what it starts, `/usr/bin/<name>`: `/proc/self/exe` answers it, and `posix_spawn` of it starts it again |
+| `files` | `[{ path, url, sha256 }]`, each fetched by itself, 64 at a time; `url` may be a list here too. With a `size` a file is fetched when it is opened, as below |
+| `archives` | `[{ url, sha256, files: [{ path, offset, size, mode? }] }]`: many files as one. An archive is fetched and checked once for the page, kept in memory every kernel of the page shares, and none of its files is copied before a program reads it |
+| `packs`, `gzip`, `gzipOnly`, `ahead`, `sockets`, `devices` | below |
+
+The files are read-only, those that are WebAssembly programs or `#!` scripts executable (0755) unless an archive says another
+`mode`, and only those of the start itself. All of it comes from the site's own origin, asked of the browser's cache first
+(`cache: 'force-cache'`), so that a site that names its files by their hashes is read once, and of the server again where the
+answer is refused or another file ([`../worker/site-bytes.ts`](../worker/site-bytes.ts), for the page and the kernel's Worker alike).
+
+**Where they may lie.** Below `/orivon/app`, among the app's files: what the app has at such a path itself, a link
+included, is not seen while the program runs and stays as it is; a shipped file gets no second name (`link` is `EXDEV`), and a
+folder that holds one is not renamed (`EACCES`). Or below `/usr/`, for what is the program's own and no file of the project (its
+library, its data, `/usr/bin/<name>`): those are in the kernel's memory
+([`../wasix/kernel/vfs/made/brought.ts`](../wasix/kernel/vfs/made/brought.ts)), are never written to the person's computer, never
+show under `/orivon/app`, stand behind a file the app's own folder has at the same path, and are seen by that program
+and what it starts alone. They are root's files to the program, as those below `/orivon/app` are (0644, or 0755 where they run; `EACCES` for writing, moving, removing or renaming over one, `EEXIST` for making something at its name),
+and a folder they are in takes files of the program's own, which the app's folder then keeps ([`../wasix/README.md`](../wasix/README.md)). Every other place is refused at the call, and so are `..`, `.` and an
+empty segment, a path given twice, and a file inside another file: `/etc`, `/proc`, `/dev`, `/bin`, `/tmp` and the rest of
+`/orivon` are the kernel's or the app's to answer.
+
+**A file listed with its `size`** (and `mtime`, `executable`) is there for the program from the start, listed and `stat`ed
 with no request, and fetched when the program first opens or reads it (`../worker/later-files.ts`, in the kernel's
-Worker). It is checked whole by its SHA-256 before a byte is given; one with `pieces: { size, parts }` is served as parts,
-each a file of the site with a sum of its own, and a read fetches the parts it meets. A fetch asks the browser's cache first
-(`cache: 'force-cache'`), so a site that names its files by their sums is read once; a wrong or refused answer is asked of
-the server again, and a failure is `EIO`, one line on the console, and tried again at the next open. At most 64 MiB of
+Worker), in either place. It is checked whole by its SHA-256 before a byte is given; one with `pieces: { size, parts }` is served as parts,
+each a file of the site with a sum of its own, and a read fetches the parts it meets. Without `pieces` its `url` is one address.
+A failure is `EIO`, one line on the console, and tried again at the next open. At most 64 MiB of
 files no program has open are kept in memory.
 
-Small files can travel together. `inPage.packs` lists files of the site that carry others, each with a `path` of its own
+Small files of that kind can travel together. `inPage.packs` lists files of the site that carry others, each with a `path` of its own
 that the program never sees, `sha256`, `size`, and `url` or `pieces`; a file with `in: { pack, offset }` is the `size`
 bytes at `offset` of that pack. The pack is what is fetched and checked, once for all its files (in pieces, only the pieces
 a read meets), and it counts against the 64 MiB as one file. A read within one part is a view of the pack's bytes, not a
-copy. The file's own `sha256` only names it.
+copy. The file's own `sha256` only names it. An archive is there before the program runs and is held by the page for every start; a pack
+is fetched when one of its files is opened, by each kernel for itself.
+
+`gzip: true` on an entry of `files`, `packs` or `archives` says that what the site serves for it is a gzip copy, of the whole or of each
+piece, unpacked here; `size`, `offset` and every `sha256` are of what the copy holds. A host that compresses nothing it sends then sends less,
+and a site has less to keep. Name such a file with no `.gz` at its end: some hosts answer that as an encoding, which works too, and a site's build may take it for the copy of another file.
 
 `inPage.ahead`, a list, names the paths (`path#2` for a piece) of files or packs to fetch before they are
 asked for, six at once at low priority. A program started with `ORIVON_FILES_LOG=1` writes a line, `orivon-file-opened
-<path>`, for each file it first reads: that is where such a list comes from. The page reads the program once, and the first
+<path>`, for each file it first reads: that is where such a list comes from.
+
+The page reads the program once, and the first
 start's Worker compiles it and hands the result back for the next, so this thread neither compiles nor rewrites it. A start
 the boot made early (`BootConfig.early`) is taken by the first `spawn` that says the same hash, command, `argv0`, known
-arguments, `env`, `cwd`, pipes and files. A refused start is `'error'` (`ENOENT`, the reason after Node's words,
+arguments, `env`, `cwd`, pipes and files, and that has no archive, no `path`, no file with a `size` and one `url`. A refused start is `'error'` (`ENOENT`, the reason after Node's words,
 `orivonCode` where Orivon refused), then `'close'`; a forked child, a worker, `shell` and the synchronous calls refuse the
 option by name.
 
@@ -183,9 +215,59 @@ each fed over its port (`in-page-devices.ts`). At most 16.
 
 `inPage.ahead: true` is for a program started once with large files (a language runtime and its library). Where the page
 holds nothing of the program yet, the Worker is sent a `prepare`: it reads the program and the files itself, compiles the
-program as it comes, which lets the engine keep the compiled code of an earlier visit, checks each hash and hands none of
+program as it comes, which lets the engine keep the compiled code of an earlier visit (not of a program in parts), checks each hash and hands none of
 it to the page, so no copy is made and no time is spent reading before the Worker runs. A program that is no WASIX one is
 then refused in the Worker's words. With `inPage.gzip` the page reads the program all the same.
+
+### What the page hears of it
+
+Beside Node's events the child has four of its own, so that a page can show a server a program runs, or say why there is none,
+with no connection of its own and so no permission to make one. A program run by the app's child host tells of the last three too.
+
+| Event | Given | When |
+|---|---|---|
+| `loading` | `{ loaded }` | Bytes of the program, its files and archives have come, `loaded` in all since the start, as the site serves them and the program's own unpacked. None for what the page holds already, nor for files with a `size`, which the kernel fetches |
+| `listening` | `{ address, port, family, outside }` | A program of the family listens on a TCP port. Sockets that share one are told of once. `outside` is false where the site may not listen there and only the family reaches it |
+| `unlistening` | the same | The last of them no longer does: it closed, or its program ended. A program may take a port for a moment to see whether it is free, so what is to be shown is shown a little later |
+| `refused` | `{ syscall, address, port, code }` | `listen`, `connect` or `getaddrinfo` was refused: `EACCES`, the site was not given that permission, or `EADDRINUSE` of a `listen`, another program of the computer has the port. `address` is the name the program looked up, where it did. The program has its own error all the same |
+
+They come from the kernel's sockets ([`server-news.ts`](../wasix/kernel/sockets/server-news.ts)). A Unix socket and UDP are not told of.
+
+### The program behind a name
+
+`setProgram(name, { url, sha256, sums, files, packs, archives, path, env, ahead, gzip, gzipOnly })` ([`../programs.ts`](../programs.ts); a bundle of the esbuild plugin imports it from
+`orivon-node-shim/programs`, any other from `orivon-shim/node/programs`) says once for the page that `name` is a program the
+site serves. It is started with `inPage` by everything that names it:
+
+```js
+import { setProgram } from 'orivon-node-shim/programs'
+setProgram('node', {
+  url: ['/runtime/node.0', '/runtime/node.1'],
+  sha256: '<of the two together>',
+  archives: [{ url: '/runtime/project.pack', sha256: '<hex>', files: [{ path: '/orivon/app/index.js', offset: 0, size: 812 }] }],
+  env: { HOME: '/orivon/app' }
+})
+```
+
+- `spawn` and `execFile` by the name, by `path` (`/usr/bin/<name>` where not given) or behind `env`, a command of `exec`'s line,
+  and a script whose first line names it, whether the app's folder holds the script or the program's own files do (`npm` at `/usr/bin/npm`);
+- for `node` also each path `node` has here, `process.execPath`, which becomes its path, and `fork`, whose channel is Node's
+  own at `NODE_CHANNEL_FD`, JSON lines whatever `serialization` asks for.
+
+`startProgram(name, args, options)`, from the same module, is `spawn` for those names alone (`page-program.ts`): the same options
+but `shell` and `inPage`, the same child, and a name nobody has set throws. A page that imports it and not `child_process` is 1.8 MB of script and not 11.7, since
+neither the built-in shell nor the Worker for JavaScript is in it ([`launch-here.ts`](launch-here.ts), [`../worker/launch-wasix.ts`](../worker/launch-wasix.ts)).
+
+`prepareProgram(name)`, from the same module, has the program read, checked and compiled now, with the files a start waits for: a page that puts files in
+place before it starts the program does both at once. A start made meanwhile takes what is on its way and tells of it (`loading`). It rejects where something
+cannot be read, and the start that follows asks again.
+
+`env` is under the environment the caller gives. `sockets` and `devices` are refused: a port is given away once, so they belong to the
+`inPage` of one `spawn`. Another program under a name or a path that has one is refused, since the first may be
+running and starting itself by that path; the same bytes again take the new files. The synchronous calls refuse such a command by
+name, and `execSync` of a line, which another realm runs, knows no such name. The built-in shell reads the app's own folder and not
+what a program brings: a line that works on those files is run by a shell the program starts. A page that calls `setProgram` for
+nothing changes nothing, and a `worker_threads` thread is what it was.
 
 ## A handle sent with a message
 
@@ -203,7 +285,7 @@ found by registered symbols (`../net/passable.ts`): a child holds a copy of `net
 ## `node` as a program
 
 `spawn` of `process.execPath`, `node`, `node.exe` or `/usr/bin/env node` (`node-program.ts`) runs JavaScript in a forked
-child. A script the site serves, with no `-r`, `--import`, `-p` or `-c`, is forked as it is. Everything else (`-e`, `-p`,
+child, unless the page has set `node` to a program of its own ([above](#the-program-behind-a-name)). A script the site serves, with no `-r`, `--import`, `-p` or `-c`, is forked as it is. Everything else (`-e`, `-p`,
 stdin, a file of the site's folder) runs in `node-runner.js`, which `shimAssets()` lists as `orivon-node.js` and the site
 serves at its root or beside its page. The runner is plain JavaScript with no imports and reaches Node's modules through the
 child's `require`, so it works with whatever runtime the child host runs.
@@ -243,9 +325,14 @@ the descriptor `NODE_CHANNEL_FD` names. `options.shell` and `sh -c` run the prog
 (`/bin/sh`) where there is one, and the built-in shell where not. `tests/support/spawn-scenarios.mjs` records what Node on Linux
 does with each option and `tests/wasix-program.test.ts` holds this to it.
 
-`detached` starts a group that `process.kill(-pid)` reaches. A forked child that ends by itself or by `process.exit`
+`detached` starts a group that `process.kill(-pid)` reaches. **What a WASIX program leaves running goes on**, as on Linux, with
+no `setsid` asked for: `'exit'` comes when the program ends, and `'close'`, which `exec` and `spawnSync` wait for, when no program holds
+its streams any more. What is left is signalled by the child's group, `process.kill(-pid)`, `detached` or not; SIGKILL
+to that ends every one of them, those in groups of their own too, as the end of the app's last page does. A forked child that ends by itself or by `process.exit`
 with children still running leaves them running, unheard, and its Worker stays until the last has ended; a killed child
-takes its children with it, since terminating its Worker ends theirs.
+takes its children with it, since terminating its Worker ends theirs. The forked child's own `stdout` and `stderr` end with it where none it left writes into them ('inherit'),
+so its parent's 'close' does not wait for a daemon. A child that is not `detached` is of its starter's process group, so it may
+call `setsid`.
 
 ## Design notes
 
@@ -264,8 +351,9 @@ other flags have nothing to configure in a Worker.
 
 **`kill()` stops the Worker at once and emits `'exit'` a turn later**, as Node's arrives after the
 operating system reaps the child; code that calls `kill()` and then listens for `'exit'` sees it. A WASIX
-program's `SIGKILL` goes through its kernel instead, which ends every process of its family; the Worker is
-terminated if it has not answered within a second.
+program's `SIGKILL` goes through its kernel instead, which ends that program alone, as on Linux (the ones it started: `process.kill(-pid,
+'SIGKILL')`); the Worker is terminated if it has not answered within a second. The time limit and the `maxBuffer` of `exec` and `spawnSync` close the
+child's streams too, as Node's do, so what the command left holds nothing back.
 `kill(0)` answers whether the child still runs. A Worker the page cannot create (a CSP without
 `blob:` workers, no `window.orivon`) is a spawn failure: `'error'`, then `'close'`.
 
@@ -291,5 +379,6 @@ channel was open, as Node does.
 ## A script by its path
 
 `shebang.ts` reads the first line of a script started by its path, or found by name on a `PATH` folder of the app, and
-starts `node`, the shell or a utility with it, as the kernel would. No file mode is kept, so no executable bit is asked
-for. A script the site serves is found by its path only.
+starts `node`, the shell or a utility with it, as the kernel would, whether or not it has an executable bit. Of the other files
+in the app's folder, a text that has the bit is run by `/bin/sh`, as `execvp` does, and what cannot run fails with Linux's code: EACCES (no
+bit, a folder), ENOTDIR, ENAMETOOLONG (thrown at the call, as Node's), or ENOEXEC for a program, since those start from what the site serves. A script the site serves is found by its path only, one among the files of a program the page has set by its name too.

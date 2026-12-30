@@ -23,7 +23,7 @@ const LINES: readonly string[] = [
   'echo $(echo nested $(echo deep))', 'echo `echo back`', '(cd /; true); echo ok', '{ echo a; echo b; } | wc -l', '! true; echo $?', 'echo a; sleep 0.05; echo b',
   "printf '%s|' x y z; echo", 'seq 3 | head -n 2', "echo a:b:c | cut -d: -f2", "echo hello | sed 's/l/L/g'", "printf '1 2\\n3 4\\n' | awk '{ s += $2 } END { print s }'",
   'echo z > z; cp z z2; mv z2 z3; rm z; ls', 'mkdir -p a/b/c; find a -type d | sort', 'echo abc | md5sum', 'echo abc | base64', 'basename /x/y.txt .txt; dirname /x/y.txt',
-  "printf 'x\\ny\\n' | while read line; do echo \"<$line>\"; done", 'printf "%03d\\n" 7', 'echo -n no; echo -n newline', 'yes | head -3', 'echo a | tee copy; cat copy',
+  "printf 'x\\ny\\n' | while read line; do echo \"<$line>\"; done", 'printf "%03d\\n" 7', 'echo nosuch > bad.sh; sh bad.sh; sh ./bad.sh', "printf '\\303\\251 \\0101 é\\n'", "echo '\\0303\\0251 é'", "printf '\\303\\251' | wc -c", "x=$(printf '\\303\\251'); echo \"<$x>\"", 'echo -n no; echo -n newline', 'yes | head -3', 'echo a | tee copy; cat copy',
   "printf 'a\\nb\\n' | xargs echo", 'echo $#; set -- p q; echo $# $2', 'v="a b"; for w in $v; do echo $w; done; for w in "$v"; do echo $w; done', 'echo a#b # comment',
   'gzip -c /dev/null | gunzip | wc -c', 'echo hi | gzip | gunzip', 'echo tarred > t; tar -cf a.tar t; rm t; tar -xf a.tar; cat t', 'command -v ls >/dev/null && echo found',
   'command -v nosuch || echo absent', 'nosuch; echo $?', 'nosuch a b', 'echo x > /dev/null; echo $?', 'uname -s', 'echo "unclosed', 'echo )', 'if true; then',

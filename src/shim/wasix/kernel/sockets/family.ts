@@ -11,6 +11,7 @@ import { serveNames } from '../dns/server.js'
 import { fail } from './errnos.js'
 import { OutsidePorts } from './outside.js'
 import { patientNet } from './patient-net.js'
+import { type NetNews, NetTold } from './server-news.js'
 
 export type Protocol = 'tcp' | 'udp'
 
@@ -22,6 +23,8 @@ export interface Held {
   readonly reusePort: boolean
   /** An IPv6 socket that takes no IPv4: it holds no port against one. */
   readonly onlyV6?: boolean
+  /** Bound to `::` for both families where the site was given the loopback alone: it says `::1`, and 127.0.0.1 is its as well. */
+  readonly bothLoopbacks?: boolean
   /** A TCP socket with SO_REUSEADDR that is not listening, which another such may share its port with. */
   readonly shares?: () => boolean
 }
@@ -49,7 +52,10 @@ export class FamilyNet {
 
   readonly net: SocketNet | undefined
 
-  constructor (net: SocketNet | undefined, readonly budget: Budget = new Budget()) {
+  readonly told: NetTold
+
+  constructor (net: SocketNet | undefined, readonly budget: Budget = new Budget(), hears?: (news: NetNews) => void) {
+    this.told = new NetTold(hears)
     this.net = net === undefined ? undefined : patientNet(net)
   }
 
@@ -137,7 +143,7 @@ export class FamilyNet {
       const at = unmapped(target.local.address)
       const own = familyOf(at)
       if (own === family) return isUnspecified(at) || isUnspecified(address) || sameAddress(at, address)
-      return own === 6 && !target.onlyV6 && isUnspecified(at)
+      return own === 6 && !target.onlyV6 && (isUnspecified(at) || target.bothLoopbacks === true)
     }) as T[]
     const own = matches.filter((target) => target.fallback !== true)
     const first = own[0] ?? matches[0]
@@ -154,7 +160,7 @@ function overlaps (a: Held, b: Held): boolean {
   const [x, y] = [unmapped(a.local.address), unmapped(b.local.address)]
   if (x.tag === y.tag) return isUnspecified(x) || isUnspecified(y) || sameAddress(x, y)
   const six = familyOf(x) === 6 ? a : b
-  return isUnspecified(six.local.address) && six.onlyV6 !== true
+  return (isUnspecified(six.local.address) || six.bothLoopbacks === true) && six.onlyV6 !== true
 }
 
 const families = new WeakMap<Kernel, FamilyNet>()
@@ -162,7 +168,7 @@ const families = new WeakMap<Kernel, FamilyNet>()
 export function familyNet (kernel: Kernel): FamilyNet {
   let net = families.get(kernel)
   if (net === undefined) {
-    net = new FamilyNet(kernel.options.net, budgetOf(kernel))
+    net = new FamilyNet(kernel.options.net, budgetOf(kernel), kernel.options.netNews)
     serveNames(net)
     families.set(kernel, net)
   }

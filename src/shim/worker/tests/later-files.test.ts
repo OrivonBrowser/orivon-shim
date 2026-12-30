@@ -2,6 +2,7 @@
 // once and tried again, and the bytes of closed files dropped past what is kept.
 
 import { createHash } from 'node:crypto'
+import { gzipSync } from 'node:zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LaterFiles } from '../later-files.js'
 import type { LaterFile } from '../protocol.js'
@@ -45,6 +46,17 @@ describe('a file fetched as it is opened', () => {
     expect(await files.read(a, 998, 10)).toEqual(bytes(2, 998))
     expect(await files.read(a, 1000, 10)).toEqual(new Uint8Array())
     expect(asked).toEqual([{ url: 'a', cache: 'force-cache' }])
+  })
+
+  it('is what a gzip copy holds, its pieces too, and what a server has unpacked is taken as it is', async () => {
+    const files = new LaterFiles({ fetch: server })
+    const big = { ...file('big', bytes(100), 40), gzip: true as const }
+    for (const url of ['big.0', 'big.40']) site.set(url, gzipSync(site.get(url) as Uint8Array))
+    expect(await files.read(big, 35, 60)).toEqual(bytes(60, 35))
+    const broken = { ...file('cut', bytes(1000)), gzip: true as const }
+    site.set('cut', gzipSync(bytes(1000)).subarray(0, 30))
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await expect(files.read(broken, 0, 1)).rejects.toMatchObject({ code: 'unavailable' })
   })
 
   it('fetches only the pieces a read meets', async () => {

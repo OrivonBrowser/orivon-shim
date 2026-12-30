@@ -4,6 +4,7 @@
 import { fail } from './errno.js'
 import { type Place, placeOf } from './places.js'
 import { LIMITS } from '../limits.js'
+import { bytesOfText } from '../../../fs/name-bytes.js'
 
 /** Linux's own bound on the links one path may pass through, and on a path's length. */
 const MAX_FOLLOWED = 40
@@ -28,11 +29,16 @@ function partsOf (text: string): string[] {
   return text.split('/').filter((part) => part !== '' && part !== '.')
 }
 
+/** PATH_MAX counts bytes and the NUL after them. */
+export function tooLong (path: string): boolean {
+  return path.length >= MAX_PATH || (path.length * 4 >= MAX_PATH && bytesOfText(path).length >= MAX_PATH)
+}
+
 /** `base` is the absolute folder a relative `path` starts from. `linkAt` answers the target of the link at a place. */
 export function walk (base: string, path: string, followLast: boolean, linkAt: (place: Place, path: string) => string | undefined): Walked {
   if (path === '') fail('ENOENT')
   if (path.includes('\0')) fail('EINVAL')
-  if (path.length > MAX_PATH) fail('ENAMETOOLONG')
+  if (tooLong(path)) fail('ENAMETOOLONG')
   const lastPart = path.replace(/\/+$/, '').split('/').pop() as string
   const trailingSlash = path.endsWith('/') || lastPart === '.' || lastPart === '..'
   // `ours` marks the names the program wrote and the targets of their links: the folder a relative path starts from is

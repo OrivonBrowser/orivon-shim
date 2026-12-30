@@ -7,16 +7,21 @@
 // STRESS_MS sets how long it runs.
 
 import { fork } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync as NodeDatabaseSync } from 'node:sqlite'
 import { Worker } from 'node:worker_threads'
 import esbuild from 'esbuild'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createRealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { serveOrivon } from '../../worker/orivon-server.js'
+import type { RunningKernel } from '../../wasix/kernel/kernel.js'
+import { fakeLocks } from '../../wasix/tests/support/fake-locks.js'
+import { buildGuest } from '../../wasix/tests/support/guest-bundle.mjs'
+import { runProgram } from '../../wasix/tests/support/run-program.js'
+import { lockTiming } from '../lock-timing.js'
 import type { RealmData, RealmSays } from './support/realm-stress-entry.js'
 
 const DB = 'stress.sqlite3'
@@ -25,11 +30,16 @@ const DURATION = Number(process.env['STRESS_MS'] ?? 6000)
 const LATE_MS = 45_000
 /** A realm killed in another process holds what it held until its mark is this old. */
 const STALE_MS = 3000
+/** A WASIX program with SQLite of its own that writes the same pairs of rows (test/sqlite/README.md of the C library's tests says how it is built). */
+const PROGRAM = process.env['STRESS_PROGRAM']
+let guestSource = ''
 const require = createRequire(import.meta.url)
 let scratch: string
 let entry: string
 
 beforeAll(async () => {
+  Object.assign(lockTiming, { staleMs: STALE_MS })
+  if (PROGRAM !== undefined) guestSource = await buildGuest(esbuild)
   scratch = mkdtempSync(join(tmpdir(), 'orivon-sqlite-realms-'))
   const built = await esbuild.build({
     entryPoints: [join(import.meta.dirname, 'support', 'realm-stress-entry.ts')],
@@ -43,12 +53,18 @@ beforeAll(async () => {
   writeFileSync(entry, built.outputFiles[0]?.text ?? '')
   copyFileSync(join(import.meta.dirname, '..', '..', 'fs', 'sync-agent-worker.js'), join(scratch, 'sync-agent-worker.js'))
 })
+afterEach(() => { vi.unstubAllGlobals() })
 afterAll(() => { rmSync(scratch, { recursive: true, force: true }) })
 
 interface Running { readonly over: Promise<void>, kill: () => Promise<void> }
 
 // A page without its helper keeps no write-ahead log.
-describe.each([['page', 'a journal'], ['page with its helper', 'a journal'], ['page with its helper', 'a write-ahead log']] as const)('a %s, two threads and two children, with %s', (page, mode) => {
+describe.each([
+  ['page', 'a journal', 'child'], ['page on Windows', 'a journal', 'child'], ['page with its helper', 'a journal', 'child'], ['page with its helper', 'a write-ahead log', 'child'],
+  ...PROGRAM === undefined ? [] : [['page', 'a journal', 'program'], ['page on Windows', 'a journal', 'program'], ['page with its helper', 'a journal', 'program'], ['page with its helper', 'a write-ahead log', 'program']] as const
+] as const)('a %s, two threads and two children, with %s, the last a %s', (first, mode, fifth) => {
+  const windows = first === 'page on Windows'
+  const page = windows ? 'page' : first
   it(`write at once for ${String(DURATION)} ms, killed at random, and lose nothing`, async () => {
     const disk = await createRealDiskFs()
     const seed = new NodeDatabaseSync(join(disk.root, DB))
@@ -60,12 +76,38 @@ describe.each([['page', 'a journal'], ['page with its helper', 'a journal'], ['p
     let until = Date.now() + DURATION
     let count = 0
 
-    const start = (kind: RealmData['kind']): Running => {
+    // The programs' kernel runs in this thread.
+    if (windows) vi.stubGlobal('navigator', { platform: 'Win32' })
+    const locks = fakeLocks()
+    const program = (): Running => {
+      const name = `w${String(++count)}`
+      let kernel: RunningKernel | undefined
+      let text = ''
+      const over = runProgram(readFileSync(PROGRAM ?? ''), {
+        dir: disk.root, guestSource, locks: locks.manager, onStart: (started) => { kernel = started },
+        args: ['stress', `/${DB}`, mode === 'a write-ahead log' ? 'wal' : 'delete', String(Math.max(until - Date.now(), 0)), name, 'mix', '4000'],
+        stdout: (data) => {
+          text += new TextDecoder().decode(data)
+          const lines = text.split('\n')
+          text = lines.pop() ?? ''
+          for (const line of lines) {
+            if (line.startsWith('c ')) { committed.add(line.slice(2)); by['program'] = (by['program'] ?? 0) + 1 }
+            else if (line.startsWith('torn')) tally.torn.push(`program: ${line}`)
+            else if (line.startsWith('end ')) process.stderr.write(`${line}\n`)
+            else tally.errors.push(`program: ${line}`)
+          }
+        }
+      }).then((result) => { if (result.stderr !== '' && !result.stderr.includes('a copy here')) process.stderr.write(result.stderr) }, () => {})
+      return { over, kill: async () => { kernel?.close(); await over } }
+    }
+    const start = (kind: RealmData['kind'] | 'program'): Running => {
+      if (kind === 'program') return program()
       const data: RealmData = {
         kind, name: `${kind[0] ?? ''}${String(++count)}`, root: disk.root, path: DB, staleMs: STALE_MS,
         // Without the helper a page holds a database of 2 MiB at most, which a minute of the longer rows passes.
         row: page === 'page' ? 40 : 220,
         log: mode === 'a write-ahead log',
+        windows,
         wasmPath: require.resolve('@sqlite.org/sqlite-wasm/sqlite3.wasm'), ms: Math.max(until - Date.now(), 0)
       }
       let end = (): void => {}
@@ -92,7 +134,7 @@ describe.each([['page', 'a journal'], ['page with its helper', 'a journal'], ['p
       return { over, kill: async () => { await worker.terminate(); await server?.dispose(); port1.close() } }
     }
 
-    const kinds = [page, 'thread', 'thread', 'child', 'child'] as const
+    const kinds = (process.env['STRESS_KINDS']?.split(',') ?? [page, 'thread', 'thread', 'child', fifth]) as Array<RealmData['kind'] | 'program'>
     const realms = kinds.map(start)
     while (Date.now() < until - 1500) {
       await new Promise((resolve) => setTimeout(resolve, 500 + Math.random() * 1500))

@@ -97,6 +97,12 @@ function quoted (path: PathLike | undefined): string | undefined {
   }
 }
 
+/** What the browser threw, by the error an app reads in its place. */
+const thrownFirst = new WeakMap<object, unknown>()
+
+/** `error` as the browser threw it: a refusal that passes is told by the browser's own words (while-held.ts), which Node's say nothing of. */
+export const asThrown = (error: unknown): unknown => thrownFirst.get(error as object) ?? error
+
 /**
  * The error an app reads for a failed orivon.fs call. Without `call`, toNodeError's alone. With it, a broker error
  * whose code is an errno Node has a sentence for becomes Node's own error for that call, `name` Node's `Error`, and
@@ -105,6 +111,12 @@ function quoted (path: PathLike | undefined): string | undefined {
  * passes as toNodeError leaves it.
  */
 export function toFsError (error: unknown, call?: FsCall): NodeShapedError {
+  const worded = inNodesWords(error, call)
+  if (worded !== error) thrownFirst.set(worded, error)
+  return worded
+}
+
+function inNodesWords (error: unknown, call: FsCall | undefined): NodeShapedError {
   const mapped = toNodeError(error, call === undefined ? {} : { syscall: call.syscall })
   if (call === undefined || !isOrivonError(error)) return mapped
   const path = quoted(call.path)

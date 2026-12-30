@@ -98,6 +98,22 @@ export function begin (need: Need, spare = false): (() => void) | Promise<() => 
 }
 
 /**
+ * For an entry that another bundler loads with `import()` (bundler/vite.js): `load` is called once the helper can be asked
+ * and `also` has settled. Loading takes a turn even where nothing is waited for, so what fires meanwhile is heard late.
+ */
+export async function holdModule (load: () => Promise<unknown>, need: Need, spare = false, also?: () => Promise<unknown>): Promise<unknown> {
+  const wait = waiting(need, spare)
+  const start = watchLate()
+  await Promise.all([wait, also?.()])
+  const end = start()
+  try {
+    return await load()
+  } finally {
+    end()
+  }
+}
+
+/**
  * For a classic script, which cannot await: runs `run` now, or once the helper can be asked and `also` has settled.
  * The held program is left where a Worker's runtime awaits it (worker/runtime-thread.ts, runtime-fork.ts).
  */

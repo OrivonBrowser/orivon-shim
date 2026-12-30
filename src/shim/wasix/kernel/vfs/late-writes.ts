@@ -37,7 +37,7 @@ interface Run {
  */
 const KEEPS: ReadonlySet<string> = new Set([
   'fd_seek', 'fd_tell', 'fd_fdstat_get', 'fd_filestat_get', 'fd_fdflags_get', 'fd_prestat_get', 'fd_prestat_dir_name', 'clock_time_get', 'clock_res_get',
-  'random_get', 'epoll_wait', 'poll_oneoff', 'futex_wait', 'futex_wake', 'futex_wake_all', 'thread_id', 'thread_sleep', 'sched_yield', 'thread-spawn', 'thread_exit',
+  'random_get', 'epoll_wait', 'poll_oneoff', 'futex_wait', 'futex_wake', 'futex_wake_all', 'thread_id', 'thread_sleep', 'sched_yield', '$yield', '$clock', 'thread-spawn', 'thread_exit',
   'proc_id', 'proc_parent', 'environ_get', 'environ_sizes_get', 'args_get', 'args_sizes_get', 'getcwd', 'proc_signals_get', 'proc_signals_sizes_get', 'callback_signal'
 ])
 /** The same by Linux number: `fstat`, the signal mask, `uname`, resource use and limits, `sysinfo`, thread names, scheduling. */
@@ -49,6 +49,8 @@ export class LateWrites {
   #timer: ReturnType<typeof setTimeout> | undefined
   #runs = 0
   #bytes = 0
+  /** Hears when there is something that is not in the store yet, and when there is nothing any more. */
+  told: ((pending: boolean) => void) | undefined
 
   /** Whether anything written is not in the store yet. */
   get pending (): boolean { return this.#runs > 0 }
@@ -82,7 +84,7 @@ export class LateWrites {
     held.set(data)
     this.#run = { file, send, from: offset, data: held, length: data.length }
     begins()
-    this.#runs++
+    if (this.#runs++ === 0) this.told?.(true)
     this.#bytes += data.length
     this.#timer ??= setTimeout(() => { this.#timer = undefined; this.#dispatch() }, WAIT_MS)
     return true
@@ -101,7 +103,7 @@ export class LateWrites {
     if (this.#timer !== undefined) { clearTimeout(this.#timer); this.#timer = undefined }
     // One after the other: the browser may do two calls it was given at once in either order.
     this.#sent = this.#sent.then(async () => { await run.send(run.from, run.data.subarray(0, run.length)) }).catch(() => {}).then(() => {
-      this.#runs--
+      if (--this.#runs === 0) this.told?.(false)
       this.#bytes -= run.length
     })
   }

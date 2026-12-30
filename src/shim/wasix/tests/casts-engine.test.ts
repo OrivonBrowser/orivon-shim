@@ -8,9 +8,9 @@ afterEach(() => { vi.restoreAllMocks() })
 
 const section = (id: number, body: number[]): number[] => [id, body.length, ...body]
 
-/** One function of the table, `has` (one parameter, which it returns), called through a pointer as `wants` with -1. */
+/** One function of the table, `has` (one parameter, which it returns), called through a pointer as `wants` with -1, or with 0.1 for an f64. */
 function one (has: number, wants: number[], result: number): Uint8Array<ArrayBuffer> {
-  const given = wants.flatMap(() => [0x41, 0x7f])
+  const given = wants.flatMap((kind) => kind === F64 ? [0x44, 0x9a, 0x99, 0x99, 0x99, 0x99, 0x99, 0xb9, 0x3f] : [0x41, 0x7f])
   const code = (body: number[]): number[] => [body.length, ...body]
   return new Uint8Array([
     0, 97, 115, 109, 1, 0, 0, 0,
@@ -40,8 +40,16 @@ describe('casts', () => {
     expect((instance.exports['run'] as (a: number) => bigint)(0)).toBe(0xffffffffn)
   })
 
-  it('says a call whose numbers are converted', async () => {
+  it('says a call that takes an integer for a floating-point number', async () => {
     expect(await linesOf(one(F64, [I32], F64))).toBe(1)
+  })
+
+  it('gives a double to a parameter of type float as its low half, as Linux does, and says nothing', async () => {
+    const F32 = 0x7d
+    const bytes = one(F32, [F64], F32)
+    expect(await linesOf(bytes)).toBe(0)
+    const { instance } = await WebAssembly.instantiate(allowCallCasts(bytes) as Uint8Array<ArrayBuffer>)
+    expect(new Uint32Array(Float32Array.of((instance.exports['run'] as (a: number) => number)(0)).buffer)[0]).toBe(0x9999999a)
   })
 
   it('says nothing of a call whose number of arguments alone differs: Linux leaves them where they are not read', async () => {

@@ -1,13 +1,14 @@
 // The site's input and output as open files: stdin read from an `InputSource`, stdout and stderr written to a `Sink`
-// (site-output.ts), which is awaited so that a slow reader slows the program. They are a program's pipes: no
+// (site-output.ts), which holds a pipe's worth, so that a slow reader slows the program. They are a program's pipes: no
 // terminal, and a "named pipe" to libuv.
 
 import type { Filestat } from '../../wasi/memory.js'
 import type { Sink } from '../../wasi/stdio.js'
 import { msToNs } from '../../wasi/time.js'
+import { anonymousInode } from './anonymous.js'
 import { Changes } from './changes.js'
 import { E, fail } from './errno.js'
-import { SiteOutput } from './site-output.js'
+import { type Order, SiteOutput } from './site-output.js'
 import type { Call, InputSource, OpenFile, Readiness } from './types.js'
 
 /** preview1's fdflags. */
@@ -43,7 +44,7 @@ abstract class Stream extends Changes implements OpenFile {
   abstract write (call: Call, data: Uint8Array): Promise<number>
 
   async stat (): Promise<Filestat> {
-    return { ino: 0n, filetype: this.filetype, size: 0n, mtimNs: msToNs(Date.now()) }
+    return { ino: anonymousInode(this), filetype: this.filetype, size: 0n, mtimNs: msToNs(Date.now()) }
   }
 
   release (): void {}
@@ -85,16 +86,26 @@ export class InputStream extends Stream {
   }
 }
 
+const SIGPIPE = 13
+
 export class OutputStream extends Stream {
   readonly #out: SiteOutput
+  readonly #stop: () => void
 
-  constructor (sink: Sink) {
+  constructor (sink: Sink, order?: Order) {
     super(FDFLAG_APPEND, OUTPUT_RIGHTS)
-    this.#out = new SiteOutput(sink)
+    this.#out = new SiteOutput(sink, order)
+    this.#stop = this.#out.onChange(() => { this.changed() })
   }
 
   readiness (): Readiness {
-    return { ...NOTHING, readable: false, writable: true }
+    const { hasRoom, broken, outputEdge } = this.#out
+    return { ...NOTHING, readable: false, writable: hasRoom, hangup: broken, error: broken ? E.PIPE : 0, outputEdge }
+  }
+
+  /** The site closed its end: the next write is told so by SIGPIPE and EPIPE, as at any pipe nobody reads. */
+  breakOff (): void {
+    this.#out.breakOff()
   }
 
   async read (): Promise<Uint8Array> {
@@ -106,7 +117,12 @@ export class OutputStream extends Stream {
   }
 
   async writeFrom (call: Call, length: number, slice: (from: number, to: number) => Uint8Array): Promise<number> {
-    return await this.#out.write(call, length, slice)
+    try {
+      return await this.#out.write(call, length, slice, undefined, (this.flags & FDFLAG_NONBLOCK) !== 0)
+    } catch (error) {
+      if ((error as { errno?: number }).errno === E.PIPE) call.kernel.sendSignal(call.process, SIGPIPE, call.thread)
+      throw error
+    }
   }
 
   async post (data: Uint8Array): Promise<void> {
@@ -115,5 +131,11 @@ export class OutputStream extends Stream {
 
   flush (): void {
     this.#out.flush()
+  }
+
+  /** What it holds leaves before anyone is told that the stream is over. */
+  override release (): void {
+    this.#out.flush()
+    this.#stop()
   }
 }

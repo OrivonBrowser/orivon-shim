@@ -297,6 +297,7 @@ export async function fileRegion (mappings: Mappings, node: Mappable, file: Posi
   let region = node.mapped as FileRegion | undefined
   if (region === undefined) {
     region = new FileRegion(mappings, node)
+    node.copy?.giveUp()
     node.mapped = region
     region.load(file, end)
   }

@@ -1,6 +1,7 @@
 // The signal calls of Linux the C library makes: what a thread blocks, what waits queued, sending with information,
 // and waiting for a signal. A `sigset_t` is 64 bits, signal 1 the lowest; a `siginfo_t` is as the headers lay it out.
 
+import { timersOf } from '../posix-timers.js'
 import { unsigned } from '../../../wasi/memory.js'
 import { E, fail } from '../errno.js'
 import { absent } from '../jobs/groups.js'
@@ -25,8 +26,10 @@ export function writeInfo (call: Call, at: number, info: SignalInfo): void {
   call.memory.bytes(at, SIGINFO_BYTES).fill(0)
   call.memory.u32(at + INFO.SIGNO, info.signal)
   call.memory.u32(at + INFO.CODE, info.code >>> 0)
-  call.memory.u32(at + INFO.PID, info.timer ?? info.pid ?? 0)
-  call.memory.u32(at + INFO.UID, info.overrun ?? info.uid ?? 0)
+  call.memory.u32(at + INFO.PID, info.timer ?? info.band ?? info.pid ?? 0)
+  // A blocked timer signal gathers overruns while it waits, so the count is read as it is taken.
+  const overrun = info.timer === undefined ? info.overrun : timersOf(call.kernel, call.process).posix.get(info.timer)?.overrun ?? info.overrun
+  call.memory.u32(at + INFO.UID, overrun ?? info.fd ?? info.uid ?? 0)
   call.memory.u32(at + INFO.VALUE, (info.value ?? 0) >>> 0)
 }
 
@@ -60,6 +63,7 @@ function mask (call: Call, how: bigint, set: bigint, old: bigint): number {
   const before = callerSignals(thread).blocked
   if (old !== 0n) call.memory.u64(pointer(old), before)
   if (set === 0n) return 0
+  processSignals(thread.borrowed ?? thread.process).saysMasks = true
   const given = call.memory.readU64(pointer(set))
   const change = number(how)
   if (change !== SIG_BLOCK && change !== SIG_UNBLOCK && change !== SIG_SETMASK) return -E.INVAL

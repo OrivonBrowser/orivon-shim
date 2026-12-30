@@ -2,6 +2,7 @@
 // the family's own, whose connect waits for room as a real one waits out a full backlog.
 
 import type { TcpSocket } from '../../../../contracts/handles.js'
+import { LinkEnd } from './link.js'
 import { resetConnection } from '../browser-members.js'
 import { E } from './errnos.js'
 import { PathError } from '../../../wasi/fds.js'
@@ -9,14 +10,17 @@ import { PathError } from '../../../wasi/fds.js'
 /** The most a program may queue, whatever it asks for. */
 const MOST_BACKLOG = 1024
 
+/** What waits to be accepted: a connection from outside, or the end of one from a program of the family. */
+export type Incoming = TcpSocket | LinkEnd
+
 interface Waiting {
-  readonly handle: TcpSocket
+  readonly handle: Incoming
   readonly queued: () => void
   readonly refused: (error: Error) => void
 }
 
 export class AcceptQueue {
-  readonly #queue: TcpSocket[] = []
+  readonly #queue: Incoming[] = []
   readonly #waiting: Waiting[] = []
   #backlog = 1
   #closed = false
@@ -37,7 +41,7 @@ export class AcceptQueue {
   get full (): boolean { return this.#queue.length > this.#backlog }
 
   /** A connection from a program of the family; settles once it is queued, and fails once the listener is gone. */
-  async offer (handle: TcpSocket, signal: AbortSignal): Promise<void> {
+  async offer (handle: Incoming, signal: AbortSignal): Promise<void> {
     if (this.#closed || signal.aborted) throw new PathError(E.CONNREFUSED as number)
     if (!this.full) { this.push(handle); return }
     // A connect given up leaves the line at once, so a program cannot grow it by connecting and closing.
@@ -53,7 +57,7 @@ export class AcceptQueue {
     })
   }
 
-  push (handle: TcpSocket): void {
+  push (handle: Incoming): void {
     this.#queue.push(handle)
     this.onChange()
   }
@@ -63,7 +67,7 @@ export class AcceptQueue {
     this.onChange()
   }
 
-  take (): TcpSocket | undefined {
+  take (): Incoming | undefined {
     const next = this.#queue.shift()
     if (next !== undefined) this.#refill()
     return next
@@ -80,11 +84,11 @@ export class AcceptQueue {
   }
 
   /** Resets every connection not yet accepted, which it answers, and refuses those still waiting. */
-  close (): readonly TcpSocket[] {
+  close (): readonly Incoming[] {
     this.#closed = true
     const reset = this.#queue.splice(0)
     for (const handle of reset) {
-      const sent = resetConnection(handle)
+      const sent = handle instanceof LinkEnd ? handle.reset() : resetConnection(handle)
       const close = (): void => { handle.close().catch(() => {}) }
       if (sent === undefined) close()
       else void sent.then(close)

@@ -9,7 +9,7 @@ interface Files {
   rename: (from: string, to: string) => Promise<void>
 }
 
-const denied = (): Error => Object.assign(new Error('the filesystem operation failed'), { code: 'denied', platformCode: 'EPERM' })
+const denied = (): Error => Object.assign(new Error('the filesystem operation failed'), { code: 'denied' })
 
 interface SyncFiles {
   open?: (path: string, flags: string) => SyncFileHandle
@@ -30,7 +30,7 @@ export function windowsRules (files: Files, twin?: SyncFiles): { heldOpen: () =>
     })
   }
   const allow = (from: string, to: string): void => {
-    for (const { path } of held) if (path === to || path.startsWith(`${from}/`)) throw denied()
+    for (const { path } of held) if ((path === to && from !== to) || path.startsWith(`${from}/`)) throw denied()
   }
   const follow = (from: string, to: string): void => { for (const at of held) if (at.path === from) at.path = to }
   files.rename = async (from, to) => {

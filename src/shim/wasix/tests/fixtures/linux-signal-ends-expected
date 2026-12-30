@@ -1,0 +1,8 @@
+other-blocks: signal 1
+all-block: exit 9
+thread-blocks: exit 9
+thread-self: signal 1
+sigwait took 1
+sigwait: exit 9
+again: signal 15
+again-kill: signal 15

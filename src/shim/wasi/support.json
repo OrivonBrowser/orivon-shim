@@ -21,23 +21,23 @@
       "rows": [
         {
           "level": "full",
-          "members": ["fd_read", "fd_pread", "fd_write", "fd_pwrite", "fd_seek", "fd_tell", "fd_close", "fd_sync", "fd_datasync", "fd_filestat_set_size", "fd_fdstat_get", "fd_prestat_get", "fd_prestat_dir_name", "path_create_directory", "path_rename", "path_unlink_file", "path_open", "fd_fdstat_set_flags", "fd_allocate", "fd_advise", "path_open2"],
+          "members": ["fd_read", "fd_pread", "fd_write", "fd_pwrite", "fd_seek", "fd_tell", "fd_close", "fd_sync", "fd_datasync", "fd_filestat_set_size", "fd_fdstat_get", "fd_prestat_get", "fd_prestat_dir_name", "path_create_directory", "path_rename", "path_unlink_file", "fd_fdstat_set_flags", "fd_allocate", "fd_advise", "path_open2", "fd_filestat_set_times", "path_filestat_set_times"],
           "note": "",
           "report": "",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["fd_filestat_get", "path_filestat_get"],
-          "note": "The access and change times equal the modification time until the program sets them, and the device is always 0.",
-          "report": "access and change times follow the modification time",
+          "members": ["path_open"],
+          "note": "Opening a folder with its own write rights answers `EISDIR`, where Wasmer opens it.",
+          "report": "a folder asked for with write rights is EISDIR",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["fd_filestat_set_times", "path_filestat_set_times"],
-          "note": "The times are kept by the site's code while it runs. A later visit sees when the file was last written.",
-          "report": "times set by a program last while the site runs",
+          "members": ["fd_filestat_get", "path_filestat_get"],
+          "note": "Reading a file does not move its access time, and the device number of the site's files is 1.",
+          "report": "reading does not move the access time",
           "absent": false
         },
         {
@@ -104,8 +104,8 @@
         {
           "level": "different",
           "members": ["clock_time_get", "clock_res_get"],
-          "note": "Wall and monotonic clocks are exact to the microsecond. The two processor-time clocks count how long the program or the thread has run, waiting included: a page cannot read the processor time of a thread.",
-          "report": "processor-time clocks count elapsed time",
+          "note": "Wall and monotonic clocks are exact to the microsecond. The two processor-time clocks count the time a thread is not blocked: a page cannot read a processor time.",
+          "report": "processor-time clocks count time not blocked",
           "absent": false
         }
       ]
@@ -124,7 +124,7 @@
         {
           "level": "different",
           "members": ["poll_oneoff"],
-          "note": "A sleep goes on after a signal's handler has run, as under Wasmer: the C library has no way to report that it was cut short.",
+          "note": "A sleep goes on after a signal's handler has run, as under Wasmer. Orivon's C library ends it early, as Linux does.",
           "report": "a sleep goes on after a signal handler",
           "absent": false
         }
@@ -144,8 +144,8 @@
         {
           "level": "different",
           "members": ["sock_pair"],
-          "note": "Each direction holds 64 KiB, as on Linux. Under Wasmer a pipe holds any amount, so a program that writes more with nobody reading waits here. All the pipes and sockets of a program and those it starts share 64 MiB.",
-          "report": "holds 64 KiB, as on Linux",
+          "note": "Each direction holds 256 KiB, close to a Unix socket on Linux. Under Wasmer a pair holds any amount, so a program that writes more with nobody reading waits here. All the pipes and sockets of a program and those it starts share 64 MiB.",
+          "report": "holds 256 KiB, close to Linux",
           "absent": false
         },
         {
@@ -288,7 +288,7 @@
         {
           "level": "different",
           "members": ["thread_sleep"],
-          "note": "A sleep goes on after a signal's handler has run, as under Wasmer: the C library has no way to report that it was cut short.",
+          "note": "A sleep goes on after a signal's handler has run, as under Wasmer. Orivon's C library ends it early, as Linux does.",
           "report": "a sleep goes on after a signal handler",
           "absent": false
         },
@@ -302,7 +302,7 @@
         {
           "level": "different",
           "members": ["thread-spawn", "thread_spawn_v2"],
-          "note": "One program and those it starts may have 512 threads at once. Past that `pthread_create` answers `EAGAIN`.",
+          "note": "One program and those it starts may have 512 threads at once, all programs of a tab some 350 on a computer of 16 GB. Past that `pthread_create` answers `EAGAIN`.",
           "report": "at most 512 threads at once",
           "absent": false
         }
@@ -368,7 +368,7 @@
         {
           "level": "full",
           "members": ["port_bridge", "port_unbridge", "port_dhcp_acquire", "port_mac", "port_addr_add", "port_addr_remove", "port_addr_clear", "port_addr_list", "port_gateway_set", "port_route_add", "port_route_remove", "port_route_clear", "port_route_list"],
-          "note": "",
+          "note": "Answer `ENOTSUP`, as under Wasmer on an ordinary network; `port_addr_list` lists the addresses.",
           "report": "",
           "absent": false
         }

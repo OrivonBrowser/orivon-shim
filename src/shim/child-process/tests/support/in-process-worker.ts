@@ -17,6 +17,12 @@ import { runSpawn } from '../../../worker/runtime-spawn.js'
 export const forkModules = new Map<string, (scope: ForkScope) => void | Promise<void>>()
 export const threadModules = new Map<string, (scope: ForkScope) => void | Promise<void>>()
 
+/** Runs the module a test registered as `url`; one it did not register does nothing. */
+async function runKnown (modules: ReadonlyMap<string, (scope: ForkScope) => void | Promise<void>>, url: string, scope: ForkScope): Promise<void> {
+  const run = modules.has(url) ? modules.get(url) : undefined
+  if (typeof run === 'function') await run(scope)
+}
+
 export const workers: InProcessWorker[] = []
 
 /**
@@ -37,6 +43,9 @@ async function loadThreadBuiltins (scope: ForkScope): Promise<Record<string, unk
   return { worker_threads: workerThreads.default, child_process: childProcess.default, wasi: wasi.default }
 }
 
+/** Set by a test that has a forked child's timers be Node's, which hold it while they are pending (worker/liveness.ts): they are its scope's. */
+export const childTimers = { on: false }
+
 /** Set to make the next Worker fail to construct, as a page whose CSP refuses one does; or the
  * next real `postMessage` to it throw, as a non-cloneable value would from `launchChild()`'s own
  * post to a real Worker (a case this fake, message-by-reference harness otherwise never hits). */
@@ -52,7 +61,7 @@ export class InProcessWorker {
 
   constructor () {
     const target = new EventTarget()
-    this.#scope = Object.assign(target, { close: () => { this.terminated = true } }) as unknown as ForkScope
+    this.#scope = Object.assign(target, { close: () => { this.terminated = true }, ...(childTimers.on ? { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout } : {}) }) as unknown as ForkScope
     workers.push(this)
   }
 
@@ -64,11 +73,11 @@ export class InProcessWorker {
     queueMicrotask(() => {
       if (this.terminated) return
       if (message.type === 'spawn') void runSpawn(message, this.#parent(), jspiWebAssembly, async (glue) => instantiateFrom(await (await fetch(glue)).text(), jspiWebAssembly))
-      else if (message.type === 'fork') void runFork(message, this.#parent(), this.#scope, async (url) => { await forkModules.get(url)?.(this.#scope) })
+      else if (message.type === 'fork') void runFork(message, this.#parent(), this.#scope, async (url) => { await runKnown(forkModules, url, this.#scope) })
       else if (message.type === 'thread') {
         // A thread started with `eval: true` runs its string as a script of its own global, so its scope is a real realm: `this`, `var` and `eval` mean what they do in a Worker.
         if (message.evalSource !== undefined) Object.assign(createContext(this.#scope), { eval: runInContext('eval', this.#scope) })
-        void runThread(message, this.#parent(), this.#scope, async (url) => { await threadModules.get(url)?.(this.#scope) }, threadBuiltins.on ? async () => await loadThreadBuiltins(this.#scope) : undefined)
+        void runThread(message, this.#parent(), this.#scope, async (url) => { await runKnown(threadModules, url, this.#scope) }, threadBuiltins.on ? async () => await loadThreadBuiltins(this.#scope) : undefined)
       } else for (const handler of this.#handlers) handler(message)
     })
   }

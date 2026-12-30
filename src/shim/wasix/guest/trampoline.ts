@@ -82,6 +82,56 @@ export function makeCaller (link: Link, type: Signature): (slot: number, values:
   return instantiate(link, bytes, { table: link.table, memory: link.memory }).call as (slot: number, values: number, results: number) => void
 }
 
+/** The arguments of `call_dynamic`. */
+export type CallArguments = [slot: number, values: number, valuesLength: number, results: number, resultsLength: number, strict: number]
+
+/** What `callThrough` runs before and after the call, and what the first of them leaves for it. */
+export interface CallParts {
+  /** The number in `callers` of what makes the call, or -1 less the errno of one that is not made. */
+  readonly prepare: Function
+  /** `(caller, resultsAt, results, resultsLength, strict, before)`: the errno, once the call has returned. */
+  readonly finish: Function
+  readonly callers: WebAssembly.Table
+  readonly valuesAt: WebAssembly.Global
+  readonly resultsAt: WebAssembly.Global
+  readonly before: WebAssembly.Global
+}
+
+/**
+ * `call_dynamic` as a function of WebAssembly: no JavaScript stands on the stack while the callee runs, so it may switch contexts or call
+ * on as deep as any other, and the call needs no stack of the engine's own, of which a page has only so many to give.
+ */
+export function callThrough (wasm: typeof WebAssembly, parts: CallParts): Function {
+  throughModule ??= new wasm.Module(throughBytes() as unknown as ArrayBuffer)
+  return new wasm.Instance(throughModule, { env: parts as unknown as WebAssembly.ModuleImports }).exports.call as Function
+}
+
+let throughModule: WebAssembly.Module | undefined
+
+function throughBytes (): Uint8Array {
+  const [caller, valuesAt, resultsAt, before] = [6, 7, 8, 9]
+  const six = Array<'i32'>(6).fill('i32')
+  const get = (...indices: number[]): number[] => indices.flatMap((index) => [Op.LOCAL_GET, index])
+  const code = [
+    ...get(0, 1, 2, 3, 4, 5), Op.CALL, 0, Op.LOCAL_TEE, caller, Op.I32_CONST, 0, Op.I32_LT_S,
+    Op.IF, Op.VOID, Op.I32_CONST, ...signedLeb(-1), ...get(caller), Op.I32_SUB, Op.RETURN, Op.END,
+    // Read before anything else runs: the callee may make such a call too.
+    Op.GLOBAL_GET, 0, Op.LOCAL_SET, valuesAt, Op.GLOBAL_GET, 1, Op.LOCAL_SET, resultsAt, Op.GLOBAL_GET, 2, Op.LOCAL_SET, before,
+    ...get(0, valuesAt, resultsAt, caller), Op.CALL_INDIRECT, 1, 0,
+    ...get(caller, resultsAt, 3, 4, 5, before), Op.CALL, 1
+  ]
+  return writeModule({
+    types: [functionType(six, ['i32']), functionType(['i32', 'i32', 'i32'], [])],
+    imports: [
+      imports.function('env', 'prepare', 0), imports.function('env', 'finish', 0), imports.table('env', 'callers'),
+      imports.global('env', 'valuesAt', 'i32', true), imports.global('env', 'resultsAt', 'i32', true), imports.global('env', 'before', 'i32', true)
+    ],
+    body: { type: 0, locals: ['i32', 'i32', 'i32', 'i32'], code },
+    exportName: 'call',
+    importedFunctions: 2
+  })
+}
+
 export interface Closure {
   /** The table slot of `void backing(uint8_t *values, uint8_t *results, void *environment)`. */
   readonly backing: number
@@ -159,11 +209,18 @@ export function guardedImport (wasm: typeof WebAssembly, parameters: readonly Sc
   return new wasm.Instance(new wasm.Module(bytes as unknown as ArrayBuffer), { env }).exports.call as Function
 }
 
+const lateModules = new Map<string, WebAssembly.Module>()
+
 /**
  * A function of `type` that calls what `cell`, a table of one, holds, and calls `late` to fill it while it is empty. Once
  * filled, no JavaScript frame stands in the call, so what it calls may switch contexts.
  */
 export function lateBound (wasm: typeof WebAssembly, type: Signature, cell: WebAssembly.Table, late: () => void): Function {
+  const env = { cell, late } as unknown as WebAssembly.ModuleImports
+  const key = signatureKey(type)
+  // A C++ library has thousands of these, of some dozens of types.
+  const made = lateModules.get(key)
+  if (made !== undefined) return new wasm.Instance(made, { env }).exports.call as Function
   const code = [Op.I32_CONST, 0, Op.TABLE_GET, 0, Op.REF_IS_NULL, Op.IF, Op.VOID, Op.CALL, 0, Op.END,
     ...type.parameters.flatMap((_, index) => [Op.LOCAL_GET, ...unsignedLeb(index)]), Op.I32_CONST, 0, Op.CALL_INDIRECT, 0, 0]
   const bytes = writeModule({
@@ -173,6 +230,7 @@ export function lateBound (wasm: typeof WebAssembly, type: Signature, cell: WebA
     exportName: 'call',
     importedFunctions: 1
   })
-  const env = { cell, late } as unknown as WebAssembly.ModuleImports
-  return new wasm.Instance(new wasm.Module(bytes as unknown as ArrayBuffer), { env }).exports.call as Function
+  const module = new wasm.Module(bytes as unknown as ArrayBuffer)
+  lateModules.set(key, module)
+  return new wasm.Instance(module, { env }).exports.call as Function
 }

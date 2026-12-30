@@ -146,7 +146,7 @@ dup to 3099: 0
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.stubGlobal('navigator', { deviceMemory: 0.5, hardwareConcurrency: 4 })
     try {
-      expect([threadCeiling(), threadCeiling(2), threadCeiling(8), threadCeiling(32)]).toEqual([64, 227, 800, 800])
+      expect([threadCeiling(), threadCeiling(2), threadCeiling(8), threadCeiling(32)]).toEqual([64, 227, 361, 800])
       const got = await run('many', { resources: { programs: 64, threads: 2000, sharedMemoryBytes: 1 << 26, declarable: true } })
       expect(got.stdout).toBe('threads made 63 then EAGAIN\n')
       expect(warn.mock.calls.flat().join('\n')).toContain('a tab with more of them can crash')

@@ -3,13 +3,15 @@
 
 import type { DnsRecord } from '../../kernel/browser-members.js'
 
-const TYPE = { A: 1, NS: 2, SOA: 6, PTR: 12, MX: 15, TXT: 16, AAAA: 28, SRV: 33, NAPTR: 35, CAA: 257 } as const
+export const TYPE = { A: 1, NS: 2, CNAME: 5, SOA: 6, PTR: 12, MX: 15, TXT: 16, AAAA: 28, SRV: 33, NAPTR: 35, CAA: 257 } as const
 
-const word = (value: number): number[] => [value >> 8, value & 0xff]
-const long = (value: number): number[] => [...word(value >>> 16), ...word(value & 0xffff)]
-const text = (value: string): number[] => [...new TextEncoder().encode(value)]
-const counted = (value: string): number[] => [value.length, ...text(value)]
-const name = (value: string): number[] => [...value.split('.').filter((l) => l !== '').flatMap(counted), 0]
+// What a record's data is made of on the wire.
+
+export const word = (value: number): number[] => [value >> 8, value & 0xff]
+export const long = (value: number): number[] => [...word(value >>> 16), ...word(value & 0xffff)]
+export const text = (value: string): number[] => [...new TextEncoder().encode(value)]
+export const counted = (value: string): number[] => [value.length, ...text(value)]
+export const name = (value: string): number[] => [...value.split('.').filter((l) => l !== '').flatMap(counted), 0]
 
 const RECORDS: Readonly<Record<string, Readonly<Record<number, number[][]>>>> = {
   'records.test': {

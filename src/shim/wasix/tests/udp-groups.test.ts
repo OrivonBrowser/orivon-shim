@@ -1,7 +1,7 @@
 // What the sockets of a family ask of the one socket outside for groups and broadcasts: each group joined once
 // however many hold it, left with the last, and what goes to many sent once and heard inside by every member.
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Datagram, SendRefusal } from '../../../contracts/handles.js'
 import type { SocketNet, IpAddress } from '../../wasi-p2/addresses.js'
 import { E } from '../kernel/errno.js'
@@ -68,6 +68,27 @@ describe('a multicast group', () => {
     expect(asked.filter((a) => a.startsWith('join') || a.startsWith('leave'))).toEqual(['join 239.1.2.3'])
     await second.membership({ what: 'leave', group: GROUP })
     expect(asked.at(-1)).toBe('leave 239.1.2.3')
+  })
+
+  it('is joined once outside by sockets that join at the same time, and again after a leave under way', async () => {
+    const { net, asked } = fake()
+    const held = new Set<string>()
+    const { udpBind } = net
+    // As a computer answers: a socket that holds the group already may not join it again.
+    const strict = async (options: Parameters<typeof udpBind>[0]): Promise<unknown> => {
+      const handle = await udpBind(options) as unknown as { joinGroup: (group: string) => Promise<void>, leaveGroup: (group: string) => Promise<void> }
+      return {
+        ...handle,
+        joinGroup: async (group: string) => { await turn(); if (held.has(group)) throw Object.assign(new Error('in use'), { code: 'unavailable' }); held.add(group); await handle.joinGroup(group) },
+        leaveGroup: async (group: string) => { await turn(); held.delete(group); await handle.leaveGroup(group) }
+      }
+    }
+    const family = new FamilyNet({ ...net, udpBind: strict } as unknown as SocketNet)
+    const [first, second, third] = [await bound(family), await bound(family), await bound(family)]
+    await Promise.all([first, second, third].map(async (socket) => { await socket.membership({ what: 'join', group: GROUP }) }))
+    await Promise.all([first, second].map(async (socket) => { await socket.membership({ what: 'leave', group: GROUP }) }))
+    await Promise.all([third.membership({ what: 'leave', group: GROUP }), first.membership({ what: 'join', group: GROUP })])
+    expect(asked.filter((a) => a.startsWith('join') || a.startsWith('leave'))).toEqual(['join 239.1.2.3', 'leave 239.1.2.3', 'join 239.1.2.3'])
   })
 
   it('asks for a port others may share, and hands what arrives to each socket that joined', async () => {
@@ -143,10 +164,10 @@ describe('a multicast group', () => {
   })
 
   it.each([
-    ['limit', 0, undefined],
-    ['unreachable', E.HOSTUNREACH, undefined],
-    ['denied', E.ACCES, E.ACCES]
-  ])('refused one datagram for %s, takes the next unless the site may not send there', async (code, waiting, next) => {
+    ['limit', undefined],
+    ['unreachable', E.NETUNREACH],
+    ['denied', E.ACCES]
+  ])('refused one datagram for %s, a bound socket says so of the next one there and of nothing else', async (code, next) => {
     const { net, sent, refuse } = fake()
     const socket = await bound(new FamilyNet(net))
     const errno = async (): Promise<number | undefined> => {
@@ -157,10 +178,28 @@ describe('a multicast group', () => {
     await turn()
     refuse(code)
     await turn()
-    expect(socket.readiness().error).toBe(waiting)
+    expect(socket.readiness().error).toBe(0)
     expect(await errno()).toBe(next)
     await turn()
     expect(sent).toHaveLength(next === undefined ? 2 : 1)
+  })
+
+  it('sends again to a destination that was refused a while ago, which the person may have allowed since', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const { net, sent, refuse } = fake()
+      const socket = await bound(new FamilyNet(net))
+      const send = async (): Promise<void> => { await socket.send(call, new Uint8Array(1), { to: { address: GROUP, port: 5353 } }) }
+      await send()
+      await turn()
+      refuse('denied')
+      await turn()
+      await expect(send()).rejects.toMatchObject({ errno: E.ACCES })
+      vi.setSystemTime(Date.now() + 1000)
+      await send()
+      await turn()
+      expect(sent).toHaveLength(2)
+    } finally { vi.useRealTimers() }
   })
 
   it('goes out as before in a browser that chooses no card', async () => {
@@ -180,6 +219,32 @@ describe('a multicast group', () => {
     sender.options.sizes.set(Option.MULTICAST_TTL_V4, 0n)
     await sender.send(call, Uint8Array.of(1), { to: { address: GROUP, port: 5353 } })
     expect(sent).toEqual([])
+  })
+
+  it('is heard by the card it was sent by, once a socket joined it there', async () => {
+    const family = new FamilyNet({ ...fake().net, localAddresses: async () => [{ address: '10.0.0.5', family: 'IPv4' }] } as unknown as SocketNet)
+    const [onLoopback, onDefault, none, joinedAlone] = [await bound(family), await bound(family), await bound(family), await bound(family)]
+    joinedAlone.options.kept.set('0:49', 0)
+    const sender = new UdpSocket(family, 4)
+    const [byDefault, byLoopback] = [new Uint8Array(4), new Uint8Array([127, 0, 0, 1])]
+    const heardOf = async (card: Uint8Array): Promise<boolean[]> => {
+      sender.options.kept.set('0:32', card)
+      await sender.send(call, Uint8Array.of(1), { to: { address: GROUP, port: 5353 } })
+      return await Promise.all([onLoopback, onDefault, none, joinedAlone].map(async (socket) => {
+        const heard = socket.readiness().readable
+        if (heard) await socket.recv(call, 10, {})
+        return heard
+      }))
+    }
+    // What the same sockets hear on Linux.
+    await onLoopback.membership({ what: 'join', group: GROUP, on: ip(127, 0, 0, 1) })
+    expect(await heardOf(byDefault)).toEqual([false, false, false, false])
+    expect(await heardOf(byLoopback)).toEqual([true, true, true, false])
+    await onDefault.membership({ what: 'join', group: GROUP })
+    expect(await heardOf(byDefault)).toEqual([true, true, true, false])
+    await joinedAlone.membership({ what: 'join', group: GROUP, on: ip(127, 0, 0, 1) })
+    expect(await heardOf(byDefault)).toEqual([true, true, true, false])
+    expect(await heardOf(byLoopback)).toEqual([true, true, true, true])
   })
 
   it('needs no grant on the loopback card', async () => {

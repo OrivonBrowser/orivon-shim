@@ -5,16 +5,22 @@ import { resolve } from 'path/posix'
 import { PathError } from '../../../wasi/fds.js'
 import { type GuestMemory, unsigned } from '../../../wasi/memory.js'
 import { filesCalls } from '../calls/files.js'
-import type { Call, DescriptorTable } from '../types.js'
+import { TAKES_TERMINAL } from '../calls/files-path.js'
+import { takeOpened } from '../jobs/tty.js'
+import { TtyFile } from '../pty/tty-file.js'
+import { Right } from '../vfs/positioned.js'
+import type { Call, DescriptorTable, Kernel, Process } from '../types.js'
 import { answered, scratch } from './as-child.js'
 import { E } from '../errno.js'
 import { pathText } from './arguments.js'
+import { willCreate } from '../meta/create.js'
 import { SIGNAL_MOST } from '../signals.js'
 
 const OP = { CLOSE: 0, DUP2: 1, OPEN: 2, CHDIR: 3, FCHDIR: 4 } as const
 const OP_SIZE = 56
 const MAX_ACTIONS = 4096
 const MAX_DISPOSITIONS = 256
+const MODE_SAID = 0x8000
 const DISPOSITION = { DEFAULT: 0, IGNORE: 1 } as const
 
 export interface FileAction {
@@ -28,6 +34,8 @@ export interface FileAction {
   readonly rightsInheriting: bigint
   readonly fdflags: number
   readonly fdflagsExt: number
+  /** The mode of the file an open may make; undefined from a program whose C library says none. */
+  readonly mode?: number | undefined
 }
 
 export function fileActions (memory: GuestMemory, ptr: number, count: number): FileAction[] {
@@ -49,7 +57,9 @@ export function fileActions (memory: GuestMemory, ptr: number, count: number): F
       rightsBase: memory.readU64(at + 32),
       rightsInheriting: memory.readU64(at + 40),
       fdflags: memory.readU16(at + 48),
-      fdflagsExt: memory.readU16(at + 50)
+      fdflagsExt: memory.readU16(at + 50),
+      // In the structure's padding, marked, so that the zeros of an earlier C library say nothing.
+      mode: (memory.readU16(at + 52) & MODE_SAID) !== 0 ? memory.readU16(at + 52) & 0o7777 : undefined
     }
   })
 }
@@ -92,11 +102,21 @@ async function open (call: Call, fds: DescriptorTable, cwd: string, action: File
   const inside = scratch(call, fds, cwd)
   const [path, length] = inside.text(rest)
   const result = inside.place()
-  await answered(filesCalls.path_open2, inside.call, dir, action.lookup, path, length, action.oflags, action.rightsBase,
+  if (action.mode !== undefined) willCreate(inside.call.thread, action.mode)
+  await answered(filesCalls.path_open2, inside.call, dir, action.lookup & ~TAKES_TERMINAL, path, length, action.oflags, action.rightsBase,
     action.rightsInheriting, action.fdflags, action.fdflagsExt, result)
   // The file opens at the lowest free number, and is then moved to the one asked for, closing what was there.
   const opened = inside.read(result)
   if (opened !== action.fd) await fds.move(opened, action.fd)
+}
+
+/** The terminals the actions opened, once the child has the session it was to have: it opened them, not its parent. */
+export function takeOpenedTerminals (kernel: Kernel, child: Process, actions: readonly FileAction[]): void {
+  for (const action of actions) {
+    if (action.op !== OP.OPEN || (action.lookup & TAKES_TERMINAL) === 0 || (action.rightsBase & Right.FD_READ) === 0n) continue
+    const file = child.fds.get(action.fd)?.file
+    if (file instanceof TtyFile) takeOpened(kernel, child, file.tty)
+  }
 }
 
 /** Applies the actions to the child's table; answers the folder the child starts in. */

@@ -7,10 +7,11 @@ import type { Call, OpenFile } from '../types.js'
 import { fail, isErrno } from './errno.js'
 import { RegularFile } from './file.js'
 import { MemoryFile, MemoryFs, SEAL_GROW, SEAL_SEAL, SEAL_SHRINK, SEAL_WRITE, type MemoryFileNode } from './memory.js'
-import { ABANDONED_MS, unlinkFile } from './names.js'
+import { ABANDONED_MS, makeHardLink, unlinkFile } from './names.js'
 import { openPath } from './open.js'
 import { Right } from './positioned.js'
 import { renameUnlessThere } from './rename-new.js'
+import { hiddenName } from './unnamed-left.js'
 import { HIDDEN_PREFIX, join, type Vfs } from './vfs.js'
 import { isPickedPath } from '../picked/place.js'
 
@@ -56,7 +57,7 @@ export function sealedMemoryFile (vfs: Vfs, bytes: Uint8Array): MemoryFile {
 
 const swept = new WeakMap<Vfs, Set<string>>()
 
-/** Removes the unnamed files a tab that died left in `folder`, the first time a family makes one there. */
+/** Removes the unnamed files in `folder` that nobody says are anybody's (unnamed-left.ts), the first time a family makes one there. */
 async function sweep (vfs: Vfs, folder: string, key: string): Promise<void> {
   let folders = swept.get(vfs)
   if (folders === undefined) swept.set(vfs, folders = new Set())
@@ -95,7 +96,7 @@ export async function openUnnamed (vfs: Vfs, call: Call, folder: string, rights:
   if (found.place.kind === 'files') {
     await sweep(vfs, found.path, found.place.key).catch((error: unknown) => { console.warn('orivon WASIX host: abandoned unnamed files were not removed', error) })
   }
-  const path = join(found.path, `${HIDDEN_PREFIX}${crypto.randomUUID()}`)
+  const path = join(found.path, found.place.kind === 'files' ? await hiddenName(call.kernel, vfs, found.place.key) : `${HIDDEN_PREFIX}${crypto.randomUUID()}`)
   const file = await openPath(vfs, call, { base: '/', path, follow: false, oflags: Oflags.CREAT | Oflags.EXCL, rights, fdflags })
   if (file instanceof RegularFile) file.node.unnamed = true
   if (!exclusive) hidden.set(file, { path })
@@ -110,7 +111,7 @@ export async function openUnnamed (vfs: Vfs, call: Call, folder: string, rights:
 }
 
 /** `linkat(.../proc/self/fd/N, to, AT_SYMLINK_FOLLOW)`: names a file that has none. */
-export async function linkUnnamed (vfs: Vfs, call: Call, file: OpenFile, toBase: string, to: string): Promise<void> {
+export async function linkUnnamed (vfs: Vfs, call: Call, file: OpenFile, toBase: string, to: string, named: () => Promise<string> = async () => fail('EPERM')): Promise<void> {
   const target = await vfs.resolve(toBase, to, false, call)
   if (await exists(vfs, call, target.path)) fail('EEXIST')
   if (file instanceof MemoryFile) {
@@ -120,7 +121,13 @@ export async function linkUnnamed (vfs: Vfs, call: Call, file: OpenFile, toBase:
     unlinkable.delete(file.node)
     return
   }
-  const from = hidden.get(file) ?? fail('EPERM')
+  const from = hidden.get(file)
+  // A file with a name is linked by it; one opened with O_EXCL and no name can have none.
+  if (from === undefined) {
+    if (!(file instanceof RegularFile)) fail('EPERM')
+    if (file.node.unnamed === true) fail('ENOENT')
+    return await makeHardLink(vfs, call, '/', await named(), false, '/', target.path)
+  }
   await renameUnlessThere(vfs, call, '/', from.path, '/', target.path)
   if (file instanceof RegularFile) file.node.unnamed = false
   hidden.delete(file)

@@ -1,10 +1,12 @@
 // A file's metadata, by Linux's numbers: stat, chmod, chown, access, the times, and the mode of what is about to be made.
 
+import { nowFor } from '../vfs/vfs.js'
 import { USER } from '../../../user.js'
 import { E, refuse } from '../errno.js'
 import { allows, MAY, modeOf } from '../meta/access.js'
 import { willCreate } from '../meta/create.js'
-import { NO_TYPE, typesAsked, writeStat, writeStatx } from '../meta/statbuf.js'
+import { tellNames } from '../meta/tell-names.js'
+import { NO_TYPE, group, typesAsked, writeStat, writeStatx } from '../meta/statbuf.js'
 import { fdSubject, pathSubject, type Subject } from '../meta/subject.js'
 import type { Call } from '../types.js'
 import { Filetypes, type FullFilestat } from '../vfs/filestat.js'
@@ -16,7 +18,7 @@ import type { LinuxCalls, LinuxHandler } from './linux.js'
 async function openStat (call: Call, fd: number): Promise<FullFilestat> {
   const { file } = call.fds.need(fd)
   const stat = await file.stat(call) as FullFilestat
-  if (file.kind === 'stream') return { ...stat, filetype: PIPE }
+  if (file.kind === 'stream' && stat.filetype === Filetypes.SOCKET) return { ...stat, filetype: PIPE }
   // eventfd, epoll and their like are Linux's nameless inodes: a mode with no file type, for their owner alone. A message
   // queue waits like them, and is a file.
   const nameless = (file.kind === 'event' || file.kind === 'epoll') && stat.filetype !== Filetypes.REGULAR_FILE
@@ -48,10 +50,25 @@ async function statOf (call: Call, dirfd: bigint, pathPtr: bigint, flags: number
   return await vfs.stat(from(call, dirfd, path), path, (flags & AT.NOFOLLOW) === 0, call)
 }
 
-const newfstatat: LinuxHandler = async (call, dirfd, pathPtr, buf, flags, types) => {
-  if ((int(flags) & ~(AT.NOFOLLOW | AT.EMPTY_PATH | AT.NO_AUTOMOUNT)) !== 0) return -E.INVAL
-  writeStat(call.memory, pointer(buf), await statOf(call, dirfd, pathPtr, int(flags)), typesAsked(call.process, types))
+/** Writes what is at the path with `write`: in this turn where it is known (Vfs.glance), and then `isKnown` hears of the path first. */
+function statInto (call: Call, dirfd: bigint, pathPtr: bigint, flags: number, write: (stat: FullFilestat) => void, isKnown?: (path: string) => void): number | Promise<number> {
+  const path = pointer(pathPtr) === 0 ? '' : pathAt(call, pathPtr)
+  const known = path === '' ? undefined : vfsFor(call.kernel).glance(from(call, dirfd, path), path, call)
+  // Threads look for what the site ships by themselves, once they are told what the app has beside it.
+  const learns = path !== '' && vfsFor(call.kernel).learn(path)
+  if (known !== undefined && !learns) isKnown?.(path)
+  if (known === null) return -E.NOENT
+  if (known === undefined) {
+    const asked = statOf(call, dirfd, pathPtr, flags).then((stat) => { write(stat); return 0 })
+    return learns ? asked.finally(() => { vfsFor(call.kernel).learn(path) }) : asked
+  }
+  write(known)
   return 0
+}
+
+const newfstatat: LinuxHandler = (call, dirfd, pathPtr, buf, flags, types) => {
+  if ((int(flags) & ~(AT.NOFOLLOW | AT.EMPTY_PATH | AT.NO_AUTOMOUNT)) !== 0) return -E.INVAL
+  return statInto(call, dirfd, pathPtr, int(flags), (stat) => { writeStat(call.memory, pointer(buf), stat, typesAsked(call.process, types)) })
 }
 
 const fstat: LinuxHandler = async (call, fd, buf, types) => {
@@ -59,11 +76,10 @@ const fstat: LinuxHandler = async (call, fd, buf, types) => {
   return 0
 }
 
-const statx: LinuxHandler = async (call, dirfd, pathPtr, flags, mask, buf, types) => {
+const statx: LinuxHandler = (call, dirfd, pathPtr, flags, mask, buf, types) => {
   if ((int(flags) & ~(AT.NOFOLLOW | AT.EMPTY_PATH | AT.NO_AUTOMOUNT | AT.STATX_SYNC)) !== 0) return -E.INVAL
   if ((int(flags) & AT.STATX_SYNC) === AT.STATX_SYNC || (pointer(mask) & 0x80000000) !== 0) return -E.INVAL
-  writeStatx(call.memory, pointer(buf), await statOf(call, dirfd, pathPtr, int(flags)), typesAsked(call.process, types))
-  return 0
+  return statInto(call, dirfd, pathPtr, int(flags), (stat) => { writeStatx(call.memory, pointer(buf), stat, typesAsked(call.process, types)) }, (path) => { tellNames(call, path) })
 }
 
 /** The file a path call names, or the descriptor itself. */
@@ -77,7 +93,6 @@ async function subjectOf (call: Call, dirfd: bigint, pathPtr: bigint, flags: num
 const owns = (subject: Subject): boolean => (subject.stat.uid ?? USER.uid) === USER.uid
 
 async function chmod (subject: Subject, mode: number): Promise<number> {
-  if (subject.readOnly === true) return -E.ROFS
   if (subject.stat.filetype === Filetypes.SYMBOLIC_LINK) return -E.NOTSUP
   if (!owns(subject) || subject.setMode === undefined) return -E.PERM
   await subject.setMode(mode & 0o7777)
@@ -86,9 +101,8 @@ async function chmod (subject: Subject, mode: number): Promise<number> {
 
 async function chown (call: Call, subject: Subject, uid: number, gid: number): Promise<number> {
   if (uid === -1 && gid === -1) return 0
-  if (subject.readOnly === true) return -E.ROFS
   const { groups, egid } = call.process.credentials
-  if (!owns(subject) || (uid !== -1 && uid !== USER.uid) || (gid !== -1 && gid !== egid && gid !== USER.gid && !groups.includes(gid))) return -E.PERM
+  if (!owns(subject) || (uid !== -1 && uid !== USER.uid) || (gid !== -1 && gid !== group(subject.stat) && gid !== egid && gid !== USER.gid && !groups.includes(gid))) return -E.PERM
   const mode = modeOf(subject.stat)
   // A new owner, even the same one, takes the set-id bits from a file.
   const cleared = mode & ~(S_ISUID | ((mode & 0o010) !== 0 ? S_ISGID : 0))
@@ -99,8 +113,7 @@ async function chown (call: Call, subject: Subject, uid: number, gid: number): P
 
 async function access (call: Call, dirfd: bigint, pathPtr: bigint, wanted: number, flags: number): Promise<number> {
   if ((wanted & ~7) !== 0 || (flags & ~(AT.NOFOLLOW | AT.EMPTY_PATH)) !== 0) return -E.INVAL
-  const stat = await statOf(call, dirfd, pathPtr, flags)
-  if ((wanted & MAY.WRITE) !== 0 && stat.readOnly === true) return -E.ROFS
+  const stat = await statOf(call, dirfd, pathPtr, flags).finally(() => { if (pointer(pathPtr) !== 0) vfsFor(call.kernel).learn(pathAt(call, pathPtr)) })
   return allows(stat, wanted) ? 0 : -E.ACCES
 }
 
@@ -109,7 +122,7 @@ interface AskedTime { readonly ns: bigint | undefined, readonly now: boolean }
 function timeAt (call: Call, at: number): AskedTime | undefined {
   const seconds = BigInt.asIntN(64, call.memory.readU64(at))
   const nanos = call.memory.readU32(at + 8) | 0
-  if (nanos === UTIME_NOW) return { ns: BigInt(Date.now()) * 1_000_000n, now: true }
+  if (nanos === UTIME_NOW) return { ns: undefined, now: true }
   if (nanos === UTIME_OMIT) return { ns: undefined, now: false }
   if (nanos < 0 || nanos > 999_999_999) return undefined
   return { ns: seconds * 1_000_000_000n + BigInt(nanos), now: false }
@@ -118,7 +131,7 @@ function timeAt (call: Call, at: number): AskedTime | undefined {
 const utimensat: LinuxHandler = async (call, dirfd, pathPtr, times, flags) => {
   if ((int(flags) & ~(AT.NOFOLLOW | AT.EMPTY_PATH)) !== 0) return -E.INVAL
   const at = pointer(times)
-  const now = { ns: BigInt(Date.now()) * 1_000_000n, now: true }
+  const now = { ns: undefined, now: true }
   const atime = at === 0 ? now : timeAt(call, at)
   const mtime = at === 0 ? now : timeAt(call, at + 16)
   if (atime === undefined || mtime === undefined) return -E.INVAL
@@ -127,11 +140,11 @@ const utimensat: LinuxHandler = async (call, dirfd, pathPtr, times, flags) => {
   const subject = pointer(pathPtr) === 0
     ? await fdSubject(call, int(dirfd))
     : await subjectOf(call, dirfd, pathPtr, int(flags))
-  if (atime.ns === undefined && mtime.ns === undefined) return 0
-  if (subject.readOnly === true) return -E.ROFS
+  if (atime.ns === undefined && !atime.now && mtime.ns === undefined && !mtime.now) return 0
   // Only the owner sets a time of their choosing.
   if (!owns(subject) && !((atime.now && mtime.now) && allows(subject.stat, MAY.WRITE))) return atime.now && mtime.now ? -E.ACCES : -E.PERM
-  await subject.setTimes(atime.ns, mtime.ns)
+  const instant = nowFor(subject.stat.mtimNs)
+  await subject.setTimes(atime.now ? instant : atime.ns, mtime.now ? instant : mtime.ns, instant)
   return 0
 }
 
