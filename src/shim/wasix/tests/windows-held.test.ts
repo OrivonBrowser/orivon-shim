@@ -17,6 +17,7 @@ import { Vfs } from '../kernel/vfs/vfs.js'
 let disk: RealDiskFs | undefined
 afterEach(async () => {
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   await disk?.cleanup()
   disk = undefined
 })
@@ -29,7 +30,8 @@ const wait = async (ms: number): Promise<void> => { await new Promise((resolve) 
 
 type Hold = 'shared' | 'alone'
 
-async function start (platform = 'Win32') {
+/** `takes`: how many ms each call that opens or renames is on its way, there and back. */
+async function start (platform = 'Win32', takes = 0) {
   vi.stubGlobal('navigator', { platform })
   const made = await createRealDiskFs()
   disk = made
@@ -42,9 +44,11 @@ async function start (platform = 'Win32') {
   const vfs = new Vfs({
     ...fs,
     open: async (path, flags) => {
+      if (takes > 0) await wait(takes)
       if (others.get(path) === 'alone') refuse()
       const handle = await fs.open(path, flags)
       open.set(handle, path)
+      if (takes > 0) await wait(takes)
       const close = handle.close.bind(handle)
       // A handle on its way to be closed is open to the system, and to nobody here.
       return Object.assign(handle, { close: async () => { await wait(3); open.delete(handle); await close() } })
@@ -54,6 +58,7 @@ async function start (platform = 'Win32') {
       await fs.rm(path, options)
     },
     rename: async (from, to) => {
+      if (takes > 0) await wait(takes)
       if (others.has(to) || [...open.values()].includes(to) || others.get(from) === 'alone') refuse()
       await fs.rename(from, to)
       for (const [handle, path] of open) if (path === from) open.set(handle, to)
@@ -100,8 +105,36 @@ describe('a file somebody else has open on Windows', () => {
     expect(await text('to')).toBe('new')
   })
 
-  it('refuses the rename where nobody may move it for a second, and both files stay', async () => {
+  it('is waited for where a busy computer has it for longer than a second, which is told', async () => {
+    const { rename, others, root, text, names } = await start()
+    const told = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await writeFile(join(root, 'to'), 'old')
+    await writeFile(join(root, 'from'), 'new')
+    others.set('from', 'alone')
+    setTimeout(() => { others.delete('from') }, 2500)
+    await rename('from', 'to')
+    expect(await text('to')).toBe('new')
+    expect(await names()).toEqual(['to'])
+    expect(told.mock.calls.map(([line]) => String(line))).toEqual([expect.stringMatching(/refused rename from to to for \d{4} ms \(1\d tries\).*done now$/)])
+  })
+
+  it('refuses the rename of a folder over a folder after a second', async () => {
+    const { rename, others, vfs } = await start()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await makeDirectory(vfs, noCall, '/', 'from')
+    await makeDirectory(vfs, noCall, '/', 'to')
+    others.set('to', 'alone')
+    const before = performance.now()
+    expect(await errnoOfFailed(rename('from', 'to'))).toBe(errnoOf('EACCES'))
+    expect(performance.now() - before).toBeLessThan(5000)
+  })
+
+  it('refuses the rename where nobody may move it for half a minute, and both files stay', async () => {
     const { rename, others, root, names, text } = await start()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    // The waits alone are cut short.
+    const real = setTimeout
+    vi.stubGlobal('setTimeout', (run: () => void, ms: number) => real(run, ms / 50))
     await writeFile(join(root, 'to'), 'old')
     await writeFile(join(root, 'from'), 'new')
     others.set('to', 'alone')
@@ -158,6 +191,32 @@ it('a name replaced over and over is never missing to who opens it, and every re
   expect(seen).toEqual([...seen].sort())
   expect(await names()).toEqual(['to'])
 }, 30_000)
+
+it('a rename has its turn however often the family opens the name, each call taking as long as on a busy computer', async () => {
+  const { rename, root, at, refused } = await start('Win32', 4)
+  await writeFile(join(root, 'to'), '000')
+  let done = false
+  const reader = async (): Promise<void> => {
+    while (!done) {
+      const file = await at('to')
+      await file.read(noCall, 10)
+      await file.release()
+    }
+  }
+  const reading = [reader(), reader(), reader()]
+  let most = 0
+  for (let turn = 1; turn <= 40; turn++) {
+    await (await at('from', Oflags.CREAT | Oflags.TRUNC, WRITE)).release()
+    const was = refused()
+    await rename('from', 'to')
+    most = Math.max(most, refused() - was)
+  }
+  done = true
+  await Promise.all(reading)
+  // Asked again and again beside the others, one of these takes six tries, and is had by moving the file aside.
+  expect(refused()).toBeGreaterThan(10)
+  expect(most).toBeLessThan(5)
+}, 60_000)
 
 it.each(['Linux x86_64', 'MacIntel'])('a refusal on %s is the answer, at once', async (platform) => {
   const { rename, others, root, vfs, refused } = await start(platform)

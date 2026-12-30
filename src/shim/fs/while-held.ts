@@ -13,6 +13,14 @@ const SYSTEM_REFUSED = 'the filesystem operation failed'
 
 /** The waits between tries, in milliseconds: a second in all. */
 const WAITS_MS: readonly number[] = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512]
+/**
+ * How long is waited between two tries after that second, and how many tries a file gets: half a minute of them. A program that looks at every new file may have one
+ * for longer than a second on a busy computer; Linux never refuses, so a program is better served late than with an error it does not expect.
+ */
+const LONG_WAIT_MS = 250
+const LONG_TRIES = 130
+/** How many tries a second takes: whoever may wait for longer makes sure by then that it is a file that is held. */
+export const TRIES_IN_A_SECOND = WAITS_MS.length
 
 /** Whether `error`, as orivon.fs threw it, may say that somebody has the file open. */
 export function isHeld (error: unknown): boolean {
@@ -20,9 +28,17 @@ export function isHeld (error: unknown): boolean {
   return platformCode === 'EPERM' || platformCode === 'EBUSY' || (code === 'denied' && message === SYSTEM_REFUSED && onWindows())
 }
 
-/** Waits before the call that was refused `tried` times is made again; false when it was tried for long enough. */
-export async function heldAWhile (tried: number): Promise<boolean> {
-  const wait = WAITS_MS[tried]
+/** What is told of a wait that was longer than a second, so many times at most. */
+let mostTold = 20
+
+/** Says on the console that `what` was refused `tried` times since `began` (`performance.now()`), and whether it is done at last. */
+export function tellHeld (what: string, tried: number, began: number, done: boolean): void {
+  if (tried >= TRIES_IN_A_SECOND && mostTold-- > 0) console.warn(`orivon: Windows refused ${what} for ${Math.round(performance.now() - began)} ms (${tried} tries), a file open elsewhere: ${done ? 'done now' : 'given up'}`)
+}
+
+/** Waits before the call that was refused `tried` times is made again; false when it was tried for long enough: a second, or `long`. */
+export async function heldAWhile (tried: number, long = false): Promise<boolean> {
+  const wait = WAITS_MS[tried] ?? (long && tried < LONG_TRIES ? LONG_WAIT_MS : undefined)
   if (wait === undefined) return false
   await new Promise((resolve) => { setTimeout(resolve, wait) })
   return true

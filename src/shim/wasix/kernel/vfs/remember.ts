@@ -6,7 +6,7 @@
 import { type DirectoryEntry, listKinds, removeFolder } from '../browser-members.js'
 import type { FileHandle, FileStat } from '../../../../contracts/handles.js'
 import { hasLongName } from '../../../fs/name-bytes.js'
-import { heldAWhile, isHeld } from '../../../fs/while-held.js'
+import { heldAWhile, isHeld, tellHeld, TRIES_IN_A_SECOND } from '../../../fs/while-held.js'
 import { LOCK_NAME } from '../../../fs/link-lock.js'
 import { onMadeElsewhere, onStateDoubted, onStore, subscribeToRemember, tellOthers } from '../../../fs/notices.js'
 import { dataIdOf, LINK_DIR } from '../../../fs/store-keys.js'
@@ -141,11 +141,21 @@ function over (fs: StoreFs, raw: StoreFs, forgotten: () => void, last: () => boo
   }
   /** `run`, made again on Windows while somebody else has open what it opens, makes or removes: another program of the site, or one that looks at every new file. */
   const past = async <T>(path: string, run: () => Promise<T>, folder = false): Promise<T> => {
+    let long = false
+    const began = performance.now()
+    const tell = (tried: number, done: boolean): void => { tellHeld(path, tried, began, done) }
     for (let tried = 0; ; tried++) {
       try {
-        return await run()
+        const answer = await run()
+        tell(tried, true)
+        return answer
       } catch (error) {
-        if (!onWindows() || !isHeld(error) || isPickedPath(path) || (!folder && tried === 0 && await refusedForGood(path)) || !await heldAWhile(tried)) throw error
+        if (!onWindows() || !isHeld(error) || isPickedPath(path) || (!folder && tried === 0 && await refusedForGood(path))) throw error
+        // What is refused for a file somebody has open passes.
+        if (tried === TRIES_IN_A_SECOND && !folder) long = await fs.stat(path).then((stat) => stat.isFile, () => false)
+        if (await heldAWhile(tried, long)) continue
+        tell(tried, false)
+        throw error
       }
     }
   }

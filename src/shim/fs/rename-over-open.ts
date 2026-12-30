@@ -5,10 +5,11 @@
 //
 // What is in the way may be open where nobody here can tell: in another realm of the site or another program, or in a handle
 // that is just being opened or closed. Such a refusal passes, so the rename is made again for a while (while-held.ts); a
-// file that stays open is then moved aside like one of our own.
+// file that stays open is then moved aside like one of our own. What refuses even that is waited for: half a minute where a file is
+// moved to a file's name or to a free one, a second where a folder is in it, whose refusal may be the answer.
 
 import { onWindows } from './host-system.js'
-import { heldAWhile, heldAWhileSync, isHeld } from './while-held.js'
+import { heldAWhile, heldAWhileSync, isHeld, tellHeld, TRIES_IN_A_SECOND } from './while-held.js'
 import { LIMIT_RETRY_DELAYS_MS, retryLimited } from '../limit-retry.js'
 
 export interface OpenNames {
@@ -20,7 +21,10 @@ export interface OpenNames {
   readonly holds: (path: string) => boolean
   /** Gives back every file held open inside `folder`, to be opened again later. False when there was none left to give. */
   readonly giveBackIn: (folder: string) => Promise<boolean>
-  /** Runs what leaves `path` with nothing at it for a moment, which whoever can be told of waits for. */
+  /**
+   * Runs what leaves `path` with nothing at it for a moment, which whoever can be told of waits for before opening it. The first tries after a
+   * refusal are made so too: who opens the name again and again would have it at each of them.
+   */
   readonly without?: (path: string, run: () => Promise<void>) => Promise<void>
 }
 
@@ -82,14 +86,32 @@ export async function renameOverOpen (names: OpenNames, from: string, to: string
     await retryLimited(async () => { await names.rm(aside) }).catch(() => {})
   }
 
+  const began = performance.now()
+  const tell = (done: boolean): void => { tellHeld(`rename ${from} to ${to}`, tried, began, done) }
+  const isFile = async (path: string, orNone?: boolean): Promise<boolean | undefined> => await names.stat(path).then((stat) => stat?.isFile ?? orNone, () => false)
+  let ofFiles: boolean | undefined
+  let tried = 0
   let refusal = await refusalOf(plainly)
-  for (let tried = 0; refusal !== undefined; tried++) {
-    const inTheWay = names.holds(to) || (tried >= TRIES_BEFORE_ASIDE && (await names.stat(to).catch(() => undefined))?.isFile === true)
-    if (inTheWay) refusal = await refusalOf(async () => { await (names.without?.(to, pastTarget) ?? pastTarget()) })
+  const again = async (): Promise<void> => {
+    const inTheWay = names.holds(to) || (tried >= TRIES_BEFORE_ASIDE && await isFile(to) === true)
+    if (inTheWay) refusal = await refusalOf(pastTarget)
     else if (await names.giveBackIn(from) || tried > 0) refusal = await refusalOf(plainly)
-    // Windows alone refuses for what is open: elsewhere the refusal is the answer.
-    if (refusal !== undefined && !(onWindows() && isHeld(refusal.error) && await heldAWhile(tried))) throw refusal.error
   }
+  /** Windows alone refuses for what is open: elsewhere the refusal is the answer. */
+  const pause = async (): Promise<void> => {
+    if (refusal === undefined) return
+    if (tried === TRIES_IN_A_SECOND) ofFiles = await isFile(from) && await isFile(to, true)
+    if (!(onWindows() && isHeld(refusal.error) && await heldAWhile(tried, ofFiles))) {
+      tell(false)
+      throw refusal.error
+    }
+    tried++
+  }
+  const alone = names.without ?? (async (_path, run) => { await run() })
+  if (refusal !== undefined) await alone(to, async () => { while (refusal !== undefined && tried <= TRIES_BEFORE_ASIDE) { await again(); await pause() } })
+  // Whoever has it still may have it for long: others find the name between two tries.
+  while (refusal !== undefined) { await alone(to, again); await pause() }
+  tell(true)
 }
 
 /**

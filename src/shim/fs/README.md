@@ -108,7 +108,8 @@ calls of this realm are with the broker at once and the others wait here, in ord
 net calls and other realms of the origin keep room.
 
 **A file that somebody else has open on Windows is asked for again** (`while-held.ts`), for up to a second: a database's (see
-[`../sqlite/README.md`](../sqlite/README.md), Locks), the two of `fs.rename`, and what a WASIX program opens, makes or removes. The
+[`../sqlite/README.md`](../sqlite/README.md), Locks), the two of `fs.rename`, and what a WASIX program opens, makes or removes. Of the last two,
+a file is waited for half a minute, since a scanner on a busy computer may have it for longer than a second; the console says how long it was. The
 browser says `denied` for it with no errno, so it is told by the browser's words; a site with no permission reads others.
 
 **A synchronous call the broker's per-origin limiter refuses is asked again** (`sync-orivon.ts`'s
@@ -647,7 +648,8 @@ then removed, and the open files of a renamed folder are closed and opened again
 meanwhile. This covers files this realm opened with `fs.open` or `fs.promises.open`, in the app's files or a picked folder.
 `renameSync` moves a file in the way aside too, `openSync`'s included, in the app's files. A file another Worker, page or
 program holds open in the way of `fs.rename`, or one opened by `openSync` alone, is waited for, and moved aside after some 60 ms;
-`renameSync` does the same, blocking its thread or, on the page, spinning. A folder with a file in it that somebody has open
+`renameSync` does the same, blocking its thread or, on the page, spinning. What cannot even be moved aside is waited for half a minute by
+`fs.rename` and a second by `renameSync`. A folder with a file in it that somebody has open
 all along is refused after a second, and `renameSync` of a folder with one this realm has open too, with the browser's `code`
 `denied` and no errno. The renames of `fs.rename` take turns. Where the
 system refuses even to put a file moved aside back under its name, it stays whole beside it as `<name>.replaced-<id>`.
