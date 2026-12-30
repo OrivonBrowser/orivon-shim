@@ -21,6 +21,7 @@ import { markPrograms } from './executable.js'
 import { memberNet } from './member-net.js'
 import { confined } from '../../../tests/support/confined.js'
 import { foldingDisk } from '../../../tests/support/folding-disk.js'
+import { windowsRules } from '../../../tests/support/windows-host.js'
 import { createRealDiskFs } from '../../../tests/support/real-disk-fs.js'
 import { connectViaRealSocket } from '../../../tests/support/real-tcp-connect.js'
 import { listenViaRealSocket } from '../../../tests/support/real-tcp-listen.js'
@@ -237,7 +238,10 @@ function carried (file: string): Uint8Array | undefined {
 function foldingBrowser (kind: 'windows' | 'macos', root: string): { readonly orivon: Orivon, readonly leave: () => void } {
   const { navigator } = globalThis
   Object.defineProperty(globalThis, 'navigator', { configurable: true, writable: true, value: { platform: kind === 'windows' ? 'Win32' : 'MacIntel', locks: navigator.locks, hardwareConcurrency: navigator.hardwareConcurrency } })
-  return { orivon: foldingDisk(kind, true, root).orivon, leave: () => {} }
+  const { orivon } = foldingDisk(kind, true, root)
+  // And Windows moves nothing onto a file that is open.
+  if (kind === 'windows') windowsRules(orivon.fs)
+  return { orivon, leave: () => {} }
 }
 
 export async function runProgram (bytes: Uint8Array, options: RunOptions): Promise<RunResult> {

@@ -720,8 +720,9 @@ export class FolderProtocol {
     try {
       return yield* this.#clearDead(name, holds)
     } catch (error) {
-      // A call the host did not carry out leaves it as it was: held, for now, and tried again.
-      if (isUnanswered(error)) return false
+      // A call the host did not carry out leaves it as it was: held, for now, and tried again. One that found nothing there, or found
+      // something new in it, came behind the holder or behind another realm that clears it: what became of it shows at the next look.
+      if (isUnanswered(error) || isGone(error) || (error as { code?: unknown } | null)?.code === 'ENOTEMPTY') return false
       throw error
     }
   }

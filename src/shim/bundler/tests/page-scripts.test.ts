@@ -20,6 +20,9 @@ const PAGE = `<!doctype html><html><head><title><script type="module">0</script>
 <script type="module">
 console.log('<!-- <script> goes on </script> -->', 'to here')
 </script/x>
+<script type="module">
+console.log('<!-- --!> <script> goes on </script> -->', 'and to here')
+</script>
 <template><script type="module">console.log('kept')</script></template>
 <p title='<script type="module">quoted</script>' data-y=1>a < b</p>
 <script type="module" type="text/plain">console.log('last')</script>
@@ -57,7 +60,7 @@ describe.each(['vite', 'vite-8'])('the scripts written in a page, as %s counts t
 
   it('in a build', async () => {
     const seen = await numbered(async (vite, config) => { await vite.build({ ...config, build: { write: false, minify: false } }) })
-    expect(Object.keys(seen)).toHaveLength(5)
+    expect(Object.keys(seen)).toHaveLength(6)
     expect(found(true)).toEqual(seen)
   })
 
@@ -71,7 +74,7 @@ describe.each(['vite', 'vite-8'])('the scripts written in a page, as %s counts t
         await server.close()
       }
     })
-    expect(Object.keys(seen)).toHaveLength(5)
+    expect(Object.keys(seen)).toHaveLength(6)
     expect(found(false)).toEqual(seen)
   })
 })

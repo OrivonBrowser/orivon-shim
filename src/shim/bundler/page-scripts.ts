@@ -46,24 +46,42 @@ function attributesAt (html: string, from: number): { readonly attributes: Reado
   return { attributes, end: at + 1 }
 }
 
-/** Where the text of a `name` element that begins at `from` ends. A script goes on past the end tag of one written in a comment within it. */
-function textEnd (html: string, from: number, name: string): number {
-  const mark = name === 'script' ? /<!--|-->|<(\/?)script(?=[\s/>])/gi : new RegExp(`<(/)${name}(?=[\\s/>])`, 'gi')
-  mark.lastIndex = from
+/** Whether the tag at `at` is one of `name`: its name goes no further. */
+const isTag = (html: string, at: number, name: string): boolean => html.slice(at, at + name.length).toLowerCase() === name && (blank(html[at + name.length]) || html[at + name.length] === '/' || html[at + name.length] === '>')
+
+/**
+ * Where the text of a script that begins at `from` ends: past the end tag of one written in a comment within it. Such a comment
+ * ends at `-->` alone: a script's text is no HTML, where `--!>` would end one too.
+ */
+function scriptEnd (html: string, from: number): number {
   let commented = false
   let nested = false
-  for (let found = mark.exec(html); found !== null; found = mark.exec(html)) {
-    if (found[0] === '<!--') {
+  let tag = html.indexOf('<', from)
+  let arrow = html.indexOf('-->', from)
+  while (tag !== -1) {
+    if (arrow !== -1 && arrow < tag) {
+      commented = nested = false
+      arrow = html.indexOf('-->', arrow + 3)
+      continue
+    }
+    if (html.startsWith('!--', tag + 1)) {
       commented = true
       // Its own dashes may be those of its end.
-      mark.lastIndex = found.index + 2
-    } else if (found[0] === '-->') {
-      commented = false
+      if (arrow !== -1 && arrow < tag + 2) arrow = html.indexOf('-->', tag + 2)
+    } else if (isTag(html, tag + 1, 'script')) nested = commented
+    else if (isTag(html, tag + 1, '/script')) {
+      if (!nested) return tag
       nested = false
-    } else if (found[1] === '') nested = commented
-    else if (nested) nested = false
-    else return found.index
+    }
+    tag = html.indexOf('<', tag + 1)
   }
+  return html.length
+}
+
+/** Where the text of any other element of `TEXT_ONLY` that begins at `from` ends. */
+function textEnd (html: string, from: number, name: string): number {
+  if (name === 'script') return scriptEnd(html, from)
+  for (let tag = html.indexOf('</', from); tag !== -1; tag = html.indexOf('</', tag + 2)) if (isTag(html, tag + 2, name)) return tag
   return html.length
 }
 

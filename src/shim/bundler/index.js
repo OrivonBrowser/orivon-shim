@@ -3366,22 +3366,33 @@ function attributesAt(html, from) {
   }
   return { attributes, end: at + 1 };
 }
-function textEnd(html, from, name) {
-  const mark = name === "script" ? /<!--|-->|<(\/?)script(?=[\s/>])/gi : new RegExp(`<(/)${name}(?=[\\s/>])`, "gi");
-  mark.lastIndex = from;
+var isTag = (html, at, name) => html.slice(at, at + name.length).toLowerCase() === name && (blank(html[at + name.length]) || html[at + name.length] === "/" || html[at + name.length] === ">");
+function scriptEnd(html, from) {
   let commented = false;
   let nested = false;
-  for (let found = mark.exec(html); found !== null; found = mark.exec(html)) {
-    if (found[0] === "<!--") {
+  let tag = html.indexOf("<", from);
+  let arrow = html.indexOf("-->", from);
+  while (tag !== -1) {
+    if (arrow !== -1 && arrow < tag) {
+      commented = nested = false;
+      arrow = html.indexOf("-->", arrow + 3);
+      continue;
+    }
+    if (html.startsWith("!--", tag + 1)) {
       commented = true;
-      mark.lastIndex = found.index + 2;
-    } else if (found[0] === "-->") {
-      commented = false;
+      if (arrow !== -1 && arrow < tag + 2) arrow = html.indexOf("-->", tag + 2);
+    } else if (isTag(html, tag + 1, "script")) nested = commented;
+    else if (isTag(html, tag + 1, "/script")) {
+      if (!nested) return tag;
       nested = false;
-    } else if (found[1] === "") nested = commented;
-    else if (nested) nested = false;
-    else return found.index;
+    }
+    tag = html.indexOf("<", tag + 1);
   }
+  return html.length;
+}
+function textEnd(html, from, name) {
+  if (name === "script") return scriptEnd(html, from);
+  for (let tag = html.indexOf("</", from); tag !== -1; tag = html.indexOf("</", tag + 2)) if (isTag(html, tag + 2, name)) return tag;
   return html.length;
 }
 function pageScripts(html, built) {

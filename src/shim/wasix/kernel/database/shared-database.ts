@@ -7,6 +7,7 @@
 import { dirname } from 'path/posix'
 import { FolderProtocol, type Step } from '../../../sqlite/lock-protocol.js'
 import { type RealmLocks, webLocks } from '../../../sqlite/realm-lock.js'
+import { isPassing } from '../../../sqlite/unanswered.js'
 import { emptyIndex, saysEmpty, voidIndex } from '../../../sqlite/wal-index.js'
 import { E, refuse } from '../errno.js'
 import type { Range } from '../locks.js'
@@ -215,8 +216,7 @@ export class SharedDatabase {
     } catch (error) {
       this.#look()
       if (this.#lost) refuse(E.IO)
-      // Windows refuses for a moment to open, move or remove a file another realm has open or was killed holding.
-      if (['EPERM', 'EBUSY'].includes(String((error as { code?: unknown }).code))) return false
+      if (isPassing(error)) return false
       if (this.#joined || !NO_FOLDER.some((name) => isErrno(error, name))) throw error
       this.#none = true
     }

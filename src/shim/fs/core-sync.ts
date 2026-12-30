@@ -44,7 +44,9 @@ import { markRoot } from './root-index.js'
 import { listRootDiskSync, listRootSync } from './root-list.js'
 import { diskRmdirSync, diskUtimesSync, listKindsSync, throughFileSync } from './disk-entries.js'
 import { noteLarge, PAGE_CAP } from './sync-agent.js'
-import { guardedSync, syncFs, trySyncFs, tryStatSync, type SyncOrivonFs } from './sync-orivon.js'
+import { guardedSync, retriedSync, sleepSync, syncFs, trySyncFs, tryStatSync, type SyncOrivonFs } from './sync-orivon.js'
+import { toFsError } from './errors.js'
+import { spin } from './sync-agent.js'
 import type { FsCall } from './errors.js'
 import { toNodeError } from '../node-errors.js'
 import { encode, encodingOf } from '../encoding.js'
@@ -493,19 +495,25 @@ export function doRenameSync (from: PathLike, to: PathLike): void {
     }
     assertNoFolderOverFile(statNow(source), statNow(target), from, to)
   }
-  const rename = (from: string, to: string): void => { guardedSync(() => { syncFs('fs.renameSync').rename(from, to) }, call) }
   const plainly = (): void => {
-    if (!onWindows()) { rename(source, target); return }
-    renameWithOpenFilesSync(source, target, {
-      rename,
-      rm: (path) => { guardedSync(() => { syncFs('fs.renameSync').rm(path) }, call) },
-      exists: (path) => {
-        try { guardedSync(() => syncFs('fs.renameSync').stat(path)); return true } catch (error) {
-          if (['ENOENT', 'notFound'].includes(String((error as { code?: unknown }).code))) return false
-          throw error
-        }
-      }
-    })
+    const fs = syncFs('fs.renameSync')
+    if (!onWindows()) { guardedSync(() => { fs.rename(source, target) }, call); return }
+    // What is refused is looked at as the browser says it, and put in Node's words at the end.
+    try {
+      renameWithOpenFilesSync(source, target, {
+        rename: (from, to) => { retriedSync(() => { fs.rename(from, to) }) },
+        rm: (path) => { retriedSync(() => { fs.rm(path) }) },
+        stat: (path) => {
+          try { return retriedSync(() => fs.stat(path)) } catch (error) {
+            if ((error as { code?: unknown }).code === 'notFound') return undefined
+            throw error
+          }
+        },
+        pause: (ms) => { if (!sleepSync(ms)) spin(ms) }
+      })
+    } catch (error) {
+      throw toFsError(error, call)
+    }
   }
   if (!renameOneSync('fs.renameSync', source, target, call, plainly)) return
   followRename(source, target)

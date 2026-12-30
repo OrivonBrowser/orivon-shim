@@ -122,3 +122,35 @@ it('leaves the open file whole under its name where renameSync cannot take it', 
   expect(fs.readFileSync('old', 'utf8')).toBe('old bytes')
   fs.closeSync(fd)
 })
+
+describe('renameSync onto a file that somebody else has open on Windows', () => {
+  async function refusing (times: number) {
+    const { fs } = await on('Win32', 'worker')
+    fs.writeFileSync('old', 'old bytes')
+    fs.writeFileSync('new', 'new bytes')
+    const twin = (globalThis as unknown as { orivon: Record<symbol, { fs: { rename: (from: string, to: string) => void } }> }).orivon[SYNCHRONOUS]!.fs
+    const rename = twin.rename.bind(twin)
+    let refused = 0
+    twin.rename = (from, to) => {
+      // As the browser says it: no errno goes with a denial.
+      if (to === 'old' && fs.existsSync('old') && refused < times) { refused++; throw Object.assign(new Error('the filesystem operation failed'), { name: 'OrivonError', code: 'denied' }) }
+      rename(from, to)
+    }
+    return { fs, refused: () => refused }
+  }
+
+  it('is made again until that one is closed', async () => {
+    const { fs, refused } = await refusing(3)
+    fs.renameSync('new', 'old')
+    expect(refused()).toBe(3)
+    expect(fs.readFileSync('old', 'utf8')).toBe('new bytes')
+    expect(fs.readdirSync('.')).toEqual(['old'])
+  })
+
+  it('moves it aside where it stays open', async () => {
+    const { fs } = await refusing(Infinity)
+    fs.renameSync('new', 'old')
+    expect(fs.readFileSync('old', 'utf8')).toBe('new bytes')
+    expect(fs.readdirSync('.')).toEqual(['old'])
+  })
+})

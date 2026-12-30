@@ -646,9 +646,10 @@ which the WASI hosts share; [`open-moves.ts`](open-moves.ts)): an open file in t
 then removed, and the open files of a renamed folder are closed and opened again by their new names, their calls waiting
 meanwhile. This covers files this realm opened with `fs.open` or `fs.promises.open`, in the app's files or a picked folder.
 `renameSync` moves a file in the way aside too, `openSync`'s included, in the app's files. A file another Worker, page or
-program holds open in the way of `fs.rename`, or one opened by `openSync` alone, is waited for, and moved aside after some 60 ms.
-`renameSync` waits for nobody: over such a file it fails, as it does for a folder with an open file in it, with the browser's
-`code` `denied` and no errno. The renames of `fs.rename` take turns. Where the
+program holds open in the way of `fs.rename`, or one opened by `openSync` alone, is waited for, and moved aside after some 60 ms;
+`renameSync` does the same, blocking its thread or, on the page, spinning. A folder with a file in it that somebody has open
+all along is refused after a second, and `renameSync` of a folder with one this realm has open too, with the browser's `code`
+`denied` and no errno. The renames of `fs.rename` take turns. Where the
 system refuses even to put a file moved aside back under its name, it stays whole beside it as `<name>.replaced-<id>`.
 
 ## Large files on the page

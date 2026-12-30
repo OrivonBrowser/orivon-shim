@@ -260,6 +260,8 @@ What differs from Node:
 - **A commit waits up to 0.1 s** for the statements being read elsewhere, and a statement as long for a commit, before
   `SQLITE_BUSY`, whatever `timeout` says: a statement is several round trips here, so without it a program with no
   `timeout` would meet `database is locked` far more often than in Node.
+- **A failed file call is the error's `cause`**, which Node's errors do not have: SQLite says "disk I/O error" and no more.
+- **A lock call the browser did not carry out**, for want of calls left or of time, is `SQLITE_BUSY` too: nothing is known of the lock then.
 - **On Windows a file somebody else has open** (another realm, a virus scanner) is refused for a moment: the call is made again
   for up to a second, as SQLite's own Windows files do ([`../fs/while-held.ts`](../fs/while-held.ts)). After that a lock is
   `SQLITE_BUSY`, which `timeout` waits out, and any other call fails. [`tests/held-files.test.ts`](tests/held-files.test.ts)

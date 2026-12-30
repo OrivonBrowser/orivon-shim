@@ -234,15 +234,19 @@ describe('closing a session', () => {
     db.close()
     return session[Symbol.dispose]()
   })
-  same('a database closes with sessions open, and open again afterwards', (db) => {
-    db.createSession()
-    db.createSession({ table: 't' })
-    db.close()
-    db.open()
-    db.exec(SCHEMA)
-    const session = db.createSession()
-    db.exec("insert into t values (1, 'x', 1)")
-    return session.changeset()
+  // Node frees such a session a second time once it is collected, which ends the process: its sessions are closed first.
+  it('a database closes with sessions open, and open again afterwards', () => {
+    const answers = (db: Database, leavesOpen: boolean) => (): unknown => {
+      const sessions = [db.createSession(), db.createSession({ table: 't' })]
+      if (!leavesOpen) for (const session of sessions) session.close()
+      db.close()
+      db.open()
+      db.exec(SCHEMA)
+      const session = db.createSession()
+      db.exec("insert into t values (1, 'x', 1)")
+      return session.changeset()
+    }
+    expect(outcome(answers(new DatabaseSync(':memory:'), true))).toEqual(outcome(answers(new NodeDatabaseSync(':memory:'), false)))
   })
   same('a session closed, then another made', (db) => {
     db.exec(SCHEMA)

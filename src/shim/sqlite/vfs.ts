@@ -10,6 +10,7 @@ import { bufferedFile, type BufferedFile } from './buffered-file.js'
 import { DatabaseFile, LOCK_SHARED, type Connection } from './database-file.js'
 import { orivonSqliteFiles, type SqliteFile, type SqliteOpenMode } from './files.js'
 import { pause } from './lock-timing.js'
+import { isPassing } from './unanswered.js'
 import type { Sqlite3 } from './engine.js'
 import { SLOT_CHECKPOINT, SLOT_READ, SLOT_RECOVER, SLOT_WRITE, WalIndex, emptyIndex, logCounts, saysEmpty, voidIndex } from './wal-index.js'
 
@@ -20,6 +21,9 @@ const MAX_PATHNAME = 1024
 /** `sqlite3_open_v2`'s flag for the file that holds a database, the only kind SQLite locks. */
 const OPEN_MAIN_DB = 0x100
 const SQLITE_BUSY = 5
+/** The first byte of the codes a failed file call gives. */
+export const SQLITE_IOERR = 10
+export const SQLITE_CANTOPEN = 14
 const SQLITE_FULL = 13
 const SQLITE_IOERR_LOCK = 10 | (15 << 8)
 const SQLITE_IOERR_UNLOCK = 10 | (8 << 8)
@@ -73,6 +77,17 @@ export function takeRefusal (): Error | undefined {
   const taken = refusal
   refusal = undefined
   return taken
+}
+
+/** The error of the file call that failed last, whose words SQLite does not pass on. */
+let failure: unknown
+
+/** `error`, with what the file call behind it said as its `cause`: not Node's, which has no more to say, but "disk I/O error" alone names neither the file nor the call. */
+export function withFailure<T extends { errcode?: number }> (error: T): T {
+  const cause = failure
+  failure = undefined
+  if (cause !== undefined && [SQLITE_IOERR, SQLITE_CANTOPEN].includes((error.errcode ?? 0) & 0xff)) Object.defineProperty(error, 'cause', { value: cause, configurable: true, writable: true })
+  return error
 }
 
 /** For a caller that replaced the file at `path` while a connection of this realm holds EXCLUSIVE on it. */
@@ -213,15 +228,12 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
 
   const fail = (error: unknown, code: number): number => {
     lastError = error instanceof Error ? error.message : String(error)
+    failure = error
     if ((error as { name?: unknown } | null)?.name === 'OrivonShimError') refusal = error as Error
     return (error as { code?: unknown } | null)?.code === 'ENOSPC' ? SQLITE_FULL : code
   }
-  /**
-   * What a lock that could not be asked for answers. Windows refuses for a moment to open, move or remove a file another
-   * realm has open or was killed holding: the lock is not to be had now, and SQLite asks again for as long as `timeout` says.
-   */
-  const unlocked = (error: unknown): number =>
-    ['EPERM', 'EBUSY'].includes(String((error as { code?: unknown } | null)?.code)) ? SQLITE_BUSY : fail(error, SQLITE_IOERR_LOCK)
+  /** What a lock that could not be asked for answers (unanswered.ts). */
+  const unlocked = (error: unknown): number => isPassing(error) ? SQLITE_BUSY : fail(error, SQLITE_IOERR_LOCK)
   const cString = (pointer: number): string => wasm.cstrToJs(pointer)
   /** The end of a commit: the database's bytes are waited for, or published. */
   const committed = (pFile: number): number => {
@@ -311,7 +323,8 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
       log.file.commit()
     } catch (error) {
       if (index.regions[0] !== undefined) voidIndex(wasm.heap8u(), index.regions[0])
-      throw error
+      // Not a lock that is busy, whatever refused it: SQLite would go on by the index it has.
+      throw new Error(`the log could not be emptied: ${String((error as Error | undefined)?.message ?? error)}`, { cause: error })
     }
   }
   /** Empties a log whose every frame its checkpointer copied into the database, where other realms would read all of it again. */
@@ -633,13 +646,16 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
             const path = cString(zName)
             commitPoint(path, true)
             const owner = ownerOf(path)
-            const remove = (): void => { orivonSqliteFiles().remove(path) }
+            // One that is gone already is as SQLite wants it: it ends a commit so, which is then made, and would call it a failed one.
+            const remove = (): void => {
+              try { orivonSqliteFiles().remove(path) } catch (error) { if ((error as { code?: string }).code !== 'ENOENT') throw error }
+            }
             if (owner === undefined) remove()
             else owner.held(remove)
             accessed.set(path, false)
             return 0
           } catch (error) {
-            return fail(error, (error as { code?: string }).code === 'ENOENT' ? capi.SQLITE_IOERR_DELETE_NOENT : capi.SQLITE_IOERR_DELETE)
+            return fail(error, capi.SQLITE_IOERR_DELETE)
           }
         },
         xAccess (_pVfs: number, zName: number, _flags: number, pOut: number) {

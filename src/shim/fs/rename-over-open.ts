@@ -8,7 +8,7 @@
 // file that stays open is then moved aside like one of our own.
 
 import { onWindows } from './host-system.js'
-import { heldAWhile, isHeld } from './while-held.js'
+import { heldAWhile, heldAWhileSync, isHeld } from './while-held.js'
 import { LIMIT_RETRY_DELAYS_MS, retryLimited } from '../limit-retry.js'
 
 export interface OpenNames {
@@ -110,30 +110,51 @@ async function putBack (names: OpenNames, aside: string, to: string): Promise<vo
 export interface OpenNamesSync {
   readonly rename: (from: string, to: string) => void
   readonly rm: (path: string) => void
-  /** Whether anything is at `path`; throws where that cannot be told. */
-  readonly exists: (path: string) => boolean
+  /** What is at `path`, undefined where nothing is; throws where that cannot be told. */
+  readonly stat: (path: string) => { readonly isFile: boolean } | undefined
   readonly holds: (path: string) => boolean
+  /** Blocks, or spins, for so many milliseconds. */
+  readonly pause: (ms: number) => void
 }
 
 /**
- * `renameOverOpen` for a caller that cannot wait. An open file in the way is moved aside; the open files of a folder cannot
- * be given back, so the refusal of a folder that holds one stands.
+ * `renameOverOpen` for a caller that blocks. The open files of a folder cannot be given back, so the refusal of a folder that
+ * holds one stands.
  */
 export function renameOverOpenSync (names: OpenNamesSync, from: string, to: string, refused: (error: unknown) => boolean): void {
-  try {
-    names.rename(from, to)
-    return
-  } catch (error) {
-    if (!refused(error) || !names.holds(to)) throw error
+  const refusalOf = (run: () => void): { readonly error: unknown } | undefined => {
+    try {
+      run()
+      return undefined
+    } catch (error) {
+      if (!refused(error)) throw error
+      return { error }
+    }
   }
-  const aside = asideOf(to)
-  names.rename(to, aside)
-  try {
-    names.rename(from, to)
-  } catch (again) {
-    // Never over what is there by now: the file stays whole under the name it was moved to.
-    try { if (!names.exists(to)) names.rename(aside, to) } catch {}
-    throw again
+  const pastTarget = (): void => {
+    const aside = asideOf(to)
+    try {
+      names.rename(to, aside)
+    } catch (error) {
+      if (refused(error) || names.stat(to) !== undefined) throw error
+      names.rename(from, to)
+      return
+    }
+    try {
+      names.rename(from, to)
+    } catch (again) {
+      // Never over what is there by now: the file stays whole under the name it was moved to.
+      try { if (names.stat(to) === undefined) names.rename(aside, to) } catch {}
+      throw again
+    }
+    try { names.rm(aside) } catch {}
   }
-  try { names.rm(aside) } catch {}
+  const isFile = (): boolean => { try { return names.stat(to)?.isFile === true } catch { return false } }
+
+  let refusal = refusalOf(() => { names.rename(from, to) })
+  for (let tried = 0; refusal !== undefined; tried++) {
+    if (names.holds(to) || (tried >= TRIES_BEFORE_ASIDE && isFile())) refusal = refusalOf(pastTarget)
+    else if (tried > 0) refusal = refusalOf(() => { names.rename(from, to) })
+    if (refusal !== undefined && !(onWindows() && isHeld(refusal.error) && heldAWhileSync(tried, names.pause))) throw refusal.error
+  }
 }
