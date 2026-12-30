@@ -304,6 +304,19 @@ describe('the token between two changes of a program', () => {
     }
   })
 
+  it.each(['without a channel', 'page'] as const)('a link that is refused was never said to be made: no realm takes its names from the files that have them, %s', async (family) => {
+    const { disk, change } = await world(false, family)
+    try {
+      const stateOf = async (): Promise<{ seq: number, log: unknown[] }> => ((await change(['looking'] as never)) as unknown as { state: { seq: number, log: unknown[] } }).state
+      const before = await stateOf()
+      for (const [from, to, errno] of [['f/none', 'f/z', 'ENOENT'], ['f/a', 'f/z', 'EEXIST'], ['f/d', 'f/n', 'EPERM'], ['f/a', 'none/n', 'ENOENT']]) expect((await change(['linking', from as string, to as string])).outcome.errno).toBe(errno)
+      const after = await stateOf()
+      expect([after.seq, after.log]).toEqual([before.seq, before.log])
+    } finally {
+      await disk.cleanup()
+    }
+  })
+
   it('a name that is there is refused, and the file keeps its one name', async () => {
     const { disk, p, change } = await world()
     try {

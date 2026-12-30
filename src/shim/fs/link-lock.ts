@@ -17,10 +17,11 @@ import { orivonIfAny } from '../orivon-global.js'
 import { CALL_BY, LATE, STORE_CHANGE, type StoreChanger } from '../worker/sync-channel.js'
 import { fsError } from './errors.js'
 import { announceStore, madeElsewhere, onStore, servedBy } from './notices.js'
+import { arrived } from './outside.js'
 import { isExists, isMissing, storeFs, writeAll, writeAllSync, type LinkEntry, type StoreFs } from './link-store.js'
 import { LINK_DIR } from './store-keys.js'
 import { spin } from './sync-agent.js'
-import { retriedSync, sleepSync, syncFs, trySyncFs, type SyncFileHandleWire, type SyncOrivonFs } from './sync-orivon.js'
+import { retriedSync, sleepSync, syncFs, trySyncFs, type SyncOrivonFs } from './sync-orivon.js'
 import type { FileHandle, FileStat } from '../../contracts/handles.js'
 import { onWindows } from './host-system.js'
 
@@ -45,13 +46,13 @@ export const linkTiming = {
   readerWait: 300,
   /** How long a realm goes on holding the token after a change a program asked for: its next one is then made without taking it. */
   linger: 50,
-  /** The same for a link of which the rest is left for later, where the token is to be given back. */
-  lateLinger: 10,
   /** The longest it does so while it makes one change after the other. */
   lease: 500,
   /** The looks that must have found the same holder, so a waiter that slept (a suspended laptop) does not take a live one for dead. */
   looks: 8
 }
+/** `linger` for a link of which the rest is left for later, where the token is to be given back. */
+const LATE_LINGER_MS = 10
 /** The changes the state keeps: a realm further behind reads the entries again. */
 const LOG_LENGTH = 64
 /** The entries of a finished rename that may stay in the state. */
@@ -181,9 +182,6 @@ function padded (data: Uint8Array, length: number): Uint8Array {
   return whole
 }
 
-/** A file that keeps room on the disk, of `length` bytes that a disk cannot leave out. */
-export const spare = (length: number): Uint8Array => padded(new Uint8Array(0), length)
-
 /**
  * Writes `data` over what the file at `path` holds, with spaces after it up to `least` bytes or what the file has: one that was emptied first would give its room back
  * to a full disk, where anybody may take it. A file that is not there is made. Answers its length.
@@ -206,31 +204,10 @@ async function writeOver (fs: AsyncFs, path: string, data: Uint8Array, least = 0
   }
 }
 
-/** `writeOver`, blocking. */
-function writeOverBlocking (fs: SyncOrivonFs, path: string, data: Uint8Array, least = 0): number {
-  let handle: SyncFileHandleWire | undefined
-  try {
-    handle = fs.open?.(path, 'r+')
-  } catch (error) {
-    if (!isMissing(error)) throw error
-  }
-  if (handle === undefined) {
-    fs.writeFile(path, padded(data, least))
-    return Math.max(data.length, least)
-  }
-  try {
-    const whole = padded(data, Math.max(least, handle.stat().size))
-    writeAllSync(handle, whole)
-    return whole.length
-  } finally {
-    handle.close()
-  }
-}
-
 /** Writes each of `files`, `[a spare, the name it is to have, the bytes]`, whole before it has its name; in no order. */
 export function * placeEach (files: ReadonlyArray<readonly [string, string, Uint8Array]>): Steps<void> {
   yield {
-    block: (fs) => { for (const [own, path, data] of files) { writeOverBlocking(fs, own, data); fs.rename(own, path) } },
+    block: (fs) => { for (const [own, path, data] of files) { fs.writeFile(own, data); fs.rename(own, path) } },
     ask: async (fs) => { await allOf(files.map(async ([own, path, data]) => { await writeOver(fs, own, data); await fs.rename(own, path) })) }
   }
 }
@@ -394,11 +371,10 @@ export class Hold {
   /** The token's file, open, where it is held for more than one change: its content is then one write. */
   private file: FileHandle | undefined
   private length = 0
-  /** Whether its calls can write a file over where it is. A page's blocking channel only writes files whole. */
+  /** Whether its calls write a file over where it is: a blocking channel's write files whole. */
   inPlace = true
-  /** Files that keep room on the disk for the entries of a link that is left for later, and how much each. */
+  /** Files that keep room on the disk for the entries of a link that is left for later. */
   spares: readonly string[] = []
-  spareBytes = 0
   /** The last write of the state, on its way with nobody waiting for it; and whether the file lacks what `state` says. */
   private sending: Promise<void> | undefined
   private unsent = false
@@ -454,20 +430,20 @@ export class Hold {
 
   /** `put`, blocking. A write still on its way would land over this one: the file it goes to is then nobody's any more. */
   private putBlocking (fs: SyncOrivonFs, data: Uint8Array): void {
-    if (this.sending === undefined) this.length = writeOverBlocking(fs, this.path, data, roomFor(data))
+    if (this.sending === undefined) fs.writeFile(this.path, data)
     else {
       const own = `${LINK_DIR}/t${newId()}`
       fs.writeFile(own, data)
       fs.rename(own, this.path)
       this.letGo()
       this.sending = undefined
-      this.length = data.length
     }
+    this.length = data.length
     this.unsent = false
   }
 
   /** `beside` is asked for at the same time, for what does not wait for the state to be there; what it answers is the answer. */
-  private * write (state: State, beside?: Step): Steps<unknown> {
+  * write (state: State, beside?: Step): Steps<unknown> {
     const data = encodeState(state)
     return yield {
       block: (fs) => { this.unsent = true; this.putBlocking(fs, data); this.state = state; return beside?.block(fs) },
@@ -800,8 +776,7 @@ function * serve (hold: Hold, batch: readonly Queued[]): Steps<void> {
   for (const { body, lingers } of batch) {
     hold.began = Date.now()
     hold.mayWait = lingers
-    const twin = trySyncFs()
-    hold.inPlace = twin === undefined || twin.open !== undefined
+    hold.inPlace = trySyncFs() === undefined
     yield * body(hold)
   }
 }
@@ -854,7 +829,7 @@ function lingerOn (): void {
   if (kept === undefined) return
   const over = wanted || Date.now() - kept.taken > linkTiming.lease
   // A link whose rest was left for later is most often undone by the next call: to write it out first is ten calls for nothing, longer than whoever waits now waits.
-  ending = setTimeout(() => { void giveBack() }, !over ? linkTiming.linger : kept.late === undefined ? 0 : linkTiming.lateLinger)
+  ending = setTimeout(() => { void giveBack() }, !over ? linkTiming.linger : kept.late === undefined ? 0 : LATE_LINGER_MS)
   ;(ending as { unref?: () => void }).unref?.()
 }
 
@@ -1038,7 +1013,9 @@ const LOOK: AnyOrder = ['looking']
  */
 function changedThere (order: AnyOrder, answer: Answer | undefined): void {
   if (order[0] === LOOK[0]) return
-  if (answer === undefined) madeElsewhere()
+  if (answer !== undefined) return
+  madeElsewhere()
+  arrived()
 }
 
 /** Has the realm that serves this Worker make the change; `undefined` where this realm makes its own. */

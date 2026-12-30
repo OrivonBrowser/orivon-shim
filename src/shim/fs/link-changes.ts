@@ -18,7 +18,7 @@ import { encodeEntry, isEntryName, isMissing, nameAt, parseEntry, type LinkEntry
 import { arrived as newsFromOutside } from './outside.js'
 import { STORE_CHANGE } from '../worker/sync-channel.js'
 import {
-  completeWith, changing, changingSync, changingThere, changingThereSync, discard, listFolder, makeFile, moveFile, newId, readBytes, recoverWith, removeFile, stateNow, statOf, statsOf, writeBytes, discardEach, lookingAt, placeEach, spare, stateIs,
+  completeWith, changing, changingSync, changingThere, changingThereSync, discard, listFolder, makeFile, moveFile, newId, readBytes, recoverWith, removeFile, stateNow, statOf, statsOf, writeBytes, discardEach, lookingAt, placeEach, stateIs,
   type Answer, type Change, type Doing, type Hold, type State, type Steps
 } from './link-lock.js'
 import {
@@ -163,8 +163,10 @@ function * whole<T> (hold: Hold, doing: Doing, steps: () => Steps<T>): Steps<T> 
   }
 }
 
-/** Room for an entry whatever its paths, but for the longest, which take more. */
+/** Room for an entry whatever its paths, but for the longest: a link of those is written out at once. */
 const SPARE_BYTES = 4096
+/** No zeros, which a disk may keep without giving them room. */
+const SPARE = new Uint8Array(SPARE_BYTES).fill(32)
 /** How far a disk's clock may be from the realm's: some keep the time of a file by steps of two seconds. */
 const CLOCK_SLACK_MS = 2000
 
@@ -431,50 +433,39 @@ export function linking (from: string, to: string): (hold: Hold) => Steps<Outcom
 
 /**
  * A second name for a file that has one, of which the new name alone is made (`Doing.late`). What is at the two names is looked at while the state is written. Undefined, with
- * nothing done, for an empty file, which a name that is taken could not be told from.
+ * nothing done, for an empty file, which a name that is taken could not be told from, and wherever something is not as it has to be.
  */
 function * linkingLate (hold: Hold, from: string, to: string): Steps<Outcome | undefined> {
   const id = newId()
   const used = usedNames()
   const changes = [setting(from, groupOf(id), used), setting(to, groupOf(id), used)]
-  const room = Math.max(...changes.map((change) => encodeEntry(change as LinkEntry).length), SPARE_BYTES)
-  const old = hold.spareBytes < room ? hold.spares : []
-  const made = hold.inPlace && (hold.spares.length === 0 || old.length > 0) ? changes.map(() => `t${newId()}`) : []
-  if (made.length > 0) [hold.spares, hold.spareBytes] = [made, room]
+  const entries = changes.map((change) => [fileOf(change.name), encodeEntry(change as LinkEntry)] as const)
+  if (entries.some(([, data]) => data.length > SPARE_BYTES)) return undefined
+  const made = hold.inPlace && hold.spares.length === 0 ? changes.map(() => `t${newId()}`) : []
+  if (made.length > 0) hold.spares = made
   const late: Doing = { op: 'link', keys: [to], groups: [id], from, to, changes, late: true, at: Date.now(), ...(hold.inPlace ? { spares: hold.spares } : {}) }
-  const files = hold.inPlace ? made.map((name) => [fileOf(name), spare(room)] as const) : changes.map((change) => [fileOf(change.name), encodeEntry(change as LinkEntry)] as const)
-  let looked: ReadonlyArray<FileStat | undefined>
+  const files = hold.inPlace ? made.map((name) => [fileOf(name), SPARE] as const) : entries
+  const before = hold.state
+  let taken = false
   try {
-    looked = (yield * hold.plan(changes, true, late, lookingAt([from, to], files))) as ReadonlyArray<FileStat | undefined>
+    const [source, there] = (yield * hold.plan(changes, true, late, lookingAt([from, to], files))) as ReadonlyArray<FileStat | undefined>
+    if (source?.isFile === true && source.size > 0 && there === undefined) {
+      told(hold, [])
+      // Its folder may not be there, or no name can be made in it.
+      try { taken = yield * makeFile(to) } catch {}
+    }
   } catch (error) {
-    // No room was kept: nothing may take these for spares, and the state, where it says the link is being made, is taken back.
+    // No room was kept: nothing may take these for spares.
     hold.spares = []
-    yield * discardEach([...old, ...made].map(fileOf))
-    yield * takeBack(hold, changes, id)
+    yield * discardEach(made.map(fileOf))
+    yield * hold.write(before)
     throw error
   }
-  const [source, there] = looked
-  if (old.length > 0) yield * discardEach(old.map(fileOf))
-  heardOf(hold.state)
-  told(hold, [])
-  const refused = source === undefined ? 'ENOENT' : there !== undefined ? 'EEXIST' : source.isDirectory ? 'EPERM' : undefined
-  if (refused !== undefined || isEmptyFile(source as FileStat)) {
-    yield * takeBack(hold, changes, id)
-    return refused === undefined ? undefined : { errno: refused }
-  }
-  let taken: boolean
-  try {
-    taken = !(yield * makeFile(to))
-  } catch (error) {
-    // Its folder is not there, or no name can be made in it. Nothing was.
-    yield * takeBack(hold, changes, id)
-    const why = isMissing(error) || (error as { platformCode?: unknown }).platformCode === 'ENOTDIR' ? yield * refusedAt(to) : undefined
-    if (why === undefined) throw error
-    return why
-  }
-  if (taken) {
-    yield * takeBack(hold, changes, id)
-    return { errno: 'EEXIST' }
+  if (!taken) {
+    // As if it had never been said: a realm that heard of the names and of their end would take them from what has them. What is in the way, the ordinary way finds out.
+    yield * hold.write(before)
+    if (!hold.inPlace) yield * discardEach(entries.map(([path]) => path))
+    return undefined
   }
   follows(hold.state, changes)
   told(hold, changes)
@@ -485,15 +476,6 @@ function * linkingLate (hold: Hold, from: string, to: string): Steps<Outcome | u
 }
 
 const nothingLeft = (changes: readonly Change[]): Change[] => changes.map(({ name, path }) => ({ name, path, target: null }))
-
-/** The names of the group `id` that `changes` gave are nobody's: nothing leads to them. */
-function * takeBack (hold: Hold, changes: readonly Change[], id: string): Steps<void> {
-  const none = nothingLeft(changes)
-  yield * hold.plan(none, false, { op: 'check', keys: [], groups: [id] })
-  if (!hold.inPlace) yield * discardEach(none.map(({ name }) => fileOf(name)))
-  follows(hold.state, none)
-  told(hold, none)
-}
 
 /** A symbolic link at `key`: its entry first, so an empty file another realm finds there has one. */
 export function symlinking (key: string, target: string): (hold: Hold) => Steps<Outcome> {
@@ -832,20 +814,9 @@ function tellsOfOthers ([, ...own]: Order, { outcome, state }: Answer): boolean 
   return listed === undefined || !listed.every(its)
 }
 
-async function askedThere (order: Order): Promise<Answer | undefined> {
-  let there: Answer | undefined
-  try {
-    there = await changingThere(order)
-  } catch (error) {
-    newsFromOutside()
-    throw error
-  }
-  if (there !== undefined && tellsOfOthers(order, there)) newsFromOutside()
-  return there
-}
-
 export async function change (order: Order): Promise<Outcome> {
-  const there = await askedThere(order)
+  const there = await changingThere(order)
+  if (there !== undefined && tellsOfOthers(order, there)) newsFromOutside()
   if (there !== undefined) touchedBy(order, there)
   const outcome = there === undefined ? withPutBack(await changing(bodyOf(order))) : there.outcome as Outcome
   // The change is made: a table that cannot be read now is read at the next call.

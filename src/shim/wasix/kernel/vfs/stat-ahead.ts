@@ -88,10 +88,10 @@ export class StatAhead {
     folder.names = 'asked'
     folder.learnt = performance.now()
     this.#of.names(key).then((listed) => {
-      folder.names = listed === undefined || listed.length > MOST_NAMES ? 'none' : (() => {
-        const sorted = [...listed].sort((one, other) => one < other ? -1 : 1)
-        return { listed, sorted, at: { listed: placesOf(listed), sorted: placesOf(sorted) } }
-      })()
+      folder.names = 'none'
+      if (listed === undefined || listed.length > MOST_NAMES) return
+      const sorted = [...listed].sort()
+      folder.names = { listed, sorted, at: { listed: placesOf(listed), sorted: placesOf(sorted) } }
     }, () => { folder.names = 'none' })
   }
 
@@ -109,11 +109,13 @@ export class StatAhead {
       if (order === undefined) continue
       run.pace = run.length === 1 ? now - run.last : (run.pace * 3 + now - run.last) / 4
       Object.assign(run, { name, order, length: run.length + 1, last: now })
+      // The one that went on last is the last to be forgotten.
+      runs.push(...runs.splice(runs.indexOf(run), 1))
       return run
     }
     const run: Run = { name, order: undefined, length: 1, asked: -1, last: now, pace: REACH_MS }
     runs.push(run)
-    if (runs.length > RUNS) runs.splice(runs.reduce((oldest, { last }, at) => last < (runs[oldest] as Run).last ? at : oldest, 0), 1)
+    if (runs.length > RUNS) runs.shift()
     return run
   }
 
