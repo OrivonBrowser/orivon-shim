@@ -131,6 +131,14 @@ export class Handles {
   }
 
   /**
+   * Gives back the handles on the file at `key` that are idle, on Windows, where they keep another file from taking the name. Each opens
+   * whatever has the name when it is next used, so the name must stay the file's own, as a database's does (../../../sqlite/name-wanted.ts).
+   */
+  giveBackNamed (key: string): Promise<unknown> | undefined {
+    return onWindows() ? Promise.allSettled([...this.#all].map((handle) => handle.idle && handle.node?.key === key && handle.giveBack(true))) : undefined
+  }
+
+  /**
    * The file at `key` is about to lose its name: whatever has it open holds it from here on, and writes where it is told, since a
    * handle is turned by opening the name again. Call the answer once the name is gone, or stays after all.
    */
@@ -226,6 +234,8 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
     while (this.#changing !== undefined) await this.#changing.catch(() => {})
     const key = this.node?.key
     const real = this.#real
+    // Given back already: the file it opens is not the one it left.
+    if (real === undefined) this.#left = undefined
     if (key === undefined || real === undefined) return
     const mine = await retryLimited(async () => await real.stat())
     const there = await retryLimited(async () => await lookAt(key)).catch(() => undefined)
@@ -235,13 +245,15 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
     this.#left = undefined
   }
 
-  async giveBack (): Promise<void> {
+  /** `named` where another file may take the name meanwhile, which is then the one to open. */
+  async giveBack (named = false): Promise<void> {
     await this.#change(async () => {
       const real = this.#real as FileHandle
       // Read first: a write on its way counts once more when it ends.
       this.#leftChanges = this.node?.changes
       this.#left = await retryLimited(async () => await real.stat())
       await real.close()
+      if (named) this.#left = undefined
       this.#real = undefined
       this.owner.freed()
     })
@@ -332,12 +344,12 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
     return await (deadline === undefined ? run() : carriedOutBefore(deadline, run))
   }
 
-  async read (opts: { position: number, length: number }): Promise<Uint8Array> {
-    return await this.#use(async (real) => await real.read(opts))
+  read (opts: { position: number, length: number }): Promise<Uint8Array> {
+    return this.#use((real) => real.read(opts))
   }
 
-  async write (opts: { position: number, data: Uint8Array }): Promise<number> {
-    return await this.#use(async (real) => await this.#inTime(async () => await real.write(opts)))
+  write (opts: { position: number, data: Uint8Array }): Promise<number> {
+    return this.#use((real) => this.#inTime(() => real.write(opts)))
   }
 
   /**
@@ -355,8 +367,8 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
     }
   }
 
-  async stat (): Promise<FileStat> {
-    return await this.#use(async (real) => await real.stat())
+  stat (): Promise<FileStat> {
+    return this.#use((real) => real.stat())
   }
 
   async truncate (length: number): Promise<void> {

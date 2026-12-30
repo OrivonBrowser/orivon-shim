@@ -10,6 +10,7 @@ import { bufferedFile, type BufferedFile } from './buffered-file.js'
 import { DatabaseFile, LOCK_SHARED, type Connection } from './database-file.js'
 import { orivonSqliteFiles, type SqliteFile, type SqliteOpenMode } from './files.js'
 import { pause } from './lock-timing.js'
+import { NameHeld } from './name-wanted.js'
 import { isPassing } from './unanswered.js'
 import type { Sqlite3 } from './engine.js'
 import { SLOT_CHECKPOINT, SLOT_READ, SLOT_RECOVER, SLOT_WRITE, WalIndex, emptyIndex, logCounts, saysEmpty, voidIndex } from './wal-index.js'
@@ -228,6 +229,7 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
 
   const fail = (error: unknown, code: number): number => {
     lastError = error instanceof Error ? error.message : String(error)
+    if (error instanceof NameHeld) return SQLITE_BUSY
     failure = error
     if ((error as { name?: unknown } | null)?.name === 'OrivonShimError') refusal = error as Error
     return (error as { code?: unknown } | null)?.code === 'ENOSPC' ? SQLITE_FULL : code

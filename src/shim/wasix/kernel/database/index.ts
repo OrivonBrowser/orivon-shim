@@ -1,5 +1,6 @@
 // The databases a family has locked as SQLite does (shared-database.ts), by their path in the site's files.
 
+import { hearsWanted } from '../../../sqlite/name-wanted.js'
 import { onReleased } from '../descriptors.js'
 import type { LockManagerLike } from '../lock-holds.js'
 import { type Beside, type LockRequest, type Range } from '../locks.js'
@@ -36,8 +37,12 @@ export class Databases {
   constructor (kernel: Kernel, manager: () => LockManagerLike | undefined, ranges: Ranges) {
     this.#kernel = kernel
     this.#ranges = ranges
-    this.#realm = new KernelRealm(manager, (kernel as Kernel & { readonly ended?: Promise<unknown> }).ended ?? new Promise(() => {}))
-    vfsFor(kernel).databases = this
+    const over = (kernel as Kernel & { readonly ended?: Promise<unknown> }).ended ?? new Promise(() => {})
+    this.#realm = new KernelRealm(manager, over)
+    const vfs = vfsFor(kernel)
+    vfs.databases = this
+    const wanted = hearsWanted((path) => { void vfs.handles.giveBackNamed(path) })
+    void over.then(() => { wanted?.close() })
   }
 
   #at (path: string): Known {

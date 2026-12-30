@@ -93,7 +93,7 @@ function filesOf (folder: string): object {
 interface Holder { hold (): Promise<void>, holdInWait (): void, readonly said: string[] }
 
 /** The page, and a realm beside it that has the database open and waits to be told to hold it. */
-async function beside (helper: boolean, holder: 'its own thread' | 'a child', ms: number): Promise<{ DatabaseSync: typeof import('../database.js').DatabaseSync, holder: Holder }> {
+async function beside (helper: boolean, holder: 'its own thread' | 'a child', ms: number, platform?: string): Promise<{ DatabaseSync: typeof import('../database.js').DatabaseSync, holder: Holder }> {
   page = openPage(root)
   ;(globalThis as { document?: unknown }).document = {}
   const wait = await import('../../worker/page-wait.js')
@@ -108,7 +108,7 @@ async function beside (helper: boolean, holder: 'its own thread' | 'a child', ms
     agent.startSyncAgent(page.create)
     await agent.syncAgentReady()
   }
-  const data: HoldData = { root, wasmPath, path: DB, ms }
+  const data: HoldData = { root, wasmPath, path: DB, ms, ...(platform === undefined ? {} : { platform }) }
   let thread: Worker
   if (holder === 'its own thread') {
     const { port1, port2 } = new MessageChannel()
@@ -190,7 +190,8 @@ describe('a database a thread of the page has open', () => {
     ['2 commits, opened again while the page waits', 2, true],
     ['10 commits, opened again while the page waits', 10, true]
   ] as const)('is given back for each of %s, where the system lets no file take the name of an open one', async (_, commits, inWait) => {
-    const { DatabaseSync, holder } = await beside(false, 'its own thread', 10)
+    // On Windows a thread learns to have the file open under a lock only (page-commit-open.test.ts): this one never does.
+    const { DatabaseSync, holder } = await beside(false, 'its own thread', 10, 'Linux')
     let refused = 0
     const own = page as Page
     own.refuses = (name, path) => name === 'rename' && path.startsWith(`${DB}.`) && !path.includes('.lock') && (held.get(DB) ?? 0) > 0 ? (refused++, 'EPERM') : undefined

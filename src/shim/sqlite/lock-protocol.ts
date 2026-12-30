@@ -72,6 +72,8 @@ export interface Around {
   readonly locks: () => RealmLocks | undefined
   readonly joined: () => void
   readonly left: () => void
+  /** A writer keeps this realm, which has no lock, from reading: it may be about to put another file in the database's place. */
+  readonly keptOut: () => unknown
 }
 
 const STATE_SIZE = 64
@@ -446,13 +448,15 @@ export class FolderProtocol {
 
   /**
    * Takes the shared lock. `false` is SQLITE_BUSY: a writer is PENDING. Otherwise whether a writer may have
-   * changed the files since this realm last held it, and whether the database may be another file since.
+   * changed the files since this realm last held it, whether the database may be another file since, and whether a page is
+   * known to have `moved` one to its name, or tried to.
    */
-  * share (): Step<false | { readonly changed: boolean, readonly replaced: boolean }> {
+  * share (): Step<false | { readonly changed: boolean, readonly replaced: boolean, readonly moved: boolean }> {
     const until = this.#grace()
     const soon = performance.now() + lockTiming.graceMs
     let state: State | 'again' | 'busy' | 'soon' = yield* this.#trySharing()
     for (let attempt = 1; typeof state === 'string'; attempt++) {
+      if (state !== 'again') yield* got(this.#around.keptOut())
       if (attempt > ATTEMPTS || (state !== 'again' && performance.now() >= (state === 'soon' ? soon : until))) { this.#refused = performance.now(); return false }
       yield* got(this.#around.pause(Math.min(attempt, 10)))
       state = yield* this.#trySharing()
@@ -463,7 +467,8 @@ export class FolderProtocol {
     const found = {
       changed: this.#look(state),
       // One that has just joined opened the database before it held any lock.
-      replaced: this.#generation === undefined || this.#generation !== replaced
+      replaced: this.#generation === undefined || this.#generation !== replaced,
+      moved: this.#generation !== undefined && this.#generation !== replaced
     }
     this.#generation = replaced
     return found

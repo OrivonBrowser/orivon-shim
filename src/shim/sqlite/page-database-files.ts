@@ -8,7 +8,10 @@ import { readyAgent, startSyncAgent, PAGE_CAP } from '../fs/sync-agent.js'
 import type { SyncOrivonFs } from '../fs/sync-orivon.js'
 import type { SqliteFile, SqliteFiles, SqliteOpenMode } from './files.js'
 import { triedSync } from './tried.js'
+import { onWindows } from '../fs/host-system.js'
+import { isHeld } from '../fs/while-held.js'
 import { giveBackNamed } from '../worker/named-files.js'
+import { NameHeld, mayWantNames, wantName } from './name-wanted.js'
 
 const JOURNAL = '-journal'
 /** The file a commit without a helper is written to before it takes the database's name. */
@@ -70,6 +73,7 @@ const memoryFile = (held: Held, changes: { write?: (position: number, data: Uint
 
 /** A database read whole, whose writes stay in memory until a commit: then the disk has the old file or the new one. */
 function wholeDatabase (fs: SyncOrivonFs, path: string, mode: SqliteOpenMode, disk: SqliteFiles): SqliteFile {
+  mayWantNames()
   const found = disk.modified(path) !== undefined
   if (!found && (mode === 'read' || mode === 'readwrite')) throw notFound(path)
   if (found && mode === 'create-exclusive') throw Object.assign(new Error(`EEXIST: file already exists, open '${path}'`), { code: 'EEXIST' })
@@ -79,18 +83,41 @@ function wholeDatabase (fs: SyncOrivonFs, path: string, mode: SqliteOpenMode, di
   const bytes = found ? triedSync(() => fs.readFile(path)).slice() : new Uint8Array(0)
   const held: Held = { data: bytes, length: bytes.length }
   let dirty = false
+  /** A commit was refused, so SQLite may have put back what the file has. */
+  let refused = false
+  const asOnDisk = (): boolean => {
+    try {
+      const there = triedSync(() => fs.readFile(path))
+      return there.length === held.length && there.every((byte, at) => byte === held.data[at])
+    } catch { return false }
+  }
   const publish = (): void => {
     if (!dirty) return
     const next = `${path}${COMMIT_SUFFIX}`
+    if (refused && asOnDisk()) {
+      dirty = refused = false
+      try { disk.remove(next) } catch { /* the next commit writes over it */ }
+      return
+    }
     triedSync(() => { fs.writeFile(next, held.data.subarray(0, held.length)) })
     try {
       disk.rename(next, path, true)
     } catch {
-      // Windows puts no file in the place of one that is open, and this page may hold it for a thread, which has no lock now.
-      giveBackNamed(path)
-      disk.rename(next, path)
+      // Windows puts no file in the place of one that is open. Whoever has it open has no lock now: this page, for a thread, or
+      // another realm, which gives it back at its next turn.
+      try {
+        triedSync(() => {
+          giveBackNamed(path)
+          wantName(path)
+          disk.rename(next, path, true)
+        })
+      } catch (error) {
+        refused = true
+        if (onWindows() && isHeld(error)) throw new NameHeld(`'${path}' is open elsewhere, where Windows lets no file take its name`, { cause: error })
+        throw error
+      }
     }
-    dirty = false
+    dirty = refused = false
   }
   const file = memoryFile(held, {
     write: (position, data) => {

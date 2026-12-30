@@ -33,7 +33,7 @@ function hookExit (): void {
 export class FolderLock {
   readonly #folder: FolderProtocol
 
-  constructor (files: SqliteFiles, database: string) {
+  constructor (files: SqliteFiles, database: string, keptOut: () => void) {
     this.#folder = new FolderProtocol({
       files: files as SqliteFiles & { open (path: string, mode: 'read' | 'readwrite' | 'create', ofLock: true): SqliteFile },
       pause,
@@ -43,7 +43,8 @@ export class FolderLock {
       lastCallsLeft,
       locks: webLocks,
       joined: () => { hookExit(); joined.add(this) },
-      left: () => { joined.delete(this) }
+      left: () => { joined.delete(this) },
+      keptOut
     }, database)
   }
 
@@ -53,7 +54,7 @@ export class FolderLock {
   get deadline (): number { return this.#folder.deadline }
 
   asWriter (make: () => void): void { now(this.#folder.asWriter(make)) }
-  share (): false | { readonly changed: boolean, readonly replaced: boolean } { return now(this.#folder.share()) }
+  share (): false | { readonly changed: boolean, readonly replaced: boolean, readonly moved: boolean } { return now(this.#folder.share()) }
   ended (): boolean { return now(this.#folder.ended()) }
   moved (): boolean { return now(this.#folder.moved()) }
   replaced (): void { now(this.#folder.replaced()) }

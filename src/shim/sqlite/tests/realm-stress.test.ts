@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { DatabaseSync as NodeDatabaseSync } from 'node:sqlite'
 import { Worker } from 'node:worker_threads'
 import esbuild from 'esbuild'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createRealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { serveOrivon } from '../../worker/orivon-server.js'
 import type { RunningKernel } from '../../wasix/kernel/kernel.js'
@@ -53,15 +53,18 @@ beforeAll(async () => {
   writeFileSync(entry, built.outputFiles[0]?.text ?? '')
   copyFileSync(join(import.meta.dirname, '..', '..', 'fs', 'sync-agent-worker.js'), join(scratch, 'sync-agent-worker.js'))
 })
+afterEach(() => { vi.unstubAllGlobals() })
 afterAll(() => { rmSync(scratch, { recursive: true, force: true }) })
 
 interface Running { readonly over: Promise<void>, kill: () => Promise<void> }
 
 // A page without its helper keeps no write-ahead log.
 describe.each([
-  ['page', 'a journal', 'child'], ['page with its helper', 'a journal', 'child'], ['page with its helper', 'a write-ahead log', 'child'],
-  ...PROGRAM === undefined ? [] : [['page', 'a journal', 'program'], ['page with its helper', 'a journal', 'program'], ['page with its helper', 'a write-ahead log', 'program']] as const
-] as const)('a %s, two threads and two children, with %s, the last a %s', (page, mode, fifth) => {
+  ['page', 'a journal', 'child'], ['page on Windows', 'a journal', 'child'], ['page with its helper', 'a journal', 'child'], ['page with its helper', 'a write-ahead log', 'child'],
+  ...PROGRAM === undefined ? [] : [['page', 'a journal', 'program'], ['page on Windows', 'a journal', 'program'], ['page with its helper', 'a journal', 'program'], ['page with its helper', 'a write-ahead log', 'program']] as const
+] as const)('a %s, two threads and two children, with %s, the last a %s', (first, mode, fifth) => {
+  const windows = first === 'page on Windows'
+  const page = windows ? 'page' : first
   it(`write at once for ${String(DURATION)} ms, killed at random, and lose nothing`, async () => {
     const disk = await createRealDiskFs()
     const seed = new NodeDatabaseSync(join(disk.root, DB))
@@ -73,6 +76,8 @@ describe.each([
     let until = Date.now() + DURATION
     let count = 0
 
+    // The programs' kernel runs in this thread.
+    if (windows) vi.stubGlobal('navigator', { platform: 'Win32' })
     const locks = fakeLocks()
     const program = (): Running => {
       const name = `w${String(++count)}`
@@ -102,6 +107,7 @@ describe.each([
         // Without the helper a page holds a database of 2 MiB at most, which a minute of the longer rows passes.
         row: page === 'page' ? 40 : 220,
         log: mode === 'a write-ahead log',
+        windows,
         wasmPath: require.resolve('@sqlite.org/sqlite-wasm/sqlite3.wasm'), ms: Math.max(until - Date.now(), 0)
       }
       let end = (): void => {}

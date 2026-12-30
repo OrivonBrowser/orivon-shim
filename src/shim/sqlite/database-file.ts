@@ -4,9 +4,11 @@
 
 import { bufferedFile, type BufferedFile } from './buffered-file.js'
 import type { SqliteFile, SqliteFiles, SqliteOpenMode } from './files.js'
+import { onWindows } from '../fs/host-system.js'
 import { carriedOutBefore } from '../worker/call-deadline.js'
 import { FolderLock, takenOver } from './lock-folder.js'
 import { logOutOfReach } from './page-database-files.js'
+import { hearsWanted } from './name-wanted.js'
 
 export const LOCK_NONE = 0
 export const LOCK_SHARED = 1
@@ -44,7 +46,8 @@ export class DatabaseFile {
   readonly file: BufferedFile
   connections = 0
   readonly #files: SqliteFiles
-  #raw: SqliteFile
+  /** Undefined while the file is given back: it is opened again when next used. */
+  #open: SqliteFile | undefined
   #writable: boolean
   readonly #folder: FolderLock
   readonly #shared = new Set<Connection>()
@@ -63,36 +66,50 @@ export class DatabaseFile {
   /** No other realm reads the log, and none begins to. */
   #excluded = false
   readonly #events: DatabaseFileEvents
+  readonly #wanted: ReturnType<typeof hearsWanted>
+  /** A page commits here by putting a new file in this one's place, on a system that lets none take the name of an open one: it is open under a lock only. */
+  #passing = false
 
   constructor (path: string, files: SqliteFiles, mode: SqliteOpenMode, events: DatabaseFileEvents) {
     this.path = path
     this.#files = files
     this.#events = events
-    this.#raw = files.open(path, mode)
+    this.#open = files.open(path, mode)
     this.#writable = mode !== 'read'
-    this.#folder = new FolderLock(files, path)
+    this.#folder = new FolderLock(files, path, () => { if (onWindows()) this.#giveBack() })
+    this.#wanted = hearsWanted((wanted) => { if (wanted === path) this.#giveBack() })
     if (this.#raw.make !== undefined) this.#folder.asWriter(() => { this.#raw.make?.() })
-    const raw = (): SqliteFile => this.#raw
+    const limit = (): number | undefined => this.#open?.most
     this.file = bufferedFile({
-      get most () { return raw().most },
+      get most () { return limit() },
       read: (position, length) => this.asked(() => this.#raw.read(position, length)),
       // The journal is waited for first, and that can be long: the lock is looked at again after it.
       write: (position, data) => { this.verify(); this.#events.beforeWrite(path); this.held(() => { this.#raw.write(position, data) }) },
       size: () => this.asked(() => this.#raw.size()),
       truncate: (length) => { this.verify(); this.#events.beforeWrite(path); this.held(() => { this.#raw.truncate(length) }) },
-      sync: () => { this.held(() => { this.#announce(); this.#raw.sync() }) },
-      close: () => { this.#raw.close() },
-      commit: () => { this.held(() => { this.#announce(); this.#raw.commit?.() }) },
-      forget: () => { this.#raw.forget?.() }
+      sync: () => { this.held(() => { this.#announce(); this.#open?.sync() }) },
+      close: () => { this.#open?.close() },
+      commit: () => { this.held(() => { this.#announce(); this.#open?.commit?.() }) },
+      forget: () => { this.#open?.forget?.() }
     })
+  }
+
+  get #raw (): SqliteFile { return this.#open ??= this.#files.open(this.path, this.#writable ? 'readwrite' : 'read') }
+
+  /** Closes the file until it is next used, where no transaction uses it. One held whole is not open, and a log's readers go on with theirs. */
+  #giveBack (): void {
+    if (this.#open === undefined || this.#open.most !== undefined || this.#logged || this.#shared.size > 0) return
+    const open = this.#open
+    this.#open = undefined
+    try { open.close() } catch { /* the file calls are gone with the thread's bridge */ }
   }
 
   /** One more connection. One that writes to a file only read so far opens the handle again, for writing. */
   join (mode: SqliteOpenMode): void {
     if (mode !== 'read' && !this.#writable) {
       const raw = this.#files.open(this.path, mode)
-      this.#raw.close()
-      this.#raw = raw
+      this.#open?.close()
+      this.#open = raw
       this.#writable = true
     }
     this.connections++
@@ -332,8 +349,11 @@ export class DatabaseFile {
     try {
       if (wrote) this.#folder.unreserve()
     } finally {
-      if (this.#shared.size === 0) this.#folder.unshare()
-      else this.#rest()
+      if (this.#shared.size === 0) {
+        // Before the lock goes: a page that waits for it finds the name free.
+        if (this.#passing) this.#giveBack()
+        this.#folder.unshare()
+      } else this.#rest()
     }
   }
 
@@ -348,6 +368,7 @@ export class DatabaseFile {
     this.#lost = false
     const shared = this.#folder.share()
     if (shared === false) return false
+    if (shared.moved && onWindows()) this.#passing = true
     try {
       // Held since before the file took this name: the new one is opened.
       if (shared.replaced && this.file.most === undefined) this.#reopen()
@@ -374,13 +395,13 @@ export class DatabaseFile {
       if ((error as { code?: unknown }).code === 'ENOENT') return
       throw error
     }
-    this.#raw.close()
-    this.#raw = raw
+    this.#open?.close()
+    this.#open = raw
   }
 
   /** A page that holds the database whole commits by renaming a new file over it: a thread's open handle is then on the old one. */
   #announce (): void {
-    if (this.#raw.replacing?.() === true) this.#folder.replaced()
+    if (this.#open?.replacing?.() === true) this.#folder.replaced()
   }
 
   /** Tells the other realms this file is about to be replaced, under this realm's EXCLUSIVE lock. */
@@ -389,6 +410,7 @@ export class DatabaseFile {
   }
 
   close (): void {
+    this.#wanted?.close()
     try {
       this.file.close()
     } finally {

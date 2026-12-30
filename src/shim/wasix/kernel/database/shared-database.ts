@@ -83,6 +83,8 @@ export class SharedDatabase {
   /** The index, through the open files of it that programs locked by. */
   readonly #indexes = new Set<RegularFile>()
   #joined = false
+  /** A page puts new files in this one's place, on a system that lets none take the name of an open one: it is open under a lock only. */
+  #passing = false
   /** The open files of the database that were locked through. */
   users = 0
 
@@ -96,11 +98,12 @@ export class SharedDatabase {
       pause: async (ms) => { await new Promise((resolve) => setTimeout(resolve, ms)) },
       run: (step) => { void this.#inTurn(async () => { await done(step()); this.#look() }).catch(() => {}) },
       own: () => realm.name,
-      hasEnded: async (name) => await realm.hasEnded(name),
+      hasEnded: (name) => realm.hasEnded(name),
       lastCallsLeft: () => realm.lastCallsLeft,
       locks: () => webLocks() as RealmLocks | undefined,
       joined: () => { this.#joined = true },
-      left: () => { this.#joined = false }
+      left: () => { this.#joined = false },
+      keptOut: () => vfs.handles.giveBackNamed(path)
     }, path)
   }
 
@@ -165,7 +168,7 @@ export class SharedDatabase {
   }
 
   /** Brings the folder down to what the family's locks still need. */
-  async settle (): Promise<void> { await this.#inTurn(async () => { await this.#lower() }) }
+  settle (): Promise<void> { return this.#inTurn(() => this.#lower()) }
 
   /** Whether another realm holds what a lock on `database`'s bytes would meet: a writer, or for a write a reader too. */
   async meets (reserved: boolean): Promise<boolean> {
@@ -246,6 +249,7 @@ export class SharedDatabase {
     if (!this.#joined && this.#path.includes('/') && await statIfPresent(this.#fs, dirname(this.#path)) === undefined) { this.#none = true; return true }
     const shared = await done(folder.share())
     if (shared === false) return false
+    this.#passing ||= shared.moved
     this.#looked = performance.now()
     this.#guard(true)
     if (shared.changed || shared.replaced) {
@@ -324,6 +328,8 @@ export class SharedDatabase {
     const left = Math.max(KEPT_MS - (performance.now() - this.#looked), this.#remaking - performance.now())
     const drop = async (): Promise<void> => {
       if (this.#need.reads || !this.#folder.active) return
+      // Before the lock goes: a page that waits for it finds the name free.
+      if (this.#passing) await this.#vfs.handles.giveBackNamed(this.#path)
       await done(this.#folder.unshare())
       this.#guard(false)
     }

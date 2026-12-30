@@ -9,8 +9,10 @@ import { join } from 'node:path'
 import { DatabaseSync as NodeDatabaseSync } from 'node:sqlite'
 import { Worker } from 'node:worker_threads'
 import esbuild from 'esbuild'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
+import { originChannel } from '../../origin-channel.js'
+import { timesOpen } from '../../sqlite/tests/support/windows-names.js'
 import { serveOrivon } from '../../worker/orivon-server.js'
 import type { RunningKernel } from '../kernel/kernel.js'
 import { fakeLocks, type FakeLocks } from './support/fake-locks.js'
@@ -223,6 +225,38 @@ describe('a program and node:sqlite on one database', () => {
     program.input.end()
     await program.ended
     expect(readdirSync(join(disk.root, FOLDER))).toEqual(['shared.sqlite3'])
+  })
+
+  it.runIf(process.platform === 'linux')('a program gives the file back on Windows when a page wants its name, and opens it again by that', async () => {
+    const page = originChannel<string>('orivon.sqlite.name-wanted')
+    ends.push(async () => { page.close(); vi.unstubAllGlobals() })
+    vi.stubGlobal('navigator', { platform: 'Win32' })
+    const file = join(disk.root, DB)
+    const program = start('add', '3', 'hold', 'shared', 'get')
+    await program.says('holds shared')
+    expect(timesOpen(file)).toBeGreaterThan(0)
+    page.postMessage(`${DB}-journal`)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(timesOpen(file)).toBeGreaterThan(0)
+    page.postMessage(DB)
+    await vi.waitFor(() => { expect(timesOpen(file)).toBe(0) }, 5000)
+    program.input.push(line)
+    expect(await program.ended).toBe('added\nholds shared\nlet go\n3\n')
+  })
+
+  it.runIf(process.platform === 'linux')('a program that a writer keeps out does not have the file open on Windows, and reads what was written then', async () => {
+    ends.push(async () => { vi.unstubAllGlobals() })
+    vi.stubGlobal('navigator', { platform: 'Win32' })
+    const db = await thread()
+    await db.call('open', DB)
+    await db.call('exec', 'begin exclusive; pragma user_version = 41')
+    const before = timesOpen(join(disk.root, DB))
+    const program = start('hold', 'shared', 'get')
+    await program.says('shared: Resource temporarily unavailable')
+    expect(timesOpen(join(disk.root, DB))).toBe(before)
+    await db.call('exec', 'commit')
+    program.input.push(line)
+    expect((await program.ended).split('\n').at(-2)).toBe('41')
   })
 
   it('a program that removed its database removes the folder it was in', async () => {

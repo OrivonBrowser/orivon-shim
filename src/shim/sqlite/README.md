@@ -14,6 +14,7 @@ additions says why this package). Durable: WebAssembly and the synchronous file 
 | `stack.ts` | The engine's C stack: what is left of it, checked where a call enters the engine |
 | `vfs.ts`, `files.ts`, `tried.ts`, `buffered-file.ts` | The SQLite VFS over the app's files, the calls it makes, and which of them wait while somebody else has the file open |
 | `page-database-files.ts` | The files of a page's main thread (section On the page) |
+| `name-wanted.ts` | How a page that commits asks whoever has the database open for its name, on Windows |
 | `held.ts`, `held-esm.ts` | The engine's load, put before a program by the plugin |
 | `database-file.ts`, `lock-times.ts`, `lock-timing.ts` | One database's shared handle and lock states, and the lock folder's times |
 | `lock-protocol.ts`, `lock-folder.ts`, `realm-lock.ts` | The lock folder between realms, written once for a realm whose file calls block and for the kernel of the site's programs; its use by the first; the names realms go by |
@@ -265,9 +266,17 @@ What differs from Node:
 - **On Windows a file somebody else has open** (another realm, a virus scanner) is refused for a moment: the call is made again
   for up to a second, as SQLite's own Windows files do ([`../fs/while-held.ts`](../fs/while-held.ts)). After that a lock is
   `SQLITE_BUSY`, which `timeout` waits out, and any other call fails. [`tests/held-files.test.ts`](tests/held-files.test.ts)
-  refuses each file call of a page's transaction in turn. A page without the helper commits by renaming a new file over the
-  database, which Windows refuses while one of its own threads has it open: it gives the thread's handle back first, and the
-  thread's next call opens the file that has the name then ([`../worker/named-files.ts`](../worker/named-files.ts)).
+  refuses each file call of a page's transaction in turn.
+- **A page without the helper needs the database's name to commit**, since it renames a new file over it, which Windows refuses
+  while anybody has the database open. It gives back what it holds for its own threads
+  ([`../worker/named-files.ts`](../worker/named-files.ts)) and asks the site's other realms, programs' kernels among them
+  ([`name-wanted.ts`](name-wanted.ts)): each closes the file at its next turn, and opens the one that has the name when it next
+  uses it. A realm kept out by the page's lock closes it before it waits, and one that saw the count of replaced files move
+  has it open under its lock only, so it need not hear anything. A realm that is in no transaction, has not learnt that yet and
+  does not return to its event loop, or another program of the computer, keeps the name for as long as it has the file open:
+  the page waits for a second, whatever `timeout` says, and the commit is then `SQLITE_BUSY`. The file is as it was; a `COMMIT`
+  leaves its transaction open, to be asked for again or rolled back, and a statement by itself is undone
+  ([`tests/page-commit-open.test.ts`](tests/page-commit-open.test.ts)). Nothing of this is done on Linux and macOS.
 - **A realm killed while it holds a lock** keeps out those that were there with it until it is cleared. That happens on a
   turn of another realm's event loop after the dead one's Web Lock is seen to have come free, where both share a lock
   manager and the dead one had been met before; otherwise once its mark is 20 s old. A thread waiting in `timeout` gets no
@@ -449,7 +458,7 @@ A page's synchronous channel has only calls by path, so the database's files the
   posted, which the next open rolls back.
 - **Without the helper** (none is running yet, or the page has no child host) a database of 2 MiB or less is held
   whole and its journal stays in memory. Each commit is written to `<database>.orivon-shim-commit` and renamed over
-  the database, so a crash leaves the old file or the new one. A journal left on disk is read and rolled back. Growing
+  the database, so a crash leaves the old file or the new one; on Windows section Locks says what it needs for that. A journal left on disk is read and rolled back. Growing
   past 2 MiB is SQLite's "database or disk is full"; opening a larger database is refused by name.
 - **A commit that spans attached databases** is atomic with the helper, and each file on its own without it.
 - **Temporary files** (a `VACUUM` copy, a sort that spills) stay in the page's memory.
