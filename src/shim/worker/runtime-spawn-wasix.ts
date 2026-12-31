@@ -185,11 +185,22 @@ async function filesOf ({ files, filesAhead, archives, program }: SpawnStart, ah
   return { app: named ? all.filter(isInApp) : undefined, later: later === undefined ? undefined : { ...later, files: later.files.filter(isInApp) }, brought }
 }
 
+/** Four bytes at a time: a program may have fifty million. */
+function sameBytes (one: Uint8Array, other: Uint8Array): boolean {
+  if (one === other || one.length !== other.length) return one === other
+  const [a, b] = [one, other].map(({ buffer, byteOffset, length }) => new DataView(buffer, byteOffset, length)) as [DataView, DataView]
+  let at = 0
+  for (; at + 4 <= one.length; at += 4) if (a.getInt32(at) !== b.getInt32(at)) return false
+  return one.subarray(at).every((byte, index) => byte === other[at + index])
+}
+
 /** Whether the file that the start brings at `at` is the program, whose digest is `contents`. */
-function isProgram (at: string, { files = [], later }: SpawnStart, { app = [] }: Files, { bytes, contents }: Program): boolean {
+function isProgram (at: string, { later }: SpawnStart, { app, brought }: Files, { bytes, contents }: Program): boolean {
   const isAt = ({ path }: { readonly path: string }): boolean => resolve(VIRTUAL_ROOT, path) === at
-  const file = [...files, ...app].find(isAt)?.bytes
-  return later?.some((one) => isAt(one) && one.sha256 === contents) || (file?.length === bytes.length && file.every((byte, index) => byte === bytes[index]))
+  if (later?.some((one) => isAt(one) && one.sha256 === contents)) return true
+  const outside = brought?.at(at)
+  const file = app?.find(isAt)?.bytes ?? (outside instanceof Map ? undefined : outside?.about?.whole?.())
+  return file !== undefined && sameBytes(file, bytes)
 }
 
 /** Every Worker this one made is gone. */

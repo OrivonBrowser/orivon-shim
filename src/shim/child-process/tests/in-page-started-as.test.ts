@@ -32,8 +32,8 @@ afterAll(() => {
   removeSite()
 })
 
-async function run (argv0: string, files: InPageFile[], cwd = VIRTUAL_ROOT): Promise<string[]> {
-  const child: ChildProcess = spawn(ADDRESS, [], { argv0, cwd, env: {}, inPage: inPage(files, program) })
+async function run (argv0: string | undefined, files: InPageFile[], cwd = VIRTUAL_ROOT, command = ADDRESS): Promise<string[]> {
+  const child: ChildProcess = spawn(command, [], { ...argv0 === undefined ? {} : { argv0 }, cwd, env: {}, inPage: inPage(files, program) })
   const closed = once(child, 'close')
   let out = ''
   for (const stream of [child.stdout, child.stderr]) stream?.on('data', (chunk: Buffer) => { out += chunk.toString() })
@@ -66,6 +66,7 @@ describe('a program the page names by its file', () => {
   it('is that file below /usr', async () => {
     const at = '/usr/lib/game/tool'
     expect(await run(at, [itself(at, { size: program.length, executable: true }), data('/usr/lib/game/beside')])).toEqual(all(at, 'its data'))
+    expect(await run(at, [itself(at, { executable: true }), data('/usr/lib/game/beside')])).toEqual(all(at, 'its data'))
   }, 60_000)
 
   it('is there by that path where no file of the start is, a relative one from the working folder', async () => {
@@ -85,5 +86,12 @@ describe('a program the page names by its file', () => {
     served.set('/built/part', part)
     expect((await run(at, [{ path: at, url: '/built/part', sha256: sha256(part) }]))[0]).toBe(`first exe: ${ADDRESS} (1)`)
     expect((await run('tool', []))[0]).toBe(`first exe: ${ADDRESS} (1)`)
+    // Below /usr too, where no file of the site's folder is.
+    expect((await run('/usr/lib/other/tool', [data('/usr/lib/other/tool')]))[0]).toBe(`first exe: ${ADDRESS} (1)`)
+  }, 60_000)
+
+  it('stays the file the site serves where the page names it by that address alone, in whatever folder it works', async () => {
+    mkdirSync(join(root, 'work'), { recursive: true })
+    expect((await run(undefined, [], `${VIRTUAL_ROOT}/work`, ADDRESS.slice(1)))[0]).toBe(`first exe: ${ADDRESS} (1)`)
   }, 60_000)
 })

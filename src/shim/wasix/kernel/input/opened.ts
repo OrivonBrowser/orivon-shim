@@ -35,8 +35,9 @@ export abstract class DeviceReader extends KernelFile {
 
   abstract report (changes: readonly Change[]): void
 
+  /** Once gone it takes no more: a device that comes back at the path is another. */
   protected push (records: Uint8Array[]): void {
-    if (records.length === 0) return
+    if (this.#gone || records.length === 0) return
     this.queue.push(...records)
     this.overflowed()
     this.#edge++

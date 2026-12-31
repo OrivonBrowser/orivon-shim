@@ -125,12 +125,21 @@ int main (void)
   ssize_t gone = read (fd, &early, sizeof early);
   printf ("gone: %zd %d, hangup %d\n", gone, errno == ENODEV, !!(poller.revents & POLLHUP));
   watched (notify, 2);
-  close (fd);
+  int old = fd;
   close (js);
   watched (notify, 2);
   list ();
-  fd = open ("/dev/input/event0", O_RDONLY);
+  fd = open ("/dev/input/event0", O_RDWR | O_NONBLOCK);
   printf ("again: %d\n", fd >= 0);
+  // What the device that came back reports is not for who still holds the one that went.
+  effect.id = -1;
+  ioctl (fd, EVIOCSFF, &effect);
+  play (fd, effect.id, 3);
+  events (fd);
+  errno = 0;
+  gone = read (old, &early, sizeof early);
+  printf ("still gone: %zd %d\n", gone, errno == ENODEV);
+  close (old);
   close (fd);
   return 0;
 }

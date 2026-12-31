@@ -157,15 +157,16 @@ const moved = new WeakMap<Kernel, readonly [at: string, address: string]>()
 
 /**
  * `program` as a page starts it: to itself it is the file the page names it by, where `argv0` is a path and either that file is
- * the program (`isIt`) or no other is there. Else it is at its address in the site.
+ * the program (`isIt`) or no other is there. Else, and where `argv0` is but that address without its first `/`, it is at its address in the site.
  */
 export async function startedAs (kernel: Kernel, program: Program, argv0: string, cwd: string, isIt: (at: string) => boolean): Promise<Program> {
   const at = resolve(cwd, argv0)
   // A command may leave out the `.wasm` of the file it names.
-  if (!argv0.includes('/') || [at, `${at}.wasm`].includes(program.path)) return program
+  const isAddress = (path: string): boolean => [path, `${path}.wasm`].includes(program.path)
+  if (!argv0.includes('/') || isAddress(at)) return program
   const { files, served } = finderOf(kernel)
   // A place that cannot be looked at may hold another file.
-  if (!isIt(at) && await files.stat(at, undefined).catch(() => true)) return program
+  if (!isIt(at) && (isAddress(resolve('/', argv0)) || kernel.options.brought?.has(at) || await files.stat(at, undefined).catch(() => true))) return program
   moved.set(kernel, [at, program.path])
   served.keep(at, program.bytes)
   const started = { ...program, path: at, origin: originAt(vfsFor(kernel), at, placeOf(at)) }

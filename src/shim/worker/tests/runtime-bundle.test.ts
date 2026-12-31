@@ -54,7 +54,7 @@ function packageFolders (inputs: readonly string[]): string[] {
 
 /**
  * The WASIX Worker runs the kernel and a WebAssembly program, no code of an app, so nothing there asks `path` to match a
- * glob or for a Windows path (`path.win32`), calls `buffer.transcode` or `buffer.resolveObjectURL`, or reads how Node itself was built (`process.config`,
+ * glob or for a Windows path (`path.win32`, and the names of the computers in one), calls `buffer.transcode` or `buffer.resolveObjectURL`, or reads how Node itself was built (`process.config`,
  * `process.moduleLoadList`, the flags `NODE_OPTIONS` may hold): all of it stays out of a script the Worker parses before it runs.
  */
 function kernelAlone (): Plugin {
@@ -67,6 +67,8 @@ function kernelAlone (): Plugin {
       build.onLoad({ filter: /.*/, namespace: 'no-transcode' }, () => ({ contents: 'export const createTranscode = () => undefined', loader: 'js' }))
       build.onResolve({ filter: /(^|\/)buffer-object-url\.js$/ }, () => ({ path: 'buffer-object-url', namespace: 'no-object-url' }))
       build.onLoad({ filter: /.*/, namespace: 'no-object-url' }, () => ({ contents: 'export const resolveObjectURL = undefined', loader: 'js' }))
+      build.onResolve({ filter: /(^|\/)url-idna\.js$/ }, () => ({ path: 'url-idna', namespace: 'no-idna' }))
+      build.onLoad({ filter: /.*/, namespace: 'no-idna' }, () => ({ contents: 'export const domainToUnicode = undefined', loader: 'js' }))
       build.onLoad({ filter: /[\\/]polyfills[\\/]path-node\.ts$/ }, ({ path }) => {
         const text = readFileSync(path, 'utf8')
         const methods = /^const win32Methods: [^\n]* = \{\n.*?^\}\n/ms
