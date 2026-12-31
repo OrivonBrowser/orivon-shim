@@ -364,6 +364,8 @@ describe('a file the program did not make', () => {
     const held = await open('/name', 0, READ | WRITE)
     fds.add(held, { minimum: 7 })
     await disk!.orivon.fs.writeFile('new', Uint8Array.from([9, 9, 9]))
+    // The open one is moved aside first: Windows puts no file over one that is open.
+    await disk!.orivon.fs.rename('name', 'aside')
     await disk!.orivon.fs.rename('new', 'name')
     await settled()
     const now = await open('/name', 0, READ | WRITE)

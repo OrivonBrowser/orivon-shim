@@ -154,7 +154,8 @@ it.each(['a page', 'a page that blocks'] as const)('%s renames a file onto one i
 it('a rename that waits leaves the store of links to others meanwhile, and both names of a file as they were', async () => {
   const on = await start('a page', true)
   await on.fs.promises.link('to', 'also')
-  on.hold('from', 'alone', 1500)
+  // Longer than the five links below may take together.
+  on.hold('from', 'alone', 4000)
   let over = false
   const renamed = on.fs.promises.rename('from', 'to').finally(() => { over = true })
   let free = 0
