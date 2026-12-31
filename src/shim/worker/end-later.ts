@@ -4,6 +4,7 @@
 // That is heard where it is made (`endsWhenOver`), so it holds for every start, whatever became of the program or of who asked for it.
 
 import type { Resources } from '../wasix/kernel/limits.js'
+import { laterStill } from './own-timers.js'
 import { ends, letGo, type Tab } from '../wasix/tab-share.js'
 import { WORKER_THREADS_SYMBOL } from './symbols.js'
 
@@ -21,23 +22,18 @@ export function endsWhenOver<T extends Pick<Worker, 'addEventListener' | 'termin
 /** In the Worker: everything it had to do is done. */
 export function sayOver (scope: { postMessage: (message: { type: 'over' }, transfer: Transferable[]) => void, close: () => void }): void {
   scope.postMessage({ type: 'over' }, [])
-  setTimeout(() => { scope.close() }, CLOSE_MS)
+  laterStill(() => { scope.close() }, CLOSE_MS)
 }
 
 /** How long a thread whose program is over stays for its Worker to say so, where nothing else holds it. */
 const THREAD_HOLDS_MS = 1000
-
-/** `run` in `ms`. Such a wait keeps no forked child alive, whose timers hold it as Node's do: what is counted there goes with the child. */
-function later (run: () => void, ms: number): void {
-  (setTimeout(run, ms) as { unref?: () => void }).unref?.()
-}
 
 /** What a start counted for the page goes with its Worker, which says so itself unless it was ended first. */
 export function rowEnds (resources: Pick<Resources, 'tab'> | undefined): void {
   const tab = resources?.tab
   if (tab === undefined) return
   ends(tab)
-  later(() => { letGo(tab) }, ENDED_WORKER_MS)
+  laterStill(() => { letGo(tab) }, ENDED_WORKER_MS)
 }
 
 /** How long the Worker of a forked child or of a thread takes to be gone once it was ended, with those it made. */
@@ -47,7 +43,7 @@ const REALM_ENDS_MS = 3000
 export function realmEnds (tab: Tab | undefined): void {
   if (tab === undefined) return
   ends(tab)
-  later(() => { letGo(tab) }, REALM_ENDS_MS)
+  laterStill(() => { letGo(tab) }, REALM_ENDS_MS)
 }
 
 /** A start that has no Worker, or has one no more, holds nothing. */
@@ -57,6 +53,8 @@ export function rowUnused (resources: Pick<Resources, 'tab'> | undefined): void 
 
 /** The same for one whose program was killed and that has not answered within a second. */
 export const KILLED_WORKER_MS = 60_000
+/** How long a forked child that made Workers of its own has to hear that it is killed (`childLeaves`). */
+export const KILLED_CHILD_MS = 2000
 
 /**
  * Has a program's Worker leave whatever its start has come to: it is killed if it runs, and never runs if it does not. The Worker is
@@ -67,13 +65,24 @@ export function leaves (worker: Pick<Worker, 'terminate'> & { postMessage: (mess
   endLater(worker, KILLED_WORKER_MS)
 }
 
+/**
+ * The same for a forked child that made Workers for programs of its own. Its files and sockets are closed as it is told, and its code
+ * stops as it hears, which it says (`leaving`): from then on it waits for those programs, some still starting. One that computes and hears nothing is ended.
+ */
+export function childLeaves (worker: Parameters<typeof leaves>[0] & EventTarget): void {
+  let heard = false
+  worker.addEventListener('message', (event) => { if ((event as MessageEvent<{ readonly type?: unknown } | undefined>).data?.type === 'leaving') heard = true })
+  leaves(worker)
+  laterStill(() => { if (!heard) { worker.terminate(); worker.dispatchEvent(new MessageEvent('message', { data: { type: 'over' } })) } }, KILLED_CHILD_MS)
+}
+
 /** The same for one that was told of no program: nobody but the page knows that `tab` was counted for it. */
 export function leavesUnused (worker: Worker, tab: Tab | undefined): void {
   const gone = (): void => { if (tab !== undefined) letGo(tab) }
   worker.addEventListener('message', ({ data }: MessageEvent<{ readonly type?: unknown } | undefined>) => { if (data?.type === 'over') gone() })
   leaves(worker)
   if (tab !== undefined) ends(tab)
-  later(gone, KILLED_WORKER_MS)
+  laterStill(gone, KILLED_WORKER_MS)
 }
 
 // Kept on `globalThis`: the runtime of a forked child and the program's own bundle hold a copy of this module each.
@@ -86,11 +95,14 @@ export function programsOver (): Promise<void> | undefined {
   return ending === undefined || ending.size === 0 ? undefined : Promise.allSettled([...ending]).then(() => {})
 }
 
+/** How long after its last word a Worker may still be going: its maker, ended in between, would stay with it. */
+const GOING_MS = 500
+
 /** Ends a program's Worker that should be over by then, where it is not. Ended before its threads' are gone it may leave them for good. */
 export function endLater (worker: { terminate: () => void } | undefined, most: number = ENDED_WORKER_MS): void {
   const over = new Promise<void>((resolve) => {
     (worker as Partial<Worker> | undefined)?.addEventListener?.('message', ({ data }: MessageEvent<{ readonly type?: unknown } | undefined>) => { if (data?.type === 'over') resolve() })
-    later(() => { worker?.terminate(); resolve() }, most)
+    laterStill(() => { worker?.terminate(); resolve() }, most)
   })
   if (worker === undefined) return
   if ((globalThis as unknown as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL] !== undefined) {
@@ -99,6 +111,7 @@ export function endLater (worker: { terminate: () => void } | undefined, most: n
     void over.then(() => { clearTimeout(holds) })
   }
   const ending = (globalThis as unknown as Record<symbol, Ending | undefined>)[ENDING] ??= new Set()
-  ending.add(over)
-  void over.then(() => { ending.delete(over) })
+  const gone = over.then(() => new Promise<void>((resolve) => { laterStill(resolve, GOING_MS) }))
+  ending.add(gone)
+  void gone.then(() => { ending.delete(gone) })
 }

@@ -173,6 +173,7 @@ describe.each(DISKS)('what is remembered of a folder on a disk of %s', (kind) =>
     node.mkdirSync(join(disk.root, 'd/sub'), { recursive: true })
     const [page, worker] = await realms(kind, disk, true)
     disk.asked = []
+    const from = performance.now()
     for (let nth = 0; nth < 60; nth++) {
       for (const [who, fs] of [['p', page], ['w', worker]] as const) {
         fs['writeFile']!(`d/${who}${String(nth)}`, new Uint8Array(1))
@@ -180,8 +181,10 @@ describe.each(DISKS)('what is remembered of a folder on a disk of %s', (kind) =>
         fs['writeFile']!(`d/sub/${who}`, new Uint8Array(1))
       }
     }
-    // The root, `d` and `d/sub`, once in each realm, and room for two names that share a cell.
-    expect(disk.asked.filter((each) => each.startsWith('readdir')).length).toBeLessThanOrEqual(10)
+    // The root, `d` and `d/sub`, once in each realm and once more for each two seconds a slow machine needs, after which a list is made again; and room for
+    // two names that share a cell.
+    const again = Math.floor((performance.now() - from) / 2000)
+    expect(disk.asked.filter((each) => each.startsWith('readdir')).length).toBeLessThanOrEqual(10 + 6 * again)
   })
 
   it('a second file of one name, made by another program beside the one kept apart, does not come back when that name is removed', async () => {

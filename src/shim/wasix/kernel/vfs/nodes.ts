@@ -45,6 +45,10 @@ export interface Node extends Mappable {
   /** Appends to one file are done in turn, whichever open file they come through. */
   turn: Promise<unknown>
   readonly writes: Writes
+  /** When the family last changed it. */
+  wroteAt?: number
+  /** Writes under way that go to the store by themselves, each in its turn where the file has a copy. */
+  putting?: number
   /** A write answered before the store took it, which then refused it: the next call that can say so does. */
   refused?: unknown
   /** Made with no name (anonymous.ts): it counts no link. */
@@ -57,9 +61,15 @@ export interface Node extends Mappable {
   socket?: boolean
 }
 
+/** The same of a change that the copy threads read is told of (thread-copies.ts). */
+export function followed (node: Node): void {
+  node.changes++
+  node.wroteAt = Date.now()
+}
+
 /** The file changes, or is about to: what was read of it before is old. */
 export function changed (node: Node): void {
-  node.changes++
+  followed(node)
   node.copy?.changed()
 }
 
@@ -96,6 +106,8 @@ export class Nodes {
   readonly #gone = new Map<string, number>()
   /** The files this family made, by where they are now, while no other writer of theirs is known. */
   readonly #ours = new Set<string>()
+  /** When another writer last had its turn (`performance.now`): a file opened before may have another name since, and a second record under it. */
+  turned = 0
   /** How many records lie inside each folder, so that only the removal of one that has some looks through them. */
   readonly #within = new Map<string, number>()
   /** Where a new record begins to count changes: at no less than any that was forgotten, so that what was read under one never passes for what is there under the next. */
@@ -212,6 +224,8 @@ export class Nodes {
   }
 
   isOurs (key: string): boolean { return this.#ours.has(key) }
+  /** Another writer had its turn: any of them may have another name by now, or a second one. */
+  noneOurs (): void { this.#ours.clear(); this.turned = performance.now() }
   notOurs (key: string): void { this.#ours.delete(key) }
 
   /** The name is gone; an open file keeps its record, and its number with it. */

@@ -85,6 +85,22 @@ describe('the calls a file costs', () => {
     // link another program made at the name that was just emptied.
     expect(calls.filter((name) => !name.startsWith('handle.'))).toEqual(['open', 'mkdir', ...claim, 'writeFile', 'readdir'])
   })
+
+  it('empties a file that holds bytes without a look through the links, and lists them for one that may be a link by now', async () => {
+    const { vfs, calls } = await counted()
+    const put = async (text: string): Promise<void> => {
+      const file = await open(vfs, 'out.txt', Oflags.CREAT | Oflags.TRUNC, 64n)
+      if (text !== '') await file.write(undefined as unknown as Call, new TextEncoder().encode(text))
+      await file.release()
+    }
+    await put('first')
+    calls.length = 0
+    await put('')
+    expect(calls).not.toContain('readdir')
+    calls.length = 0
+    await put('third')
+    expect(calls).toContain('readdir')
+  })
 })
 
 describe('a file the program brought below /usr', () => {

@@ -21,6 +21,20 @@ export const isHeld = (key: string): boolean => heldBack.has(key)
 const listed = new Set<string>()
 /** What this realm has read or set: `null` for a path whose record is gone. */
 const cache = new Map<string, FileRecord | null>()
+/** How many of `cache` have a record inside each folder: most names that go or move are of a file, and none is looked for under those. */
+const inside = new Map<string, number>()
+
+function hold (key: string, record: FileRecord | null): void {
+  const by = (record === null ? 0 : 1) - ((cache.get(key) ?? null) === null ? 0 : 1)
+  cache.set(key, record)
+  if (by === 0) return
+  for (let end = key.lastIndexOf('/'); end >= 0; end = end === 0 ? -1 : key.lastIndexOf('/', end - 1)) {
+    const folder = key.slice(0, end)
+    const count = (inside.get(folder) ?? 0) + by
+    if (count === 0) inside.delete(folder)
+    else inside.set(folder, count)
+  }
+}
 /** Changes made in memory that the files do not hold yet. */
 const pending = new Map<string, FileRecord | null>()
 let writing: Promise<unknown> = Promise.resolve()
@@ -71,7 +85,7 @@ export function noteListed (names: readonly string[]): void {
 
 onStore((change) => {
   if (change.kind !== 'record' || pending.has(change.path)) return
-  cache.set(change.path, change.record)
+  hold(change.path, change.record)
   if (change.record !== null) kept(change.path, change.record.mode)
   if (change.record === null) listed.delete(recordNameFor(change.path))
   else listed.add(recordNameFor(change.path))
@@ -85,7 +99,7 @@ function unread (key: string): string | undefined {
 
 function take (found: { readonly path: string, readonly record: FileRecord } | undefined): void {
   if (found === undefined || cache.has(found.path)) return
-  cache.set(found.path, found.record)
+  hold(found.path, found.record)
   kept(found.path, found.record.mode)
 }
 
@@ -163,7 +177,7 @@ export function setRecord (key: string, record: FileRecord | null): void {
   const name = recordNameFor(key)
   const onDisk = listed.has(name)
   if (record === null && !onDisk && (had === undefined || had === null)) return
-  cache.set(key, record)
+  hold(key, record)
   if (record !== null) kept(key, record.mode)
   if (!persisted(key)) return
   if (record === null) {
@@ -189,11 +203,12 @@ export function onlyRepeats (record: FileRecord, mtimeMs: number): boolean {
 /** Keeps `record` in this realm alone: what was read is no longer true of the file, and the disk's copy says so to everyone. */
 export function forgetTimes (key: string, record: FileRecord): void {
   const { times: _stale, ...rest } = record
-  cache.set(key, rest)
+  hold(key, rest)
 }
 
 /** The keys with a record at `folder` or inside it, as far as this realm has read. */
 export function recordKeysUnder (folder: string): string[] {
+  if (!inside.has(folder)) return (cache.get(folder) ?? null) === null ? [] : [folder]
   return [...cache].filter(([key, record]) => record !== null && under(key, folder)).map(([key]) => key)
 }
 

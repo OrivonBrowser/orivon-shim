@@ -5,7 +5,7 @@
 import { Errno } from '../../../wasi/errno.js'
 import { E } from '../../errno.js'
 import type { Iovec } from '../../../wasi/memory.js'
-import { type Ahead, aheadIn, COPY, LOOK, PostedWrites, positionOf, sameFile, SharedReads } from '../../shared-reads.js'
+import { type Ahead, aheadIn, COPY, LOOK, PLACE_ONLY, PostedWrites, positionOf, sameFile, SharedReads } from '../../shared-reads.js'
 import type { Guest, ImportFunction } from '../types.js'
 import { namesOver } from './names.js'
 
@@ -139,6 +139,14 @@ export function readsOver (guest: Guest, table: Map<string, ImportFunction | obj
     return file === undefined || open.slotOf(fd) !== slot || !sameFile(open.now(slot), now) ? undefined : { file, begins, size, slot, now }
   }
 
+  /** Where the file `fd` is read next, for a seek that asks no more than that: the bytes, and where they end, are the kernel's to tell. */
+  const placeAt = (fd: number, whence: number): Pick<FileNow, 'size' | 'slot' | 'now'> | undefined => {
+    const slot = guest.channel.lent || whence > 1 ? -1 : open.slotOf(fd)
+    if (slot < 0) return undefined
+    const now = open.now(slot)
+    return open.fileOf(slot) !== PLACE_ONLY || open.slotOf(fd) !== slot || !sameFile(open.now(slot), now) ? undefined : { size: 0, slot, now }
+  }
+
   const own = {
     fd_read: (fd: number, iovsPtr: number, count: number, readPtr: number): number => {
       const into = open.slotOf(fd) < 0 ? undefined : buffers(iovsPtr >>> 0, count, readPtr >>> 0)
@@ -171,7 +179,7 @@ export function readsOver (guest: Guest, table: Map<string, ImportFunction | obj
       const by = Number(offset)
       const told = open.slotOf(fd) >= 0 && buffers(resultPtr >>> 0, 0, resultPtr >>> 0) !== undefined
       for (;;) {
-        const at = told ? fileAt(fd) : undefined
+        const at = told ? placeAt(fd, whence) ?? fileAt(fd) : undefined
         const next = at === undefined ? -1 : (whence === 0 ? 0 : whence === 1 ? positionOf(at.now) : at.size) + by
         if (at === undefined || whence < 0 || whence > 2 || next < 0 || next > MOST) return seek(fd, offset, whence, resultPtr)
         if (!open.move(at.slot, at.now, next)) continue

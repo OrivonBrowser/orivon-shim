@@ -140,6 +140,8 @@ export interface ForkStart {
   readonly realms?: RealmsKnown
   /** The child's maker port (child-threads.ts). */
   readonly threadMaker?: MessagePort
+  /** Where it says that it made a Worker (makes-workers.ts). */
+  readonly workers?: SharedArrayBuffer
   /** Where what it starts is counted (../wasix/tab-share.ts). */
   readonly tab?: Tab
 }
@@ -233,7 +235,7 @@ export type ToWorker =
   | { readonly type: 'disconnect' }
   /** A signal for a WASIX program, and a new size of the terminal it is shown in. */
   | { readonly type: 'signal', readonly signal: number, readonly group?: true }
-  /** The start is given up, or its program is to be killed with all it started: the Worker says `over` when that is done. */
+  /** The start is given up, or its program, or the forked child, is to be killed with all it started: the Worker says `over` when that is done. */
   | { readonly type: 'leave' }
   | { readonly type: 'resize', readonly columns: number, readonly rows: number }
   | PipeMessage
@@ -295,6 +297,8 @@ export type FromWorker =
   | { readonly type: 'note', readonly level: NoteLevel, readonly text: string }
   /** The Worker of a WASIX program has nothing left to do: whoever made it ends it (end-later.ts). */
   | { readonly type: 'over' }
+  /** A forked child heard that it is to leave: its code has stopped, and it waits for its programs. */
+  | { readonly type: 'leaving' }
   /** A WASIX program's servers, and what of its network was refused. */
   | { readonly type: 'net-news', readonly news: NetNews }
   | { readonly type: 'failed', readonly error: WireError }

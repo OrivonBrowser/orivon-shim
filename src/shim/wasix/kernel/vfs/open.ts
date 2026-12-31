@@ -339,10 +339,15 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
     return made
   }
   let handle: PooledHandle
+  const opened = performance.now()
   let began: Stamp | undefined
+  let before = false
   if (exclusive) {
     handle = await create(read ? 'wx+' : 'wx')
   } else if (creat && trunc) {
+    // A link's own file is empty: one that holds bytes just before it is opened is none, and the store need not be asked about it once it is emptied.
+    // Not asked of a name nothing is known to be at: that would be one call more for each file that is made.
+    if (follow && vfs.wasSeen(key)) before = await statIfPresent(vfs.fs, key).then((stat) => stat?.isFile === true && stat.size > 0, () => false)
     handle = await afterStores(vfs.nodes.find(key), 0, Infinity, async () => {
       const made = await create(read ? 'w+' : 'w')
       // `w` empties what another program may have made meanwhile, which a mapping of it has to hear: now, for a thread may make
@@ -355,7 +360,10 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
     // Its first bytes may be asked for with the open itself (fs/named-fs.ts): what is written from here on is newer than those.
     began = vfs.fresh.stamp(vfs.nodes.changesOf(key))
     try {
-      handle = await open(write ? 'r+' : 'r')
+      // A file known not to be there is made at once; one that somebody has made since is opened as any other.
+      const first = creat && vfs.absent(key) ? await create(read ? 'wx+' : 'wx').catch((error: unknown) => { if (isErrno(error, 'EEXIST')) return undefined; throw error }) : undefined
+      if (first !== undefined) existed = false
+      handle = first ?? await open(write ? 'r+' : 'r')
     } catch (error) {
       if (!isErrno(error, 'ENOENT')) throw error
       if (!creat) return place.expected === true || vfs.served?.isFolder(key) === true ? await directory() : fail('ENOENT')
@@ -374,7 +382,7 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
   let first: First | undefined
   try {
     // `w` emptied what may be a link another program made, which changes nothing there: its target is what was asked for.
-    if (creat && trunc && !exclusive && follow && (!nothingThere || linkAt(key) !== undefined) && await vfs.links.targetOf(key, EMPTIED) !== undefined) {
+    if (creat && trunc && !exclusive && follow && (!nothingThere || linkAt(key) !== undefined) && (linkAt(key) !== undefined || !before) && await vfs.links.targetOf(key, EMPTIED) !== undefined) {
       await handle.close()
       return undefined
     }
@@ -420,8 +428,8 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
   }
   // What opening found is news to the other open files.
   if (seen === undefined) vfs.fresh.heard()
-  if (seen !== undefined) vfs.copies.opened(vfs.nodes.of(key), seen.stat)
-  const file = new RegularFile(handle, vfs.nodes.of(key), fdflags, rights, vfs.fresh, seen, vfs.late, first)
+  const file = new RegularFile(handle, vfs.nodes.of(key), fdflags, rights, vfs.fresh, seen, vfs.late, first, opened)
+  if (seen !== undefined) vfs.copies.opened(file, seen.stat)
   if (!write) file.sharedFile = vfs.sharedFiles()?.places.get(diskName(key))
   return file
 }

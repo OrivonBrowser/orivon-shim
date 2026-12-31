@@ -12,6 +12,26 @@ export const MAYBE = /[\\\udc80-\udcff\uf000-\uf0ff]|(?:^|\/)(?:(?:con|prn|aux|n
 export const MAYBE_ON_WINDOWS = /[<>:"|?*\x01-\x1f]|[. ](?=\/|$)/u
 export const RESERVED = /[\uf000-\uf0ff]/
 
+/**
+ * A name of many bytes that are no part of UTF-8, three bytes each in the way above, may not fit where a disk takes 255. Such a name alone, which could
+ * not be kept before, begins with this mark and has two of those bytes that follow each other in one character of PAIRS, and one of PAIRS itself quoted.
+ */
+const PACKED = `${QUOTE}\u4dff`
+const PAIRS = 0x4e00
+const MOST_ON_DISK = 255
+const TWO_RAW = /([\uf080-\uf0ff])([\uf080-\uf0ff])/g
+
+const isPair = (code: number): boolean => code >= PAIRS && code < PAIRS + 0x4000
+
+/** `segment` as the disk keeps it, packed where it has to be. */
+function fitting (segment: string): string {
+  if (segment.length * 3 <= MOST_ON_DISK || !/[\uf080-\uf0ff]{2}/.test(segment) || new TextEncoder().encode(segment).length <= MOST_ON_DISK) return segment
+  // What is quoted already stays apart, whatever follows it.
+  return PACKED + segment.split(/(\uf000[^])/).map((part) => part.startsWith(QUOTE)
+    ? part
+    : part.replace(/[\u4e00-\u8dff]/g, (own) => QUOTE + own).replace(TWO_RAW, (_, one: string, two: string) => String.fromCharCode(PAIRS + ((one.charCodeAt(0) & 0x7f) << 7) + (two.charCodeAt(0) & 0x7f)))).join('')
+}
+
 const moved = (code: number): string => String.fromCharCode(MOVED + code)
 
 /** One segment of a path as the disk keeps it. Never `.`, `..`, empty or with a `/` unless it was so. */
@@ -35,15 +55,17 @@ export function diskSegment (segment: string, windows: boolean): string {
     else parts[0] = QUOTE + parts[0]
   }
   if (windows && (segment[last] === '.' || segment[last] === ' ')) move(last)
-  return parts.join('')
+  return fitting(parts.join(''))
 }
 
 /** The character each moved one stands for, and one that is quoted itself. */
 function unmoved (segment: string): string {
   let out = ''
-  for (let at = 0; at < segment.length; at++) {
+  const packed = segment.startsWith(PACKED)
+  for (let at = packed ? PACKED.length : 0; at < segment.length; at++) {
     const code = segment.charCodeAt(at)
     if (code === MOVED && at + 1 < segment.length) out += segment[++at]
+    else if (packed && isPair(code)) out += String.fromCharCode(0xdc80 + ((code - PAIRS) >> 7), 0xdc80 + ((code - PAIRS) & 0x7f))
     else if (code > MOVED && code < MOVED + 0x80) out += String.fromCharCode(code - MOVED)
     else if (code >= MOVED + 0x80 && code <= MOVED + 0xff) out += String.fromCharCode(0xdc00 + code - MOVED)
     else out += segment[at]

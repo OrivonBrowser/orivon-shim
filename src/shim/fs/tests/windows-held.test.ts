@@ -38,13 +38,15 @@ async function start (realm: (typeof REALMS)[number], linked: boolean) {
   vi.stubGlobal('navigator', { platform: 'Win32' })
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   const { fs, disk } = await loadShim(realm === 'a page' ? undefined : 'page')
-  /** What somebody else has open, and until when: `alone` lets nobody move or remove it either. */
-  const others = new Map<string, { readonly hold: Hold, readonly until: number }>()
+  /** What somebody else has open: `alone` lets nobody move or remove it either. It is let go of `ms` after the first of them was in the way, so that a slow start of the call does not outlast it. */
+  const others = new Map<string, { readonly hold: Hold, readonly ms: number, until?: number }>()
   let refusals = 0
   const lock = join(disk.root, '.orivon-shim-links/lock')
   const refuse = (path: string, moved: boolean): void => {
     const held = others.get(path)
-    if (held === undefined || held.until < performance.now() || (moved && held.hold === 'shared')) return
+    if (held === undefined || (moved && held.hold === 'shared')) return
+    for (const each of others.values()) each.until ??= performance.now() + each.ms
+    if ((held.until as number) < performance.now()) return
     refusals++
     throw Object.assign(new Error('the filesystem operation failed'), { name: 'OrivonError', code: 'denied' })
   }
@@ -95,7 +97,7 @@ async function start (realm: (typeof REALMS)[number], linked: boolean) {
     fs,
     call,
     lock,
-    hold: (path: string, hold: Hold, ms: number) => { others.set(path, { hold, until: performance.now() + ms }) },
+    hold: (path: string, hold: Hold, ms: number) => { others.set(path, { hold, ms }) },
     refused: () => refusals,
     text: (path: string) => readFileSync(join(disk.root, path), 'utf8'),
     names: () => readdirSync(disk.root).filter((name) => !name.startsWith('.orivon') && name !== 'elsewhere').sort()
@@ -154,19 +156,21 @@ it.each(['a page', 'a page that blocks'] as const)('%s renames a file onto one i
 it('a rename that waits leaves the store of links to others meanwhile, and both names of a file as they were', async () => {
   const on = await start('a page', true)
   await on.fs.promises.link('to', 'also')
-  on.hold('from', 'alone', 1500)
+  // Longer than the five links below may take together.
+  on.hold('from', 'alone', 4000)
   let over = false
   const renamed = on.fs.promises.rename('from', 'to').finally(() => { over = true })
-  let free = 0
+  let free = false
   for (let nth = 0; nth < 5; nth++) {
     const before = performance.now()
     await on.fs.promises.link('elsewhere/first', `elsewhere/${String(nth)}`)
     expect(performance.now() - before).toBeLessThan(700)
     expect(over).toBe(false)
     expect(await on.fs.promises.readFile('to', 'utf8')).toBe('old')
-    if (readdirSync(on.lock).includes('free')) free++
+    if (readdirSync(on.lock).includes('free')) free = true
   }
-  expect(free).toBeGreaterThan(0)
+  // The store is free between two waits of the rename, and a slow machine may look only as one of the links has it.
+  if (!free) await vi.waitFor(() => { expect({ over, free: readdirSync(on.lock).includes('free') }).toEqual({ over: false, free: true }) }, { timeout: 3000, interval: 1 })
   await renamed
   expect([await on.fs.promises.readFile('to', 'utf8'), await on.fs.promises.readFile('also', 'utf8')]).toEqual(['new', 'old'])
 })

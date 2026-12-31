@@ -28,7 +28,7 @@ const CASES: Record<string, string> = {
   'a throw in a tick after the callback is cleared reaches the listeners': `${OBSERVE}process.setUncaughtExceptionCaptureCallback((e) => log('CAPTURE', e.message)); process.setUncaughtExceptionCaptureCallback(null); ${THROW_IN_TICK('after clear')}`,
   'a throw in a tick, no capture callback, reaches the monitor and the listener': `${OBSERVE}${THROW_IN_TICK('plain')}`,
   'two throws, each to the callback': `process.setUncaughtExceptionCaptureCallback((e) => log('CAPTURE', e.message)); ${THROW_IN_TICK('one')}; ${THROW_IN_TICK('two')}`,
-  'the callback runs on and the program with it': "process.setUncaughtExceptionCaptureCallback((e) => log('CAPTURE', e.message)); process.nextTick(() => { throw new Error('first') }); process.nextTick(() => log('next tick ran')); setTimeout(() => log('later ran'), 5)",
+  'the callback runs on and the program with it': "process.setUncaughtExceptionCaptureCallback((e) => log('CAPTURE', e.message)); process.nextTick(() => { throw new Error('first') }); process.nextTick(() => log('next tick ran')); setTimeout(() => log('later ran'), 200)",
   'a thrown value that is no Error': "process.setUncaughtExceptionCaptureCallback((e) => log('CAPTURE', typeof e, e)); process.nextTick(() => { throw 42 })",
   '_fatalException with a listener': "process.on('uncaughtException', (e, o) => log('LISTENER', e.message, o)); log(process._fatalException(new Error('x'), false)); log(process._fatalException(new Error('y'), true))",
   '_fatalException with a capture callback': "process.setUncaughtExceptionCaptureCallback((e, ...rest) => log('CAPTURE', e.message, rest.length)); log(process._fatalException(new Error('x')))",
@@ -39,10 +39,14 @@ const CASES: Record<string, string> = {
   'a second listener hears too, and a once-listener once': "process.on('uncaughtException', (e) => log('A', e.message)); process.once('uncaughtException', (e) => log('B', e.message)); process._fatalException(new Error('1')); process._fatalException(new Error('2'))"
 }
 
+// A case with a timer of its own waits past it. It is far past the ticks left after a throw, which Node runs only once its loop
+// has turned: a timer of a few milliseconds would be due first on a slow computer, and Node's own order would change.
+const SETTLES: Readonly<Record<string, number>> = { 'the callback runs on and the program with it': 500 }
+
 describe('the uncaught-exception capture callback and _fatalException, beside Node 24', () => {
-  it.each(Object.entries(CASES))('%s', async (_name, body) => {
-    const node = inNode(body)
-    const page = await inPage(body)
+  it.each(Object.entries(CASES))('%s', async (name, body) => {
+    const node = inNode(body, [], SETTLES[name])
+    const page = await inPage(body, {}, SETTLES[name])
     expect(page).toEqual(node)
   })
 })

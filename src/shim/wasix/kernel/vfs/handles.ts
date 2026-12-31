@@ -155,6 +155,7 @@ export class Handles {
 
   /** The file at `key` may be another than the one its open files have, put there by a rename: they go on with the new one. `lookAt` asks the store, whatever is remembered. */
   async again (key: string, lookAt: (key: string) => Promise<FileStat>): Promise<void> {
+    this.nodes.find(key)?.copy?.giveUp()
     for (const handle of [...this.#all]) if (handle.node?.key === key) await handle.again(lookAt)
   }
 

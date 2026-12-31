@@ -19,6 +19,7 @@ import { fsError } from './errors.js'
 import { announceStore, madeElsewhere, onStore, servedBy } from './notices.js'
 import { arrived } from './outside.js'
 import { isExists, isMissing, storeFs, writeAll, writeAllSync, type LinkEntry, type StoreFs } from './link-store.js'
+import { ownBytes } from './own-bytes.js'
 import { LINK_DIR } from './store-keys.js'
 import { spin } from './sync-agent.js'
 import { retriedSync, sleepSync, syncFs, trySyncFs, type SyncOrivonFs } from './sync-orivon.js'
@@ -119,11 +120,11 @@ function decodeState (bytes: Uint8Array): State | undefined {
 const STATE_ROOM = 4096
 const roomFor = (data: Uint8Array): number => Math.ceil(data.length / STATE_ROOM) * STATE_ROOM
 
-const firstState = (): State => ({ gen: newId(), seq: 0, hard: false, log: [] })
+const firstState = (hard = false): State => ({ gen: newId(), seq: 0, hard, log: [] })
 
 // ---- Steps and their two drivers --------------------------------------------------------------------------------------
 
-type AsyncFs = StoreFs
+export type AsyncFs = StoreFs
 
 /** One call of orivon.fs, as each driver makes it. */
 export interface Step {
@@ -284,7 +285,7 @@ function makeBlocking (fs: SyncOrivonFs, path: string, data: Uint8Array): boolea
   return true
 }
 
-async function makeAsking (fs: AsyncFs, path: string, data: Uint8Array): Promise<boolean> {
+export async function makeAsking (fs: AsyncFs, path: string, data: Uint8Array): Promise<boolean> {
   const handle = await fs.open(path, 'wx')
   try {
     await writeAll(handle, data)
@@ -435,8 +436,8 @@ export class Hold {
     this.prove(asked)
   }
 
-  /** Puts the state in the token's file. */
-  private async put (fs: AsyncFs, data: Uint8Array): Promise<void> {
+  /** Puts the state in the token's file. `sent` is called as soon as the write has left, where it is one call; else once it is there. */
+  private async put (fs: AsyncFs, data: Uint8Array, sent: () => void = () => {}): Promise<void> {
     await this.sending
     // Windows gives an open file no other name.
     if (!this.mayWait || onWindows()) {
@@ -447,9 +448,13 @@ export class Hold {
       // Spaces after it cover what a longer one left.
       const whole = padded(data, Math.max(this.length, roomFor(data)))
       this.length = whole.length
-      await writeAll(this.file, whole)
+      const writing = this.file.write({ position: 0, data: ownBytes(whole) })
+      sent()
+      const wrote = await writing
+      if (wrote < whole.length) await writeAll(this.file, whole)
     }
     this.unsent = false
+    sent()
   }
 
   /** `put`, blocking. A write still on its way would land over this one: the file it goes to is then nobody's any more. */
@@ -466,15 +471,18 @@ export class Hold {
     this.unsent = false
   }
 
-  /** `beside` is asked for at the same time, for what does not wait for the state to be there; what it answers is the answer. */
-  * write (state: State, beside?: Step): Steps<unknown> {
+  /**
+   * `beside` is asked for at the same time, for what does not wait for the state to be there; what it answers is the answer. `behind` asks for what may only be
+   * done after the state is written, right behind that write on the way the calls take in order: it may be called more than once.
+   */
+  * write (state: State, beside?: Step, behind?: (fs: AsyncFs) => void): Steps<unknown> {
     const data = encodeState(state)
     return yield {
       block: (fs) => { this.unsent = true; this.putBlocking(fs, data); this.state = state; return beside?.block(fs) },
       ask: async (fs) => {
         // Until it is there nobody knows what the file holds.
         this.unsent = true
-        const [, other] = await allOf([this.put(fs, data).then(() => { this.state = state }), beside?.ask(fs)])
+        const [, other] = await allOf([this.put(fs, data, behind === undefined ? undefined : () => { behind(fs) }).then(() => { this.state = state }), beside?.ask(fs)])
         return other
       }
     }
@@ -488,8 +496,8 @@ export class Hold {
   }
 
   /** Writes the state with `changes` made, before any of them is: `doing` says what the steps that follow are. */
-  * plan (changes: readonly Change[], hard: boolean, doing: Doing, beside?: Step): Steps<unknown> {
-    const answer = yield * this.write(this.planned(changes, hard, doing), beside)
+  * plan (changes: readonly Change[], hard: boolean, doing: Doing, beside?: Step, behind?: (fs: AsyncFs) => void): Steps<unknown> {
+    const answer = yield * this.write(this.planned(changes, hard, doing), beside, behind)
     this.plans += 1
     return answer
   }
@@ -644,11 +652,11 @@ let folderSeen = false
 /** The lock's folder is there: the listing of the store showed it. */
 export function lockIsThere (): void { folderSeen = true }
 
-/** Makes the lock's folder with its token in it, whole, under another name, and gives it its own: one realm's stays. */
-function * setUp (): Steps<void> {
+/** Makes the lock's folder with its token in it, whole, under another name, and gives it its own: one realm's stays. `hard`: as `State` says. */
+function * setUp (hard = false): Steps<void> {
   const made = `${LINK_DIR}/t${newId()}`
   yield * makeFolder(made)
-  yield * writeBytes(`${made}/${FREE_NAME}`, encodeState(firstState()))
+  yield * writeBytes(`${made}/${FREE_NAME}`, encodeState(firstState(hard)))
   try {
     yield * moveFile(made, LOCK_DIR)
   } catch (error) {
@@ -657,7 +665,20 @@ function * setUp (): Steps<void> {
   }
 }
 
-/** The names the token has that is a dead holder's, or `undefined` while there is one to wait for. */
+/**
+ * Makes the token anew in a folder that has none, as one copied while the token went from a name to the next. The folder is moved away first,
+ * which one realm wins, and goes back where it had a token after all. What was being done is not known: every entry is read again.
+ */
+function * tokenAnew (): Steps<void> {
+  const aside = `${LINK_DIR}/t${newId()}`
+  yield * moveFile(LOCK_DIR, aside)
+  const had = (yield * listFolder(aside)).some((name) => name === FREE_NAME || name.startsWith(HELD))
+  // Where it fails another realm has made one, or the next look finds no folder.
+  try { yield * (had ? moveFile(aside, LOCK_DIR) : setUp(true)) } catch {}
+  yield * discard(aside, true)
+}
+
+/** The names the token has that is a dead holder's, none where the folder has no token, or `undefined` while there is one to wait for. */
 function * deadHolder (wait: Wait): Steps<readonly string[] | undefined> {
   const now = Date.now()
   if (now - (wait.looked === 0 && folderSeen ? wait.began : wait.looked) < linkTiming.look) return undefined
@@ -672,11 +693,12 @@ function * deadHolder (wait: Wait): Steps<readonly string[] | undefined> {
   } finally {
     folderSeen = true
   }
-  const found = names.includes(FREE_NAME) ? [] : names.filter((name) => name.startsWith(HELD)).sort()
+  const free = names.includes(FREE_NAME)
+  const found = free ? [] : names.filter((name) => name.startsWith(HELD)).sort()
   const holder = found.join(' ')
-  if (holder !== '' || names.includes(FREE_NAME)) wait.started = Date.now()
-  if (holder === '' || holder !== wait.holder) {
-    wait.holder = holder
+  if (holder !== '' || free) wait.started = Date.now()
+  if (free || holder !== wait.holder) {
+    wait.holder = free ? undefined : holder
     wait.since = now
     wait.looks = 1
     return undefined
@@ -716,11 +738,13 @@ function * attempt<T> (wait: Wait, body: (hold: Hold) => Steps<T>, keeps: (hold:
     if (isHeld(error)) return undefined
     if (!isMissing(error)) throw error
     const names = yield * deadHolder(wait)
-    const dead = names === undefined ? undefined : yield * tokenOf(names)
-    if (names === undefined || dead === undefined) return undefined
-    hold = new Hold(dead)
-    asked = Date.now()
+    if (names === undefined) return undefined
+    const dead = yield * tokenOf(names)
+    if (dead === undefined && names.length > 0) return undefined
     try {
+      if (dead === undefined) { yield * tokenAnew(); return undefined }
+      hold = new Hold(dead)
+      asked = Date.now()
       yield * moveFile(`${LOCK_DIR}/${dead}`, hold.path)
     } catch (lost) {
       if (isMissing(lost) || isHeld(lost)) return undefined

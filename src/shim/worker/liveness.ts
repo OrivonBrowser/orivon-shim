@@ -4,7 +4,12 @@
 // it is pending; when the count reaches zero, `onIdle` runs two turns later if
 // nothing took a new one meanwhile.
 
+import { isForChild } from './child-over.js'
+import { keepTimers } from './own-timers.js'
+
 export class Liveness {
+  /** The child is over and its realm stays (child-over.ts): no timer of its code fires, and no orivon.* call of it is made. */
+  over = false
   #refs = 0
   #taken = 0
   #checking = false
@@ -17,6 +22,13 @@ export class Liveness {
   }
 
   ref (): void { this.#refs++; this.#taken++ }
+
+  /** ClientActivity's (orivon-client.ts): what a program the child left asks is made all the same. */
+  refuses (sync = false): Promise<never> | undefined {
+    if (!this.over || isForChild()) return undefined
+    if (sync) throw new Error('the child that asks is over')
+    return new Promise(() => {})
+  }
 
   /** How many references were ever taken: what tells whether anything was waited for between two moments. */
   get taken (): number { return this.#taken }
@@ -167,6 +179,7 @@ class Tracked {
   }
 
   #fired (): void {
+    if (this.#liveness.over) { this.close(); return }
     if (!this.#repeats) this.#settle()
     this.#onFire()
   }
@@ -240,6 +253,7 @@ export function trackScope (scope: TimerScope, liveness: Liveness): (run: () => 
   const find = (id: unknown): Tracked | undefined => id instanceof Tracked ? id : typeof id === 'number' || typeof id === 'string' ? byId.get(Number(id)) : undefined
 
   if (setTimeoutRaw !== undefined && clearTimeoutRaw !== undefined) {
+    keepTimers(scope, setTimeoutRaw)
     scope.setTimeout = (handler, ms, ...args) => make(false, (fire) => setTimeoutRaw(fire, ms), clearTimeoutRaw, handler, args)
     scope.clearTimeout = (id) => { find(id)?.close() }
   }

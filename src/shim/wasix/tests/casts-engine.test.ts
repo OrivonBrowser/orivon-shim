@@ -8,8 +8,11 @@ afterEach(() => { vi.restoreAllMocks() })
 
 const section = (id: number, body: number[]): number[] => [id, body.length, ...body]
 
-/** One function of the table, `has` (one parameter, which it returns), called through a pointer as `wants` with -1, or with 0.1 for an f64. */
-function one (has: number, wants: number[], result: number): Uint8Array<ArrayBuffer> {
+/**
+ * One function of the table, `has` (one parameter, which it returns), called through a pointer as `wants` with -1, or with 0.1 for an f64;
+ * `call` is the instruction.
+ */
+function one (has: number, wants: number[], result: number, call = 0x11): Uint8Array<ArrayBuffer> {
   const given = wants.flatMap((kind) => kind === F64 ? [0x44, 0x9a, 0x99, 0x99, 0x99, 0x99, 0x99, 0xb9, 0x3f] : [0x41, 0x7f])
   const code = (body: number[]): number[] => [body.length, ...body]
   return new Uint8Array([
@@ -20,7 +23,7 @@ function one (has: number, wants: number[], result: number): Uint8Array<ArrayBuf
     ...section(7, [1, 3, 114, 117, 110, 0, 1]),
     ...section(9, [1, 0, 0x41, 0, 0x0b, 1, 0]),
     // `run` takes what the pointer's type takes, and ignores it.
-    ...section(10, [2, ...code([0, 0x20, 0, 0x0b]), ...code([0, ...given, 0x41, 0, 0x11, 1, 0, 0x0b])])
+    ...section(10, [2, ...code([0, 0x20, 0, 0x0b]), ...code([0, ...given, 0x41, 0, call, 1, 0, 0x0b])])
   ])
 }
 
@@ -38,6 +41,32 @@ describe('casts', () => {
   it('passes a 32-bit number to a 64-bit parameter without its sign, as Linux\'s machines do', async () => {
     const { instance } = await WebAssembly.instantiate(allowCallCasts(one(I64, [I32], I64)) as Uint8Array<ArrayBuffer>)
     expect((instance.exports['run'] as (a: number) => bigint)(0)).toBe(0xffffffffn)
+  })
+
+  it('converts the call a function ends in, which leaves no frame behind', async () => {
+    const RETURN_CALL_INDIRECT = 0x13
+    const { instance } = await WebAssembly.instantiate(allowCallCasts(one(I64, [I32, I32], I64, RETURN_CALL_INDIRECT)) as Uint8Array<ArrayBuffer>)
+    const run = instance.exports['run'] as (a: number, b: number) => bigint
+    expect([run(0, 0), run(0, 0)]).toEqual([0xffffffffn, 0xffffffffn])
+  })
+
+  it('keeps a tail call of the right type one, for any number of functions that hand on to each other', async () => {
+    // f(left): left === 0 ? 7 : table[0](left - 1); g, of another type, makes the module one that needs converting.
+    const f = [0, 0x20, 0, 0x45, 0x04, 0x40, 0x41, 7, 0x0f, 0x0b, 0x20, 0, 0x41, 1, 0x6b, 0x41, 0, 0x13, 0, 0, 0x0b]
+    const g = [0, 0x42, 0, 0x0b]
+    const bytes = new Uint8Array([
+      0, 97, 115, 109, 1, 0, 0, 0,
+      ...section(1, [2, 0x60, 1, I32, 1, I32, 0x60, 1, I64, 1, I64]),
+      ...section(3, [2, 0, 1]),
+      ...section(4, [1, 0x70, 0, 2]),
+      ...section(7, [1, 3, 114, 117, 110, 0, 0]),
+      ...section(9, [1, 0, 0x41, 0, 0x0b, 2, 0, 1]),
+      ...section(10, [2, f.length, ...f, g.length, ...g])
+    ])
+    const allowed = allowCallCasts(bytes)
+    expect(allowed).not.toBe(bytes)
+    const { instance } = await WebAssembly.instantiate(allowed as Uint8Array<ArrayBuffer>)
+    expect((instance.exports['run'] as (a: number) => number)(1_000_000)).toBe(7)
   })
 
   it('says a call that takes an integer for a floating-point number', async () => {

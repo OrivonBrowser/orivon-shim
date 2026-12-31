@@ -45,6 +45,7 @@ export function resume (kernel: Kernel, process: Process): void {
   job.stopped = 0
   job.stopReport = 0
   job.continueReport = true
+  job.continuedAt = performance.now()
   // As Linux takes what waits: the lowest number first.
   const waiting = job.waiting.splice(0).sort((a, b) => a.signal - b.signal)
   const held = job.held.splice(0)

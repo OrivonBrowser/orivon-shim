@@ -53,6 +53,7 @@ const STATE = EPOLL.ERR | EPOLL.HUP | EPOLL.RDHUP
 
 export class Epoll extends KernelFile {
   readonly kind = 'epoll' as const
+  readonly seeksNowhere = true
   readonly filetype = Filetype.UNKNOWN
   readonly #interests = new Set<Interest>()
   /**

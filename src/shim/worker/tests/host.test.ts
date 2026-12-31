@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ForkStart, FromWorker, ToWorker } from '../protocol.js'
+import { mayMake } from '../makes-workers.js'
 import { PipeReader } from '../stdin-pipe.js'
 import type { StartChildMessage } from '../host-protocol.js'
 
 interface Posted { readonly message: unknown, readonly transfer: readonly Transferable[] | undefined }
 
-class FakeWorker {
+class FakeWorker extends EventTarget {
   onmessage: ((event: { data: FromWorker }) => void) | null = null
   onerror: ((event: { preventDefault: () => void, message: string }) => void) | null = null
   readonly posted: Posted[] = []
@@ -16,7 +17,7 @@ class FakeWorker {
   }
 
   terminate (): void { this.terminated = true }
-  emit (data: FromWorker): void { this.onmessage?.({ data }) }
+  emit (data: FromWorker): void { this.onmessage?.({ data }); this.dispatchEvent(new MessageEvent('message', { data })) }
 }
 
 const createdWorkers: FakeWorker[] = []
@@ -150,6 +151,34 @@ describe('createChildHost', () => {
     const { worker: ended } = await spawned({ kind: 'threaded' })
     ended.emit({ type: 'exit', code: 0, signal: null })
     expect(ended.terminated).toBe(false)
+  })
+
+  it('has a forked child that made Workers of its own leave before it is ended, and ends any other at once', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { page, hostSide } = pagePortPair()
+      createChildHost({} as never).addPage(hostSide)
+      const start = async (): Promise<{ worker: FakeWorker, childPage: MessagePort }> => {
+        const at = createdWorkers.length
+        const { message, childPage } = startChildMessage({ type: 'fork', url: `${HOST_ORIGIN}/app.js`, argv: [], env: {}, cwd: '/', serialization: 'json' })
+        page.postMessage(message, [message.port])
+        await vi.waitUntil(() => createdWorkers[at]?.posted.length === 1)
+        return { worker: createdWorkers[at]!, childPage }
+      }
+      const [plain, nested] = [await start(), await start()]
+      expect(mayMake((nested.worker.posted[0]!.message as ForkStart).workers)).toBe(true)
+      nested.worker.emit({ type: 'started' })
+      for (const { childPage } of [plain, nested]) childPage.postMessage({ type: 'terminate' })
+      await vi.waitUntil(() => plain.worker.terminated && nested.worker.posted.length === 2)
+      expect(nested.worker.posted[1]!.message).toEqual({ type: 'leave' })
+      expect(nested.worker.terminated).toBe(false)
+      // Its files and sockets are not its own any more, whatever it is still doing.
+      expect(disposedServers.length).toBe(2)
+      vi.advanceTimersByTime(2000)
+      expect(nested.worker.terminated).toBe(true)
+      // The other is being ended, and makes none any more.
+      expect(mayMake((plain.worker.posted[0]!.message as ForkStart).workers)).toBe(false)
+    } finally { vi.useRealTimers() }
   })
 
   it('starts a fork, relays its FromWorker messages back to the page', async () => {

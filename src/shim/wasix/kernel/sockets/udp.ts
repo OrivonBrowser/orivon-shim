@@ -67,6 +67,9 @@ const asksOrder = ({ address, port }: Endpoint): boolean => port === 65_535 && s
 export class UdpSocket extends Socket {
   readonly filetype = SOCKET_DGRAM
   #local: Endpoint | undefined
+  /** The address the program bound it to, and whether it named the port too: both outlive a disconnect. */
+  #boundTo: IpAddress | undefined
+  #portNamed = false
   /** The program bound it to a loopback address: Linux sends nothing from there to another computer. */
   #fromLoopback = false
   #peer: Endpoint | undefined
@@ -120,7 +123,7 @@ export class UdpSocket extends Socket {
   }
 
   override localEndpoint (): Endpoint {
-    const local = this.#local ?? super.localEndpoint()
+    const local = this.#local ?? (this.#boundTo === undefined ? super.localEndpoint() : { address: this.#boundTo, port: 0 })
     return this.#source !== undefined && isAny(local.address) ? { address: this.#source, port: local.port } : local
   }
 
@@ -159,8 +162,28 @@ export class UdpSocket extends Socket {
     if (held !== undefined) await this.send(call, joinParts(held.parts), { to: held.to })
   }
 
-  /** `connect` to no family: any sender is heard again. */
-  disconnect (): void { this.#peer = undefined; this.#source = undefined }
+  /** `connect` to no family: any sender is heard again. The port goes unless the program named it; what has come may still be read. */
+  disconnect (): void {
+    this.#peer = undefined
+    this.#source = undefined
+    if (this.#local !== undefined && !this.#portNamed) {
+      this.#unbind()
+      this.#withdraw = this.#releaseHold = this.#outside = this.#local = undefined
+    }
+    this.notify()
+  }
+
+  /** Gives the port back, and keeps the address the program bound. */
+  #unbind (): void {
+    this.#withdraw?.()
+    this.#releaseHold?.()
+    const outside = this.#outside
+    if (outside !== undefined) {
+      for (const membership of this.groups.list()) void outside.leaveGroup(membership)
+      const closed = outside.leave(this.#member)
+      if (closed !== undefined && outside.sending !== undefined) this.net.linger(closed)
+    }
+  }
 
   status (): number {
     if (this.released) return STATUS.CLOSED
@@ -178,12 +201,14 @@ export class UdpSocket extends Socket {
     if (!isMulticast(at.address) && !await broadcastsTo(this.net, at.address) && !await isOwn(this.net, at.address)) fail('ADDRNOTAVAIL')
     await this.#open(at, false)
     this.#onlyTo = null
+    this.#boundTo = at.address
+    this.#portNamed = at.port !== 0
     this.#fromLoopback = isLoopback(unmapped(at.address))
   }
 
   /** Binds where the program has not, so a send or a connect has a port of its own. */
   async #autobind (): Promise<void> {
-    await this.#open({ address: anyAddress(this.#ip()), port: 0 }, true)
+    await this.#open({ address: this.#boundTo ?? anyAddress(this.#ip()), port: 0 }, true)
   }
 
   /** The only bind there is: another thread's is waited for, and looked at before one more is made. */
@@ -454,7 +479,7 @@ export class UdpSocket extends Socket {
     const local = this.#local as Endpoint
     if (to.address.tag === 'ipv4' && !this.#speaksIPv4(local.address)) fail('NETUNREACH')
     if (isMulticast(to.address) || await broadcastsTo(this.net, to.address)) {
-      await this.#sendMany(call, datagrams, to, ttl, flags)
+      await this.#sendMany(call, datagrams, to, local, ttl, flags)
       return data.length
     }
     const own = this.net.find<Reachable>('udp', to)
@@ -506,10 +531,9 @@ export class UdpSocket extends Socket {
    * To a group or a broadcast address: every socket of the family that hears it gets it, and it goes outside too. A
    * group needs no permission inside the family, so a send that nobody outside may take still succeeds if one heard it.
    */
-  async #sendMany (call: Call, datagrams: readonly Uint8Array[], to: Endpoint, ttl: number | undefined, flags: SendFlags): Promise<void> {
+  async #sendMany (call: Call, datagrams: readonly Uint8Array[], to: Endpoint, local: Endpoint, ttl: number | undefined, flags: SendFlags): Promise<void> {
     const group = isMulticast(to.address)
     if (!group && !this.options.flag(Option.BROADCAST)) fail('ACCES')
-    const local = this.#local as Endpoint
     const hops = group ? flags.ttl ?? Number(this.options.sizes.get(Option.MULTICAST_TTL_V4) ?? 1n) : ttl
     const sent = await sourceOf(this.net, to.address.tag === 'ipv6' ? this.options.kept.get('41:17') : this.options.kept.get(MULTICAST_CARD) ?? this.options.kept.get('0:32'), unmapped(local.address), to.address)
     // The loopback card gives back what it is handed whatever IP_MULTICAST_LOOP says.
@@ -536,7 +560,9 @@ export class UdpSocket extends Socket {
   }
 
   #hand (datagram: Outgoing, many?: ToMany): void {
-    const outside = this.#outside as UdpOutside
+    const outside = this.#outside
+    // Another thread disconnected the socket meanwhile: the datagram is lost, as one on its way is.
+    if (outside === undefined) return
     this.#inFlight++
     void outside.write(datagram, many)
       .catch((error: unknown) => { this.#fault(socketErrno(error)) })
@@ -569,17 +595,10 @@ export class UdpSocket extends Socket {
   release (): void {
     if (this.released) return
     this.released = true
-    this.#withdraw?.()
-    this.#releaseHold?.()
     this.#queue = []
     this.net.budget.give(this.#queuedBytes)
     this.#queuedBytes = 0
-    const outside = this.#outside
-    if (outside !== undefined) {
-      for (const membership of this.groups.list()) void outside.leaveGroup(membership)
-      const closed = outside.leave(this.#member)
-      if (closed !== undefined && outside.sending !== undefined) this.net.linger(closed)
-    }
+    this.#unbind()
     this.notify()
   }
 

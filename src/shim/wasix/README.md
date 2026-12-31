@@ -574,12 +574,16 @@ other way) or a `node:` module outside `tests/`.
   the kernel: its bytes lie in shared memory, every thread is started with them, and `read`, `pread` and `lseek` copy and
   move by themselves (`shared-reads.ts`, `guest/local/reads.ts`). A block the kernel writes says which descriptors
   these are and holds each open file's position. Nobody watching such a file (inotify) hears of those reads.
-- **A file the program made** is read the same way once it was read three times through a descriptor that cannot write: the
-  kernel puts a copy of it, 8 MiB at most and 64 MiB for all, in memory the threads share (`kernel/vfs/thread-copies.ts`). The
-  copy is given up the moment the family writes, cuts or maps the file, another realm says it changed it, or something watches
-  for reads. A change made by someone who tells nobody is noticed within 500 ms, by a look at the file while the copy is
-  in use; the same change is seen at once by opening the file again. After either, or two writes while it was copied, the file is
-  read as any other. A browser whose shared memory does not grow has no copies.
+- **A file the program made**, or one nobody has written for ten seconds where no other writer is known in the site, is read the same way once it was read three times (or asked three times what it
+  is, up to 1 MiB): the kernel puts a copy of it, 8 MiB at most and 64 MiB for all, in memory the threads share (`kernel/vfs/thread-copies.ts`), and answers
+  every program of the family, `fstat` and the end of the file from it too. What the family writes, appends or cuts goes into the copy once the store has it, or
+  with the small writes that wait; so a file open to be read and written is read by the thread itself. The copy is given up when the family maps the
+  file or a write fails, when another realm says it changed the file, and when something watches for reads. A change made by someone who tells nobody is
+  noticed within 500 ms, by a look at the file while the copy is in use: at its date, and at every byte where the family wrote since the last look. It is
+  seen at once by opening the file again. Each open file is held to the store's answer for its own before it is read from the copy, since another program may have put
+  a new file at its name; and once another writer had its turn, a file made before is copied no more. After either the file is read as any other. A browser whose shared memory does not grow has no copies.
+- **Where an open file is read next is a thread's to move** (`PLACE_ONLY` in `shared-reads.ts`), also of a file whose bytes it does not have: `lseek`
+  from the start or from where it is asks the kernel nothing, for 256 open files at once.
 - **A small write there is room for** (16 KiB at most, to a TCP socket, a pipe or an event counter) is not
   waited for: the thread leaves the bytes in its channel and goes on (`post` in `channel.ts`), as a write on Linux is done once
   the kernel has them. The places in shared memory (`shared-reads.ts`, `kernel/placed.ts`) say how much each file takes. Nobody can

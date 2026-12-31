@@ -41,4 +41,16 @@ describe('a site that ships no shell', () => {
       rmSync(site, { recursive: true, force: true })
     }
   }, 60_000)
+
+  // A count of 0 is nothing of the input, unlike "+0", which is all of it: as GNU tail has it.
+  it('has a tail that writes nothing for a count of 0', async () => {
+    const toybox = new Uint8Array(gunzipSync(readFileSync(new URL('../programs/toybox.wasm.gz', import.meta.url))))
+    const tail = async (...args: string[]): Promise<string> => {
+      const run = await runProgram(toybox, { guestSource, args: ['tail', ...args], stdin: 'a\nb\n' })
+      expect(run.code).toBe(0)
+      return run.stdout
+    }
+    expect([await tail('-n', '0'), await tail('-c', '0'), await tail('-0'), await tail('-n', '-0')]).toEqual(['', '', '', ''])
+    expect([await tail('-n', '+0'), await tail('-n', '1'), await tail('-1'), await tail('-c', '2'), await tail('-n', '+2')]).toEqual(['a\nb\n', 'b\n', 'b\n', 'b\n', 'b\n'])
+  }, 60_000)
 })

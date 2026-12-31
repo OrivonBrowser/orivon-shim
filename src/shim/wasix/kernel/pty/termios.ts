@@ -1,7 +1,7 @@
 // `struct termios` as the C library's headers lay it out: 32-bit flags, `c_line`, 32 control characters, two speeds, 60
 // bytes. `struct termios2` has 19 control characters and is 44. The values are Linux's asm-generic ones.
 
-export const IFLAG = { ISTRIP: 0o40, INLCR: 0o100, IGNCR: 0o200, ICRNL: 0o400, IUCLC: 0o1000, IXON: 0o2000, IXANY: 0o4000, IXOFF: 0o10000, IUTF8: 0o40000 } as const
+export const IFLAG = { PARMRK: 0o10, ISTRIP: 0o40, INLCR: 0o100, IGNCR: 0o200, ICRNL: 0o400, IUCLC: 0o1000, IXON: 0o2000, IXANY: 0o4000, IXOFF: 0o10000, IUTF8: 0o40000 } as const
 export const OFLAG = { OPOST: 1, OLCUC: 2, ONLCR: 4, OCRNL: 8, ONOCR: 0o20, ONLRET: 0o40, TABDLY: 0o14000, TAB3: 0o14000 } as const
 export const CFLAG = { CSIZE: 0o60, CS8: 0o60, CREAD: 0o200, PARENB: 0o400 } as const
 export const LFLAG = { ISIG: 1, ICANON: 2, ECHO: 0o10, ECHOE: 0o20, ECHOK: 0o40, ECHONL: 0o100, NOFLSH: 0o200, TOSTOP: 0o400, ECHOCTL: 0o1000, ECHOPRT: 0o2000, ECHOKE: 0o4000, IEXTEN: 0o100000, EXTPROC: 0o200000 } as const

@@ -103,3 +103,9 @@ export const STOP_TAKES_MS = 20
 
 /** Names whose removal is remembered, so that a file made there again has a new inode number. */
 export const MAX_RETIRED_NAMES = 65536
+
+/**
+ * How long the word that a child went on outlives the child, in milliseconds. A parent that sends SIGCONT and waits for the
+ * child to go on asks before the child has had a turn on Linux, and here the child's end may be known first.
+ */
+export const CONTINUE_OUTLIVES_MS = 50

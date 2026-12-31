@@ -8,6 +8,8 @@ import { toConfinedPath } from '../fs/paths.js'
 import { getOrivon } from '../orivon-global.js'
 import type { HostedWorker } from '../worker/hosted-workers.js'
 import type { LinkedWorker } from '../worker/linked-worker.js'
+import { mayMakeWorker } from '../worker/child-over.js'
+import { workersCell } from '../worker/makes-workers.js'
 import { realmEnds, rowEnds, rowUnused } from '../worker/end-later.js'
 import { serveOrivon } from '../worker/orivon-server.js'
 import type { PageMail } from '../worker/page-wait.js'
@@ -90,6 +92,7 @@ export async function launchHere (
   const channel = new MessageChannel()
   let mail: PageMail | undefined
   try {
+    if ((base as ToWorker).type !== 'thread' && !mayMakeWorker()) throw new Error('this realm is being ended')
     worker = createWorker(name)
     server = 'serve' in worker
       ? worker.serve(channel.port1)
@@ -117,10 +120,11 @@ export async function launchHere (
 
   const { type } = base as ToWorker
   const threads = type === 'fork' ? threadsOf?.() : undefined
+  const workers = type === 'fork' ? workersCell() : undefined
   const tab = type === 'fork' || type === 'thread' ? tabForRealm() : undefined
   try {
     worker.postMessage(
-      { ...base, ...realmsForStart(), orivon: channel.port2, ...(tab === undefined ? {} : { tab }), ...(mail === undefined ? {} : { orivonMail: mail }), ...(threads === undefined ? {} : { threadMaker: threads.port }) } as ToWorker,
+      { ...base, ...realmsForStart(), orivon: channel.port2, ...(tab === undefined ? {} : { tab }), ...(workers === undefined ? {} : { workers }), ...(mail === undefined ? {} : { orivonMail: mail }), ...(threads === undefined ? {} : { threadMaker: threads.port }) } as ToWorker,
       [channel.port2, ...(threads === undefined ? [] : [threads.port]), ...extraTransfer]
     )
   } catch (error) {
@@ -137,5 +141,5 @@ export async function launchHere (
   const asked = base as Partial<SpawnStart>
   child.attach(worker, threads === undefined && resources?.tab === undefined && tab === undefined
     ? server
-    : { dispose: async () => { threads?.end(); rowEnds(resources); realmEnds(tab); await server.dispose() } }, asked.type === 'spawn' && asked.program?.kind === 'threaded')
+    : { dispose: async () => { threads?.end(); rowEnds(resources); realmEnds(tab); await server.dispose() } }, asked.type === 'spawn' && asked.program?.kind === 'threaded', workers)
 }

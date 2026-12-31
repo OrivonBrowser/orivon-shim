@@ -702,7 +702,7 @@ export class TcpSocket extends Socket implements TakesPosted {
       return { ...edges, readable: ready, writable: false, hangup: false, error: 0, available: this.#queue?.length ?? 0 }
     }
     if (this.#state === 'connecting') return { ...edges, readable: false, writable: false, hangup: false, error: 0, available: 0 }
-    return { ...edges, readable: this.#failed, writable: true, hangup: this.#failed || this.#spent, error: this.pending, available: 0 }
+    return { ...edges, readable: this.#failed, writable: true, hangup: true, error: this.pending, available: 0 }
   }
 
   release (): void {

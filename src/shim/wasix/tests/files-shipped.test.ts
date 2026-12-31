@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { E } from '../errno.js'
 import type { Call } from '../kernel/types.js'
 import type { Vfs } from '../kernel/vfs/vfs.js'
+import { Oflags } from '../../wasi/preview1/flags.js'
 import { site, type Site } from './support/two-kernels.js'
 
 let here: Site
@@ -83,5 +84,17 @@ describe('a program that changes a shipped file', () => {
     expect(await errno(renamePath(vfs, noCall, '/', 'd', '/', 'e'))).toBe('denied')
     expect(await read(vfs, 'd/t1')).toBe('shipped')
     expect(await readFile(at('d/t1'), 'utf8')).toBe('first file')
+  })
+})
+
+describe('a shipped file that a program takes for a folder', () => {
+  it('is there still after names were looked for below it, as a loader of modules looks for x.js/package.json', async () => {
+    const vfs = await start({ 'lib/x.js': 'shipped' })
+    const { openPath } = here.of(vfs)
+    for (const name of ['package.json', 'index.js', 'index.json', 'index.node']) expect(await errno(vfs.stat('/', `lib/x.js/${name}`, true, noCall))).not.toBe('done')
+    // Once a few names in one place were asked for, the others are listed ahead of the program (kernel/vfs/stat-ahead.ts).
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(await errno(openPath(vfs, noCall, { base: '/', path: 'lib/x.js', follow: true, oflags: Oflags.DIRECTORY, rights: READ, fdflags: 0 }))).toBe(E.NOTDIR)
+    expect((await vfs.fs.stat('lib/x.js')).isFile).toBe(true)
   })
 })

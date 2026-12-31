@@ -10,9 +10,10 @@ import { IN_CLOEXEC, IN_NONBLOCK } from './linux-inotify.js'
 import type { LinuxCalls } from './linux.js'
 
 const CLOCK_REALTIME = 0
-/** REALTIME, MONOTONIC, BOOTTIME and the two ALARM clocks; the alarm ones wake nothing that is asleep. */
-const CLOCKS: ReadonlySet<number> = new Set([0, 1, 7, 8, 9])
-const REALTIME_CLOCKS: ReadonlySet<number> = new Set([CLOCK_REALTIME, 8])
+/** REALTIME, MONOTONIC and BOOTTIME. */
+const CLOCKS: ReadonlySet<number> = new Set([0, 1, 7])
+/** They wake a computer that sleeps, which Linux lets only the administrator ask for. */
+const ALARM_CLOCKS: ReadonlySet<number> = new Set([8, 9])
 const ABSTIME = 1
 const CANCEL_ON_SET = 2
 const SPEC = 16
@@ -48,7 +49,9 @@ export const linuxTimerfd: LinuxCalls = {
   85: (call, clockArg, flagsArg) => {
     const clock = int(clockArg)
     const flags = int(flagsArg)
-    if (!CLOCKS.has(clock) || (flags & ~(IN_NONBLOCK | IN_CLOEXEC)) !== 0) return -E.INVAL
+    if ((flags & ~(IN_NONBLOCK | IN_CLOEXEC)) !== 0) return -E.INVAL
+    if (ALARM_CLOCKS.has(clock)) return -E.PERM
+    if (!CLOCKS.has(clock)) return -E.INVAL
     return call.fds.add(new TimerFile(clock, (flags & IN_NONBLOCK) !== 0), { closeOnExec: (flags & IN_CLOEXEC) !== 0 })
   },
   86: (call, fd, flagsArg, newPtr, oldPtr) => {
@@ -67,7 +70,7 @@ export const linuxTimerfd: LinuxCalls = {
     let next: number | undefined
     if (value !== 0n) {
       if ((flags & ABSTIME) === 0) next = performance.now() + Number(value) / 1e6
-      else next = REALTIME_CLOCKS.has(timer.clock) ? fromRealtime(value, call.process.clockOffsets) : fromMonotonic(value, call.process.clockOffsets)
+      else next = timer.clock === CLOCK_REALTIME ? fromRealtime(value, call.process.clockOffsets) : fromMonotonic(value, call.process.clockOffsets)
     }
     timer.set(next, Number(interval) / 1e6)
     return 0

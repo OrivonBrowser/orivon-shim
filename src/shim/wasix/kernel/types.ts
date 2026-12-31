@@ -84,6 +84,8 @@ export interface OpenFile extends Waitable {
   ioctl? (call: Call, request: number, argument: number): number | Promise<number | undefined> | undefined
   /** Opened with O_PATH: it names and is never read or written, which is EBADF. */
   readonly pathOnly?: true
+  /** An event, timer, signal, inotify or epoll descriptor: Linux takes a seek in it, moves nothing and answers 0. */
+  readonly seeksNowhere?: true
   /** Settles once the calls under way on the file are done, or have had their time; undefined where there are none. */
   settled? (): Promise<void> | undefined
   /** It says through `onChange` whenever it may have become ready, so an epoll need not ask it at every wait. */

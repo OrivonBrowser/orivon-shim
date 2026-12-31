@@ -21,16 +21,9 @@
       "rows": [
         {
           "level": "full",
-          "members": ["fd_read", "fd_pread", "fd_write", "fd_pwrite", "fd_seek", "fd_tell", "fd_close", "fd_sync", "fd_datasync", "fd_filestat_set_size", "fd_fdstat_get", "fd_prestat_get", "fd_prestat_dir_name", "path_create_directory", "path_rename", "path_unlink_file", "fd_fdstat_set_flags", "fd_allocate", "fd_advise", "path_open2", "fd_filestat_set_times", "path_filestat_set_times"],
+          "members": ["fd_read", "fd_pread", "fd_write", "fd_pwrite", "fd_seek", "fd_tell", "fd_close", "fd_sync", "fd_datasync", "fd_filestat_set_size", "fd_fdstat_get", "fd_prestat_get", "fd_prestat_dir_name", "path_create_directory", "path_rename", "path_unlink_file", "fd_fdstat_set_flags", "fd_allocate", "fd_advise", "path_open", "path_open2", "fd_filestat_set_times", "path_filestat_set_times"],
           "note": "",
           "report": "",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["path_open"],
-          "note": "Opening a folder with its own write rights answers `EISDIR`, where Wasmer opens it.",
-          "report": "a folder asked for with write rights is EISDIR",
           "absent": false
         },
         {

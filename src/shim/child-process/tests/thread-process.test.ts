@@ -134,7 +134,10 @@ describe('process in a worker_threads thread', () => {
   })
 
   it('keeps what a worker has: exit ends only the thread, and the working directory, environment, title and signals answer', async () => {
+    // Windows gives a process no HOME of its own.
+    vi.stubEnv('HOME', '/home/of-the-test')
     const { proc, worker } = await processOfThread()
+    vi.unstubAllEnvs()
     expect(proc.cwd()).toBe('/orivon/app')
     expect(typeof (proc.env as Record<string, string>).HOME).toBe('string')
     expect(proc.title).toBe('node')

@@ -5,6 +5,7 @@ import { unsigned } from '../../../wasi/memory.js'
 import { live } from '../call.js'
 import { allows, MAY } from '../meta/access.js'
 import { takeMode } from '../meta/create.js'
+import { tellNames } from '../meta/tell-names.js'
 import type { Call, CallFamily, OpenFile } from '../types.js'
 import { fail } from '../vfs/errno.js'
 import { Filetypes, writeFilestat } from '../vfs/filestat.js'
@@ -27,6 +28,13 @@ const CLOSE_ON_EXEC = 1
 /** Orivon's own, beside the lookup flags: the open has no O_NOCTTY. A program built before it says nothing, and gets no terminal by an open. */
 export const TAKES_TERMINAL = 0x10000
 
+/** The rights preview1 names, as `fd_fdstat_get` answers them of a folder. */
+const NAMED_RIGHTS = 0x1fffffffn
+/**
+ * Whether a program asks for a folder with the rights another folder of its has, which is not to write the folder: Rust's own WASI calls do. The C library's
+ * `open(folder, O_WRONLY)`, which Linux refuses, asks for every bit there is.
+ */
+const passedOn = (rights: bigint): boolean => (BigInt.asUintN(64, rights) & ~NAMED_RIGHTS) === 0n && (rights & Rights.PATH_OPEN) !== 0n
 
 function open (call: Call, dirFd: number, lookup: number, pathPtr: number, pathLen: number, oflags: number,
   rights: bigint, fdflags: number, extended: number, fdPtr: number): number | Promise<number> {
@@ -36,7 +44,7 @@ function open (call: Call, dirFd: number, lookup: number, pathPtr: number, pathL
   const path = readPath(call.memory, pathPtr, pathLen)
   // A result that cannot be written is refused before anything is opened, so nothing is left open or truncated.
   call.memory.bytes(fdPtr, 4)
-  const request = { base: baseOf(call, dirFd), path, follow: (lookup & FOLLOW) !== 0, oflags, rights, fdflags }
+  const request = { base: baseOf(call, dirFd), path, follow: (lookup & FOLLOW) !== 0, oflags, rights: (oflags & Oflags.DIRECTORY) !== 0 && passedOn(rights) ? rights & ~Right.FD_WRITE : rights, fdflags }
   const vfs = vfsFor(call.kernel)
   const opened = (file: OpenFile): number => {
     if ((lookup & TAKES_TERMINAL) !== 0 && file instanceof TtyFile && (rights & Right.FD_READ) !== 0n) takeOpened(call.kernel, call.process, file.tty)
@@ -119,6 +127,8 @@ export const filePathCalls: CallFamily = {
     needRight(call, fd, Rights.PATH_READLINK)
     if (unsigned(bufLen) === 0) fail('EINVAL')
     const name = readPath(call.memory, path, pathLen)
+    // realpath() asks about each folder of a path, and programs about one path after another.
+    tellNames(call, name)
     // An empty name is the descriptor itself, which only a link's own has something to say for.
     const own = name === '' ? call.fds.get(fd)?.file : undefined
     if (name === '' && !(own instanceof PathFile && own.target !== undefined)) fail('ENOENT')

@@ -291,6 +291,11 @@ What differs from Node:
 - **A page that waits in `timeout` for one of its own threads** answers the thread's file calls from inside the wait
   ([`tests/page-wait.test.ts`](tests/page-wait.test.ts)). A write of the thread's that was on its way when the page began
   to wait is the exception: its answer needs the page's event loop, so the page then waits its `timeout` out.
+- **A page that waits in `timeout` for a program it runs itself** (`spawn` with `inPage`) waits for nothing: the page makes the
+  program's file calls on turns of its event loop, the wait holds that, and most often a call of the program is on its way when
+  it begins. The page gets `database is locked` once `timeout` is over; nothing is lost, and the program goes on then. The page's
+  console says so after half a second of such waiting. Such a page opens the database in a `worker_threads.Worker`, starts the program without
+  `inPage`, or sets no `timeout` and tries again from a timer.
 - The folder is visible beside the database while a realm has it open.
 
 **The write-ahead log** is a real file (`-wal`), and its index is regions of the engine's heap that the connections

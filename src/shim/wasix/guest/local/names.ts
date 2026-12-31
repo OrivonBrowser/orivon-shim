@@ -55,6 +55,18 @@ export function namesOver (guest: Guest, table: Map<string, ImportFunction | obj
     return BigInt(result)
   })
 
+  table.set('path_readlink', (dirfd: number, path: number, length: number, buffer: number, room: number, used: number): number => {
+    // Every folder of a path is asked about in turn by realpath(), and most are no link.
+    const usual = !channel.lent && room !== 0 && memory.room(buffer >>> 0, 1) >= 1 && memory.room(used >>> 0, 4) >= 4
+    const asked = usual ? pathAt(path >>> 0, length >>> 0) : undefined
+    const there = asked === undefined ? undefined : known.has(asked)
+    if (there !== undefined) { guest.attend(); return there ? E.INVAL : E.NOENT }
+    const result = channel.call('path_readlink', [dirfd, path, length, buffer, room, used])
+    if (channel.answeredWithData) known.told(channel.answerData())
+    guest.attend()
+    return result
+  })
+
   table.set('path_open2', (dirfd: number, lookup: number, path: number, length: number, oflags: number, rights: bigint, inheriting: bigint, flags: number, more: number, opened: number): number => {
     if (oflags === 0 && (rights & FD_WRITE) === 0n && !channel.lent) {
       const asked = pathAt(path >>> 0, length >>> 0)

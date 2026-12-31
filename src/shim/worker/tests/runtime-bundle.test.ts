@@ -178,7 +178,10 @@ it('runtime-wasix.generated.json is the current bundle of runtime-wasix.ts, hold
   // 3.5 kB wait on Windows for a file somebody else has open, tell how long, have a rename take its turn, and keep a name there while a rename moves an open file out of its way.
   // Half a kilobyte has a program's end wait for what the host had to say of it.
   // 1.5 kB hold the room of a program that starts until it is counted itself, and have the starts that find none wait for it.
-  expect(source.length).toBeLessThan(1_516_200)
+  // 7 kB follow in the copy of a file what the family writes to it, hold it to the store and to each open file, and leave the place in a file to the threads; 1.5 kB pack long
+  // names that are no text, find what is kept of files by their folder, answer readlink in the thread, and tell a file that is emptied from a link.
+  // 2.5 kB answer Linux's small questions: a seek where there is no place, the clocks nothing sleeps on, a child's going on, a port given back at a disconnect.
+  expect(source.length).toBeLessThan(1_526_700)
 }, 300_000)
 
 it('runtime-wasix-window.generated.json is the current bundle of the window part, and holds none of the kernel it is put before', async () => {

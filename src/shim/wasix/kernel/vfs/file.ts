@@ -19,8 +19,9 @@ import { ask } from './host.js'
 import { linkCount } from './links.js'
 import { type LateWrites, SMALL } from './late-writes.js'
 import { inOrder, toldResized, toldWritten } from './mapped.js'
-import { changed, type Node, timesOf, type Nodes } from './nodes.js'
-import { Positioned } from './positioned.js'
+import { followed, type Node, timesOf, type Nodes } from './nodes.js'
+import { Positioned, Right } from './positioned.js'
+import type { ThreadCopy } from './thread-copies.js'
 import { appendingAlone, appendsWhereTold } from './system.js'
 
 export function fileStatOf (node: Node | undefined, ino: bigint, stat: FileStat, nlink = 1n, recorded: Partial<FullFilestat> = {}): FullFilestat {
@@ -93,7 +94,8 @@ export class RegularFile extends Positioned {
   /** When the last write came, where it was a small one: the next may wait for others. */
   #small = -Infinity
 
-  constructor (handle: OpenHandle, node: Node, flags: number, rightsBase: bigint, fresh: Freshness, seen?: Seen, late?: LateWrites, first?: First) {
+  /** `opened`: when the open began (`performance.now`); what another writer did to the file's name since is not known. 0 where nobody said. */
+  constructor (handle: OpenHandle, node: Node, flags: number, rightsBase: bigint, fresh: Freshness, seen?: Seen, late?: LateWrites, first?: First, readonly opened = 0) {
     super(flags, rightsBase)
     this.#handle = handle
     this.node = node
@@ -110,11 +112,30 @@ export class RegularFile extends Positioned {
     return new RegularFile(handle, this.node, flags, rightsBase, this.#fresh, undefined, this.#late)
   }
 
-  /** Whether what threads read by themselves would be what the kernel answers: nobody asked for the store's own copy, writes through this or maps the file, and no database's lock is asked of each read. */
-  override get mayBeCopied (): boolean {
+  /** Whether what threads read by themselves would be what the kernel answers: nobody asked for the store's own copy or maps the file, and no database's lock is asked of each read. */
+  override get mayBeCopied (): boolean { return this.readable && this.#copyIsGood }
+
+  override get placeAlone (): boolean { return (this.rights.base & Right.FD_SEEK) !== 0n }
+
+  get #copyIsGood (): boolean {
     const { node } = this
-    return this.readable && !this.writable && (this.flags & SYNC_FDFLAGS) === 0 && this.#handle.givenBack !== true && node.mapped === undefined && node.copies === undefined && node.lockedBy === undefined
+    return (this.flags & SYNC_FDFLAGS) === 0 && this.#handle.givenBack !== true && node.mapped === undefined && node.copies === undefined && node.lockedBy === undefined && node.copy?.isOf(this) !== false
   }
+
+  /** The copy of the file where it stands for the store. */
+  get #copy (): ThreadCopy | undefined {
+    const { copy } = this.node
+    return copy?.doubted === false && this.#copyIsGood ? copy : undefined
+  }
+
+  /** Before a change through this open file: a copy that is not known to be of it is held to it, or given up. */
+  async #meetsCopy (): Promise<void> {
+    const { copy } = this.node
+    if (copy?.isOf(this) === false && !await copy.takesIn(this).catch(() => false)) copy.giveUp()
+  }
+
+  /** Once what was written and waits is in the store, or was refused. */
+  async stored (): Promise<void> { if (this.#late?.pending === true) await this.#late.flush() }
 
   protected async fetch (offset: number, max: number): Promise<Uint8Array> {
     const data = await this.#fetched(offset, max)
@@ -124,6 +145,8 @@ export class RegularFile extends Positioned {
   }
 
   async #fetched (offset: number, max: number): Promise<Uint8Array> {
+    const copy = this.#copy
+    if (copy !== undefined) return copy.read(offset, max)
     if (this.#late?.pending === true) await this.#late.flush()
     const held = this.#heldFrom(offset, max)
     if (held !== undefined) {
@@ -176,7 +199,7 @@ export class RegularFile extends Positioned {
     this.#small = data.length <= SMALL ? now : -Infinity
     const { node, flags } = this
     if (this.#late === undefined || data.length > SMALL || (flags & (SYNC_FDFLAGS | Fdflags.DSYNC)) !== 0) return false
-    if (node.mapped !== undefined || node.copies !== undefined || node.writes.held !== undefined || node.refused !== undefined) return false
+    if (node.mapped !== undefined || node.copies !== undefined || node.writes.held !== undefined || node.refused !== undefined || (node.putting ?? 0) > 0) return false
     return (again || this.#late.continues(this, offset)) && offset + data.length <= Number.MAX_SAFE_INTEGER
   }
 
@@ -202,25 +225,35 @@ export class RegularFile extends Positioned {
         if (written < joined.length) { if (cut.error !== undefined) throw cut.error; fail('EIO') }
       } catch (error) {
         node.refused = error
+        node.copy?.giveUp()
         console.error('orivon WASIX host: bytes a program wrote to a file could not be stored', error)
       } finally {
-        changed(node)
+        followed(node)
         node.writes.end()
       }
     }, () => { node.writes.begin() })) return false
-    changed(node)
+    followed(node)
+    node.copy?.wrote(offset, data)
     return true
   }
 
   protected async store (offset: number, data: Uint8Array, append: boolean): Promise<{ written: number, end: number }> {
     if (this.node.refused !== undefined) await this.#refusal()
     if (this.node.lockedBy?.fresh === false) await this.node.lockedBy.holds()
+    if (this.node.copy !== undefined) await this.#meetsCopy()
     if (!append && this.#waits(offset, data) && this.#later(this.#late as LateWrites, offset, data)) return { written: data.length, end: offset + data.length }
     if (this.#late?.pending === true) await this.#late.flush()
-    if (!append) return await this.#put(offset, data)
-    const result = this.node.turn.then(async () => await this.#append(data))
-    this.node.turn = result.catch(() => {})
-    return await result
+    const { node } = this
+    node.putting = (node.putting ?? 0) + 1
+    try {
+      // The copy is given the writes in the order the store has them.
+      if (!append && node.copy === undefined) return await this.#put(offset, data)
+      const result = node.turn.then(async () => append ? await this.#append(data) : await this.#put(offset, data))
+      node.turn = result.catch(() => {})
+      return await result
+    } finally {
+      node.putting--
+    }
   }
 
   /** Through a handle of the store's own append mode, so that no other writer's bytes are written over. */
@@ -230,7 +263,9 @@ export class RegularFile extends Positioned {
       : await this.#put(0, data, true)
     // A file whose name is gone has no other writer to meet: its end is asked for.
     if (appended === undefined) return await this.#put((await this.current()).size, data)
-    return { written: appended.written, end: (await this.current()).size }
+    const end = (await this.current()).size
+    this.node.copy?.appended(end, data.subarray(0, appended.written))
+    return { written: appended.written, end }
   }
 
   async #put (offset: number, data: Uint8Array): Promise<{ written: number, end: number }>
@@ -244,11 +279,16 @@ export class RegularFile extends Positioned {
     let written: number | undefined
     try {
       written = await this.#send(offset, data, append)
+    } catch (error) {
+      // How much of it the store has is not known.
+      this.node.copy?.giveUp()
+      throw error
     } finally {
       writes.end()
     }
     if (written === undefined) return undefined
     if (written === 0) fail('EIO')
+    if (!append) this.node.copy?.wrote(offset, data.subarray(0, written))
     if ((this.flags & (SYNC_FDFLAGS | Fdflags.DSYNC)) !== 0) await this.sync()
     return { written, end: offset + written }
   }
@@ -256,10 +296,10 @@ export class RegularFile extends Positioned {
   async #send (offset: number, data: Uint8Array): Promise<number>
   async #send (offset: number, data: Uint8Array, append: boolean): Promise<number | undefined>
   async #send (offset: number, data: Uint8Array, append = false): Promise<number | undefined> {
-    changed(this.node)
+    followed(this.node)
     const written = await this.#sendAll(offset, data, append)
     // Again, for a read that was on its way while this wrote.
-    changed(this.node)
+    followed(this.node)
     return written
   }
 
@@ -299,6 +339,7 @@ export class RegularFile extends Positioned {
 
   async #grow (end: number): Promise<void> {
     const { node } = this
+    if (node.copy !== undefined) await this.#meetsCopy()
     let free: (() => void) | undefined
     try {
       for (;;) {
@@ -313,6 +354,7 @@ export class RegularFile extends Positioned {
       const last = new Uint8Array(1)
       if (await this.#send(end - 1, last) === 0) fail('EIO')
       if ((this.flags & (SYNC_FDFLAGS | Fdflags.DSYNC)) !== 0) await this.sync()
+      node.copy?.wrote(end - 1, last)
       toldWritten(node, end - 1, last)
       this.onUse?.(IN.MODIFY)
     } finally {
@@ -321,6 +363,8 @@ export class RegularFile extends Positioned {
   }
 
   async #hostStat (): Promise<FileStat> {
+    const known = this.#copy?.statNow()
+    if (known !== undefined) return known
     if (this.#late?.pending === true) await this.#late.flush()
     const seen = this.#seen
     const { changes } = this.node
@@ -328,11 +372,14 @@ export class RegularFile extends Positioned {
     const left = this.#fresh.stamp(this.node.changes)
     const stat = await this.current()
     this.#seen = { stat, stamp: this.#fresh.arrived(left) }
+    // What the copy cannot be, another wrote.
+    const copy = this.#copy
+    if (copy !== undefined && this.node.changes === changes && !this.node.writes.busy && !copy.told(stat, changes)) copy.giveUp()
     return stat
   }
 
   async size (): Promise<number> {
-    return (await this.#hostStat()).size
+    return this.#copy?.size ?? (await this.#hostStat()).size
   }
 
   async stat (_call?: Call): Promise<FullFilestat> {
@@ -347,10 +394,18 @@ export class RegularFile extends Positioned {
     if (this.#late?.pending === true) await this.#late.flush()
     await this.#refusal()
     if (this.node.lockedBy?.fresh === false) await this.node.lockedBy.holds()
+    if (this.node.copy !== undefined) await this.#meetsCopy()
     await this.calling(inOrder(this.node, async () => {
-      changed(this.node)
-      await ask(async () => { await this.#handle.truncate(length) })
-      changed(this.node)
+      const { node } = this
+      followed(node)
+      try {
+        await ask(async () => { await this.#handle.truncate(length) })
+      } catch (error) {
+        node.copy?.giveUp()
+        throw error
+      }
+      followed(node)
+      node.copy?.resized(length)
       toldResized(this.node, length)
     }))
     this.onUse?.(IN.MODIFY)

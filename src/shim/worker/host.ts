@@ -25,12 +25,13 @@ import { spawn } from '../child-process/spawn.js'
 import { checkDescriptors } from '../child-process/start-program.js'
 import { runSpawnSync, type SpawnSyncRequest } from '../child-process/spawn-sync.js'
 import { setOrivon } from '../orivon-global.js'
-import { endLater, leaves, realmEnds, rowEnds, rowUnused } from './end-later.js'
+import { childLeaves, endLater, leaves, realmEnds, rowEnds, rowUnused } from './end-later.js'
 import { familyResources } from '../wasix/kernel/family-resources.js'
 import { tabForRealm } from '../wasix/tab-share.js'
 import { childThreads } from './hosted-workers.js'
 import { createChildWorker, loadChildRuntime } from './launch.js'
 import { needsWindowPart, type WindowStart } from './window-part.js'
+import { endsAtOnce, workersCell } from './makes-workers.js'
 import { serveHostLocks } from './far-locks.js'
 import { sayNote } from './notes.js'
 import { serveOrivon } from './orivon-server.js'
@@ -174,6 +175,8 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
   // but nothing more is ever posted back to a port nobody reads any more.
   let orphaned = false
   let disposed = false
+  const workers = start.type === 'fork' ? workersCell() : undefined
+  const kill = (): void => { if (wasix) leaves(worker); else if (endsAtOnce(workers)) worker.terminate(); else childLeaves(worker) }
   const threads = start.type === 'fork' ? childThreads() : undefined
   const tab = start.type === 'fork' ? tabForRealm() : undefined
   const disposeOnce = (): void => { if (disposed) return; disposed = true; threads?.end(); rowEnds((base as Partial<SpawnStart>).resources); realmEnds(tab); void server.dispose() }
@@ -223,7 +226,7 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
   }
   worker.onerror = (event) => {
     event.preventDefault()
-    if (wasix) leaves(worker); else worker.terminate()
+    kill()
     disposeOnce()
     if (!orphaned) { try { port.postMessage(failedMessage(new Error(event.message))) } catch { /* gone */ } }
     port.close()
@@ -239,7 +242,7 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
   const dispatch = (message: ToHostChild): void => {
     if (picks.answer(message)) return
     if (message.type === 'terminate') {
-      if (wasix) leaves(worker); else worker.terminate()
+      kill()
       disposeOnce()
       input?.close()
       return
@@ -279,7 +282,7 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
   port.addEventListener('close', disconnect)
 
   worker.postMessage(
-    { ...base, ...(input === undefined ? {} : { stdinPipe: input.buffer }), orivon: orivonChannel.port2, ...(tab === undefined ? {} : { tab }), ...(threads === undefined ? {} : { threadMaker: threads.port }) } as ToWorker,
+    { ...base, ...(input === undefined ? {} : { stdinPipe: input.buffer }), orivon: orivonChannel.port2, ...(tab === undefined ? {} : { tab }), ...(workers === undefined ? {} : { workers }), ...(threads === undefined ? {} : { threadMaker: threads.port }) } as ToWorker,
     [orivonChannel.port2, ...(threads === undefined ? [] : [threads.port]), ...extra]
   )
 

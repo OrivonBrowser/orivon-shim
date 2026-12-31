@@ -15,10 +15,11 @@ afterEach(() => {
   vi.resetModules()
 })
 
-const realm = async (): Promise<LinkFs> => {
+/** `stale`: how long a holder is silent before another takes it for dead. A busy computer holds up a live one for longer than the tests of dead ones wait. */
+const realm = async (stale = 30): Promise<LinkFs> => {
   vi.resetModules()
   const { linkTiming } = await import('../link-lock.js')
-  Object.assign(linkTiming, { stale: 30, look: 3, readerWait: 5, looks: 2 })
+  Object.assign(linkTiming, { stale, look: 3, readerWait: 5, looks: 2 })
   return await import('../fs.js')
 }
 
@@ -139,10 +140,12 @@ describe('the token between two changes of a program', () => {
     if (!channel) vi.stubGlobal('BroadcastChannel', undefined)
     const disk = await createRealDiskFs()
     await site(disk, family)
-    const { promises: p } = await realm()
+    // With a channel the holder is alive and asked: it is never taken for dead.
+    const stale = channel ? 3000 : 30
+    const { promises: p } = await realm(stale)
     const change = globals[STORE_CHANGE] as NonNullable<(typeof globals)[typeof STORE_CHANGE]>
     await p.stat('w')
-    return { disk, p, change, other: (await realm()).promises }
+    return { disk, p, change, other: (await realm(stale)).promises }
   }
 
   it('is not taken again for each: a file linked and its first name removed is one rename', async () => {

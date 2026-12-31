@@ -41,6 +41,8 @@ export interface Remembered extends StoreFs {
   readonly absent: (path: string) => boolean
   /** Whether something is at `path`, by what was seen of it: false where the store would have to say. */
   readonly present: (path: string) => boolean
+  /** Whether something was there when the store last said, however long ago. */
+  readonly wasSeen: (path: string) => boolean
   /** What is at `path` and in it is asked again. */
   readonly forget: (path: string) => void
   /** What `stat` would answer, where that is known (fs/link-store.ts). */
@@ -375,6 +377,7 @@ function over (fs: StoreFs, raw: StoreFs, forgotten: () => void, last: () => boo
     namesIn: (path) => raw.namesIn?.(path),
     bytesOf: (path) => raw.bytesOf?.(path),
     learn: (path) => raw.learn?.(path) ?? false,
+    wasSeen: (path) => seen.saw(path) === true,
     present: (path) => (seen.stat(path) ?? null) !== null,
     absent: (path) => seen.stat(path) === null && !hasLongName(path),
     forget (path) { seen.forgetTree(path) },

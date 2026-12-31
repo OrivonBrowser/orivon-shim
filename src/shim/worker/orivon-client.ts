@@ -45,6 +45,8 @@ function syncUnavailable (): never {
 
 /** A forked child's liveness: a pending call or an open handle keeps it running. */
 export interface ClientActivity {
+  /** Refuses a call of a child that is over (child-over.ts): throws for a `sync` one, and else gives what never settles. */
+  refuses?: (sync?: boolean) => Promise<never> | undefined
   ref (): void
   unref (): void
 }
@@ -105,6 +107,8 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
   /** Calls whose answers say nothing of anybody but the files that were asked about. */
   const quiet = new Set<number>()
   const call = async (body: CallBody, signal?: AbortSignal, ofFile = 'path' in body && body.path[0] === 'fs'): Promise<unknown> => {
+    const never = activity?.refuses?.()
+    if (never) await never
     const id = nextId++
     const request = timed(body)
     const onAbort = (): void => { send({ abandon: id }) }
@@ -221,6 +225,7 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
 
   let channel: SharedArrayBuffer | undefined = mail?.replies
   const callSync = (body: CallBody): unknown => {
+    activity?.refuses?.(true)
     if (channel === undefined) {
       const created = createChannelBuffer()
       send({ syncBuffer: created })

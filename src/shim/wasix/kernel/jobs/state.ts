@@ -54,6 +54,8 @@ export interface Job {
   /** A stop or a continue its parent has not yet waited for. */
   stopReport: number
   continueReport: boolean
+  /** When it was told to go on, on the same clock. */
+  continuedAt: number
   /** It ran `exec`: its parent may no longer move it to another group. */
   execed: boolean
   /** Its parent is gone: `getppid` answers 1. */
@@ -73,6 +75,7 @@ export function createJob (pid: number, parent: Job | undefined): Job {
     stoppedAt: 0,
     stopReport: 0,
     continueReport: false,
+    continuedAt: 0,
     execed: false,
     orphaned: false,
     signals: parent === undefined ? { ignored: 0, handled: 0, blocked: 0, noChildStop: false, told: false, saysAfterVfork: false } : { ...parent.signals },

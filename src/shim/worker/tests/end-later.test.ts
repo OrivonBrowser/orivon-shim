@@ -45,7 +45,8 @@ describe('a forked child whose program has ended', () => {
     vi.stubGlobal('setTimeout', scope.setTimeout)
     vi.stubGlobal('clearTimeout', scope.clearTimeout)
   })
-  afterEach(() => { vi.useRealTimers() })
+  // What one test left waiting is on a clock that has stopped.
+  afterEach(() => { vi.useRealTimers(); delete (globalThis as Record<symbol, unknown>)[Symbol.for('orivon.shim.workers-ending')] })
 
   it('is told to be over at once, and its own Worker is once the program\'s says that it is over', async () => {
     const { endLater, programsOver } = await import('../end-later.js')
@@ -58,7 +59,10 @@ describe('a forked child whose program has ended', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(over).toBe(false)
     worker.dispatchEvent(new MessageEvent('message', { data: { type: 'over' } }))
-    await vi.advanceTimersByTimeAsync(0)
+    // It was ended by that word, and takes a moment to be gone.
+    await vi.advanceTimersByTimeAsync(499)
+    expect(over).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
     expect(over).toBe(true)
     expect(programsOver()).toBeUndefined()
   })
@@ -88,6 +92,8 @@ describe('a forked child whose program has ended', () => {
     expect(programsOver()).toBeDefined()
     await vi.advanceTimersByTimeAsync(1)
     expect(worker.over).toBe(1)
+    // The wait for it to be gone begins once its end is heard.
+    await vi.advanceTimersByTimeAsync(501)
     expect(programsOver()).toBeUndefined()
   })
 

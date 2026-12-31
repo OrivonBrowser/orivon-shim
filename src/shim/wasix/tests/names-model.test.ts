@@ -1,13 +1,13 @@
 // Random programs that look at names while they make, move and take away others beside them are told what Linux tells them (fixtures/names-model.c).
-//   NAMES_MODEL=<the fixture built by Linux's own compiler> [NAMES_SEEDS=1,2,3 or 1-400] npx vitest run <this file>
-// compares any seeds with this computer's Linux, and prints the sums to be kept below.
+//   NAMES_MODEL=<the fixture built by Linux's own compiler> [NAMES_SEEDS=1,2,3 or 1-400] [NAMES_SLOW=<ms>] [NAMES_TICK=<ms>] npx vitest run <this file>
+// compares any seeds with this computer's Linux, and prints the sums to be kept below. With ORIVON_WRITE_NAMES_LINES=1 it writes fixtures/names-model.lines.json too.
 
 import { createHash } from 'node:crypto'
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import esbuild from 'esbuild'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { buildGuest } from './support/guest-bundle.mjs'
-import { difference, here, type Model, onLinux } from './support/names-model.js'
+import { difference, here, lineSums, type Model, onLinux, unlike } from './support/names-model.js'
 
 const TURNS = 60
 /** SHA-256 of the two logs one after the other, by seed, as Linux writes them: of a program and its child, and of two programs. */
@@ -19,6 +19,9 @@ const LINUX: Readonly<Record<string, readonly [string, string]>> = {
 }
 const seeds = process.env['NAMES_SEEDS']?.split(',').flatMap((each) => { const [from, to = from] = each.split('-'); return Array.from({ length: Number(to) - Number(from) + 1 }, (_, n) => String(Number(from) + n)) }) ?? Object.keys(LINUX)
 const native = process.env['NAMES_MODEL']
+/** A byte for each line of the same logs (`lineSums`): where the sums differ on a computer that has no Linux beside it, the first line that does is found by them. */
+const LINES_FILE = new URL('./fixtures/names-model.lines.json', import.meta.url)
+const lines = JSON.parse(readFileSync(LINES_FILE, 'utf8')) as Record<string, [string, string]>
 const digest = (text: string): string => createHash('sha256').update(text, 'latin1').digest('hex')
 
 describe('a program that looks at names while it makes, moves and takes away others beside them', () => {
@@ -35,7 +38,13 @@ describe('a program that looks at names while it makes, moves and takes away oth
       expect(ours).toEqual(theirs)
       if (process.env['NAMES_LOG'] !== undefined) appendFileSync(process.env['NAMES_LOG'], `    ${model.seed}: '${digest(linux)}', // ${lie}: ${String(asked)} of ${String(looks)} looks asked the kernel\n`)
     }
-    expect(digest(log)).toBe(LINUX[model.seed]?.[model.ways === undefined ? 0 : 1] ?? digest(linux ?? ''))
+    const which = model.ways === undefined ? 0 : 1
+    if (linux !== undefined && model.seed in LINUX && process.env['ORIVON_WRITE_NAMES_LINES'] !== undefined) {
+      (lines[model.seed] ??= ['', ''])[which] = lineSums(linux)
+      writeFileSync(LINES_FILE, `${JSON.stringify(lines, undefined, 1)}\n`)
+    }
+    if (digest(log) !== LINUX[model.seed]?.[which] && lines[model.seed] !== undefined) expect(unlike(log, (lines[model.seed] as [string, string])[which])).toEqual([])
+    expect(digest(log)).toBe(LINUX[model.seed]?.[which] ?? digest(linux ?? ''))
     // Else no thread answered anything by itself, and the run says nothing of it.
     if (lie === 'in shared memory') expect(asked).toBeLessThan(looks * 0.95)
   }

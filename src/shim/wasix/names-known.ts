@@ -95,6 +95,17 @@ export class KnownNames {
 
   /** What is at `path`: null for nothing, undefined where the kernel has to say. */
   look (path: string): Uint8Array | null | undefined {
+    const found = this.#find(path)
+    return found === undefined || found === null ? found : found.stat
+  }
+
+  /** Whether anything is at `path`, which is then no link: the names of a folder that holds one are not told. Undefined where the kernel has to say. */
+  has (path: string): boolean | undefined {
+    const found = this.#find(path)
+    return found === undefined ? undefined : found !== null
+  }
+
+  #find (path: string): { readonly stat: Uint8Array | undefined } | null | undefined {
     if (this.#folders.size === 0) return undefined
     if (this.#told !== this.turn.now) { this.#forget(); return undefined }
     if (!PLAIN_PATH.test(path)) return undefined
@@ -104,7 +115,7 @@ export class KnownNames {
     if (folder === undefined) return undefined
     if (performance.now() - folder.at >= LIFE_MS) return undefined
     const name = path.slice(slash + 1)
-    if (folder.names.has(name)) return folder.names.get(name)
+    if (folder.names.has(name)) return { stat: folder.names.get(name) }
     return folder.folded.has(name.toLowerCase()) ? undefined : null
   }
 }

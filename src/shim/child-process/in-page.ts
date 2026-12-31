@@ -15,6 +15,7 @@ import { createChildWorker, loadChildRuntime } from '../worker/launch-wasix.js'
 import type { FromWorker, LaterFile, ServedArchive, ServedFile, ToWorker, WireError } from '../worker/protocol.js'
 import { type Arrived, type Digest, digestHere, fileIn, joined, keptOnce, programBytes, type ProgramFrom, servedPathOf, siteBytes } from '../worker/site-bytes.js'
 import { needsWindowPart } from '../worker/window-part.js'
+import { startsInPage } from '../worker/runs-in-page.js'
 import { sameEnv } from '../worker/same-env.js'
 import { leavesUnused, rowEnds, rowUnused } from '../worker/end-later.js'
 import { computerStarted } from '../worker/computer-start.js'
@@ -248,7 +249,10 @@ export function startInPage (child: ChildProcess, inPage: InPageOption, request:
     child.fail(refuseShim('child_process.spawn options.inPage', 'not-applicable', 'a program runs in a page of the site, and a forked child or a worker_threads.Worker is none: spawn it from the page'))
   } else if (shell !== undefined && shell !== false && shell !== '') {
     child.fail(refuseShim('child_process.spawn options.shell', 'not-applicable', 'inPage runs one program of the site, and no shell'))
-  } else void start(child, inPage, request, argv)
+  } else {
+    child.once('close', startsInPage())
+    void start(child, inPage, request, argv)
+  }
 }
 
 const isolated = (): boolean => typeof SharedArrayBuffer !== 'undefined' && (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated !== false

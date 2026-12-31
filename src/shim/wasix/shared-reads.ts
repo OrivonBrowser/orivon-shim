@@ -23,6 +23,10 @@ const OPEN_FILES = 512
 const FREE = -1
 /** In place of the number of a file of the list: it lies in the copies. */
 export const COPY = -2
+/** In the same place: its bytes are the kernel's to answer, and only where it is read next is a thread's to move. */
+export const PLACE_ONLY = -3
+/** Of the open files, how many may have no more than their place here: files whose bytes threads read come first. */
+const MOST_PLACE_ONLY = 256
 /** Where the positions begin, in units of 8 bytes. */
 const POSITIONS = (DESCRIPTORS + OPEN_FILES) / 2
 /** Places the block has; files past them are the kernel's to answer. */
@@ -160,6 +164,7 @@ export class SharedReads {
   #given = 0
 
   #offers = 0
+  readonly #placeOnly = new Set<number>()
 
   #over = false
   /** The kernel's: hears of a read that a thread made by itself, of so many bytes. */
@@ -176,6 +181,7 @@ export class SharedReads {
 
   /** A place for an open file, which is that part of one of the list; undefined where all are taken. */
   open ({ file, from, size }: SharedPart): number | undefined {
+    if (file === PLACE_ONLY && this.#placeOnly.size >= MOST_PLACE_ONLY) return undefined
     for (let slot = 0; slot < OPEN_FILES; slot++) {
       if (this.#words[DESCRIPTORS + slot] !== FREE) continue
       // The file before the count: who sees the new count sees the new file.
@@ -183,6 +189,7 @@ export class SharedReads {
       Atomics.store(this.#words, PARTS_AT + slot * 2 + 1, size)
       Atomics.store(this.#words, READ_AT + slot, 0)
       Atomics.store(this.#words, DESCRIPTORS + slot, file)
+      if (file === PLACE_ONLY) this.#placeOnly.add(slot)
       this.#counted(slot)
       return slot
     }
@@ -193,8 +200,12 @@ export class SharedReads {
   close (slot: number): number {
     // Before the count: who sees the new count sees that nothing is there.
     Atomics.store(this.#words, DESCRIPTORS + slot, FREE)
+    this.#placeOnly.delete(slot)
     return this.#counted(slot)
   }
+
+  /** The file there is so long now, its bytes up to there in place. */
+  resize (slot: number, size: number): void { Atomics.store(this.#words, PARTS_AT + slot * 2 + 1, size) }
 
   /** The count is raised and the position 0; answers the position there was. */
   #counted (slot: number): number {
@@ -346,7 +357,7 @@ export class SharedReads {
   /** The copy there is being read. */
   reading (slot: number): void { if (Atomics.load(this.#words, READ_AT + slot) === 0) Atomics.store(this.#words, READ_AT + slot, 1) }
 
-  /** Which file of the list is open there, or lies in it, `COPY`, or -1; and which part of it that is. */
+  /** Which file of the list is open there, or lies in it, `COPY`, `PLACE_ONLY`, or -1; and which part of it that is. */
   fileOf (slot: number): number { return Atomics.load(this.#words, DESCRIPTORS + slot) }
   beginsAt (slot: number): number { return Atomics.load(this.#words, PARTS_AT + slot * 2) >>> 0 }
   sizeOf (slot: number): number { return Atomics.load(this.#words, PARTS_AT + slot * 2 + 1) >>> 0 }

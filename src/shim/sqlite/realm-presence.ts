@@ -20,6 +20,7 @@
 // only ever judged by the age of its mark.
 
 import { askHelperRealms } from '../fs/sync-agent.js'
+import { childOver } from '../worker/child-over.js'
 import { type RealmView, realmToken, realmsKnown, setRealmsKnown } from '../worker/realm-views.js'
 import { HOLDER_LOCK, LAST_CALL_MS, holderLock, parsed, type RealmLocks, webLocks } from './realm-lock.js'
 
@@ -42,7 +43,7 @@ let aheadAtStart = ahead()
 export function ownRealm (): string {
   if (own === undefined) {
     own = `0-${realmToken()}-`
-    void webLocks()?.request(holderLock(own), async () => await new Promise(() => {}))?.catch(() => {})
+    void webLocks()?.request(holderLock(own), childOver)?.catch(() => {})
   }
   return own
 }
@@ -86,7 +87,7 @@ async function birth (locks: RealmLocks, manager: string, starter: string | unde
     const born = Math.max(Date.now(), ...(await heldRealms(locks)).map((realm) => parsed(realm).born + 1).filter(Number.isFinite))
     const name = `${born.toString(36)}-${realmToken()}-${manager}`
     await new Promise<void>((resolve, reject) => {
-      locks.request(holderLock(name), async () => { resolve(); await new Promise(() => {}) }).catch(reject)
+      locks.request(holderLock(name), async () => { resolve(); await childOver() }).catch(reject)
     })
     const held = await heldRealms(locks)
     // A program that did not wait has its name already.
