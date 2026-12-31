@@ -1,6 +1,7 @@
 // Runs fixtures/names-model.c: on this computer's Linux, where NAMES_MODEL names the program as Linux's own compiler builds it, and here, over files the site ships.
 
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { chmodSync, chownSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -61,7 +62,7 @@ export async function here (model: Model, { lie, guestSource }: Here): Promise<R
         return { path: `${within}/${path}`, bytes: archive.subarray(end, end += bytes.length) }
       })
       return async () => await runProgram(fixture('names-model'), {
-        guestSource, dir, net: false, locks, over: (fs: Orivon['fs']): Orivon['fs'] => servedFilesFs(fs, shipped, within) as never, ...(within === '.' ? {} : { env: ['AT=/orivon/app/w'] }),
+        guestSource, dir, net: false, locks, over: (fs: Orivon['fs']): Orivon['fs'] => servedFilesFs(slowed(fs), shipped, within) as never, ...(within === '.' ? {} : { env: ['AT=/orivon/app/w'] }),
         counted: (name) => { counted.set(name, (counted.get(name) ?? 0) + 1) }, args: ['names-model', ...args]
       })
     }))
@@ -72,6 +73,33 @@ export async function here (model: Model, { lie, guestSource }: Here): Promise<R
     chmodSync(dir, 0o755)
     rmSync(dir, { recursive: true, force: true })
   }
+}
+
+/** With NAMES_SLOW, a number of milliseconds, each call of the store begins and answers up to so much later, by chance, as where the computer is busy. */
+const SLOW_MS = Number(process.env['NAMES_SLOW'] ?? 0)
+/** With NAMES_TICK, the clock that files are dated by moves only so often, in milliseconds: 15.625 on many a Windows. */
+const TICK_MS = Number(process.env['NAMES_TICK'] ?? 0)
+const later = async (): Promise<void> => { if (SLOW_MS > 0) await new Promise((resolve) => setTimeout(resolve, Math.random() * SLOW_MS / 2)) }
+const dated = <T>(answer: T): T => {
+  const { mtimeMs } = (answer ?? {}) as { mtimeMs?: number }
+  return TICK_MS > 0 && mtimeMs !== undefined ? { ...answer, mtimeMs: Math.floor(mtimeMs / TICK_MS) * TICK_MS } : answer
+}
+/** The same store, or an open file of it, on such a computer. */
+function slowed<T extends object> (store: T): T {
+  if (!(SLOW_MS > 0 || TICK_MS > 0)) return store
+  return new Proxy(store, {
+    get: (object, name) => {
+      const member = Reflect.get(object, name) as unknown
+      if (typeof member !== 'function') return member
+      return async (...args: unknown[]) => {
+        await later()
+        try {
+          const answer = await (member as (...a: unknown[]) => unknown).apply(object, args)
+          return name === 'open' ? slowed(answer as object) : dated(answer)
+        } finally { await later() }
+      }
+    }
+  })
 }
 
 let making: Promise<unknown> = Promise.resolve()
@@ -92,4 +120,16 @@ export function difference (log: string, linux: string): { readonly here: readon
   const at = ours.findIndex((line, n) => line !== theirs[n])
   const from = at === -1 && ours.length === theirs.length ? undefined : Math.max(0, at - 1)
   return from === undefined ? { here: [], linux: [] } : { here: ours.slice(from, from + 5), linux: theirs.slice(from, from + 5) }
+}
+
+/** One byte for each line of `log`. */
+export const lineSums = (log: string): string => Buffer.from(log.split('\n').map((line) => createHash('sha256').update(line, 'latin1').digest()[0] as number)).toString('base64')
+
+/** The first line of `log` that is not the one `sums` were made of, with the two before it and the three after it; empty where all are, as far as a byte tells. */
+export function unlike (log: string, sums: string): readonly string[] {
+  const [ours, theirs] = [Buffer.from(lineSums(log), 'base64'), Buffer.from(sums, 'base64')]
+  const at = ours.findIndex((sum, n) => sum !== theirs[n])
+  if (at === -1 && ours.length === theirs.length) return []
+  const first = at === -1 ? ours.length : at
+  return [`line ${String(first + 1)} of ${String(theirs.length)} is not Linux's:`, ...log.split('\n').slice(Math.max(0, first - 2), first + 4)]
 }

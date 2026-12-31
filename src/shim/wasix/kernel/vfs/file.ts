@@ -94,7 +94,8 @@ export class RegularFile extends Positioned {
   /** When the last write came, where it was a small one: the next may wait for others. */
   #small = -Infinity
 
-  constructor (handle: OpenHandle, node: Node, flags: number, rightsBase: bigint, fresh: Freshness, seen?: Seen, late?: LateWrites, first?: First) {
+  /** `opened`: when the open began (`performance.now`); what another writer did to the file's name since is not known. 0 where nobody said. */
+  constructor (handle: OpenHandle, node: Node, flags: number, rightsBase: bigint, fresh: Freshness, seen?: Seen, late?: LateWrites, first?: First, readonly opened = 0) {
     super(flags, rightsBase)
     this.#handle = handle
     this.node = node

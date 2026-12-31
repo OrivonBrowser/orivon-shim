@@ -160,16 +160,17 @@ it('a rename that waits leaves the store of links to others meanwhile, and both 
   on.hold('from', 'alone', 4000)
   let over = false
   const renamed = on.fs.promises.rename('from', 'to').finally(() => { over = true })
-  let free = 0
+  let free = false
   for (let nth = 0; nth < 5; nth++) {
     const before = performance.now()
     await on.fs.promises.link('elsewhere/first', `elsewhere/${String(nth)}`)
     expect(performance.now() - before).toBeLessThan(700)
     expect(over).toBe(false)
     expect(await on.fs.promises.readFile('to', 'utf8')).toBe('old')
-    if (readdirSync(on.lock).includes('free')) free++
+    if (readdirSync(on.lock).includes('free')) free = true
   }
-  expect(free).toBeGreaterThan(0)
+  // The store is free between two waits of the rename, and a slow machine may look only as one of the links has it.
+  if (!free) await vi.waitFor(() => { expect({ over, free: readdirSync(on.lock).includes('free') }).toEqual({ over: false, free: true }) }, { timeout: 3000, interval: 1 })
   await renamed
   expect([await on.fs.promises.readFile('to', 'utf8'), await on.fs.promises.readFile('also', 'utf8')]).toEqual(['new', 'old'])
 })

@@ -386,7 +386,8 @@ export class ThreadCopies {
     // One the family writes is new again and again, and is compared with the store while it is read.
     const old = isOld(stat)
     if (!old && (node.wroteAt === undefined || Math.abs(node.wroteAt - stat.mtimeMs) > SAME_MS)) return undefined
-    if (node.key !== undefined && !this.nodes.isOurs(node.key) && (age < LEFT_ALONE_MS || othersExist())) return undefined
+    // One that another writer moved is changed by its new name too, through a record that tells this one nothing.
+    if ((!this.nodes.isOurs(node.key ?? '') || file.opened < this.nodes.turned) && (othersExist(file.opened) || (age < LEFT_ALONE_MS && node.key !== undefined))) return undefined
     const data = await file.fromStore(stat.size)
     const after = await file.current()
     // Written meanwhile, by this family or another.

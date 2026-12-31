@@ -106,6 +106,8 @@ export class Nodes {
   readonly #gone = new Map<string, number>()
   /** The files this family made, by where they are now, while no other writer of theirs is known. */
   readonly #ours = new Set<string>()
+  /** When another writer last had its turn (`performance.now`): a file opened before may have another name since, and a second record under it. */
+  turned = 0
   /** How many records lie inside each folder, so that only the removal of one that has some looks through them. */
   readonly #within = new Map<string, number>()
   /** Where a new record begins to count changes: at no less than any that was forgotten, so that what was read under one never passes for what is there under the next. */
@@ -223,7 +225,7 @@ export class Nodes {
 
   isOurs (key: string): boolean { return this.#ours.has(key) }
   /** Another writer had its turn: any of them may have another name by now, or a second one. */
-  noneOurs (): void { this.#ours.clear() }
+  noneOurs (): void { this.#ours.clear(); this.turned = performance.now() }
   notOurs (key: string): void { this.#ours.delete(key) }
 
   /** The name is gone; an open file keeps its record, and its number with it. */

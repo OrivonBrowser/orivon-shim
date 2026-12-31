@@ -339,6 +339,7 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
     return made
   }
   let handle: PooledHandle
+  const opened = performance.now()
   let began: Stamp | undefined
   let before = false
   if (exclusive) {
@@ -427,7 +428,7 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
   }
   // What opening found is news to the other open files.
   if (seen === undefined) vfs.fresh.heard()
-  const file = new RegularFile(handle, vfs.nodes.of(key), fdflags, rights, vfs.fresh, seen, vfs.late, first)
+  const file = new RegularFile(handle, vfs.nodes.of(key), fdflags, rights, vfs.fresh, seen, vfs.late, first, opened)
   if (seen !== undefined) vfs.copies.opened(file, seen.stat)
   if (!write) file.sharedFile = vfs.sharedFiles()?.places.get(diskName(key))
   return file

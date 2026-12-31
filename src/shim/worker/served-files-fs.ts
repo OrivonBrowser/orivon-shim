@@ -367,7 +367,11 @@ export function servedFilesFs (fs: StoreFs, given: readonly ServedFile[], from: 
       return real !== directory && holding.has(path) && await holdsOnlyShipped(path) ? { ...real, mtimeMs: SHIPPED_MS } : real
     },
     readdir: (async (path: string, ...options: [{ kinds: true }]) => {
-      if (!folders.has(path)) return await fs.readdir(path, ...options)
+      if (!folders.has(path)) {
+        // The app's own folder has no such file: what it says would be taken for the file's not being there.
+        notThroughFile(`${path}/`)
+        return await fs.readdir(path, ...options)
+      }
       const listed = await lacks(path) ? Promise.resolve([]) : own<ReadonlyArray<string | DirectoryEntry>>(path, async () => await fs.readdir(path, ...options), [])
       const real = await listed.catch(async (error: unknown) => {
         // The app has a file of its own where the site serves a folder.
