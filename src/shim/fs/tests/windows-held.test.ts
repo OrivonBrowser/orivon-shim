@@ -38,13 +38,15 @@ async function start (realm: (typeof REALMS)[number], linked: boolean) {
   vi.stubGlobal('navigator', { platform: 'Win32' })
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   const { fs, disk } = await loadShim(realm === 'a page' ? undefined : 'page')
-  /** What somebody else has open, and until when: `alone` lets nobody move or remove it either. */
-  const others = new Map<string, { readonly hold: Hold, readonly until: number }>()
+  /** What somebody else has open: `alone` lets nobody move or remove it either. It is let go of `ms` after the first of them was in the way, so that a slow start of the call does not outlast it. */
+  const others = new Map<string, { readonly hold: Hold, readonly ms: number, until?: number }>()
   let refusals = 0
   const lock = join(disk.root, '.orivon-shim-links/lock')
   const refuse = (path: string, moved: boolean): void => {
     const held = others.get(path)
-    if (held === undefined || held.until < performance.now() || (moved && held.hold === 'shared')) return
+    if (held === undefined || (moved && held.hold === 'shared')) return
+    for (const each of others.values()) each.until ??= performance.now() + each.ms
+    if ((held.until as number) < performance.now()) return
     refusals++
     throw Object.assign(new Error('the filesystem operation failed'), { name: 'OrivonError', code: 'denied' })
   }
@@ -95,7 +97,7 @@ async function start (realm: (typeof REALMS)[number], linked: boolean) {
     fs,
     call,
     lock,
-    hold: (path: string, hold: Hold, ms: number) => { others.set(path, { hold, until: performance.now() + ms }) },
+    hold: (path: string, hold: Hold, ms: number) => { others.set(path, { hold, ms }) },
     refused: () => refusals,
     text: (path: string) => readFileSync(join(disk.root, path), 'utf8'),
     names: () => readdirSync(disk.root).filter((name) => !name.startsWith('.orivon') && name !== 'elsewhere').sort()

@@ -53,6 +53,9 @@ export default defineConfig({
     exclude: ['node_modules', 'out', 'dist', ...leftOut(root, process.platform)],
     // The page the tests stand in for runs on Linux, whatever runs them.
     setupFiles: [resolve(root, 'src/shim/tests/support/page-host.ts')],
+    // V8's first compiler, in Node 24 before 24.22, leaves a register its garbage collector then reads as a pointer: a worker
+    // dies now and then (nodejs/node#62393). Without that compiler the entry that does so is never called.
+    execArgv: ['--no-sparkplug'],
     // Many tests build whole bundles or start processes, which takes a slow or busy machine far past the default 5 s.
     testTimeout: 60_000,
     hookTimeout: 60_000

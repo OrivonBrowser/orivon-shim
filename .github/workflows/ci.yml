@@ -70,11 +70,11 @@ jobs:
 
       - run: npm ci
 
+      # --no-sparkplug: vitest.config.ts says why, and gives it to the workers; this is for the process that starts them.
       - name: Unit tests
-        run: npx vitest run --shard=${{ matrix.part }}/4
+        run: node --no-sparkplug node_modules/vitest/vitest.mjs run --shard=${{ matrix.part }}/4
 
-      # A process that crashes says nothing itself: "Worker exited unexpectedly". Node 24.11.1 does so now and then on Apple's
-      # processors, in its own garbage collector (ClearStaleLeftTrimmedPointerVisitor): such a job is run again.
+      # A process that crashes says nothing itself: "Worker exited unexpectedly".
       - name: What macOS says of a process that crashed
         if: failure() && runner.os == 'macOS'
         run: |

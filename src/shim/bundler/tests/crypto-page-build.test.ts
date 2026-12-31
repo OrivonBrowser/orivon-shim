@@ -35,7 +35,9 @@ out.hmac = [shim.createHmac('sha256', 'k').update('abc').digest('hex'), real.cre
 
 // Slower: the same work on the same bytes.
 const big = Buffer.alloc(8 * 1024 * 1024, 7)
-const time = (fn) => { const from = process.hrtime.bigint(); fn(); return Number(process.hrtime.bigint() - from) / 1e6 }
+const once = (fn) => { const from = process.hrtime.bigint(); fn(); return Number(process.hrtime.bigint() - from) / 1e6 }
+// The best of three, so that a pause of the machine in one run does not decide.
+const time = (fn) => Math.min(once(fn), once(fn), once(fn))
 time(() => shim.createHash('sha256').update(big.subarray(0, 1024)).digest())
 time(() => real.createHash('sha256').update(big.subarray(0, 1024)).digest())
 out.hashMs = { shim: time(() => shim.createHash('sha256').update(big).digest()), real: time(() => real.createHash('sha256').update(big).digest()) }
@@ -136,7 +138,7 @@ describe('the crypto a page build gets is JavaScript', () => {
   it('hashing 8 MiB and a 20 000 round pbkdf2Sync take longer than Node\'s', () => {
     const hash = out.hashMs as { shim: number, real: number }
     const derive = out.pbkdf2Ms as { shim: number, real: number }
-    // The table says 10 to 55 times slower for a hash and about 40 for pbkdf2Sync; a busy machine can make one run of Node's look slow, so only the order is held.
+    // The table says 10 to 55 times slower for a hash and about 40 for pbkdf2Sync; a busy machine can make Node's look slow, so only the order is held.
     expect(hash.shim / hash.real).toBeGreaterThan(1)
     expect(derive.shim / derive.real).toBeGreaterThan(1)
   })
