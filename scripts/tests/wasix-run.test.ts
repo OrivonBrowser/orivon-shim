@@ -5,7 +5,7 @@ import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_pr
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Duplex } from 'node:stream'
+import type { Duplex, Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { fixture } from '../../src/shim/wasix/tests/support/fixture.js'
@@ -117,8 +117,12 @@ describe('wasix-run --fd3', () => {
     return child
   }
   const all = async (stream: unknown): Promise<Buffer> => {
+    // Taken as it comes, never paused. On Windows, libuv 1.51 (Node 24.11's) can stop this whole process for good in the
+    // read of a pipe that is paused and read again, as `for await` does, and then no time limit here fires.
     const parts: Buffer[] = []
-    for await (const part of stream as AsyncIterable<Buffer>) parts.push(part)
+    const readable = stream as Readable
+    readable.on('data', (part: Buffer) => { parts.push(part) })
+    await new Promise((resolve, reject) => { readable.once('end', resolve).once('error', reject) })
     return Buffer.concat(parts)
   }
   const ended = async (child: ChildProcess): Promise<number | null> => await new Promise((resolve) => child.once('close', (code) => { resolve(code) }))

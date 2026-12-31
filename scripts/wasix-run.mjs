@@ -17,6 +17,8 @@
 // program has a stream there too, as one a site starts with 'pipe'. The two are the same but on Windows, where one made with
 // 'pipe' waits for a read before it writes, and where closing one way closes the other. Once the program has ended, a
 // stream that takes nothing for ORIVON_WASIX_FD3_SECONDS (60) is left, with a word on stderr.
+// On Windows, a caller on a Node with libuv 1.51 (24.11) takes that stream with 'data' and never pauses it (`for await`
+// does): its own read of a pipe paused and read again can stop the caller for good.
 // --engine-stack is the engine's stack for the calls of each thread, 8 MiB without it: a program that recurses deeper than that
 // and dies of "call stack" needs more. Windows takes all of it from the computer for each thread.
 // It ends its programs when it is told to end (SIGTERM, SIGINT, SIGHUP) or the process that started it goes, so nothing
