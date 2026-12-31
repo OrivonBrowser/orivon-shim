@@ -36,6 +36,8 @@ async function broken (disk: RealDiskFs, family: Family): Promise<void> {
   await first.promises.mkdir('f')
   await first.promises.writeFile('f/a', 'bytes')
   await first.promises.link('f/a', 'f/b')
+  // The realm keeps the token for a moment after its change.
+  await expect.poll(async () => await disk.orivon.fs.readdir(LOCK), { timeout: 20_000 }).toEqual(['free'])
   await disk.orivon.fs.rm(`${LOCK}/free`)
 }
 
@@ -67,7 +69,7 @@ describe.each(['page', 'without a channel'] as const)('a lock folder without a t
       }
     }
     expect(deaths).toBeGreaterThan(10)
-  }, 90_000)
+  }, 300_000)
 
   it('is given one where several realms find it at once, and each makes its link', async () => {
     vi.stubGlobal('BroadcastChannel', undefined)
@@ -86,5 +88,5 @@ describe.each(['page', 'without a channel'] as const)('a lock folder without a t
         await disk.cleanup()
       }
     }
-  }, 90_000)
+  }, 300_000)
 })

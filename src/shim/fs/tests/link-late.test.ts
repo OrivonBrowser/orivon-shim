@@ -32,9 +32,9 @@ const RUNS: Readonly<Record<string, readonly Order[]>> = {
   'a name taken again by another file': [['linking', 'f/a', 'f/n'], ['unlinking', 'f/a'], ['renaming', 'f/z', 'f/a'], ['linking', 'f/a', 'f/z'], ['unlinking', 'f/n']]
 }
 
-async function site (disk: RealDiskFs, family: Family): Promise<void> {
+async function site (disk: RealDiskFs, family: Family, stale?: number): Promise<void> {
   globals.orivon = orivonOf(disk, family)
-  const { promises: p } = await realm()
+  const { promises: p } = await realm(stale)
   await p.mkdir('f/d', { recursive: true })
   for (const path of ['f/a', 'f/z', 'w']) await p.writeFile(path, `bytes of ${path}`)
   await p.link('w', 'w2')
@@ -139,9 +139,9 @@ describe('the token between two changes of a program', () => {
   async function world (channel = false, family: Family = 'page') {
     if (!channel) vi.stubGlobal('BroadcastChannel', undefined)
     const disk = await createRealDiskFs()
-    await site(disk, family)
-    // With a channel the holder is alive and asked: it is never taken for dead.
+    // With a channel the holder is alive and asked: none of the realms, the one that made the site among them, may take it for dead.
     const stale = channel ? 3000 : 30
+    await site(disk, family, stale)
     const { promises: p } = await realm(stale)
     const change = globals[STORE_CHANGE] as NonNullable<(typeof globals)[typeof STORE_CHANGE]>
     await p.stat('w')

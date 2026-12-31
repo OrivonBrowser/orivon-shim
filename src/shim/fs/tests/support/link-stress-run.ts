@@ -27,6 +27,8 @@ interface Running { readonly number: number, readonly id: string, readonly over:
 
 /** The mean time between two kills, in milliseconds. */
 const KILL_EVERY = Number(process.env['STRESS_KILL_MS'] ?? 750)
+/** What the threads have done together, at least, between two kills. */
+const ACTS_BETWEEN = 60
 const pause = async (ms: number): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, ms)) }
 
 /**
@@ -128,8 +130,13 @@ export async function runStress (ms: number, realm: () => Promise<LinkFs>, cold?
   if (cold !== 1) startTab(0)
   if (cold !== 0) startTab(1)
   let killed = 0
+  const told = (): number => Object.values(did).reduce((sum, count) => sum + count, 0)
+  let toldBefore = 0
   while (cold === undefined && Date.now() < until - 4000) {
     await pause(KILL_EVERY * (0.4 + Math.random() * 1.2))
+    // Where the computer is busy the threads come to something first: one ended before it did anything shows nothing.
+    while (told() - toldBefore < ACTS_BETWEEN && Date.now() < until - 4000) await pause(20)
+    toldBefore = told()
     const index = Math.random() < 0.5 ? 0 : 1
     const { threads } = TABS[index] as (typeof TABS)[number]
     const first = FIRST_SLOT[index] as number

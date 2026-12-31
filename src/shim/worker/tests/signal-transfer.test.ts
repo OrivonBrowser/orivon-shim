@@ -129,7 +129,8 @@ async function timeouts (side: Side): Promise<unknown> {
   const { port1, port2 } = channel(side)
   port1.postMessage(signal, [signal])
   const far = await side.read(port2) as AbortSignal
-  await sleep()
+  // On a busy computer the news of it takes longer than the time it was given.
+  for (let waited = 0; !far.aborted && waited < 5000; waited += 30) await sleep()
   return [far.aborted, (far.reason as Error).name, (far.reason as Error).message]
 }
 
