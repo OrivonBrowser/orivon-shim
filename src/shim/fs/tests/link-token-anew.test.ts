@@ -23,7 +23,13 @@ const realm = async (): Promise<LinkFs> => {
 
 const LOCK = '.orivon-shim-links/lock'
 
+/** A realm keeps the token for a moment after its change. */
+async function givenBack (disk: RealDiskFs): Promise<void> {
+  await expect.poll(async () => await disk.orivon.fs.readdir(LOCK), { timeout: 20_000 }).toEqual(['free'])
+}
+
 async function state (disk: RealDiskFs): Promise<{ names: readonly string[], hard: unknown }> {
+  await givenBack(disk)
   const names = await disk.orivon.fs.readdir(LOCK)
   const bytes = await disk.orivon.fs.readFile(`${LOCK}/${String(names[0])}`)
   return { names, hard: (JSON.parse(new TextDecoder().decode(bytes)) as { hard: unknown }).hard }
@@ -36,8 +42,7 @@ async function broken (disk: RealDiskFs, family: Family): Promise<void> {
   await first.promises.mkdir('f')
   await first.promises.writeFile('f/a', 'bytes')
   await first.promises.link('f/a', 'f/b')
-  // The realm keeps the token for a moment after its change.
-  await expect.poll(async () => await disk.orivon.fs.readdir(LOCK), { timeout: 20_000 }).toEqual(['free'])
+  await givenBack(disk)
   await disk.orivon.fs.rm(`${LOCK}/free`)
 }
 
