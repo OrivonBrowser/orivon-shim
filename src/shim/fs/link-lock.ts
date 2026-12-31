@@ -19,7 +19,6 @@ import { fsError } from './errors.js'
 import { announceStore, madeElsewhere, onStore, servedBy } from './notices.js'
 import { arrived } from './outside.js'
 import { isExists, isMissing, storeFs, writeAll, writeAllSync, type LinkEntry, type StoreFs } from './link-store.js'
-import { ownBytes } from './own-bytes.js'
 import { LINK_DIR } from './store-keys.js'
 import { spin } from './sync-agent.js'
 import { retriedSync, sleepSync, syncFs, trySyncFs, type SyncOrivonFs } from './sync-orivon.js'
@@ -124,7 +123,7 @@ const firstState = (hard = false): State => ({ gen: newId(), seq: 0, hard, log: 
 
 // ---- Steps and their two drivers --------------------------------------------------------------------------------------
 
-export type AsyncFs = StoreFs
+type AsyncFs = StoreFs
 
 /** One call of orivon.fs, as each driver makes it. */
 export interface Step {
@@ -285,7 +284,7 @@ function makeBlocking (fs: SyncOrivonFs, path: string, data: Uint8Array): boolea
   return true
 }
 
-export async function makeAsking (fs: AsyncFs, path: string, data: Uint8Array): Promise<boolean> {
+async function makeAsking (fs: AsyncFs, path: string, data: Uint8Array): Promise<boolean> {
   const handle = await fs.open(path, 'wx')
   try {
     await writeAll(handle, data)
@@ -436,8 +435,8 @@ export class Hold {
     this.prove(asked)
   }
 
-  /** Puts the state in the token's file. `sent` is called as soon as the write has left, where it is one call; else once it is there. */
-  private async put (fs: AsyncFs, data: Uint8Array, sent: () => void = () => {}): Promise<void> {
+  /** Puts the state in the token's file. */
+  private async put (fs: AsyncFs, data: Uint8Array): Promise<void> {
     await this.sending
     // Windows gives an open file no other name.
     if (!this.mayWait || onWindows()) {
@@ -448,13 +447,9 @@ export class Hold {
       // Spaces after it cover what a longer one left.
       const whole = padded(data, Math.max(this.length, roomFor(data)))
       this.length = whole.length
-      const writing = this.file.write({ position: 0, data: ownBytes(whole) })
-      sent()
-      const wrote = await writing
-      if (wrote < whole.length) await writeAll(this.file, whole)
+      await writeAll(this.file, whole)
     }
     this.unsent = false
-    sent()
   }
 
   /** `put`, blocking. A write still on its way would land over this one: the file it goes to is then nobody's any more. */
@@ -471,18 +466,15 @@ export class Hold {
     this.unsent = false
   }
 
-  /**
-   * `beside` is asked for at the same time, for what does not wait for the state to be there; what it answers is the answer. `behind` asks for what may only be
-   * done after the state is written, right behind that write on the way the calls take in order: it may be called more than once.
-   */
-  * write (state: State, beside?: Step, behind?: (fs: AsyncFs) => void): Steps<unknown> {
+  /** `beside` is asked for at the same time, for what does not wait for the state to be there; what it answers is the answer. */
+  * write (state: State, beside?: Step): Steps<unknown> {
     const data = encodeState(state)
     return yield {
       block: (fs) => { this.unsent = true; this.putBlocking(fs, data); this.state = state; return beside?.block(fs) },
       ask: async (fs) => {
         // Until it is there nobody knows what the file holds.
         this.unsent = true
-        const [, other] = await allOf([this.put(fs, data, behind === undefined ? undefined : () => { behind(fs) }).then(() => { this.state = state }), beside?.ask(fs)])
+        const [, other] = await allOf([this.put(fs, data).then(() => { this.state = state }), beside?.ask(fs)])
         return other
       }
     }
@@ -496,8 +488,8 @@ export class Hold {
   }
 
   /** Writes the state with `changes` made, before any of them is: `doing` says what the steps that follow are. */
-  * plan (changes: readonly Change[], hard: boolean, doing: Doing, beside?: Step, behind?: (fs: AsyncFs) => void): Steps<unknown> {
-    const answer = yield * this.write(this.planned(changes, hard, doing), beside, behind)
+  * plan (changes: readonly Change[], hard: boolean, doing: Doing, beside?: Step): Steps<unknown> {
+    const answer = yield * this.write(this.planned(changes, hard, doing), beside)
     this.plans += 1
     return answer
   }

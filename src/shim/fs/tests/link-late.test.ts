@@ -166,6 +166,43 @@ describe('the token between two changes of a program', () => {
     }
   })
 
+  // The state goes to an open file and the name is made by a call of its own: nothing makes the two in the order they were asked in.
+  it('makes the new name only once the state tells of it: a realm that dies before its state is written leaves no empty file there', async () => {
+    const { disk, p, change } = await world(false, 'without a channel')
+    try {
+      await change(['linking', 'f/z', 'f/m'])
+      await p.stat('f/m')
+      const orivon = globals.orivon as { fs: Record<string, (...args: unknown[]) => Promise<unknown>> }
+      const never = new Promise<never>(() => {})
+      let dead = false
+      const files = new Proxy(orivon.fs, {
+        get: (fs, name: string) => {
+          const member = fs[name] as (...args: unknown[]) => Promise<unknown>
+          return async (...args: unknown[]) => {
+            if (dead) return await never
+            const answer = await member.apply(fs, args)
+            if (name !== 'open' || !String(args[0]).includes('/lock/')) return answer
+            // Written by a thread that is gone before its turn comes, as a tab that is closed leaves it.
+            return Object.assign(Object.create(answer as object) as object, { write: async () => { setTimeout(() => { dead = true }, 30); return await never } })
+          }
+        }
+      })
+      globals.orivon = { ...orivon, fs: files }
+      const { promises: doomed } = await realm()
+      await doomed.stat('w')
+      const last = globals[STORE_CHANGE] as NonNullable<(typeof globals)[typeof STORE_CHANGE]>
+      void last(['linking', 'f/a', 'f/n']).catch(() => {})
+      await vi.waitFor(() => { expect(dead).toBe(true) }, { timeout: 5000 })
+      globals.orivon = orivon
+      const next = (await realm()).promises
+      await next.symlink('nowhere', 'next')
+      expect(await next.readFile('f/n', 'utf8').then(String, (error: unknown) => (error as { code?: unknown }).code)).toBe('ENOENT')
+      expect(await next.readFile('f/a', 'utf8')).toBe('bytes of f/a')
+    } finally {
+      await disk.cleanup()
+    }
+  })
+
   it('is made whole before the realm that holds it looks at the file: both names stay names of it', async () => {
     const { disk, p, change } = await world()
     try {
