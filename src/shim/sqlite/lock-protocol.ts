@@ -87,6 +87,8 @@ const WRITER_SIZE = STATE_SIZE - WRITER
 const DEAD = '.dead'
 /** How many times a call that found the folder moving under it starts again. */
 const ATTEMPTS = 50
+/** A lock asked for this soon after it was refused is one that is waited for: SQLite's busy handler asks anew each time. */
+const WAITS_MS = 1000
 
 const isMark = (entry: string): boolean => entry.startsWith('s-') || entry.startsWith('p-')
 /** Whose mark `entry` is, moved aside or not. */
@@ -419,17 +421,23 @@ export class FolderProtocol {
 
   // ---- SQLite's lock states ------------------------------------------------
 
-  /** One try at the shared lock: the state it was taken under, or whether to try at once or to wait for a writer. */
-  * #trySharing (): Step<State | 'again' | 'busy' | 'soon'> {
+  /**
+   * One try at the shared lock: the state it was taken under, or whether to try at once or to wait for a writer. One that `waits` for a writer looks
+   * at the state first: its mark, up for the length of each look, is a reader's to that writer, which would be told busy by it for ever.
+   */
+  * #trySharing (waits = false): Step<State | 'again' | 'busy' | 'soon'> {
     this.#lost = false
     try {
       const { name } = yield* this.#join()
       if (this.#owed && (yield* this.#writer()) === name) yield* this.#give()
-      this.#active = true
-      if (!(yield* this.#beat())) return 'again'
-      const state = yield* this.#read()
-      // Asleep since the mark was written, this realm may have had it cleared before `state` was read.
-      if (state !== undefined && !state.pending) return (yield* this.verify()) ? state : 'again'
+      let state = waits ? yield* this.#read() : undefined
+      if (state?.pending !== true) {
+        this.#active = true
+        if (!(yield* this.#beat())) return 'again'
+        state = yield* this.#read()
+        // Asleep since the mark was written, this realm may have had it cleared before `state` was read.
+        if (state !== undefined && !state.pending) return (yield* this.verify()) ? state : 'again'
+      }
       this.#active = false
       if (!(yield* this.#beat())) return 'again'
       // The folder may be one its last user is removing: then what is held open of it is of no use any more.
@@ -454,12 +462,12 @@ export class FolderProtocol {
   * share (): Step<false | { readonly changed: boolean, readonly replaced: boolean, readonly moved: boolean }> {
     const until = this.#grace()
     const soon = performance.now() + lockTiming.graceMs
-    let state: State | 'again' | 'busy' | 'soon' = yield* this.#trySharing()
+    let state: State | 'again' | 'busy' | 'soon' = yield* this.#trySharing(performance.now() - this.#refused < WAITS_MS)
     for (let attempt = 1; typeof state === 'string'; attempt++) {
       if (state !== 'again') yield* got(this.#around.keptOut())
       if (attempt > ATTEMPTS || (state !== 'again' && performance.now() >= (state === 'soon' ? soon : until))) { this.#refused = performance.now(); return false }
       yield* got(this.#around.pause(Math.min(attempt, 10)))
-      state = yield* this.#trySharing()
+      state = yield* this.#trySharing(state !== 'again')
     }
     this.#keepBeating()
     const { writer, replaced } = state

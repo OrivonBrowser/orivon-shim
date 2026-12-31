@@ -49,8 +49,8 @@ export interface Request {
   readonly cwd: string
   readonly libraryPath: readonly string[]
   readonly runtimePath: readonly string[]
-  /** The folder of the module that asks, for `$ORIGIN`. */
-  readonly origin: string
+  /** The folder of the module that asks, for `$ORIGIN`; a program's own file may be in one and served from another. */
+  readonly origins: readonly string[]
   /** The call that asks: a search nobody waits for any more stops. */
   readonly call?: Call
 }
@@ -74,7 +74,7 @@ async function read (kernel: Kernel, path: string, request: Request): Promise<Pr
 function candidates (name: string, request: Request): string[] {
   const absolute = (path: string): string => resolve(request.cwd, path)
   if (name.includes('/')) return [absolute(name)]
-  const runtime = request.runtimePath.map((entry) => entry.replace(/^\$(ORIGIN|\{ORIGIN\})/, request.origin))
+  const runtime = request.runtimePath.flatMap((entry) => request.origins.map((origin) => entry.replace(/^\$(ORIGIN|\{ORIGIN\})/, origin)))
   // An empty entry of the library path is looked in at the root, as the reference does when LD_LIBRARY_PATH is unset.
   return [...request.libraryPath, ...runtime, ...SYSTEM_PATH].map((folder) => folder === '' ? name : resolve(absolute(folder), name))
 }
@@ -114,7 +114,7 @@ export async function plan (kernel: Kernel, name: string, request: Request, know
   const needs: number[] = []
   try {
     for (const needed of dynamic.needed) {
-      needs.push(await plan(kernel, needed, { ...request, runtimePath: dynamic.runtimePath, origin: dirname(program.path) }, known, found, pending))
+      needs.push(await plan(kernel, needed, { ...request, runtimePath: dynamic.runtimePath, origins: [dirname(program.path)] }, known, found, pending))
     }
   } finally {
     pending.delete(program.path)

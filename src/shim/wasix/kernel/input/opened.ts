@@ -1,5 +1,6 @@
 // What the two interfaces of a device have in common: each open file has a queue of its own, which holds whole records and
-// drops the oldest when a program does not read, and ends with ENODEV once the device is gone.
+// drops the oldest when a program does not read. Once the device is gone it ends with ENODEV, after what was reported before:
+// the release of a button that was held as it went is the last of that. (Linux drops what is unread then.)
 
 import { E, fail } from '../errno.js'
 import type { Call, Readiness } from '../types.js'
@@ -48,7 +49,6 @@ export abstract class DeviceReader extends KernelFile {
 
   unplug (): void {
     this.#gone = true
-    this.queue = []
     this.#edge++
     this.changed()
   }
@@ -62,8 +62,8 @@ export abstract class DeviceReader extends KernelFile {
   async read (call: Call, max: number): Promise<Uint8Array> {
     if (max < this.record) throw fail(E.INVAL)
     return await call.wait([this], () => {
-      if (this.#gone) throw fail(E.NODEV)
       if (this.queue.length === 0) {
+        if (this.#gone) throw fail(E.NODEV)
         if (this.nonBlocking) throw fail(E.AGAIN)
         return undefined
       }

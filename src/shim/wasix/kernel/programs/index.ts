@@ -5,7 +5,7 @@
 // A program may run a file it wrote or downloaded, once that has the execute bit: the page's own JavaScript can compile any
 // bytes already, so this is no new power, and compilers and package managers need it.
 
-import { resolve } from 'path/posix'
+import { dirname, resolve } from 'path/posix'
 import { PathError } from '../../../wasi/fds.js'
 import type { Call, Kernel, Program } from '../types.js'
 import { Compiler } from './compile.js'
@@ -23,7 +23,7 @@ import { Recent } from './lru.js'
 import { DEFAULT_PATH, folders, type Served } from './served.js'
 import { vfsFor } from '../vfs/index.js'
 import { placeOf } from '../vfs/places.js'
-import { fileOf, originAt, originFrom } from '../vfs/started-from.js'
+import { fileOf, originAt, originFrom, programPlace } from '../vfs/started-from.js'
 import { bytesOfText } from '../../../fs/name-bytes.js'
 
 export { DEFAULT_PATH, searchPathOf } from './served.js'
@@ -150,6 +150,34 @@ export async function readFromItsPath (kernel: Kernel, { path, bytes }: Program)
 /** Keeps the bytes a kernel was started with for an `exec` of the same path. */
 export function keepProgram (kernel: Kernel, path: string, bytes: Uint8Array): void {
   finderOf(kernel).served.keep(path, bytes)
+}
+
+/** The file that the program a page started is to itself, and its address in the site, where those differ. */
+const moved = new WeakMap<Kernel, readonly [at: string, address: string]>()
+
+/**
+ * `program` as a page starts it: to itself it is the file the page names it by, where `argv0` is a path and either that file is
+ * the program (`isIt`) or no other is there. Else it is at its address in the site.
+ */
+export async function startedAs (kernel: Kernel, program: Program, argv0: string, cwd: string, isIt: (at: string) => boolean): Promise<Program> {
+  const at = resolve(cwd, argv0)
+  // A command may leave out the `.wasm` of the file it names.
+  if (!argv0.includes('/') || [at, `${at}.wasm`].includes(program.path)) return program
+  const { files, served } = finderOf(kernel)
+  // A place that cannot be looked at may hold another file.
+  if (!isIt(at) && await files.stat(at, undefined).catch(() => true)) return program
+  moved.set(kernel, [at, program.path])
+  served.keep(at, program.bytes)
+  const started = { ...program, path: at, origin: originAt(vfsFor(kernel), at, placeOf(at)) }
+  await readFromItsPath(kernel, started)
+  return started
+}
+
+/** The folders beside which the libraries of `program` are: that of its file, and where the site serves it, if that is another. */
+export function foldersBeside (kernel: Kernel, program: Program): readonly string[] {
+  const place = programPlace(program)
+  const both = moved.get(kernel)
+  return (both?.[0] === place ? both : [place]).map(dirname)
 }
 
 /** Has the program a page started found by the name the page gave it (`argv0`), whether or not the site has a file of that name. */

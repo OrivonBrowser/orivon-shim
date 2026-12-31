@@ -27,6 +27,7 @@ describe.each<FixtureBuild>(['exceptions', 'asyncify'])('an input device the pag
       seen.push(data.type === 'rumble' ? `rumble ${data.strong} ${data.weak} ${data.length}` : data.type === 'play' ? `play ${data.effect} ${data.count}` : data.type)
       if (data.type === 'play' && data.count === 1) send({ type: 'report', events: Int32Array.of(1, 0x130, 1, 3, 0, 32767, 1, 0x131, 0) })
       if (data.type === 'play' && data.count === 2) {
+        send({ type: 'report', events: Int32Array.of(1, 0x130, 0) })
         send({ type: 'remove' })
         setTimeout(() => { send({ type: 'add', describe: PAD }) }, 200)
       }
@@ -55,6 +56,8 @@ describe.each<FixtureBuild>(['exceptions', 'asyncify'])('an input device the pag
       'js 1 0 1',
       'js 2 0 32767',
       'now x 32767, south held 1',
+      'event 1 304 0',
+      'event 0 0 0',
       'gone: -1 1, hangup 1',
       'deleted event0',
       'deleted js0',

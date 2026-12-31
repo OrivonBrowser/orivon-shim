@@ -1,6 +1,7 @@
 // Inside the Worker: runs a WASIX program for the page's ChildProcess, as a family of programs on a kernel of its
 // own (wasix-family.ts), or as the one a `prepare` before it had started (wasix-held.ts).
 
+import { resolve } from 'path/posix'
 import type { Orivon } from '../../contracts/capability-api.js'
 import { setOrivon } from '../orivon-global.js'
 import type { PathError } from '../wasi/fds.js'
@@ -12,12 +13,13 @@ import { laterSource, servedFilesFs, type Later } from './served-files-fs.js'
 import type { StoreFs } from '../fs/link-store.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { E } from '../wasix/errno.js'
+import type { Program } from '../wasix/kernel/types.js'
 import { placedFunctions } from '../wasix/casts-table.js'
 import { catchesAll } from '../wasix/catch-all.js'
 import { asksForPreemption } from '../wasix/preempt-checks.js'
 import { Brought } from '../wasix/kernel/vfs/made/brought.js'
 import { ungrantedAsEmpty } from './ungranted-fs.js'
-import { keepProgram, programOf } from '../wasix/kernel/programs/index.js'
+import { keepProgram, programOf, startedAs } from '../wasix/kernel/programs/index.js'
 import { digestOf, prepareProgram } from '../wasix/kernel/programs/prepare.js'
 import { isRunnable } from '../wasix/kernel/programs/runnable.js'
 import { readModuleInfo } from '../wasix/module-info.js'
@@ -183,6 +185,13 @@ async function filesOf ({ files, filesAhead, archives, program }: SpawnStart, ah
   return { app: named ? all.filter(isInApp) : undefined, later: later === undefined ? undefined : { ...later, files: later.files.filter(isInApp) }, brought }
 }
 
+/** Whether the file that the start brings at `at` is the program, whose digest is `contents`. */
+function isProgram (at: string, { files = [], later }: SpawnStart, { app = [] }: Files, { bytes, contents }: Program): boolean {
+  const isAt = ({ path }: { readonly path: string }): boolean => resolve(VIRTUAL_ROOT, path) === at
+  const file = [...files, ...app].find(isAt)?.bytes
+  return later?.some((one) => isAt(one) && one.sha256 === contents) || (file?.length === bytes.length && file.every((byte, index) => byte === bytes[index]))
+}
+
 /** Every Worker this one made is gone. */
 export async function allGone (): Promise<void> {
   await workersGone(MOST_LINGER_MS)
@@ -239,8 +248,11 @@ async function run (start: SpawnStart, program: Threaded, parent: ParentChannel,
     const ready = await readied(program, wasm, start.returnPrepared === true, asksForPreemption(Object.entries(start.env).map(([name, value]) => `${name}=${value}`), start.terminal !== undefined), ahead)
     made = ready.made
     if (program.placed === true) given.brought?.add(program.path, ready.bytes)
-    const loaded = await programOf(kernel, program.path, ready.bytes, program.prepared ?? made)
-    if (program.placed !== true) keepProgram(kernel, program.path, ready.bytes)
+    let loaded = await programOf(kernel, program.path, ready.bytes, program.prepared ?? made)
+    if (program.placed !== true) {
+      keepProgram(kernel, program.path, ready.bytes)
+      loaded = await startedAs(kernel, loaded, start.args[0] ?? '', cwd, (at) => isProgram(at, start, given, loaded))
+    }
     stamp('compiled')
     await family.run(loaded, start.args)
   }
