@@ -249,8 +249,8 @@ export interface Thread extends Waitable {
 // ---- Calls ------------------------------------------------------------------------------------------------------------
 
 export interface WaitOptions {
-  /** The moment to stop waiting, on `performance.now()`'s clock. */
-  readonly until?: number
+  /** The moment to stop waiting, on `performance.now()`'s clock; a function where it moves with the computer's clock, asked now and then. */
+  readonly until?: number | (() => number)
   /** Check once and answer `undefined` rather than wait. */
   readonly once?: boolean
   /** A line for each thing waited for that is there already, or not yet, for a report of a stalled program. */

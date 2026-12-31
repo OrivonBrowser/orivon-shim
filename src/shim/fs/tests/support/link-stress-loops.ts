@@ -118,12 +118,20 @@ export async function stress (calls: Calls, thread: Thread, tell: (note: Note) =
   const did: Record<string, number> = {}
   let counter = 0
   const wrong = (what: string): void => { tell({ wrong: `${id}: ${what}` }) }
+  // Told as it goes, a few at a time: a thread that is killed tells nothing more.
+  let untold = 0
+  const tellDid = (): void => {
+    tell({ did: { ...did } })
+    for (const what of Object.keys(did)) delete did[what]
+    untold = 0
+  }
 
   /** The call's outcome: `ok`, or its code; one that is not among `expected` is wrong. */
   const outcome = async (what: string, run: () => Promise<unknown>, expected: readonly string[]): Promise<string> => {
     let came = 'ok'
     try { await run() } catch (error) { came = code(error) }
     did[`${what} ${came}`] = (did[`${what} ${came}`] ?? 0) + 1
+    if (++untold >= 8) tellDid()
     if (came !== 'ok' && !expected.includes(came)) wrong(`${what}: ${came}`)
     return came
   }
@@ -277,5 +285,5 @@ export async function stress (calls: Calls, thread: Thread, tell: (note: Note) =
   }
   const acts = Object.values(ACTS)
   while (Date.now() < until) await pick(acts)()
-  tell({ did })
+  tellDid()
 }

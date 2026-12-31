@@ -35,6 +35,8 @@ const LINK_STATE = `${LINK_DIR}/${LOCK_NAME}/free`
  * (fs/links.ts), and the store's lock is polled.
  */
 const inStore = (key: string): boolean => key === LINK_DIR || key.startsWith(`${LINK_DIR}/`)
+/** But the bytes of a hard link's names, though asked each time as well, are the program's: what others did to them is a sign as of any file. */
+const isStores = (key: string): boolean => inStore(key) && !dataIdOf(key)
 
 export interface Remembered extends StoreFs {
   /** Whether nothing is at `path`, by what was seen of it: false where the store would have to say. */
@@ -72,7 +74,7 @@ export function remembered (fs: StoreFs, raw: StoreFs = fs): Remembered {
   const key: StoreFs = typeof fs === 'object' && fs !== null ? fs : {} as StoreFs
   let held = shared.get(key)
   if (held === undefined) {
-    held = { fs: over(fs, raw, () => { shared.delete(key) }, () => --held!.holders === 0), holders: 0 }
+    held = { fs: over(fs, raw ?? key, () => { shared.delete(key) }, () => --held!.holders === 0), holders: 0 }
     shared.set(key, held)
   }
   held.holders++
@@ -81,6 +83,7 @@ export function remembered (fs: StoreFs, raw: StoreFs = fs): Remembered {
 
 function over (fs: StoreFs, raw: StoreFs, forgotten: () => void, last: () => boolean): Remembered {
   const seen = new Seen()
+  seen.above = raw.glance
   const overtaken = new Overtaken()
   // What another realm, or the page, changed through the shim: that path, its folder and what is inside are asked again.
   const changed = (paths: readonly string[]): void => {
@@ -206,7 +209,7 @@ function over (fs: StoreFs, raw: StoreFs, forgotten: () => void, last: () => boo
     /** Whether the handle was asked since it last wrote. */
     let looked = false
     const stat = async (): Promise<FileStat> => await look(at.key ?? '', async () => await real.stat(), (answer) => {
-      if (at.key === undefined || at.stale || inStore(at.key)) return
+      if (at.key === undefined || at.stale || isStores(at.key)) return
       seen.fromHandle(at.key, answer, since)
       looked = true
     })
@@ -254,7 +257,7 @@ function over (fs: StoreFs, raw: StoreFs, forgotten: () => void, last: () => boo
     }
   }
 
-  const lookAt = async (path: string): Promise<FileStat> => await look(path, async () => await fs.stat(path), (answer, asked) => { if (!inStore(path)) seen.answered(path, answer, asked) },
+  const lookAt = async (path: string): Promise<FileStat> => await look(path, async () => await fs.stat(path), (answer, asked) => { if (!isStores(path)) seen.answered(path, answer, asked) },
     (asked) => { if (!inStore(path)) seen.answered(path, null, asked) })
 
   const entries = async (path: string): Promise<{ readonly names: readonly string[], readonly kinds?: ReadonlyMap<string, DirectoryEntry> | undefined }> => {

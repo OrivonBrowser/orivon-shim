@@ -191,6 +191,8 @@ export interface ThreadStart {
   readonly realms?: RealmsKnown
   /** The root makes the threads this thread starts, so one it blocks on after starting does run (hosted-workers.ts). */
   readonly hostsThreads?: boolean
+  /** And its children: the programs and forks it starts. */
+  readonly hostsChildren?: boolean
   /** The thread's own maker port, set by the realm that makes its Web Worker (hosted-workers.ts). */
   readonly maker?: MessagePort
   /** The ids this thread may give the threads it starts, where the site is not cross-origin isolated. */

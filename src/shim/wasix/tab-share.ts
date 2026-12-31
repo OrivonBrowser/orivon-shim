@@ -236,6 +236,12 @@ export class TabShare {
     return words === undefined ? Infinity : Math.max(0, (words[Total.MostPages] as number) - this.#pages)
   }
 
+  /** Few enough mappings are taken for some to be left behind by stacks that go only to give their memory back. */
+  get roomy (): boolean {
+    const words = this.#words
+    return words === undefined || (Atomics.load(words, Total.Maps) + Atomics.load(words, Total.Left) / PARTS) * 4 < (words[Total.MostMaps] as number)
+  }
+
   /** More than half of either is taken: what is only kept because it may be of use again goes. */
   get tight (): boolean {
     const words = this.#words

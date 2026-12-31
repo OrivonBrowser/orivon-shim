@@ -10,7 +10,7 @@ import { site, type Site } from './support/two-kernels.js'
 
 let here: Site | undefined
 const open: Descriptors[] = []
-afterEach(async () => { for (const fds of open.splice(0)) await fds.closeAll(); await here?.end(); here = undefined })
+afterEach(async () => { vi.restoreAllMocks(); for (const fds of open.splice(0)) await fds.closeAll(); await here?.end(); here = undefined })
 const noCall = undefined as unknown as Call
 const [READ, WRITE] = [2n | 4n, 64n]
 
@@ -69,6 +69,24 @@ describe('a file that has two records', () => {
     await looks(world, world.file)
     await changedByName(world, world.file)
     await made.release()
+  })
+
+  it.each([
+    ['the name it was opened by', 0], ['its new name', 0], ['the name it was opened by', 10_000], ['its new name', 10_000]
+  ] as const)('is as it was changed also right after it was looked at, by %s, the computer\'s clock set back by %i ms meanwhile', async (by, back) => {
+    const world = await held()
+    const now = Date.now
+    vi.spyOn(Date, 'now').mockImplementation(() => now() - back)
+    await movedAway(world)
+    const byName = await world.at('d/t3')
+    const [asked, changed] = by === 'its new name' ? [world.file, byName] : [byName, world.file]
+    expect((await asked.stat()).size).toBe(10n)
+    expect(new TextDecoder().decode(await asked.readAt(0, 4))).toBe('firs')
+    expect((await asked.stat()).size).toBe(10n)
+    await changed.setSize(3)
+    expect((await asked.stat()).size).toBe(3n)
+    expect(new TextDecoder().decode(await asked.readAt(0, 100))).toBe('fir')
+    await byName.release()
   })
 
   it('is the same long after the other program ended', async () => {

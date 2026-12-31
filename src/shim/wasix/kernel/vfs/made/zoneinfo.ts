@@ -63,18 +63,28 @@ function typeAt (zone: string, at: number): Type {
   return { offset, dst: offset > least, name: nameAt(zone, at, offset) }
 }
 
+/**
+ * Something that is another number where the zone's offset is another. The computer's own zone, which is nearly always the one asked for, is read from
+ * `Date`: the thousands of times a file asks for take a program's first `localtime` some 30 ms by `Intl`, and 1 to 5 so. It has whole minutes alone.
+ */
+function probeOf (zone: string): (at: number) => number {
+  if (new Intl.DateTimeFormat().resolvedOptions().timeZone !== zone) return (at) => offsetAt(zone, at)
+  return (at) => new Date(at * 1000).getTimezoneOffset()
+}
+
 function changes (zone: string): { first: Type, later: Change[] } {
   const later: Change[] = []
-  let before = offsetAt(zone, FIRST)
+  const probe = probeOf(zone)
+  let before = probe(FIRST)
   for (let at = FIRST; at < LAST; at += STEP) {
     const next = Math.min(at + STEP, LAST)
-    const after = offsetAt(zone, next)
+    const after = probe(next)
     if (after === before) continue
     let low = at
     let high = next
     while (high - low > 1) {
       const middle = Math.floor((low + high) / 2)
-      if (offsetAt(zone, middle) === before) low = middle
+      if (probe(middle) === before) low = middle
       else high = middle
     }
     later.push({ at: high, type: typeAt(zone, high) })

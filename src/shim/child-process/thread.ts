@@ -28,7 +28,7 @@ import { createPortMail, setPortMail, transferredAway, unwrapTransferred, wrapPo
 import { unwrapPortsDeep } from '../worker/deep-ports.js'
 import { carrySignals } from '../worker/signal-transfer.js'
 import { snapshotEnvironmentData } from '../worker/environment-data.js'
-import { hostedWorker, serveHostedWorkers } from '../worker/hosted-workers.js'
+import { hostedWorker, makesChildren, serveHostedWorkers } from '../worker/hosted-workers.js'
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL } from '../worker/symbols.js'
 import type { LinkedWorker } from '../worker/linked-worker.js'
 import { pageWaits, takeThreadWorker, threadEnded } from '../worker/page-wait.js'
@@ -341,7 +341,7 @@ export class Worker extends EventEmitter {
       stderr: options.stderr === true,
       ...threadStdin(),
       control: control.port2,
-      ...(hostsThreads ? { hostsThreads } : {}),
+      ...(hostsThreads ? { hostsThreads, ...(makesChildren(hub) ? { hostsChildren: true } : {}) } : {}),
       ...idFields(allocation),
       ...(options.eval ? { evalSource: filename as string } : {})
     }

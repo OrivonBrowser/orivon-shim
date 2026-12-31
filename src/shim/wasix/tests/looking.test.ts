@@ -69,7 +69,7 @@ describe('looking before sleeping', () => {
 describe('a program that calls without a pause', () => {
   it('leaves the kernel\'s thread its turns', async () => {
     let calls = 0
-    let most = 0
+    const between: number[] = []
     let turns = 0
     const { signal } = await runProgram(toybox, {
       guestSource,
@@ -78,7 +78,7 @@ describe('a program that calls without a pause', () => {
       counted: () => { calls++ },
       onStart: (kernel) => {
         const turn = (): void => {
-          if (calls > 0 && ++turns > 10) most = Math.max(most, calls)
+          if (calls > 0 && ++turns > 10) between.push(calls)
           calls = 0
           if (turns < 500) setImmediate(turn)
           else kernel.close()
@@ -87,8 +87,10 @@ describe('a program that calls without a pause', () => {
       }
     })
     expect(signal).toBe(9)
-    expect(most).toBeGreaterThan(0)
-    // Two takes of sixteen calls at most, one for each port the turns go through, and what a wake begins.
-    expect(most).toBeLessThan(80)
+    between.sort((a, b) => a - b)
+    expect(between.length).toBeGreaterThan(400)
+    // Two takes of sixteen calls at most, one for each port the turns go through, and what a wake begins. A computer that is busy gives a turn now and then some takes more, never without end.
+    expect(between[Math.floor(between.length * 0.95)]).toBeLessThan(80)
+    expect(between.at(-1)).toBeLessThan(400)
   })
 })

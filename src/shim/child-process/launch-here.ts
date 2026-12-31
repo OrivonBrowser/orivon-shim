@@ -6,7 +6,7 @@ import { programPreopens, VIRTUAL_ROOT } from '../virtual-root.js'
 import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import { toConfinedPath } from '../fs/paths.js'
 import { getOrivon } from '../orivon-global.js'
-import type { HostedWorker } from '../worker/hosted-workers.js'
+import type { HostedChild, HostedWorker } from '../worker/hosted-workers.js'
 import type { LinkedWorker } from '../worker/linked-worker.js'
 import { mayMakeWorker } from '../worker/child-over.js'
 import { workersCell } from '../worker/makes-workers.js'
@@ -51,6 +51,8 @@ export function preopensFor (cwd: string | undefined): Record<string, string> {
 
 export interface LaunchHere {
   readonly createWorker: (name: string) => Worker | LinkedWorker | HostedWorker
+  /** The Worker of `start`, where the realm that holds this one's Workers makes it. */
+  readonly hosted?: (name: string, start: Omit<ToWorker, 'orivon'>) => HostedChild | undefined
   /** The Worker reads descriptor 0 from the shared pipe, as the shared runtime does. */
   readonly readsPipe: boolean
   readonly extraTransfer?: readonly Transferable[]
@@ -71,7 +73,7 @@ export async function launchHere (
   child: ChildProcess,
   name: string,
   localStart: () => Promise<Omit<ToWorker, 'orivon'>> | Omit<ToWorker, 'orivon'>,
-  { createWorker, readsPipe, extraTransfer = [], immediate = false, load, syncs, mail: mailOf, threads: threadsOf }: LaunchHere
+  { createWorker, hosted, readsPipe, extraTransfer = [], immediate = false, load, syncs, mail: mailOf, threads: threadsOf }: LaunchHere
 ): Promise<void> {
   if (child.stopped) return
   let base: Omit<ToWorker, 'orivon'>
@@ -92,8 +94,11 @@ export async function launchHere (
   const channel = new MessageChannel()
   let mail: PageMail | undefined
   try {
-    if ((base as ToWorker).type !== 'thread' && !mayMakeWorker()) throw new Error('this realm is being ended')
-    worker = createWorker(name)
+    worker = hosted?.(name, base)
+    if (worker === undefined) {
+      if ((base as ToWorker).type !== 'thread' && !mayMakeWorker()) throw new Error('this realm is being ended')
+      worker = createWorker(name)
+    }
     server = 'serve' in worker
       ? worker.serve(channel.port1)
       : serveOrivon(

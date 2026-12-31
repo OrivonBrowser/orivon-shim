@@ -4,7 +4,7 @@
 import { E, refuse } from '../errno.js'
 import { SEMAPHORE_VALUE_MOST } from '../ipc-objects/named-semaphores.js'
 import { ipcState } from '../ipc-objects/state.js'
-import type { Call } from '../types.js'
+import type { Call, WaitOptions } from '../types.js'
 import { int, pathAt, pointer } from './linux-files.js'
 import { deadline } from './linux-mqueue.js'
 import type { LinuxCalls } from './linux.js'
@@ -14,7 +14,7 @@ const O_EXCL = 0x4000
 
 const named = (call: Call): ReturnType<typeof ipcState>['named'] => ipcState(call.kernel).named
 
-async function wait (call: Call, id: number, until: number | undefined, once: boolean): Promise<number> {
+async function wait (call: Call, id: number, until: WaitOptions['until'], once: boolean): Promise<number> {
   const semaphore = named(call).get(call.process, id)
   let blocked = false
   try {

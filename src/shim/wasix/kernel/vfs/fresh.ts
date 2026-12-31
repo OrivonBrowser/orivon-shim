@@ -18,19 +18,32 @@ export interface Stamp {
   readonly at: number
   /** What had come from outside the family by then (seen.ts). */
   readonly news: number
+  /** The family's writes by then to any file, and to those that may have a second record (`changed`). */
+  readonly wrote: number
+  readonly strayed: number
 }
 
 export class Freshness {
   #heard = 0
+  #wrote = 0
+  #strayed = 0
+  /** When another writer last had its turn (nodes.ts): a file opened before may have another name since, and a second record under it. */
+  turned = 0
   /** Told as a program takes its turn with other writers (`takesTurn`), before the call that took it is answered. */
   onTurn: (() => void) | undefined
 
   /** Something from outside what a file already holds reached a program. */
   heard (): void { this.#heard++ }
 
+  /** The family changed a file that was opened at `opened`: another open file may be the same one, and only the record of one of the two counts it. */
+  changed (opened: number): void {
+    this.#wrote++
+    if (opened < this.turned) this.#strayed++
+  }
+
   /** Taken as a request leaves: what is heard while it is on its way makes its answer old. */
   stamp (changes: number): Stamp {
-    return { heard: this.#heard, changes, at: performance.now(), news: newsSoFar() }
+    return { heard: this.#heard, changes, at: performance.now(), news: newsSoFar(), wrote: this.#wrote, strayed: this.#strayed }
   }
 
   /** The answer to the request that left at `left` is here: news to all that was read before it, and not to itself. */
@@ -40,13 +53,13 @@ export class Freshness {
     return alone ? { ...left, heard: this.#heard } : left
   }
 
-  /** Nothing was heard or written since, whatever the age. */
-  unbroken (stamp: Stamp, changes: number): boolean {
-    return stamp.heard === this.#heard && stamp.changes === changes
+  /** Nothing was heard or written since, whatever the age, of a file opened at `opened`. */
+  unbroken (stamp: Stamp, changes: number, opened = Infinity): boolean {
+    return stamp.heard === this.#heard && stamp.changes === changes && stamp.strayed === this.#strayed && (opened >= this.turned || stamp.wrote === this.#wrote)
   }
 
-  holds (stamp: Stamp, changes: number): boolean {
-    return this.unbroken(stamp, changes) && stamp.news === newsSoFar() && performance.now() - stamp.at < MAX_AGE_MS
+  holds (stamp: Stamp, changes: number, opened = Infinity): boolean {
+    return this.unbroken(stamp, changes, opened) && stamp.news === newsSoFar() && performance.now() - stamp.at < MAX_AGE_MS
   }
 
   /**

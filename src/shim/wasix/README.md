@@ -65,6 +65,7 @@ Linux's: the sum of the bits of what the host has (`kernel/calls/linux-own.ts`).
 | 32 | The calls 10025 to 10029: it follows the files a program maps in its own memory |
 | 64 | The call 10200 |
 | 128 | `dl_close (handle: i32, finalize: i32) -> i32`: `dlclose`, which runs what the library registered and lets go of it; `finalize` is the slot of the C library's function that does the first |
+| 256 | `context_rest (keep: i32) -> i32`: gives the memory of the engine's stacks back that no context of the thread runs on, all but `keep` of them |
 
 `kernel/calls/linux.ts` holds the table of numbers. A part adds numbers in a file of its own, a `LinuxCalls` it lists in `TABLES`.
 
@@ -581,7 +582,7 @@ other way) or a `node:` module outside `tests/`.
   file or a write fails, when another realm says it changed the file, and when something watches for reads. A change made by someone who tells nobody is
   noticed within 500 ms, by a look at the file while the copy is in use: at its date, and at every byte where the family wrote since the last look. It is
   seen at once by opening the file again. Each open file is held to the store's answer for its own before it is read from the copy, since another program may have put
-  a new file at its name; and once another writer had its turn, a file made before is copied no more. After either the file is read as any other. A browser whose shared memory does not grow has no copies.
+  a new file at its name; and once another writer had its turn, a file opened before is copied no more, for that one may have moved it and it is then changed under two names. After either the file is read as any other. A browser whose shared memory does not grow has no copies.
 - **Where an open file is read next is a thread's to move** (`PLACE_ONLY` in `shared-reads.ts`), also of a file whose bytes it does not have: `lseek`
   from the start or from where it is asks the kernel nothing, for 256 open files at once.
 - **A small write there is room for** (16 KiB at most, to a TCP socket, a pipe or an event counter) is not
@@ -610,7 +611,7 @@ other way) or a `node:` module outside `tests/`.
   message) is seen within that time, and with it all that was changed before it as soon as the program can know of it: a
   look, a listing or a read that finds what this family did not make (`Seen.answered`, `RegularFile.fetch`) makes all else
   that was seen old, here and in every thread. So does a lock or a name that one alone gets to make or take away, where
-  another part of the app is there to give it (`othersExist` in `fs/notices.ts`). What is left: new bytes of a file whose date was looked at a moment before them are no sign yet; a lock given back by the
+  another part of the app is there to give it (`othersExist` in `fs/notices.ts`). What is left: new bytes of a file whose date was looked at a moment before them are no sign yet; nor is what the first listing of a folder shows, which has nothing to be compared with; a lock given back by the
   page's own `orivon.fs`, which no part of the app is told of, leaves what was seen up to 500 ms before it; and a mode or
   a date that another program sets is in no disk, so it is known once its message is here, a moment later.
   The store of links is asked once for each empty file, by its time.
@@ -721,6 +722,9 @@ kernel started by one has: they hold the whole runtime), and when it ends the ro
 - The stack of a waiting call is the engine's, and when it goes its addresses stay taken: one mapping of the 65,530 for the life of the tab.
   Stacks take 85 of 100 parts of either at most, so that programs and threads still start. So a context's call is a loop that takes the next context (`guest/local/kept-stacks.ts`), across programs too. A context is dropped by
   an exception only that loop takes; in a program with a `catch_all` that does more than throw on, or with code loaded since, by a trap, which ends the stack.
+- A stack keeps the memory of the deepest call that ran on it. So those a thread's contexts have left go back after ten seconds in which none came
+  or went (four times as long each next time), all but 64, where the thread's event loop turns; one that sleeps in a call has no such turn, and a program that knows it has no more use for them says so
+  first (`context_rest`). Each that goes leaves its mapping, so neither gives any back once a quarter of the tab's mappings are taken.
 - A call that waited and ended keeps 32 bytes of the thread's own stack until the event loop has a turn: each 1,024 are given one.
 - A Worker told to end is gone some time later, and never if the Worker that made it is gone first. Each holds a Web Lock while it runs (one whose script is still loading is told to end once it has asked for it),
   and the kernel's Worker is over when it has got them all, or after two minutes (`kernel/launch.ts`). It does not close itself, which in
@@ -741,6 +745,7 @@ programs use, measured, would settle each. The ones a program can meet:
 | Datagrams one UDP socket holds unread | its `SO_RCVBUF` in bytes (256 KiB, 4 MiB at most), each counted with 128 more | What a transfer over UDP leaves unread at its busiest |
 | Descriptors in flight on Unix sockets; inotify instances; UDP_SEGMENT datagrams in one send | the sender's RLIMIT_NOFILE; 128; 64 | Linux's own |
 | Byte ranges locked on one file | 4096 | What a database holds at once |
+| A file's or folder's whole path, from the root of the site's files, also where a program comes to it a folder at a time | under 4,096 bytes on Linux with the browser's own folder in front, 1,024 on macOS; past it `ENAMETOOLONG` | The browser keeps a site's files as files of the computer, under their paths, and the computer refuses a longer one. Linux lets a program make such a tree in steps |
 | Shared memory of a family (anonymous mappings and segments whole, a mapped file by what it holds); System V segments | 256 MiB, or what the grant says up to 1 GiB; 4096 | What a database server's buffers take |
 | Arguments and environment; a program or library | 2 MiB; 512 MiB | Linux's ARG_MAX; the largest program a site ships |
 | Signal grace before a program that only computes is ended | 3 s | What real programs compute without a call |

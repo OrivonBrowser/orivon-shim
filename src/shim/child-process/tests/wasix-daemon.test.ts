@@ -45,6 +45,7 @@ describe.skipIf(!hasJspi)('a program that leaves a daemon', () => {
     expect(site.process.kill?.(-pid, 'SIGKILL')).toBe(true)
     await closed
     expect(events).toEqual(['exit', 'close'])
-    expect(() => site.process.kill?.(-pid, 0)).toThrow('ESRCH')
+    // Its streams close as it ends, a moment before nobody has its number any more, as on Linux.
+    await vi.waitFor(() => { expect(() => site.process.kill?.(-pid, 0)).toThrow('ESRCH') }, { timeout: 10_000 })
   }, 30_000)
 })

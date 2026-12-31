@@ -106,6 +106,66 @@ describe('the stacks of contexts', () => {
     expect(counted()).toBe(3)
   })
 
+  /** So many that waited at once and are over. */
+  const recursed = async (count: number): Promise<void> => {
+    const all = Array.from({ length: count }, one)
+    await turn()
+    for (const each of all) each.go()
+    await turn()
+  }
+  const collected = async (): Promise<number> => {
+    setFlagsFromString('--expose-gc')
+    ;(runInNewContext('gc') as () => void)()
+    await turn()
+    return counted()
+  }
+
+  it('go but for 64 once none has come or gone for ten seconds', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    setFlagsFromString('--expose-gc')
+    const collect = runInNewContext('gc') as () => void
+    const real = async (): Promise<void> => { for (let at = 0; at < 20; at++) await new Promise((resolve) => { setImmediate(resolve) }) }
+    const all = Array.from({ length: 100 }, one)
+    await real()
+    for (const each of all) each.go()
+    await real()
+    await vi.advanceTimersByTimeAsync(9000)
+    const again = one()
+    await real()
+    again.go()
+    await vi.advanceTimersByTimeAsync(9000)
+    await real()
+    collect()
+    await real()
+    expect(counted()).toBe(100)
+    await vi.advanceTimersByTimeAsync(12_000)
+    await real()
+    collect()
+    await real()
+    expect(counted()).toBe(64)
+    vi.useRealTimers()
+  })
+
+  it('go at once, but for as many as it wants, where the program says so', async () => {
+    await recursed(100)
+    expect(await collected()).toBe(100)
+    const rested = stacks.rest(10)
+    await turn()
+    await collected()
+    await rested
+    expect(await collected()).toBe(10)
+    // There as before for the next.
+    await recursed(20)
+    expect(counted()).toBe(20)
+  })
+
+  it('stay where a quarter of the mappings are taken, which each that goes would leave one of', async () => {
+    await recursed(20)
+    new TabShare(tab).give({ pages: 0, maps: 0, left: 8 }, 14_000)
+    await stacks.rest(0)
+    expect(await collected()).toBe(20)
+  })
+
   it('throw on what the context threw', async () => {
     const failing = one()
     await turn()

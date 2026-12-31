@@ -10,6 +10,7 @@ import { threadHub } from './thread-hub.js'
 export function useMaker (port: MessagePort): void {
   const hub = threadHub()
   hub.requestWorker = (name, link) => { port.postMessage({ type: 'thread-worker', name, link }, [link]) }
+  hub.requestChild = (name, link, kind) => { port.postMessage({ type: 'thread-worker', name, link, kind }, [link]) }
   let made = 0
   hub.newMaker = () => {
     const id = ++made

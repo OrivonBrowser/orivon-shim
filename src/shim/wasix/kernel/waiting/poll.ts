@@ -3,7 +3,7 @@
 // becomes an event.
 
 import { unsigned } from '../../../wasi/memory.js'
-import { fromMonotonic, fromRealtime } from '../clock.js'
+import { fromMonotonic, untilRealtime } from '../clock.js'
 import { E, fail } from '../errno.js'
 import type { Call, OpenFile } from '../types.js'
 import { Positioned } from '../vfs/positioned.js'
@@ -27,15 +27,15 @@ interface Event {
 }
 
 type Subscription =
-  | { readonly type: typeof CLOCK, readonly userdata: bigint, readonly at: number }
+  | { readonly type: typeof CLOCK, readonly userdata: bigint, readonly at: number | (() => number) }
   | { readonly type: typeof FD_READ | typeof FD_WRITE, readonly userdata: bigint, readonly file: OpenFile | undefined }
 
 /** When a clock subscription fires, on `performance.now()`'s clock. A zero timeout is now, as for `poll`. */
-function deadline (call: Call, clock: number, timeout: bigint, absolute: boolean): number {
+function deadline (call: Call, clock: number, timeout: bigint, absolute: boolean): number | (() => number) {
   if (clock !== 0 && clock !== 1) throw fail(E.INVAL)
   if (!absolute) return performance.now() + Number(timeout) / 1e6
   const { clockOffsets } = call.process
-  return clock === 0 ? fromRealtime(timeout, clockOffsets) : fromMonotonic(timeout, clockOffsets)
+  return clock === 0 ? untilRealtime(timeout, clockOffsets) : fromMonotonic(timeout, clockOffsets)
 }
 
 function read (call: Call, ptr: number, count: number): Subscription[] {
@@ -53,10 +53,12 @@ function read (call: Call, ptr: number, count: number): Subscription[] {
   })
 }
 
+const timeOf = (at: number | (() => number)): number => typeof at === 'function' ? at() : at
+
 function eventOf (subscription: Subscription, now: number): Event | undefined {
   const { userdata, type } = subscription
   const quiet = { userdata, type, error: E.SUCCESS, available: 0, hangup: false }
-  if (subscription.type === CLOCK) return subscription.at <= now ? quiet : undefined
+  if (subscription.type === CLOCK) return timeOf(subscription.at) <= now ? quiet : undefined
   if (subscription.file === undefined) return { ...quiet, error: E.BADF }
   const state = subscription.file.readiness()
   const ready = type === FD_READ ? state.readable : state.writable
@@ -87,15 +89,21 @@ export async function poll (call: Call, inPtr: number, outPtr: number, count: nu
 
   const subscriptions = read(call, inPtr, total)
   const files = new Set(subscriptions.flatMap((sub) => sub.type !== CLOCK && sub.file !== undefined ? [sub.file] : []))
-  const until = Math.min(Infinity, ...subscriptions.flatMap((sub) => sub.type === CLOCK ? [sub.at] : []))
-  const look = (now: number): Event[] | undefined => {
-    const events = subscriptions.flatMap((sub) => eventOf(sub, now) ?? [])
+  const times = (of: readonly Subscription[]): Array<number | (() => number)> => of.flatMap((sub) => sub.type === CLOCK ? [sub.at] : [])
+  const first = (of = subscriptions): number => Math.min(Infinity, ...times(of).map(timeOf))
+  const until = times(subscriptions).some((at) => typeof at === 'function') ? () => first() : first()
+  const look = (now: number, of = subscriptions): Event[] | undefined => {
+    const events = of.flatMap((sub) => eventOf(sub, now) ?? [])
     return events.length > 0 ? events : undefined
   }
   const describe = (): string[] => subscriptions.flatMap((sub) => sub.type === CLOCK ? [] :
     [`a descriptor ${sub.type === FD_READ ? 'to read' : 'to write'}${eventOf(sub, performance.now()) === undefined ? '' : ': COULD GO ON'}`])
-  const events = await call.wait(files, () => look(performance.now()), { until, describe }) ??
-    look(Math.max(until, performance.now())) ?? []
+  let events = await call.wait(files, () => look(performance.now()), { until, describe })
+  if (events === undefined) {
+    // The time has come, so one clock at least is told of. Each is read once: two readings differ by their rounding.
+    const once = subscriptions.map((sub) => sub.type === CLOCK ? { ...sub, at: timeOf(sub.at) } : sub)
+    events = look(Math.max(first(once), performance.now()), once) ?? []
+  }
 
   await countFiles(subscriptions, events)
   events.forEach((event, index) => {

@@ -395,14 +395,31 @@ export const contextsFunctions: LocalFamily = (guest) => {
     return contexts.switchTo(contexts.all.get(BigInt.asUintN(64, id)) as Context)
   }
 
+  /** Whether the thread may wait now for its stacks to be given back. */
+  const mayRest = (): number => {
+    guest.attend()
+    if (unwinding(guest)) return Errno.SUCCESS
+    return !contextsOf(guest).supported || cannotSuspend(guest) ? Errno.NOTSUP : SWITCH
+  }
+
+  const rest = async (keep: number): Promise<number> => {
+    await keptStacks.rest(keep >>> 0)
+    return Errno.SUCCESS
+  }
+
   const { Suspending } = guest.wasm as unknown as { Suspending?: new (fn: (...args: never[]) => unknown) => object }
   let change: Function = () => Errno.NOTSUP
   // Made for the program that asks for it: it is a module compiled for each thread.
   const { info } = guest.run
+  let rests: Function = () => Errno.NOTSUP
+  if (Suspending !== undefined && info.imports.some((entry) => entry.name === 'context_rest')) {
+    rests = guardedImport(guest.wasm, ['i32'], reentrant(guest, mayRest as ImportFunction), new Suspending(rest))
+    direct.add(rests)
+  }
   const asked = info.dynamic !== undefined || info.imports.some((entry) => entry.name === 'context_switch')
   if (asked && Suspending !== undefined) {
     change = guardedImport(guest.wasm, ['i64'], reentrant(guest, ask as ImportFunction), new Suspending(wait))
     direct.add(change)
   }
-  return { context_create: create, context_destroy: destroy, context_switch: change as ImportFunction, context_own_stack: own as ImportFunction }
+  return { context_create: create, context_destroy: destroy, context_switch: change as ImportFunction, context_own_stack: own as ImportFunction, context_rest: rests as ImportFunction }
 }

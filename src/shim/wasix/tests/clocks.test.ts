@@ -48,7 +48,8 @@ describe('a program\'s clocks', () => {
 
   it('times a wait until a time of day, and a timer\'s, by the same clock', () => {
     const later = anHourOn()
-    expect(clockReadsMs(0, offsetsOf())).toBe(later)
+    // The place within the millisecond is the page's own.
+    expect(Math.floor(clockReadsMs(0, offsetsOf()))).toBe(later)
     expect(clockReadsMs(1, offsetsOf()) - performance.now()).toBeCloseTo(5_000, -2)
     expect(fromRealtime(BigInt(later + 5_000) * 1_000_000n, offsetsOf()) - performance.now()).toBeCloseTo(5_000, -2)
   })

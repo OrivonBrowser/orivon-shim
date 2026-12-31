@@ -53,7 +53,7 @@ async function program () {
 }
 
 describe('a file another program writes, which tells nobody', () => {
-  it('is not read whole at each read of a child that inherited it and can have no copy', async () => {
+  it('is not read whole for a child that inherited it and can have no copy', async () => {
     const { vfs, fds, open, old } = await program()
     await old('data', 400_000)
     const file = await open('/data')
@@ -63,7 +63,7 @@ describe('a file another program writes, which tells nobody', () => {
     child.tellIn(new SharedReads(undefined, true, undefined, false))
     const whole = vi.spyOn(file, 'fromStore')
     for (let n = 0; n < 50; n++) { await file.read(noCall, 1000); await vfs.copies.read(child, file) }
-    expect(whole.mock.calls.length).toBeLessThanOrEqual(1)
+    expect(whole).not.toHaveBeenCalled()
     await child.closeAll()
   })
 

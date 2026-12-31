@@ -32,6 +32,11 @@ const LOOP = new Uint8Array([
 const MOST_KEPT = 1024
 /** The same where the page is short of memory: a thread that drops one context for each it makes needs no new stack. */
 const MOST_KEPT_WHEN_TIGHT = 16
+/** Those that stay with a thread whose contexts have not come or gone for `REST_MS`: a deep recursion's others hold its memory, and are no use until the next. */
+const KEPT_AT_REST = 64
+const REST_MS = 10_000
+/** How much longer each next time: a collection has the engine compile some of its programs' functions again. */
+const REST_LONGER = 4
 /** How many calls may end before the event loop is given a turn: each keeps 32 bytes of the thread's stack until then. */
 const ENDED_BEFORE_A_TURN = 1024
 
@@ -80,6 +85,10 @@ export class KeptStacks {
   /** The empty functions the first loop is still to call. */
   #firsts: Entry[] = []
   #tag: object | undefined
+  /** Contexts that came or went, by which a thread is seen to rest. */
+  #turns = 0
+  #resting: ReturnType<typeof setTimeout> | undefined
+  #restMs = REST_MS
   /** Set where the engine takes no such loop: each context is a call of its own then. */
   #plain = false
 
@@ -192,6 +201,8 @@ export class KeptStacks {
     const kept = this.#idle.length
     if (kept >= this.#promised && kept >= (this.share.tight ? MOST_KEPT_WHEN_TIGHT : MOST_KEPT)) return null
     this.#idle.push(loop)
+    this.#turns++
+    this.#restLater()
     return new Promise((resolve) => { loop.give = resolve })
   }
 
@@ -223,6 +234,7 @@ export class KeptStacks {
     while (ready && this.#idle.length === 0 && this.#coming > 0) await Promise.resolve()
     this.#promised--
     this.#running++
+    this.#turns++
     if (!ready) {
       let counted = true
       begun(() => {
@@ -276,11 +288,39 @@ export class KeptStacks {
     if (this.#shouldCollect) this.#collect()
   }
 
-  /** Ends those that wait for a context: the page wants its memory. */
-  letGo (): void {
-    const all = this.#idle.splice(0)
+  /** Ends those that wait for a context, all but `keep`: the page wants its memory. */
+  letGo (keep = 0): void {
+    // The last ones used stay.
+    const all = this.#idle.splice(0, Math.max(0, this.#idle.length - keep))
     for (const loop of all) loop.give?.(null)
     // Off the count once each has ended (#over).
+  }
+
+  /** Once no context has come or gone for a while, those that wait go but for a few. */
+  #restLater (): void {
+    if (this.#resting !== undefined || this.#idle.length <= KEPT_AT_REST) return
+    const seen = this.#turns
+    this.#resting = setTimeout(() => {
+      this.#resting = undefined
+      if (this.#turns !== seen) { this.#restLater(); return }
+      this.#restMs *= REST_LONGER
+      void this.rest(KEPT_AT_REST)
+    }, this.#restMs)
+    // Node keeps a process for a timer, and this one is not the program's.
+    ;(this.#resting as { unref?: () => void }).unref?.()
+  }
+
+  /**
+   * The program has no use for more than `keep` stacks that wait, or has not used them for long: the memory of the others goes back to the
+   * computer. Only a whole collection at once does it: one in steps leaves the memory with the engine.
+   */
+  async rest (keep: number): Promise<void> {
+    if (!this.share.roomy || this.#idle.length + this.#coming + this.#loose <= keep) return
+    await this.turn()
+    this.letGo(keep)
+    await this.turn()
+    // Also where the engine has collected them by itself meanwhile, in steps: their memory is still with it.
+    this.#collect()
   }
 }
 

@@ -35,7 +35,7 @@ import { PathFile } from './path-file.js'
 import { Positioned, Right } from './positioned.js'
 import { isSocketFile, mayBeSocket } from './socket-files.js'
 import { isRunning } from './started-from.js'
-import { tellOthers } from '../../../fs/notices.js'
+import { steadyNow, tellOthers } from '../../../fs/notices.js'
 import { HIDDEN_PREFIX, type Found, join, type Vfs } from './vfs.js'
 import { SHIPPED_MS } from '../programs/format.js'
 
@@ -339,7 +339,7 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
     return made
   }
   let handle: PooledHandle
-  const opened = performance.now()
+  const opened = steadyNow()
   let began: Stamp | undefined
   let before = false
   if (exclusive) {

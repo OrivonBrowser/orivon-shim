@@ -32,7 +32,8 @@ function describeFile (process: Process, file: OpenFile): string {
 }
 
 function sleepLines (process: Process, sleep: Sleep): string[] {
-  const { until, describe } = sleep.options
+  const { until: end, describe } = sleep.options
+  const until = typeof end === 'function' ? end() : end
   const limit = until === undefined || !Number.isFinite(until)
     ? 'no time limit'
     : until < performance.now() - 1000 ? `${MARK}: its time ran out ${ago(until)} ago` : `time limit in ${((until - performance.now()) / 1000).toFixed(1)} s`

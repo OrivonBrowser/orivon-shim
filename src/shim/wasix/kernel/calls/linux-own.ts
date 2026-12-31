@@ -21,7 +21,9 @@ export const OWN_BITS = {
   /** 10200, a file the site ships read whole by its path: guest/local/shipped.ts */
   wholeFiles: 64,
   /** `dl_close`, which lets go of a library: guest/local/modules.ts */
-  unloads: 128
+  unloads: 128,
+  /** `context_rest`, which gives back stacks no context runs on: guest/local/contexts.ts */
+  stacksRest: 256
 } as const
 
 const HAS = Object.values(OWN_BITS).reduce((all, bit) => all | bit, 0)

@@ -20,11 +20,13 @@ export { missingDirectory, preopensFor } from './launch-here.js'
 import { getOrivon } from '../orivon-global.js'
 import { programPreopens, VIRTUAL_ROOT } from '../virtual-root.js'
 import { createChildWorker, loadChildRuntime } from '../worker/launch.js'
-import { childThreads, type HostedWorker } from '../worker/hosted-workers.js'
+import { childThreads, hostedChild, type HostedWorker } from '../worker/hosted-workers.js'
 import type { LinkedWorker } from '../worker/linked-worker.js'
 import { serveOrivon } from '../worker/orivon-server.js'
 import { createPageMail, pageWaits, type PageMail } from '../worker/page-wait.js'
 import type { ToWorker } from '../worker/protocol.js'
+import { threadHub } from '../worker/thread-hub.js'
+import { needsWindowPart } from '../worker/window-part.js'
 import type { HostChildStart } from '../worker/host-protocol.js'
 import { ChildProcess, type StdioMode } from './child.js'
 import { nodeCommand, parseNodeArguments } from './node-program.js'
@@ -82,6 +84,15 @@ export interface SpawnOptions {
   readonly inPage?: InPageOption
 }
 
+/** A thread and a forked child make no Worker of their own, where the realm that holds theirs makes it (hosted-workers.ts). */
+const makesNone = (): boolean => threadHub().requestChild !== undefined
+
+function hostedStart (name: string, start: Omit<ToWorker, 'orivon'>): ReturnType<typeof hostedChild> {
+  const asked = start as ToWorker
+  const wasix = asked.type === 'spawn' && asked.program.kind === 'threaded'
+  return hostedChild(name, { wasix, window: wasix && needsWindowPart(asked) })
+}
+
 /**
  * Starts the child: through an app's own child host if one exists for this
  * page (ADR-0046), or a same-process Worker otherwise -- `ChildProcess`
@@ -134,7 +145,7 @@ export async function launchChild (
     createWorker,
     immediate,
     readsPipe,
-    ...(shared && !immediate ? { load: loadChildRuntime } : {}),
+    ...(!shared || immediate ? {} : makesNone() ? { hosted: hostedStart } : { load: loadChildRuntime }),
     // A Worker's own spawnSync/execSync/execFileSync (SPAWN_SYNC,
     // worker/sync-channel.ts): served on THIS thread, over the SAME spawn()
     // every other child goes through -- never a synchronous call from the

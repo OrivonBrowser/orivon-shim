@@ -1,7 +1,8 @@
 // A timerfd: an open file that becomes readable each time its timer expires, and whose read is how often it has since
-// the last one. Times are on `performance.now()`'s clock; the wall clock is converted when the timer is set.
+// the last one. It counts on `performance.now()`'s clock, or, set to a time of day, on the wall clock, which may be set meanwhile.
 
 import { Filetype } from '../../../wasi/memory.js'
+import { WALL_LOOK_MS } from '../clock.js'
 import { E, fail } from '../errno.js'
 import type { Call, Readiness } from '../types.js'
 import { IDLE, KernelFile, NONBLOCK, RIGHT } from '../waiting/open-file.js'
@@ -10,17 +11,21 @@ import { IDLE, KernelFile, NONBLOCK, RIGHT } from '../waiting/open-file.js'
 const LONGEST_TIMER = 0x7fffffff
 
 export interface Setting {
-  /** When it next fires, on `performance.now()`'s clock; undefined when disarmed. */
-  readonly next: number | undefined
+  /** Milliseconds until it next fires; undefined when disarmed. */
+  readonly left: number | undefined
   /** Milliseconds between expiries, 0 for once. */
   readonly interval: number
 }
+
+const steady = (): number => performance.now()
 
 export class TimerFile extends KernelFile {
   readonly kind = 'event' as const
   readonly seeksNowhere = true
   readonly filetype = Filetype.UNKNOWN
   #next: number | undefined
+  /** What `#next` is a time of. */
+  #now = steady
   #interval = 0
   #expired = 0
   #edge = 0
@@ -33,7 +38,7 @@ export class TimerFile extends KernelFile {
   /** Counts the expiries the clock has passed, however late the engine's timer is. */
   #catchUp (): void {
     if (this.#next === undefined) return
-    const now = performance.now()
+    const now = this.#now()
     if (now < this.#next) return
     // The first expiry to wait is new input, whoever counts it: an edge-triggered watcher goes by this.
     if (this.#expired === 0) this.#edge++
@@ -49,12 +54,14 @@ export class TimerFile extends KernelFile {
 
   setting (): Setting {
     this.#catchUp()
-    return { next: this.#next, interval: this.#interval }
+    return { left: this.#next === undefined ? undefined : this.#next - this.#now(), interval: this.#interval }
   }
 
-  set (next: number | undefined, interval: number): void {
+  /** `next` is a time of the clock `now` reads. */
+  set (next: number | undefined, interval: number, now = steady): void {
     clearTimeout(this.#timer)
     this.#next = next
+    this.#now = now
     // Kept while disarmed: timerfd_gettime reports it, as Linux does.
     this.#interval = interval
     this.#expired = 0
@@ -71,7 +78,7 @@ export class TimerFile extends KernelFile {
       // Told even where `readiness` or `timerfd_gettime` counted it first: those tell nobody.
       if (this.#expired > 0) this.changed()
       this.#arm()
-    }, Math.min(Math.max(0, Math.ceil(this.#next - performance.now())), LONGEST_TIMER))
+    }, Math.min(Math.max(0, Math.ceil(this.#next - this.#now())), this.#now === steady ? LONGEST_TIMER : WALL_LOOK_MS))
   }
 
   readiness (): Readiness {
