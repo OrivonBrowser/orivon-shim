@@ -181,7 +181,8 @@ it('runtime-wasix.generated.json is the current bundle of runtime-wasix.ts, hold
   // 7 kB follow in the copy of a file what the family writes to it, hold it to the store and to each open file, and leave the place in a file to the threads; 1.5 kB pack long
   // names that are no text, find what is kept of files by their folder, answer readlink in the thread, and tell a file that is emptied from a link.
   // 2.5 kB answer Linux's small questions: a seek where there is no place, the clocks nothing sleeps on, a child's going on, a port given back at a disconnect.
-  expect(source.length).toBeLessThan(1_526_700)
+  // 2.1 kB have a wait until a time of day follow the clock where it is set, give back the stacks no context runs on, look at a copy nobody read before it is read again, make none for a child that could not have it, know a file that has two records, and write the time zone file ahead of the first question.
+  expect(source.length).toBeLessThan(1_528_800)
 }, 300_000)
 
 it('runtime-wasix-window.generated.json is the current bundle of the window part, and holds none of the kernel it is put before', async () => {

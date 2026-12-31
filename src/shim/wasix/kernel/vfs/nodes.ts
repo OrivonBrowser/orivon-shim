@@ -7,6 +7,7 @@
 
 import type { FileStat } from '../../../../contracts/handles.js'
 import { onBytesMoved } from '../../../fs/links.js'
+import { steadyNow } from '../../../fs/notices.js'
 import { inodeFor } from '../../../wasi/fds.js'
 import type { FileRecord } from '../../../fs/link-store.js'
 import { pickOf, isPickedPath } from '../../../worker/picked-client.js'
@@ -106,7 +107,7 @@ export class Nodes {
   readonly #gone = new Map<string, number>()
   /** The files this family made, by where they are now, while no other writer of theirs is known. */
   readonly #ours = new Set<string>()
-  /** When another writer last had its turn (`performance.now`): a file opened before may have another name since, and a second record under it. */
+  /** When another writer last had its turn (`steadyNow`): a file opened before may have another name since, and a second record under it. */
   turned = 0
   /** How many records lie inside each folder, so that only the removal of one that has some looks through them. */
   readonly #within = new Map<string, number>()
@@ -225,7 +226,7 @@ export class Nodes {
 
   isOurs (key: string): boolean { return this.#ours.has(key) }
   /** Another writer had its turn: any of them may have another name by now, or a second one. */
-  noneOurs (): void { this.#ours.clear(); this.turned = performance.now() }
+  noneOurs (): void { this.#ours.clear(); this.turned = steadyNow() }
   notOurs (key: string): void { this.#ours.delete(key) }
 
   /** The name is gone; an open file keeps its record, and its number with it. */

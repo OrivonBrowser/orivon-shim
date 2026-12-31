@@ -4,7 +4,7 @@
 import { unsigned } from '../../../wasi/memory.js'
 import { PathError } from '../../../wasi/fds.js'
 import { E } from '../errno.js'
-import { clockReadsMs, offsetMs } from '../clock.js'
+import { clockReadsMs, offsetMs, WALL_CLOCKS, wallMs } from '../clock.js'
 import { createTimer, deleteTimer, Notify, TIMERS_MOST, timersOf, type Countdown } from '../posix-timers.js'
 import { SIGNAL_MOST } from '../signals.js'
 import type { Call } from '../types.js'
@@ -46,12 +46,13 @@ async function sleep (call: Call, clock: number, flags: number, request: number,
   const absolute = (flags & TIMER_ABSTIME) !== 0
   const length = absolute ? time - clockMs(call, clock) : time
   if (length <= 0) return 0
-  const until = performance.now() + length
+  const end = performance.now() + length
+  const until = absolute && WALL_CLOCKS.has(clock) ? () => performance.now() + time - clockMs(call, clock) : end
   try {
     await call.wait([], () => undefined, { until })
   } catch (error) {
     if (!(error instanceof PathError) || error.errno !== E.INTR) throw error
-    if (remain !== 0 && !absolute) writeTime(call, remain, Math.max(0, until - performance.now()), 1e9)
+    if (remain !== 0 && !absolute) writeTime(call, remain, Math.max(0, end - performance.now()), 1e9)
     return -E.INTR
   }
   return 0
@@ -135,9 +136,10 @@ export const linuxTime: LinuxCalls = {
     if (interval === undefined || value === undefined) return -E.INVAL
     writeCountdown(call, pointer(old), timer.countdown, 1e9)
     let delay: number | undefined
-    if (value !== 0) delay = (number(flags) & TIMER_ABSTIME) !== 0 ? Math.max(0, value - clockMs(call, timer.clock)) : value
+    const absolute = (number(flags) & TIMER_ABSTIME) !== 0
+    if (value !== 0) delay = absolute ? Math.max(0, value - clockMs(call, timer.clock)) : value
     timer.overrun = 0
-    timer.countdown.set(delay, interval)
+    timer.countdown.set(delay, interval, absolute && WALL_CLOCKS.has(timer.clock) ? wallMs(call.process.clockOffsets) : undefined)
     return 0
   },
   111: (call, id) => deleteTimer(call.kernel, call.process, number(id)) ? 0 : -E.INVAL

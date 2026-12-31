@@ -36,6 +36,8 @@ export interface ThreadIdSource {
   readonly idCounter?: SharedArrayBuffer
   /** The root makes the threads this thread starts (hosted-workers.ts). */
   readonly hostsThreads?: boolean
+  /** And its children. */
+  readonly hostsChildren?: boolean
 }
 
 export interface ThreadAllocation extends ThreadIdSource {
@@ -53,6 +55,9 @@ export interface IdsMessage {
   readonly type: 'ids'
   readonly block: ThreadIdBlock
 }
+
+/** Which Worker a child of a thread or of a forked child runs in: `wasix`, that of WASIX programs alone, with or without its `window` part. */
+export interface HostedKind { readonly wasix: boolean, readonly window: boolean }
 
 /** What a realm gives a child it forks: the child's maker port, and how to end what was made for it. */
 export interface ChildThreads {
@@ -78,6 +83,8 @@ export interface ThreadHub {
   onUnregister (handler: (id: number) => void): void
   /** A thread whose root makes its threads has this: it asks for one, `link` being the thread's end of what carries it. */
   requestWorker?: (name: string, link: MessagePort) => void
+  /** The same for a child it starts, which the root ends as the page's own; a root of an older version has none. */
+  requestChild?: (name: string, link: MessagePort, kind: HostedKind) => void
   /** A realm with a maker of its own (child-threads.ts) passes a port of it to each child it starts. */
   newMaker?: () => ChildThreads
   /** Holds `stop` until the realm ends, which stops every thread it started; the returned function lets go. */
@@ -129,6 +136,7 @@ function sharedCounter (): Int32Array | undefined {
 
 class RootHub implements ThreadHub {
   requestWorker?: (name: string, link: MessagePort) => void
+  requestChild?: (name: string, link: MessagePort, kind: HostedKind) => void
   newMaker?: () => ChildThreads
   readonly #ports = new Map<number, MessagePort>()
   readonly #handlers: Array<(id: number, message: unknown) => void> = []
@@ -239,12 +247,14 @@ class LinkHub implements ThreadHub {
   readonly #blocks: Array<{ next: number, end: number }> = []
   #asked = false
   requestWorker?: (name: string, link: MessagePort) => void
+  requestChild?: (name: string, link: MessagePort, kind: HostedKind) => void
   newMaker?: () => ChildThreads
 
   constructor (control: MessagePort | undefined, source: ThreadIdSource) {
     this.#control = control
     if (control !== undefined && source.hostsThreads === true) {
       this.requestWorker = (name, link) => { control.postMessage({ type: 'thread-worker', name, link }, [link]) }
+      if (source.hostsChildren === true) this.requestChild = (name, link, kind) => { control.postMessage({ type: 'thread-worker', name, link, kind }, [link]) }
     }
     if (source.idBlock !== undefined) this.#blocks.push({ ...source.idBlock })
     if (source.idCounter !== undefined) this.#counter = new Int32Array(source.idCounter)

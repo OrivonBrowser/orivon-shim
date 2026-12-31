@@ -2,7 +2,7 @@
 // (flags 0, maxmsg 4, msgsize 8, curmsgs 12) and `struct sigevent` begins with the value (0), the signal (4) and the
 // kind (8). The open flags are the C library's (`fcntl.h`).
 
-import { fromRealtime } from '../clock.js'
+import { untilRealtime } from '../clock.js'
 import { onClosing, type Closing } from '../closing.js'
 import { E, refuse } from '../errno.js'
 import { NOTIFY_SIGNAL, NOTIFY_THREAD, PRIORITY_MOST, type PosixQueue, type Queued } from '../ipc-objects/posix-queues.js'
@@ -37,12 +37,12 @@ function writeAttributes (call: Call, at: number, file: QueueFile): void {
 }
 
 /** An absolute `CLOCK_REALTIME` deadline, refused before anything is done if it is not a time. */
-export function deadline (call: Call, at: number): number | undefined {
+export function deadline (call: Call, at: number): (() => number) | undefined {
   if (at === 0) return undefined
   const seconds = BigInt.asIntN(64, call.memory.readU64(at))
   const nanoseconds = call.memory.readU32(at + 8) | 0
   if (seconds < 0n || nanoseconds < 0 || nanoseconds >= 1_000_000_000) refuse(E.INVAL)
-  return fromRealtime(seconds * 1_000_000_000n + BigInt(nanoseconds), call.process.clockOffsets)
+  return untilRealtime(seconds * 1_000_000_000n + BigInt(nanoseconds), call.process.clockOffsets)
 }
 
 /** A message came to an empty queue nobody was receiving from: whoever asked is told, once. */

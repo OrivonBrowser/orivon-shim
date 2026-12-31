@@ -69,7 +69,9 @@ let attempted = false
 let openedAt = 0
 /** When each other context last told of a change to the store, and under '' when any told of a change to a file. */
 const heard = new Map<string, number>()
-/** When another context last told of a change, or that it watches. */
+/** Milliseconds that no setting of the computer's clock moves, the same in every realm of the app. */
+export const steadyNow = (): number => performance.timeOrigin + performance.now()
+/** When another context last told of a change, or that it watches (`steadyNow`). */
 let lastOther = -1
 /** The context that changes the store for this one, a Worker. */
 let server: string | undefined
@@ -124,6 +126,7 @@ function hear (from: string): void {
   const now = Date.now()
   for (const [each, at] of heard) if (now - at > LAPSE_MS) heard.delete(each)
   heard.set(from, now)
+  lastOther = steadyNow()
 }
 
 /** `context` makes this Worker's changes to the store. What it tells of them is this Worker's own; whoever else has it make one tells of the files it changed. */
@@ -136,12 +139,14 @@ function open (): OriginChannel<Message> | undefined {
   const opened = originChannel<Message>(NOTICES)
   opened.onmessage = ({ data: message }) => {
     if (message.t === 'fs' || message.t === 'store') hear(message.t === 'store' ? message.from : '')
-    if (message.t !== 'hello') lastOther = performance.now()
     if (message.t === 'fs') dispatch(message.path, message.kind, message.others, false, message.quiet === true)
     else if (message.t === 'store') { for (const listener of storeListeners) listener(message.change) }
     else if (message.t === 'hello') { if (local.size > 0) tellCount() }
     else if (message.count === 0) remote.delete(message.from)
-    else remote.set(message.from, { count: message.count, at: Date.now() })
+    else {
+      remote.set(message.from, { count: message.count, at: Date.now() })
+      lastOther = steadyNow()
+    }
   }
   channel = opened
   openedAt = Date.now()
@@ -230,11 +235,11 @@ export function watchersExist (): boolean {
   return local.size > 0 || remoteWatching() || (channel?.across === true && Date.now() - openedAt < ANSWER_MS)
 }
 
-/** Whether another context of the app may be changing files: one that watches them, as every program's kernel does, or that spoke of a change lately, or at `since` (`performance.now`) or later. */
-export function othersExist (since = Infinity): boolean {
+/** Whether another context of the app may be changing files: one that watches them, as every program's kernel does, or that spoke of a change lately, or at `since` (`steadyNow`) or later. */
+export function othersExist (since?: number): boolean {
   if (channel === undefined) return false
   const now = Date.now()
-  return lastOther >= since || remoteWatching() || [...heard].some(([from, at]) => from !== server && now - at < LAPSE_MS) || now - openedAt < ANSWER_MS
+  return lastOther >= (since as number) || remoteWatching() || [...heard].some(([from, at]) => from !== server && now - at < LAPSE_MS) || now - openedAt < ANSWER_MS
 }
 
 function tell (path: string, kind: WatchKind, others?: readonly string[]): void {

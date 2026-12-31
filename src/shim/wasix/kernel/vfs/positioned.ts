@@ -90,6 +90,9 @@ export abstract class Positioned implements OpenFile {
     return slot
   }
 
+  /** Whether the threads of another program than that of `reads` have its place, as where a child inherited it: it has one place alone. */
+  placedElsewhere (reads: SharedReads): boolean { return this.#shared !== undefined && this.#shared.reads !== reads }
+
   /** Whether threads may read it from a copy (thread-copies.ts). */
   get mayBeCopied (): boolean { return false }
 

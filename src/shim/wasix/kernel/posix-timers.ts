@@ -1,6 +1,7 @@
 // `setitimer`, `alarm` and the POSIX timers, held by the kernel so that they run while a program computes, and live
 // through `exec` as far as Linux keeps them. A timer's signal reaches a thread that only computes at its next call.
 
+import { WALL_LOOK_MS } from './clock.js'
 import { deliver, SIGALRM } from './signals.js'
 import { processSignals, SI_TIMER, threadSignals } from './signal-state.js'
 import type { KernelProcess } from './process.js'
@@ -21,18 +22,21 @@ export const Notify = { SIGNAL: 0, NONE: 1, THREAD: 2, THREAD_ID: 4 } as const
 /** Milliseconds, on the steady clock a program's monotonic one is read from: what a delay is counted on. */
 export const nowMs = (): number => performance.timeOrigin + performance.now()
 
-/** One delay that may repeat: armed while `due` is set. With `used` it counts processor time, not time gone by. */
+/** One delay that may repeat: armed while `due` is set. With `used` it counts processor time, not time gone by; set to a time of day, it goes by the wall clock. */
 export class Countdown {
   due: number | undefined
   interval = 0
   #timer: ReturnType<typeof setTimeout> | undefined
+  /** The wall clock, where it was set to a time of it. */
+  #wall: (() => number) | undefined
 
   constructor (readonly expired: (times: number) => void, readonly used?: () => number) {}
 
-  #now (): number { return this.used === undefined ? nowMs() : this.used() }
+  #now (): number { return (this.#wall ?? this.used ?? nowMs)() }
 
-  set (delayMs: number | undefined, intervalMs: number): void {
+  set (delayMs: number | undefined, intervalMs: number, wall?: () => number): void {
     clearTimeout(this.#timer)
+    this.#wall = wall
     this.interval = delayMs === undefined ? 0 : intervalMs
     this.due = delayMs === undefined ? undefined : this.#now() + delayMs
     if (this.due !== undefined) this.#arm()
@@ -57,7 +61,7 @@ export class Countdown {
         this.due = undefined
       }
       this.expired(times)
-    }, Math.min(Math.max(this.used === undefined ? 0 : CPU_LOOK_MS, Math.ceil(left)), LONGEST_TIMER_MS))
+    }, Math.min(Math.max(this.used === undefined ? 0 : CPU_LOOK_MS, Math.ceil(left)), this.#wall === undefined ? LONGEST_TIMER_MS : WALL_LOOK_MS))
   }
 }
 

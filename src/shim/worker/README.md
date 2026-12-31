@@ -296,6 +296,13 @@ child starts gets a port from the same maker (a `thread-maker` message), ended w
 made itself asks over its control port as before, and the root ends what it asked for when it unregisters the
 thread. A host of an older shim version gives its children no maker port, and such a child makes its own threads.
 
+**A program or a fork that a forked child or a thread starts has its Worker from there too.** A Worker that is ended
+while one it made still loads may stay in Chromium for good, with it and its program's memory, and a child may be
+killed at any moment. So none makes a Worker for a child of its own: whoever ends it does so at once, and the root asks
+each program to leave and ends it once its Workers are gone (`end-later.ts`). Such a child of an older host makes its
+own and is given two seconds to leave them (`makes-workers.ts`). So does a child of a thread of a page that waits
+(above): the page's loop would answer it only once the wait is over, which may be for that very child.
+
 **A thread's run-time `require` answers `worker_threads`, `child_process` and `wasi` as well**
 (`runtime.ts`'s `loadThreadBuiltins`, run by `runtime-thread.ts` before the thread's code): the shared registry
 of `../polyfills/cjs-builtins.ts` leaves them out, and a string run with `eval: true` has no bundle to carry

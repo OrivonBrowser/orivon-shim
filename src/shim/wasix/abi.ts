@@ -101,7 +101,7 @@ export type CallName = keyof typeof SIGNATURES
 export type PrivateCallName = keyof typeof PRIVATE_SIGNATURES
 export type AnyCallName = CallName | PrivateCallName
 /** What a program imports from `orivon_32v1` that a guest answers itself, so it has no number on the channel. */
-export type GuestOnlyName = 'dl_modules' | 'dl_address' | 'dl_next' | 'dl_close' | 'preempt' | 'context_own_stack' | 'code_slots' | 'code_fill' | 'code_install' | 'code_keep'
+export type GuestOnlyName = 'dl_modules' | 'dl_address' | 'dl_next' | 'dl_close' | 'preempt' | 'context_own_stack' | 'context_rest' | 'code_slots' | 'code_fill' | 'code_install' | 'code_keep'
 
 export const CALL_NAMES: readonly AnyCallName[] = [...Object.keys(SIGNATURES), ...Object.keys(PRIVATE_SIGNATURES)] as AnyCallName[]
 const NUMBERS: ReadonlyMap<string, number> = new Map(CALL_NAMES.map((name, index) => [name, index]))

@@ -98,3 +98,22 @@ describe('a shipped file that a program takes for a folder', () => {
     expect((await vfs.fs.stat('lib/x.js')).isFile).toBe(true)
   })
 })
+
+describe('a sign that somebody else was at work, who tells nobody', () => {
+  it('makes old what was said since of a folder the site ships from an older listing of it', async () => {
+    const vfs = await start({ 'lib/x.js': 'shipped' })
+    await mkdir(at('lib'))
+    await writeFile(at('lib/own.js'), '')
+    const isThere = async (path: string): Promise<boolean> => await vfs.stat('/', path, true, noCall).then(() => true, () => false)
+    // The folder is listed for this one.
+    expect(await isThere('lib/none.js')).toBe(false)
+    await writeFile(at('lib/late.js'), 'made')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await writeFile(at('d/mark'), '')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    // Nothing has told it yet.
+    await isThere('lib/late.js')
+    expect(await isThere('d/mark')).toBe(true)
+    expect(await isThere('lib/late.js')).toBe(true)
+  })
+})

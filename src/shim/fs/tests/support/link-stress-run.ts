@@ -25,6 +25,8 @@ const TABS = [
 interface Slot { readonly slots: number[], whole: number }
 interface Running { readonly number: number, readonly id: string, readonly over: Promise<void> }
 
+/** The mean time between two kills, in milliseconds. */
+const KILL_EVERY = Number(process.env['STRESS_KILL_MS'] ?? 750)
 const pause = async (ms: number): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, ms)) }
 
 /**
@@ -107,13 +109,19 @@ export async function runStress (ms: number, realm: () => Promise<LinkFs>, cold?
   }
 
   /** A thread that is gone gives back neither the section nor the lock file. */
-  const sweep = async (): Promise<void> => {
+  const unlock = async (): Promise<void> => {
+    const holder = await fs.readFile('lock', 'utf8').catch(() => undefined)
+    // What a killed thread had asked for may still be made: its own removal of the lock, after this one read it.
+    if (holder !== undefined && gone.has(String(holder))) await fs.unlink('lock').catch((error: unknown) => { if ((error as { code?: string }).code !== 'ENOENT') throw error })
+  }
+  let unlocking: Promise<void> | undefined
+  // The lock file is waited for by one at a time, beside the kills: it takes seconds where the store is busy.
+  const sweep = (): void => {
     for (const { number, id } of dead) {
       Atomics.compareExchange(inside, 0, number, 0)
       gone.add(id)
     }
-    const holder = await fs.readFile('lock', 'utf8').catch(() => undefined)
-    if (holder !== undefined && gone.has(String(holder))) await fs.unlink('lock')
+    unlocking ??= unlock().catch((error: unknown) => { wrong.push(`the lock file: ${String(error)}`) }).finally(() => { unlocking = undefined })
   }
   const dead: Running[] = []
 
@@ -121,7 +129,7 @@ export async function runStress (ms: number, realm: () => Promise<LinkFs>, cold?
   if (cold !== 0) startTab(1)
   let killed = 0
   while (cold === undefined && Date.now() < until - 4000) {
-    await pause(300 + Math.random() * 900)
+    await pause(KILL_EVERY * (0.4 + Math.random() * 1.2))
     const index = Math.random() < 0.5 ? 0 : 1
     const { threads } = TABS[index] as (typeof TABS)[number]
     const first = FIRST_SLOT[index] as number
@@ -129,7 +137,7 @@ export async function runStress (ms: number, realm: () => Promise<LinkFs>, cold?
       await tabs[index]?.terminate()
       for (const slot of [first, first + 1, first + 2]) { const thread = running.get(slot); if (thread !== undefined) dead.push(thread) }
       await pause(50)
-      await sweep()
+      sweep()
       startTab(index)
     } else {
       const at = Math.floor(Math.random() * threads.length)
@@ -142,18 +150,20 @@ export async function runStress (ms: number, realm: () => Promise<LinkFs>, cold?
       })
       dead.push(thread)
       await pause(50)
-      await sweep()
+      sweep()
       startThread(index, first + 1 + at, threads[at] as { blocking: boolean, told: boolean })
     }
     killed += 1
-    await sweep()
+    sweep()
   }
   await Promise.all([...running.values()].map(async ({ over, id }) => {
     await Promise.race([over, pause(until - Date.now() + 40_000).then(() => { wrong.push(`${id} never came to its end`) })])
   }))
   await pause(100)
   await Promise.all(tabs.map(async (tab) => { await tab.terminate() }))
-  await sweep()
+  await unlocking
+  sweep()
+  await unlocking
 
   // What a realm that starts now finds.
   const after = (await realm()).promises

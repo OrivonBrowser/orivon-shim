@@ -56,12 +56,15 @@ export const KILLED_WORKER_MS = 60_000
 /** How long a forked child that made Workers of its own has to hear that it is killed (`childLeaves`). */
 export const KILLED_CHILD_MS = 2000
 
+/** Its Worker is another realm's, which waits for what is here waited for (hosted-workers.ts). */
+const endedByRoot = (worker: object): boolean => (worker as { readonly rootEnds?: true }).rootEnds === true
+
 /**
  * Has a program's Worker leave whatever its start has come to: it is killed if it runs, and never runs if it does not. The Worker is
  * ended at its own word, a moment later, as after any program: ended from outside while those it made still load, it may stay for good.
  */
 export function leaves (worker: Pick<Worker, 'terminate'> & { postMessage: (message: { readonly type: 'leave' }) => void }): void {
-  worker.postMessage({ type: 'leave' })
+  if (!endedByRoot(worker)) worker.postMessage({ type: 'leave' })
   endLater(worker, KILLED_WORKER_MS)
 }
 
@@ -70,6 +73,8 @@ export function leaves (worker: Pick<Worker, 'terminate'> & { postMessage: (mess
  * stops as it hears, which it says (`leaving`): from then on it waits for those programs, some still starting. One that computes and hears nothing is ended.
  */
 export function childLeaves (worker: Parameters<typeof leaves>[0] & EventTarget): void {
+  // Another realm ends it, which is all this one can ask, and nothing is heard of it here.
+  if (endedByRoot(worker)) { worker.terminate(); return }
   let heard = false
   worker.addEventListener('message', (event) => { if ((event as MessageEvent<{ readonly type?: unknown } | undefined>).data?.type === 'leaving') heard = true })
   leaves(worker)
@@ -100,6 +105,7 @@ const GOING_MS = 500
 
 /** Ends a program's Worker that should be over by then, where it is not. Ended before its threads' are gone it may leave them for good. */
 export function endLater (worker: { terminate: () => void } | undefined, most: number = ENDED_WORKER_MS): void {
+  if (worker !== undefined && endedByRoot(worker)) { worker.terminate(); return }
   const over = new Promise<void>((resolve) => {
     (worker as Partial<Worker> | undefined)?.addEventListener?.('message', ({ data }: MessageEvent<{ readonly type?: unknown } | undefined>) => { if (data?.type === 'over') resolve() })
     laterStill(() => { worker?.terminate(); resolve() }, most)

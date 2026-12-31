@@ -1,9 +1,11 @@
 // A program that meets the files of a hard link while another kernel of the site is making or ending one: it reads the
 // whole file, never an empty one or none, and what it writes goes where both names lead.
 
-import { readFile } from 'node:fs/promises'
+import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { LINK_DIR } from '../../fs/link-store.js'
 import { STORE_CHANGE } from '../../worker/sync-channel.js'
 import type { Call } from '../kernel/types.js'
 import type { Vfs } from '../kernel/vfs/vfs.js'
@@ -126,5 +128,29 @@ describe('a link another kernel is ending', () => {
     expect(await during(stop, async () => await read(a, 'd/other'))).toBe('second file')
     await unlinking
     expect(await readFile(join(here.disk.root, 'd/other'), 'utf8')).toBe('second file')
+  })
+})
+
+describe('a file with two names that somebody writes who tells nobody', () => {
+  it.each(['opened', 'looked at by its name'])('is a sign that they were at work, once it is %s', async (how) => {
+    here = await site()
+    const vfs = await here.family()
+    const { root } = here.disk
+    await link(vfs, 'd/t1', 'd/other')
+    const meets = async (): Promise<bigint> => {
+      if (how !== 'opened') return (await vfs.stat('/', 'd/t1', true, undefined)).size
+      const file = await open(vfs, 'd/t1')
+      try { return (await file.stat(noCall)).size } finally { await file.release() }
+    }
+    const isThere = async (): Promise<boolean> => await vfs.stat('/', 'd/made', true, undefined).then(() => true, () => false)
+    expect(await meets()).toBe(10n)
+    expect(await isThere()).toBe(false)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    // The bytes of both names are in a file of the store of links.
+    const bytes = (await readdir(join(root, LINK_DIR), { recursive: true })).map((name) => join(root, LINK_DIR, name)).find((path) => statSync(path).isFile() && readFileSync(path, 'utf8') === 'first file') as string
+    writeFileSync(join(root, 'd/made'), 'made first')
+    writeFileSync(bytes, 'and then this was written')
+    expect(await meets()).toBe(25n)
+    expect(await isThere()).toBe(true)
   })
 })

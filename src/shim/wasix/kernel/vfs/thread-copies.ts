@@ -269,7 +269,7 @@ export class ThreadCopies {
   /** The page has little room left for its programs (../holdings.ts): what is copied already stays, and no more is. */
   full = false
 
-  constructor (readonly nodes: Nodes, readonly events: FileEvents, fresh: Freshness) {
+  constructor (readonly nodes: Nodes, readonly events: FileEvents, readonly fresh: Freshness) {
     fresh.onTurn = () => { this.#turn() }
     const stopTold = onTold(() => { this.#doubt() })
     const stopArrivals = onArrival(() => {
@@ -283,7 +283,7 @@ export class ThreadCopies {
   #turn (): void {
     this.#turns++
     // A file that another gave a second name has two records here until this kernel hears of it, and what goes by one is not told of the other.
-    if (othersExist()) this.nodes.noneOurs()
+    if (othersExist()) { this.nodes.noneOurs(); this.fresh.turned = this.nodes.turned }
     for (const copy of [...this.#all]) {
       const { node } = copy
       this.#ended.set(node, Math.min(MOST_DOUBLED, (this.#ended.get(node) ?? 0) + 1))
@@ -356,14 +356,14 @@ export class ThreadCopies {
       else file.asked = Number.NEGATIVE_INFINITY
       return
     }
-    if (reads?.copies === undefined || this.full || node.copy !== undefined || this.events.readsWatched || !file.mayBeCopied || ++file.asked < READS_FIRST << (this.#ended.get(node) ?? 0)) return
+    if (reads?.copies === undefined || this.full || node.copy !== undefined || this.events.readsWatched || !file.mayBeCopied || file.placedElsewhere(reads) || ++file.asked < READS_FIRST << (this.#ended.get(node) ?? 0)) return
     if (this.#theirs.has(node.key ?? '') || (this.#givenUp.get(node) ?? 0) >= MOST_GIVEN_UP || this.#begun.has(node)) return
     this.#begun.add(node)
     try {
       const copy = await this.#make(fds, reads, node, file)
       if (copy === undefined) return
       fds.shareAll(node)
-      // Nobody can read it, as where a program inherited the file from one that has its place: made once more at each read, it would cost the whole file.
+      // Nobody can read it, as where its descriptor was closed meanwhile: made once more at each read, it would cost the whole file.
       if (copy.users.size === 0) { copy.giveUp(); file.asked = Number.NEGATIVE_INFINITY }
     } catch {
       // The read itself was answered; the next asks the kernel as before.
@@ -387,7 +387,7 @@ export class ThreadCopies {
     const old = isOld(stat)
     if (!old && (node.wroteAt === undefined || Math.abs(node.wroteAt - stat.mtimeMs) > SAME_MS)) return undefined
     // One that another writer moved is changed by its new name too, through a record that tells this one nothing.
-    if ((!this.nodes.isOurs(node.key ?? '') || file.opened < this.nodes.turned) && (othersExist(file.opened) || (age < LEFT_ALONE_MS && node.key !== undefined))) return undefined
+    if ((!this.nodes.isOurs(node.key as string) || file.opened < this.nodes.turned) && (othersExist(file.opened) || (age < LEFT_ALONE_MS && node.key))) return undefined
     const data = await file.fromStore(stat.size)
     const after = await file.current()
     // Written meanwhile, by this family or another.

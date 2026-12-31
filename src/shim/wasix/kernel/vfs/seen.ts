@@ -40,13 +40,15 @@ export function othersWere (): void { heardOutside(); shippedOver() }
 onArrival(othersWere)
 /** What was seen before this moment is old, by the clock of `performance`. */
 let oldest = -Infinity
+/** The same for what was answered from another memory, which may have known it from before: when that somebody else was at work was noticed. */
+let noticed = 0
 /**
  * Somebody else changed something at `changedAt`, by the clock that files are dated with: what they changed before it is known to whoever looked since, and what
  * was seen earlier is old.
  */
 function othersWereAt (changedAt: number): void {
-  const now = performance.now()
-  oldest = Math.max(oldest, Math.min(now, now - (Date.now() - changedAt) + TICK_MS))
+  noticed = performance.now()
+  oldest = Math.max(oldest, Math.min(noticed, noticed - (Date.now() - changedAt) + TICK_MS))
   told++
   namesTurn.over()
   shippedOver()
@@ -102,6 +104,9 @@ export class Seen {
   /** How many names went in it since it was empty. */
   #indexed = 0
 
+  /** Set where what it is told may come from another of these, and not from the store. */
+  declare above?: unknown
+
   bytes (key: string): Uint8Array | undefined {
     const held = this.#read.get(fold(key))
     return this.#holds(held, key) ? held!.data.slice() : undefined
@@ -111,7 +116,7 @@ export class Seen {
     this.#read.set(this.#slot(key), { ...this.#looked(key), data: data.slice() })
   }
   #holds (entry: Looked | undefined, key: string, life = LIFE_MS): boolean {
-    return entry !== undefined && entry.key === key && entry.heard === outside && entry.at >= oldest && performance.now() - entry.at < life
+    return entry !== undefined && entry.key === key && entry.heard === outside && entry.at >= (this.above ? noticed : oldest) && performance.now() - entry.at < life
   }
 
   #looked (key: string): Looked {

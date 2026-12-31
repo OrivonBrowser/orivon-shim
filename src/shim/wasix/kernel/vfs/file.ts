@@ -94,7 +94,7 @@ export class RegularFile extends Positioned {
   /** When the last write came, where it was a small one: the next may wait for others. */
   #small = -Infinity
 
-  /** `opened`: when the open began (`performance.now`); what another writer did to the file's name since is not known. 0 where nobody said. */
+  /** `opened`: when the open began (`steadyNow`); what another writer did to the file's name since is not known. 0 where nobody said. */
   constructor (handle: OpenHandle, node: Node, flags: number, rightsBase: bigint, fresh: Freshness, seen?: Seen, late?: LateWrites, first?: First, readonly opened = 0) {
     super(flags, rightsBase)
     this.#handle = handle
@@ -109,7 +109,7 @@ export class RegularFile extends Positioned {
   again (flags: number, rightsBase: bigint): RegularFile {
     const handle = this.#handle as OpenHandle & Partial<Pick<PooledHandle, 'share'>>
     handle.share?.()
-    return new RegularFile(handle, this.node, flags, rightsBase, this.#fresh, undefined, this.#late)
+    return new RegularFile(handle, this.node, flags, rightsBase, this.#fresh, undefined, this.#late, undefined, this.opened)
   }
 
   /** Whether what threads read by themselves would be what the kernel answers: nobody asked for the store's own copy or maps the file, and no database's lock is asked of each read. */
@@ -132,6 +132,11 @@ export class RegularFile extends Positioned {
   async #meetsCopy (): Promise<void> {
     const { copy } = this.node
     if (copy?.isOf(this) === false && !await copy.takesIn(this).catch(() => false)) copy.giveUp()
+  }
+
+  #followed (): void {
+    followed(this.node)
+    this.#fresh.changed(this.opened)
   }
 
   /** Once what was written and waits is in the store, or was refused. */
@@ -164,7 +169,7 @@ export class RegularFile extends Positioned {
         return data.subarray(0, max)
       }
     }
-    const undisturbed = this.#last === undefined || this.#fresh.unbroken(this.#last, this.node.changes)
+    const undisturbed = this.#last === undefined || this.#fresh.unbroken(this.#last, this.node.changes, this.opened)
     // A read that starts inside what was just read goes on too, as a program that skips from line to line does.
     const near = this.#ahead !== undefined && offset >= this.#ahead.start && offset <= this.#ahead.start + this.#ahead.data.length
     const length = (offset === this.#next || near) && undisturbed && max < READ_AHEAD ? READ_AHEAD : max
@@ -185,7 +190,7 @@ export class RegularFile extends Positioned {
   #heldFrom (offset: number, max: number): Uint8Array | undefined {
     const ahead = this.#ahead
     // A file opened to read through to the store's own copy is asked each time.
-    if (ahead === undefined || (this.flags & SYNC_FDFLAGS) !== 0 || !this.#fresh.holds(ahead.stamp, this.node.changes)) return undefined
+    if (ahead === undefined || (this.flags & SYNC_FDFLAGS) !== 0 || !this.#fresh.holds(ahead.stamp, this.node.changes, this.opened)) return undefined
     const skip = offset - ahead.start
     const left = ahead.data.length - skip
     if (skip < 0 || left < 0 || (left < max && !ahead.ended)) return undefined
@@ -228,11 +233,11 @@ export class RegularFile extends Positioned {
         node.copy?.giveUp()
         console.error('orivon WASIX host: bytes a program wrote to a file could not be stored', error)
       } finally {
-        followed(node)
+        this.#followed()
         node.writes.end()
       }
     }, () => { node.writes.begin() })) return false
-    followed(node)
+    this.#followed()
     node.copy?.wrote(offset, data)
     return true
   }
@@ -296,10 +301,10 @@ export class RegularFile extends Positioned {
   async #send (offset: number, data: Uint8Array): Promise<number>
   async #send (offset: number, data: Uint8Array, append: boolean): Promise<number | undefined>
   async #send (offset: number, data: Uint8Array, append = false): Promise<number | undefined> {
-    followed(this.node)
+    this.#followed()
     const written = await this.#sendAll(offset, data, append)
     // Again, for a read that was on its way while this wrote.
-    followed(this.node)
+    this.#followed()
     return written
   }
 
@@ -368,7 +373,7 @@ export class RegularFile extends Positioned {
     if (this.#late?.pending === true) await this.#late.flush()
     const seen = this.#seen
     const { changes } = this.node
-    if (seen !== undefined && this.#fresh.holds(seen.stamp, changes)) return seen.stat
+    if (seen !== undefined && this.#fresh.holds(seen.stamp, changes, this.opened)) return seen.stat
     const left = this.#fresh.stamp(this.node.changes)
     const stat = await this.current()
     this.#seen = { stat, stamp: this.#fresh.arrived(left) }
@@ -397,14 +402,14 @@ export class RegularFile extends Positioned {
     if (this.node.copy !== undefined) await this.#meetsCopy()
     await this.calling(inOrder(this.node, async () => {
       const { node } = this
-      followed(node)
+      this.#followed()
       try {
         await ask(async () => { await this.#handle.truncate(length) })
       } catch (error) {
         node.copy?.giveUp()
         throw error
       }
-      followed(node)
+      this.#followed()
       node.copy?.resized(length)
       toldResized(this.node, length)
     }))

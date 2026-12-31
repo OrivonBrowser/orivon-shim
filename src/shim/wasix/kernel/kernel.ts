@@ -60,7 +60,8 @@ import { jobForExec } from './jobs/state.js'
 import { attributesForExec } from './jobs/attributes.js'
 import { Order } from './site-output.js'
 import { InputStream, OutputStream } from './stream.js'
-import { bootTime } from './vfs/made/machine.js'
+import { bootTime, machineOf } from './vfs/made/machine.js'
+import { zoneFile } from './vfs/made/zoneinfo.js'
 import { sparesFor, WorkerPool } from './workers.js'
 import { NEVER, type Call, type CallFunction, type ExitStatus, type Kernel, type KernelOptions, type NewProcess, type OpenFile, type Process, type Program, type Thread } from './types.js'
 import { ipcEnded, ipcForked } from './ipc-objects/state.js'
@@ -206,6 +207,8 @@ class FamilyKernel implements RunningKernel {
       void fds.set(IPC_FD, file)
       this.#ipc = page
     }
+    // A program's first `localtime` reads it, and the engine takes some 30 ms for its first question of zones: asked while the program's own Worker starts.
+    setTimeout(() => { if (!this.#over) zoneFile(machineOf(this).timeZone) }, 0)
     return process
   }
 

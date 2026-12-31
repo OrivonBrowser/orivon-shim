@@ -1,7 +1,7 @@
 // `timerfd_create`, `timerfd_settime` and `timerfd_gettime` (85 to 87). `struct itimerspec` is two `struct timespec` of
 // 16 bytes (seconds at 0, nanoseconds at 8): the interval, then the value.
 
-import { fromMonotonic, fromRealtime } from '../clock.js'
+import { fromMonotonic, wallMs } from '../clock.js'
 import { E, refuse } from '../errno.js'
 import { TimerFile } from '../events/timer-file.js'
 import type { Call } from '../types.js'
@@ -33,10 +33,10 @@ function writeTime (call: Call, at: number, milliseconds: number): void {
 
 /** What is left of the timer, and its interval, as `timerfd_gettime` answers it. */
 function writeSetting (call: Call, at: number, timer: TimerFile): void {
-  const { next, interval } = timer.setting()
+  const { left, interval } = timer.setting()
   writeTime(call, at, interval)
   // A timer that is due and not yet counted still reads as armed.
-  writeTime(call, at + SPEC, next === undefined ? 0 : Math.max(next - performance.now(), 1e-6))
+  writeTime(call, at + SPEC, left === undefined ? 0 : Math.max(left, 1e-6))
 }
 
 function timerAt (call: Call, fd: number): TimerFile {
@@ -67,12 +67,11 @@ export const linuxTimerfd: LinuxCalls = {
       call.memory.bytes(old, 2 * SPEC)
       writeSetting(call, old, timer)
     }
-    let next: number | undefined
-    if (value !== 0n) {
-      if ((flags & ABSTIME) === 0) next = performance.now() + Number(value) / 1e6
-      else next = timer.clock === CLOCK_REALTIME ? fromRealtime(value, call.process.clockOffsets) : fromMonotonic(value, call.process.clockOffsets)
-    }
-    timer.set(next, Number(interval) / 1e6)
+    const every = Number(interval) / 1e6
+    if (value === 0n) timer.set(undefined, every)
+    else if ((flags & ABSTIME) === 0) timer.set(performance.now() + Number(value) / 1e6, every)
+    else if (timer.clock === CLOCK_REALTIME) timer.set(Number(value) / 1e6, every, wallMs(call.process.clockOffsets))
+    else timer.set(fromMonotonic(value, call.process.clockOffsets), every)
     return 0
   },
   87: (call, fd, ptr) => {

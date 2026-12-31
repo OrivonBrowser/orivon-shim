@@ -2,6 +2,7 @@
 // with INTR, and the end of the process ends it for good.
 
 import { Flag } from '../channel.js'
+import { WALL_LOOK_MS } from './clock.js'
 import type { WaitOptions, Waitable } from './types.js'
 import { E, fail } from './errno.js'
 
@@ -78,10 +79,11 @@ export async function waitFor<T> (thread: Waiter, sources: Iterable<Waitable>, c
         checking = false
       }
     }
-    const arm = (until: number): void => {
-      const left = until - performance.now()
+    const arm = (until: number | (() => number)): void => {
+      const moves = typeof until === 'function'
+      const left = (moves ? until() : until) - performance.now()
       if (left <= 0) { finish(() => resolve(undefined)); return }
-      timer = setTimeout(() => arm(until), Math.min(Math.ceil(left), LONGEST_TIMER))
+      if (left !== Infinity) timer = setTimeout(() => arm(until), Math.min(Math.ceil(left), moves ? WALL_LOOK_MS : LONGEST_TIMER))
     }
 
     thread.waits.add(abort)
@@ -93,6 +95,6 @@ export async function waitFor<T> (thread: Waiter, sources: Iterable<Waitable>, c
     if (over) return
     // A signal that came before the wait began ends it now, as one that comes during it does.
     if (thread.channel.hasFlag(Flag.SIGNAL)) { abort(fail(E.INTR)); return }
-    if (options.until !== undefined && Number.isFinite(options.until)) arm(options.until)
+    if (options.until !== undefined) arm(options.until)
   })
 }
