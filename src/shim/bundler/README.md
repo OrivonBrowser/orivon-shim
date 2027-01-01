@@ -379,6 +379,11 @@ page boots, never the build's. The bundle asks once, as it starts, and a bundle 
 ask. It is esbuild's `inject`: the plugin adds one entry to the build's `inject` list, so a `define` of
 `process.env.NODE_ENV` still wins, and `globalThis.process` written out in full is the page's own.
 
+For the role `main`, the free name `console` is injected the same way. An import's binding cannot be assigned, so a file
+that assigns the name has those assignments, and nothing else, rewritten to a property that writes it
+([`main-console.ts`](main-console.ts)): what every file of main reads is what was assigned, and the text of a function
+holds `console` as it was written, which is what runs when main sends it elsewhere.
+
 **`dirname`: what `__dirname` and `__filename` answer.** Under `platform: 'node'` esbuild leaves both as free
 names, which a page does not have. With the option, each module that reads one starts with a declaration of it, placed
 after a hashbang and a `'use strict'` so the directive stays one, and on the line the module's code starts on so no

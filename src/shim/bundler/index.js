@@ -1056,6 +1056,50 @@ async function scan2(build, shimNames, isShimPlugin, replaced, apart) {
   return { context: needed, waits };
 }
 
+// main-console.ts
+var CONSOLE_SETTER = "__orivonConsole";
+var MAY_ASSIGN = /(?<![.\w$])console\s*(?:\*\*|<<|>>>?|&&|\|\||\?\?|[-+*/%&|^])?=(?![=>])/;
+var REFUSED = `Cannot assign to "console" because it's an import`;
+async function assignments(build, source, loader) {
+  const probe = "orivon-console-probe";
+  try {
+    await build.esbuild.build({
+      stdin: { contents: source, loader, sourcefile: "file" },
+      bundle: true,
+      write: false,
+      logLevel: "silent",
+      logLimit: 0,
+      inject: [probe],
+      plugins: [{
+        name: probe,
+        setup: (one) => {
+          one.onResolve({ filter: /.*/ }, (args) => args.path === probe ? { path: probe, namespace: probe } : { external: true });
+          one.onLoad({ filter: /.*/, namespace: probe }, () => ({ contents: "export const console = 0\n" }));
+        }
+      }]
+    });
+    return [];
+  } catch (error) {
+    const { errors = [] } = error;
+    return errors.flatMap(({ text, location }) => text.startsWith(REFUSED) && location !== null ? [location] : []);
+  }
+}
+function mainConsoleStep(build, skip2) {
+  return {
+    wants: (source, file) => MAY_ASSIGN.test(source) && !skip2(file),
+    apply: async (source, _file, loader) => {
+      const found = await assignments(build, source, loader);
+      if (found.length === 0) return void 0;
+      const lines = source.split("\n").map((line) => Buffer.from(line));
+      for (const { line, column: column2 } of found.sort((a, b) => b.line - a.line || b.column - a.column)) {
+        const text = lines[line - 1];
+        lines[line - 1] = Buffer.concat([text.subarray(0, column2), Buffer.from(`${CONSOLE_SETTER}.`), text.subarray(column2)]);
+      }
+      return lines.map(String).join("\n");
+    }
+  };
+}
+
 // plugin-options.ts
 import { readFileSync as readFileSync4 } from "node:fs";
 import { basename, dirname as dirname6, resolve as resolve4 } from "node:path";
@@ -1712,6 +1756,7 @@ function registerOptions(build, options, shimTree, packageSources, virtualRoot2)
   const placeOf = placeIn(build, options.dirname, options.appRoot, virtualRoot2);
   if (options.role !== "preload") steps.push(identityStep(build, placeOf, packageSources));
   steps.push(runtimeImportStep(build, shimTree));
+  if (options.modules === "shared" && options.role === "main") steps.push(mainConsoleStep(build, shimTree));
   return {
     steps,
     placeOf,
@@ -1735,13 +1780,16 @@ function namesSource(specifier, read3, none) {
     ""
   ].join("\n");
 }
+var MAIN_CONSOLE = `export let console = /* @__PURE__ */ ${RUNTIME_GLOBAL}.runtime.console("main")
+export const ${CONSOLE_SETTER} = /* @__PURE__ */ { get console () { return console }, set console (value) { console = value } }
+`;
 function registerShared(build, role) {
   const inject = build.initialOptions.inject ?? [];
   if (!inject.includes(FREE_PROCESS)) build.initialOptions.inject = [...inject, FREE_PROCESS];
   build.onResolve({ filter: new RegExp(`(?:^|[\\\\/])${FREE_PROCESS}$`) }, () => ({ path: "process", namespace: FREE_NAMESPACE, sideEffects: false }));
   build.onLoad({ filter: /.*/, namespace: FREE_NAMESPACE }, () => ({
-    contents: ["process", ...role === "main" ? ["console"] : []].map((name) => `export const ${name} = /* @__PURE__ */ ${RUNTIME_GLOBAL}.runtime.${name}(${JSON.stringify(role)})
-`).join(""),
+    contents: `export const process = /* @__PURE__ */ ${RUNTIME_GLOBAL}.runtime.process(${JSON.stringify(role)})
+` + (role === "main" ? MAIN_CONSOLE : ""),
     loader: "js"
   }));
   build.onLoad({ filter: /.*/, namespace: SHARED_NAMESPACE }, (args) => ({ contents: stubSource(args.path, role), loader: "js" }));
@@ -1948,7 +1996,7 @@ function namesOf(pattern) {
 }
 function collect(program) {
   const bindings = [];
-  const assignments = [];
+  const assignments2 = [];
   const stack = [{ node: program, block: program, body: program }];
   for (let next = stack.pop(); next !== void 0; next = stack.pop()) {
     const { node } = next;
@@ -1961,9 +2009,9 @@ function collect(program) {
     } else if (node.type === "FunctionDeclaration" || node.type === "ClassDeclaration") bind(node.id, block);
     else if (node.type === "ImportDeclaration") for (const one of node.specifiers) bind(one.local, program);
     else if (node.type === "AssignmentExpression") {
-      for (const name of namesOf(node.left)) assignments.push({ name, at: node.start, ...node.operator === "=" && node.left.type === "Identifier" ? { value: node.right } : {} });
-    } else if (node.type === "UpdateExpression") for (const name of namesOf(node.argument)) assignments.push({ name, at: node.start });
-    else if (node.type === "ForInStatement" || node.type === "ForOfStatement") for (const name of namesOf(node.left)) assignments.push({ name, at: node.start });
+      for (const name of namesOf(node.left)) assignments2.push({ name, at: node.start, ...node.operator === "=" && node.left.type === "Identifier" ? { value: node.right } : {} });
+    } else if (node.type === "UpdateExpression") for (const name of namesOf(node.argument)) assignments2.push({ name, at: node.start });
+    else if (node.type === "ForInStatement" || node.type === "ForOfStatement") for (const name of namesOf(node.left)) assignments2.push({ name, at: node.start });
     if (FUNCTIONS2.test(node.type)) {
       block = body = node;
       for (const param of node.params) bind(param, node);
@@ -1981,9 +2029,9 @@ function collect(program) {
       }
     }
   }
-  return { bindings, assignments };
+  return { bindings, assignments: assignments2 };
 }
-function fromTree({ bindings, assignments }, source, name, at) {
+function fromTree({ bindings, assignments: assignments2 }, source, name, at) {
   const around = (binding, place) => binding.scope.start <= place && binding.scope.end >= place;
   const seen = (place) => {
     const all = bindings.filter((one2) => one2.name === name && around(one2, place));
@@ -1992,7 +2040,7 @@ function fromTree({ bindings, assignments }, source, name, at) {
   };
   const found = seen(at);
   if (found.length === 0) return { others: [] };
-  const given = assignments.filter((one2) => one2.name === name && seen(one2.at)[0] === found[0]);
+  const given = assignments2.filter((one2) => one2.name === name && seen(one2.at)[0] === found[0]);
   const values = [...found.map((one2) => one2.init), ...given.map((one2) => one2.value)].flatMap((node) => node === void 0 ? [] : [source.slice(node.start, node.end)]);
   const one = found.length === 1 && found[0].init !== void 0 && (found[0].fixed || given.length === 0);
   return one ? { value: values[0], others: [] } : { others: values };

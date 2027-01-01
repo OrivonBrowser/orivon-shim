@@ -226,6 +226,29 @@ describe('role', () => {
     expect((await bundle(root, 'main.js', { modules: 'shared', role: 'page' }, format)).text).not.toContain('runtime.console(')
   })
 
+  it.each(FORMATS)('lets main assign the name console, as Node does, and every file of main reads what it was given (%s)', async (format) => {
+    const root = app(`role-console-assigned-${format}`, {
+      // The forms packages use: Emscripten's guard (vscode-oniguruma, excalidraw), and a declaration of the file's own.
+      'assigns.js': 'const é = "é"; if (typeof nothing === "undefined") console = { whose: "assigned" }; function local (console) { console = 1 }\n',
+      'declares.js': 'var console = console || { whose: "declared" }\nmodule.exports = console.whose\n',
+      'main.js': ["require('./assigns.js')", "const declared = require('./declares.js')", 'globalThis.out = { name: console.whose, declared, realm: globalThis.console.whose ?? null }'].join('\n')
+    })
+    const { text } = await bundle(root, 'main.js', { modules: 'shared', role: 'main' }, format)
+    const ran = runBundles(dir, [{ text, format }])
+    expect(ran.status, ran.stderr).toBe(0)
+    expect(ran.out).toEqual({ name: 'assigned', declared: 'declared', realm: null })
+  })
+
+  it('leaves the text of a function of main as it was written, and drops console where the build says to', async () => {
+    const root = app('role-console-text', {
+      'assigns.js': 'if (typeof nothing === "undefined") console = {}\n',
+      'main.js': ["require('./assigns.js')", 'const sent = () => { console.log("sent") }', 'globalThis.out = String(sent)', 'if (globalThis.never) console.info("dropped")'].join('\n')
+    })
+    const kept = (await bundle(root, 'main.js', { modules: 'shared', role: 'main' })).text
+    expect(runBundles(dir, [{ text: kept, format: 'iife' }]).out).toContain('console.log("sent")')
+    expect((await bundle(root, 'main.js', { modules: 'shared', role: 'main' }, 'iife', { drop: ['console'] })).text).not.toContain('"dropped"')
+  })
+
   it('is page where none is given', async () => {
     const root = app('role-default', { 'main.js': 'globalThis.out = process.type\n' })
     expect((await bundle(root, 'main.js', { modules: 'shared' })).text).toContain('runtime.process("page")')
