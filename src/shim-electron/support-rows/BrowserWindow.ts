@@ -41,7 +41,7 @@ export const OWN: readonly SupportRow[] = [
     '`webSecurity: false` the window\'s page reads other sites\' answers, as in Electron: its `fetch`, and its asynchronous `XMLHttpRequest`, send a ' +
     'request to another origin through the shim\'s `http` or `https`, which needs the network permission of the host and carries the cookies of the ' +
     'window\'s session, never the person\'s, through its `webRequest` hooks. A request body is read whole before it leaves, and `cache`, `integrity` ' +
-    'and `keepalive` are not applied. The tab\'s page is also main\'s, so main\'s `fetch` goes the same way.' + SYSTEM, 'the tab, then windows painted in it or of the system', { level: 'partial', limit: 'The first window is the tab: its size, frame and most other options are ignored, and a window cannot leave the tab except as a browser window the person allows.', fix: 'browser' })
+    'and `keepalive` are not applied. The tab\'s page is also main\'s, so main\'s `fetch` goes the same way.' + SYSTEM, 'the tab, then windows painted in it or of the system', { level: 'partial', limit: 'The first window is the tab: its size, frame and most other options are ignored, and a window cannot leave the tab except as a browser window the person allows.', fix: 'core' })
 ]
 
 /** The rows of its members. */
@@ -58,7 +58,7 @@ export const MEMBERS: readonly SupportRow[] = [
     '`will-resize`, `will-move` (cancelable, for a drag) and `always-on-top-changed`; the first window never fires those. The first window\'s `blur` ' +
     'fires as a painted one takes the focus, and its `focus` as it has it back.', 'closing the tab or browser fires no close', { events: ['ready-to-show', 'show', 'hide', 'focus', 'blur', 'resize', 'resized', 'maximize',
     'unmaximize', 'move', 'moved', 'enter-full-screen', 'leave-full-screen', 'enter-html-full-screen', 'leave-html-full-screen',
-    'page-title-updated', 'close', 'closed', 'minimize', 'restore', 'will-resize', 'will-move', 'always-on-top-changed'], level: 'partial', limit: 'Closing the tab or the browser fires no `close`, and the first window, which is the tab, never fires `minimize`, `restore`, `will-resize`, `will-move` or `always-on-top-changed`.', fix: 'browser' }),
+    'page-title-updated', 'close', 'closed', 'minimize', 'restore', 'will-resize', 'will-move', 'always-on-top-changed'], level: 'partial', limit: 'Closing the tab or the browser fires no `close`, and the first window, which is the tab, never fires `minimize`, `restore`, `will-resize`, `will-move` or `always-on-top-changed`.', fix: 'core' }),
   ...each('BrowserWindow')('different', 'isVisible isFocused isMaximized isFullScreen', 'A later window answers for itself, as painted. The first reads the tab: `isVisible` is whether the tab is in the foreground (and `false` ' +
     'for a window created with `show: false` until `show()`), `isFocused` whether the document has the focus and no painted window does, ' +
     '`isMaximized` whether the browser window fills the screen, `isFullScreen` whether the document shows an element full screen, and ' +
@@ -66,7 +66,7 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('BrowserWindow')('different', 'isMinimized', 'A later window answers for itself, as painted. The first reads the tab: `isVisible` is whether the tab is in the foreground (and `false` ' +
     'for a window created with `show: false` until `show()`), `isFocused` whether the document has the focus and no painted window does, ' +
     '`isMaximized` whether the browser window fills the screen, `isFullScreen` whether the document shows an element full screen, and ' +
-    '`isMinimized` `false`, because a page cannot tell a minimized window from a hidden tab.', 'reads the tab, or the painted window', { level: 'partial', limit: 'The first window, which is the tab, always answers `false`.', fix: 'browser' }),
+    '`isMinimized` `false`, because a page cannot tell a minimized window from a hidden tab.', 'reads the tab, or the painted window', { level: 'partial', limit: 'The first window, which is the tab, always answers `false`.', fix: 'core' }),
   ...each('BrowserWindow')('different', 'getBounds getContentBounds getSize getContentSize', 'The first window answers the page\'s ' +
     'inner size at the browser window\'s place on the screen; a later one its own bounds, the title bar outside them as a window manager\'s is, ' +
     'at the tab\'s place plus its place in the tab. A window that would not fit the tab is fitted to it while shown; one placed wholly off ' +
@@ -78,18 +78,18 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('BrowserWindow')('different', 'show', 'A later window is painted and takes the focus, and `show` fires. The tab is on screen ' +
     'already: a first window created with `show: false` turns visible and emits `show`.', 'paints a later window; the tab is on screen'),
   ...each('BrowserWindow')('different', 'focus', 'A later window comes to the front with the keyboard. The first window\'s page is focused as ' +
-    'far as a browser lets a page take focus.', 'focuses the window as far as a browser lets it', { level: 'partial', limit: 'The first window cannot bring its tab or the browser to the front.', fix: 'browser' }),
+    'far as a browser lets a page take focus.', 'focuses the window as far as a browser lets it', { level: 'partial', limit: 'The first window cannot bring its tab or the browser to the front.', fix: 'core' }),
   ...each('BrowserWindow')('different', 'setBackgroundColor', 'Paints a later window\'s body, and the first window\'s page until it runs.', 'paints behind the page', { level: 'partial', limit: 'On the first window the colour holds only until the page\'s own script runs.', fix: 'can' }),
   ...each('BrowserWindow')('different', 'send getURL', 'Forwarded ' +
     'to the window\'s `webContents`, whose rows say what each does.', 'as the same member of webContents'),
   ...each('BrowserWindow')('different', 'loadURL loadFile', 'Forwarded ' +
-    'to the window\'s `webContents`, whose rows say what each does.', 'as the same member of webContents', { level: 'partial', limit: 'Only a page the build lists, `about:blank`, a `data:` page or an allowed other site can load, and the tab\'s own page cannot be replaced.', fix: 'browser' }),
+    'to the window\'s `webContents`, whose rows say what each does.', 'as the same member of webContents', { level: 'partial', limit: 'Only a page the build lists, `about:blank`, a `data:` page or an allowed other site can load, and the tab\'s own page cannot be replaced.', fix: 'core' }),
   ...each('BrowserWindow')('different', 'reload reloadIgnoringCache', 'Forwarded ' +
-    'to the window\'s `webContents`, whose rows say what each does.', 'as the same member of webContents', { level: 'partial', limit: 'Reloading the tab\'s own page starts the whole app over, main included.', fix: 'browser' }),
+    'to the window\'s `webContents`, whose rows say what each does.', 'as the same member of webContents', { level: 'partial', limit: 'Reloading the tab\'s own page starts the whole app over, main included.', fix: 'core' }),
   ...each('BrowserWindow')('different', 'openDevTools toggleDevTools', 'Forwarded ' +
-    'to the window\'s `webContents`, whose rows say what each does.', 'as the same member of webContents', { level: 'partial', limit: 'DevTools open only during a click or key press, cannot be closed by the app, and the options are ignored.', fix: 'browser' }),
+    'to the window\'s `webContents`, whose rows say what each does.', 'as the same member of webContents', { level: 'partial', limit: 'DevTools open only during a click or key press, cannot be closed by the app, and the options are ignored.', fix: 'core' }),
   ...each('BrowserWindow')('different', 'closeDevTools isDevToolsOpened', 'Forwarded ' +
-    'to the window\'s `webContents`, whose rows say what each does.', 'as the same member of webContents', { level: 'partial', limit: 'Does nothing or always answers `false`: a page cannot see or close DevTools.', fix: 'browser' }),
+    'to the window\'s `webContents`, whose rows say what each does.', 'as the same member of webContents', { level: 'partial', limit: 'Does nothing or always answers `false`: a page cannot see or close DevTools.', fix: 'core' }),
   ...each('BrowserWindow')('different', 'close destroy', '`close` fires (not from `destroy`) and a listener may prevent it, then the page\'s `beforeunload` runs, and a page that refuses keeps the ' +
     'window unless `will-prevent-unload` calls `preventDefault()` (a page of another site is not asked); then the window goes, ' +
     '`closed` fires, `isDestroyed()` answers `true` and `getAllWindows` leaves it out; the page\'s `window.close()` does the same. A later window\'s children close first. The first ' +
@@ -110,30 +110,30 @@ export const MEMBERS: readonly SupportRow[] = [
     'frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for ' +
     'what was asked, not whether the bar is on screen now. A later window has its own bar in the same way, over the top of its page while it has ' +
     'the focus, and its menus open where it stands.', 'a menu bar over the page'),
-  ...each('BrowserWindow')('different', 'hide showInactive blur center maximize unmaximize minimize restore moveTop moveAbove flashFrame', `${PAINTED} A minimised window is a strip at the bottom of the tab, a maximised one fills the tab, and \`moveAbove\` raises to the top.`, 'a later window only', { level: 'partial', limit: 'Does nothing on the first window, which is the tab: a page cannot size, move, stack, hide or decorate it.', fix: 'browser' }),
+  ...each('BrowserWindow')('different', 'hide showInactive blur center maximize unmaximize minimize restore moveTop moveAbove flashFrame', `${PAINTED} A minimised window is a strip at the bottom of the tab, a maximised one fills the tab, and \`moveAbove\` raises to the top.`, 'a later window only', { level: 'partial', limit: 'Does nothing on the first window, which is the tab: a page cannot size, move, stack, hide or decorate it.', fix: 'core' }),
   ...each('BrowserWindow')('different', 'setSize setContentSize setBounds setContentBounds setPosition setMinimumSize setMaximumSize setResizable setMovable setMinimizable setMaximizable setFullScreenable setClosable setFocusable setEnabled setAlwaysOnTop setAspectRatio setOpacity setHasShadow setParentWindow', `${PAINTED} \`setIgnoreMouseEvents\` passes the pointer through, and its ` +
-    '`forward` option is not read.', 'a later window only', { level: 'partial', limit: 'Does nothing on the first window, which is the tab: a page cannot size, move, stack, hide or decorate it.', fix: 'browser' }),
+    '`forward` option is not read.', 'a later window only', { level: 'partial', limit: 'Does nothing on the first window, which is the tab: a page cannot size, move, stack, hide or decorate it.', fix: 'core' }),
   ...each('BrowserWindow')('different', 'setIgnoreMouseEvents', `${PAINTED} \`setIgnoreMouseEvents\` passes the pointer through, and its ` +
     '`forward` option is not read.', 'a later window only', { level: 'partial', limit: 'Does nothing on the first window, and the `forward` option is ignored.', fix: 'can' }),
   ...each('BrowserWindow')('different', 'isAlwaysOnTop isModal isResizable isMovable isMinimizable isMaximizable isFullScreenable isClosable isFocusable isEnabled hasShadow getMinimumSize getMaximumSize getOpacity getParentWindow', 'Answer for a painted window ' +
     'what it was made with or told. The first window answers as a plain tab does: `false` for `isAlwaysOnTop`, `isModal` and `hasShadow`, ' +
-    '`true` for the others, `[0, 0]` for the sizes, `1` for the opacity, no parent, and the later windows made its children.', 'the tab answers as a plain window', { level: 'partial', limit: 'The first window, which is the tab, answers a fixed value whatever the app set.', fix: 'browser' }),
+    '`true` for the others, `[0, 0]` for the sizes, `1` for the opacity, no parent, and the later windows made its children.', 'the tab answers as a plain window', { level: 'partial', limit: 'The first window, which is the tab, answers a fixed value whatever the app set.', fix: 'core' }),
   ...each('BrowserWindow')('different', 'getChildWindows', 'Answer for a painted window ' +
     'what it was made with or told. The first window answers as a plain tab does: `false` for `isAlwaysOnTop`, `isModal` and `hasShadow`, ' +
     '`true` for the others, `[0, 0]` for the sizes, `1` for the opacity, no parent, and the later windows made its children.', 'the tab answers as a plain window'),
-  ...each('BrowserWindow')('inert', 'setSkipTaskbar setOverlayIcon setContentProtection setSheetOffset setRepresentedFilename setDocumentEdited setVibrancy setBackgroundMaterial setTouchBar', `Do nothing: ${NO_WINDOW}, and a painted window has no taskbar, dock or desktop of its own. Its icon is its option\'s or its page\'s.`, 'does nothing', { level: 'full' }),
-  ...each('BrowserWindow')('inert', 'setIcon setVisibleOnAllWorkspaces setTitleBarOverlay', `Do nothing: ${NO_WINDOW}, and a painted window has no taskbar, dock or desktop of its own. Its icon is its option\'s or its page\'s.`, 'does nothing', { limit: 'Does nothing: the browser owns the window\'s icon, its workspaces and its title bar.', fix: 'browser' }),
+  ...each('BrowserWindow')('inert', 'setSkipTaskbar setOverlayIcon setContentProtection setSheetOffset setRepresentedFilename setDocumentEdited setVibrancy setBackgroundMaterial setTouchBar', `Do nothing: ${NO_WINDOW}, and a painted window has no taskbar, dock or desktop of its own. Its icon is its option\'s or its page\'s.` + ' Electron does no more on Linux, the platform reported here.', 'does nothing', { level: 'full' }),
+  ...each('BrowserWindow')('inert', 'setIcon setVisibleOnAllWorkspaces setTitleBarOverlay', `Do nothing: ${NO_WINDOW}, and a painted window has no taskbar, dock or desktop of its own. Its icon is its option\'s or its page\'s.`, 'does nothing', { limit: 'Does nothing: the browser owns the window\'s icon, its workspaces and its title bar.', fix: 'core' }),
   ...each('BrowserWindow')('different', 'setProgressBar', 'The first window shows the progress on the tab and on the browser\'s taskbar icon: ' +
     'below 0 removes it, above 1 and the `indeterminate` mode show work of unknown length, `none` removes it, and `error` and `paused` look as ' +
-    '`normal`. A later window\'s does nothing, as does a browser that offers no progress.', 'the first window\'s, on the tab', { level: 'partial', limit: 'Only the first window shows progress, and only where the browser offers it: a later window shows none, and `error` and `paused` look like `normal`.', fix: 'browser' }),
+    '`normal`. A later window\'s does nothing, as does a browser that offers no progress.', 'the first window\'s, on the tab', { level: 'partial', limit: 'Only the first window shows progress, and only where the browser offers it: a later window shows none, and `error` and `paused` look like `normal`.', fix: 'core' }),
   ...each('BrowserWindow')('inert', 'isDocumentEdited isContentProtected isTabletMode setThumbarButtons', 'Answer `false`, as a plain window does on Linux.', 'always false', { returns: false, level: 'full' }),
-  ...each('BrowserWindow')('inert', 'isVisibleOnAllWorkspaces', 'Answer `false`, as a plain window does on Linux.', 'always false', { returns: false, limit: 'Always answers `false`, even after the app asked for all workspaces.', fix: 'browser' }),
+  ...each('BrowserWindow')('inert', 'isVisibleOnAllWorkspaces', 'Answer `false`, as a plain window does on Linux.', 'always false', { returns: false, limit: 'Always answers `false`, even after the app asked for all workspaces.', fix: 'core' }),
   ...each('BrowserWindow')('different', 'getNormalBounds', 'Answers the bounds a window had before it was maximised or full screen.',
     'the bounds before filling the screen or the tab'),
   ...each('BrowserWindow')('different', 'setFullScreen setKiosk', 'The first window shows its ' +
     'page full screen, or leaves it: at once just after a click or a key, and else at the next one, because the browser allows it only then; ' +
     'the person can leave it at any time, and a kiosk does not hold them. A later window fills the tab with no title bar. `isKiosk` and ' +
-    '`isSimpleFullScreen` answer what was set.', 'full screen of the page, or a later window filling the tab', { level: 'partial', limit: 'The first window goes full screen only at a click or a key press, and the person can leave it at any time, so a kiosk does not hold them.', fix: 'browser' }),
+    '`isSimpleFullScreen` answer what was set.', 'full screen of the page, or a later window filling the tab', { level: 'partial', limit: 'The first window goes full screen only at a click or a key press, and a kiosk does not hold the person, who can always leave.', fix: 'rule' }),
   ...each('BrowserWindow')('different', 'setSimpleFullScreen isSimpleFullScreen isKiosk', 'The first window shows its ' +
     'page full screen, or leaves it: at once just after a click or a key, and else at the next one, because the browser allows it only then; ' +
     'the person can leave it at any time, and a kiosk does not hold them. A later window fills the tab with no title bar. `isKiosk` and ' +
@@ -147,19 +147,19 @@ export const MEMBERS: readonly SupportRow[] = [
     'with none.', 'the colour it was given'),
   ...each('BrowserWindow')('different', 'isNormal', 'True unless the window reads as maximized, minimized or full screen, which a page reads from its own ' +
     'sizes.', 'from what a page can tell'),
-  ...each('BrowserWindow')('different', 'getMediaSourceId getNativeWindowHandle', 'Answer `window:<id>:0` and four zero bytes: nothing outside the page can take them.', 'placeholders: nothing can use them', { level: 'partial', limit: 'Answers a made-up value that nothing outside the page can use: the window cannot be captured or reached by a native program.', fix: 'browser' }),
+  ...each('BrowserWindow')('different', 'getMediaSourceId getNativeWindowHandle', 'Answer `window:<id>:0` and four zero bytes: nothing outside the page can take them.', 'placeholders: nothing can use them', { level: 'partial', limit: 'Answers a made-up value: a real window handle would let other programs reach the window.', fix: 'rule' }),
   ...each('BrowserWindow')('works', 'getRepresentedFilename previewFile closeFilePreview showDefinitionForSelection', 'Answer `\'\'` and do nothing, as on Linux.', ''),
   ...each('BrowserWindow')('works', 'focusOnWebView blurWebView', '', ''),
-  ...each('BrowserWindow')('different', 'setShape', 'Does nothing: the tab keeps its shape.', 'does nothing', { level: 'partial', limit: 'The shape of a window cannot be changed.', fix: 'browser' }),
+  ...each('BrowserWindow')('different', 'setShape', 'Does nothing: the tab keeps its shape.', 'does nothing', { level: 'partial', limit: 'The shape of a window cannot be changed.', fix: 'core' }),
   ...each('BrowserWindow')('inert', 'setAppDetails setAutoHideCursor setThumbnailClip setThumbnailToolTip setWindowButtonVisibility addTabbedWindow getAccentColor getWindowButtonPosition hookWindowMessage invalidateShadow isHiddenInMissionControl isSnapped isWindowMessageHooked mergeAllWindows moveTabToNewWindow selectNextTab selectPreviousTab setAccentColor setHiddenInMissionControl setWindowButtonPosition showAllTabs toggleTabBar unhookAllWindowMessages unhookWindowMessage', 'Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.', '', { level: 'full' }),
   ...each('BrowserWindow')('different', 'accessibleTitle closable focusable fullScreen fullScreenable kiosk maximizable minimizable movable resizable shadow visibleOnAllWorkspaces', 'Read and write what the ' +
     'window\'s `is...`, `has...`, `get...` and `set...` methods of the same name do: a later window keeps what it is set to, the first, which ' +
-    'is the tab, keeps only what a page can do.', 'as the method of the same name', { level: 'partial', limit: 'On the first window, which is the tab, setting it changes only what a page can do, and `accessibleTitle` is not read out.', fix: 'browser' }),
+    'is the tab, keeps only what a page can do.', 'as the method of the same name', { level: 'partial', limit: 'On the first window, which is the tab, setting it changes only what a page can do, and `accessibleTitle` is not read out.', fix: 'core' }),
   ...each('BrowserWindow')('different', 'documentEdited representedFilename simpleFullScreen title', 'Read and write what the ' +
     'window\'s `is...`, `has...`, `get...` and `set...` methods of the same name do: a later window keeps what it is set to, the first, which ' +
     'is the tab, keeps only what a page can do.', 'as the method of the same name'),
   ...each('BrowserWindow')('inert', 'excludedFromShownWindowsMenu snapped tabbingIdentifier', 'Reads `undefined`: Electron has it on macOS ' +
     'or Windows only.', '', { level: 'full' }),
   ...each('BrowserWindow')('different', 'capturePage', 'Does what `webContents.capturePage` of the window\'s page does: the page, without the views and ' +
-    'windows drawn over it.', 'the page drawn again from its document', { level: 'partial', limit: 'The picture leaves out views and windows drawn over the page, and what a page cannot draw of itself, such as a frame of another site.', fix: 'browser' })
+    'windows drawn over it.', 'the page drawn again from its document', { level: 'partial', limit: 'The picture leaves out views and windows drawn over the page, and what a page cannot draw of itself, such as a frame of another site.', fix: 'core' })
 ]

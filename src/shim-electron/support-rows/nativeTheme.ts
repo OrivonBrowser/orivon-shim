@@ -12,7 +12,7 @@ export const MEMBERS: readonly SupportRow[] = [
     '`<picture>` sources go on following the person. In the page of a hidden window, `nativeTheme` is the tab\'s.', 'follows the person\'s colour scheme, or the one set'),
   ...of('nativeTheme')('different', 'themeSource', '`shouldUseDarkColors` follows the person\'s colour scheme while `themeSource` is `system`. Set to `light` or `dark`, the media rules of the sheets ' +
     'the page can read, `matchMedia` and the root\'s `color-scheme` follow it too; a sheet of another origin served without CORS, a frame and ' +
-    '`<picture>` sources go on following the person. In the page of a hidden window, `nativeTheme` is the tab\'s.', 'follows the person\'s colour scheme, or the one set', { level: 'partial', limit: 'Forcing light or dark does not reach frames, `<picture>` sources or style sheets of another site served without CORS.', fix: 'browser' }),
+    '`<picture>` sources go on following the person. In the page of a hidden window, `nativeTheme` is the tab\'s.', 'follows the person\'s colour scheme, or the one set', { level: 'partial', limit: 'Forcing light or dark does not reach frames, `<picture>` sources or style sheets of another site served without CORS.', fix: 'core' }),
   ...of('nativeTheme')('different', 'shouldUseHighContrastColors shouldUseInvertedColorScheme inForcedColorsMode prefersReducedTransparency',
     'Each reads its own media query of the tab\'s page, from the page of a hidden window too: `prefers-contrast`, `inverted-colors`, ' +
     '`forced-colors` and `prefers-reduced-transparency`.', 'reads the matching media query'),

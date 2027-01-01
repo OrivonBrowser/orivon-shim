@@ -22,5 +22,5 @@ export const MEMBERS: readonly SupportRow[] = [
     'body is read whole before the request leaves, `chunkedEncoding` among it, and the browser\'s own headers (`Accept-Language`, ' +
     '`Sec-Fetch-*`) are not added. It needs the site\'s network permission for the host, a request to the site\'s own origin too.', 'the shim\'s client; the body is read whole first', { level: 'partial', limit: 'The request body is read whole before it leaves, so it cannot be streamed, and the browser\'s own headers such as `Accept-Language` are not added.', fix: 'can' }),
   ...of('net')('different', 'resolveHost', 'The browser\'s own name resolution through `dns.lookup`; `queryType` `A` and `AAAA` apply, and the ' +
-    'cache and source options do not.', 'the browser\'s resolver', { level: 'partial', limit: 'Only `A` and `AAAA` queries work, and the cache and source options are ignored.', fix: 'browser' })
+    'cache and source options do not.', 'the browser\'s resolver', { level: 'partial', limit: 'Only `A` and `AAAA` queries work, and the cache and source options are ignored.', fix: 'core' })
 ]

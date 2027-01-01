@@ -32,7 +32,7 @@ function rowProblems (where: string, runtime: string, row: SupportTableRow): str
   if (!(silent ? typeof row.report === 'string' : isText(row.report)) || !isAscii(row.report)) wrong('report')
   else if (row.report !== '' && !isReportLine(row.report)) wrong('report line')
   if (row.limit !== undefined && !(isText(row.limit) && isAscii(row.limit) && row.limit.endsWith('.'))) wrong('limit is one ASCII sentence')
-  if (row.fix !== undefined && !['can', 'browser', 'rule', 'unknown'].includes(row.fix)) wrong(`fix ${String(row.fix)}`)
+  if (row.fix !== undefined && !['can', 'core', 'browser', 'rule', 'unknown'].includes(row.fix)) wrong(`fix ${String(row.fix)}`)
   if ((row.limit === undefined) !== (row.fix === undefined)) wrong('limit and fix are stated together')
   if (row.limit !== undefined && (row.level === 'full' || row.level === 'different')) wrong(`limit on a ${row.level} row`)
   if (typeof row.absent !== 'boolean') wrong('absent')

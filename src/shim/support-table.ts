@@ -11,7 +11,7 @@
 export type SupportLevel = 'full' | 'partial' | 'different' | 'security' | 'unsupported'
 
 /** Whether a limit can be built here, the browser gives a page no way, Orivon refuses to protect the person, or it is not settled. */
-export type SupportFix = 'can' | 'browser' | 'rule' | 'unknown'
+export type SupportFix = 'can' | 'core' | 'browser' | 'rule' | 'unknown'
 
 /** A value the file can hold. */
 export type SupportValue = null | boolean | number | string | readonly SupportValue[] | { readonly [key: string]: SupportValue }
@@ -91,4 +91,9 @@ export interface WasixSupportGroup {
  * `absent` on an `unsupported` row: the host has no such function, and a program that imports it does not start.
  * Otherwise the function is there, and answers the error the note names.
  */
-export type WasixSupportRow = Pick<SupportTableRow, 'level' | 'members' | 'note' | 'report' | 'absent'>
+export type WasixSupportRow = Pick<SupportTableRow, 'level' | 'members' | 'note' | 'report' | 'absent'> & {
+  /** For a `partial` or `unsupported` row, and a `security` row that loses something: one sentence, what a program cannot do. */
+  readonly limit?: string
+  /** With `limit`: `can` it is not built yet, `browser` a page cannot do it, `rule` Orivon refuses it, `unknown`. */
+  readonly fix?: 'can' | 'core' | 'browser' | 'rule' | 'unknown'
+}

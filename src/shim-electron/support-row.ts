@@ -21,8 +21,8 @@ export type SupportBehaviour =
 /** How the docs table and the build's report file a row. `security` is a row whose difference protects the person. */
 export type SupportLevel = 'full' | 'partial' | 'different' | 'security' | 'unsupported'
 
-/** Why a limit is there: not built yet, a page cannot do it, Orivon refuses it to protect the person, or not known. */
-export type SupportFix = 'can' | 'browser' | 'rule' | 'unknown'
+/** Why a limit is there: buildable here, needs something new in Orivon, neither the web nor Electron offers a way, refused on purpose, or not looked into. */
+export type SupportFix = 'can' | 'core' | 'browser' | 'rule' | 'unknown'
 
 /** A value `support.json` can hold. */
 export type SupportValue = null | boolean | number | string | readonly SupportValue[] | { readonly [key: string]: SupportValue }
