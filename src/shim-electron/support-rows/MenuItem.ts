@@ -20,5 +20,5 @@ export const MEMBERS: readonly SupportRow[] = [
     'userAccelerator', 'Read as on Linux: `null` where the template gave no accelerator, icon or role, and `userAccelerator` is `null`.', ''),
   ...each('MenuItem')('inert', 'id menu', 'Read `undefined` until the template gives an id and the item is in a menu, as in Electron.', '',
     { level: 'full' }),
-  ...each('MenuItem')('inert', 'badge sharingItem', 'Reads `undefined`: Electron has it on macOS only.', '', { ...ELSEWHERE })
+  ...each('MenuItem')('inert', 'badge sharingItem', 'Reads `undefined`: Electron has it on macOS only.', 'undefined: Windows or macOS only', { ...ELSEWHERE })
 ]

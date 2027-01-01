@@ -21,7 +21,7 @@ export const OWN: readonly SupportRow[] = [
 export const MEMBERS: readonly SupportRow[] = [
   ...of('Notification')('works', 'isSupported', '', ''),
   ...of('Notification')('different', 'getHistory remove removeAll removeGroup', 'Keep no history: macOS\'s, which answer nothing and do nothing.' + ' Electron does no more on Linux, the platform reported here.', 'keeps no history', { ...ELSEWHERE }),
-  ...of('Notification')('inert', 'handleActivation', 'Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.', '', { ...ELSEWHERE }),
+  ...of('Notification')('inert', 'handleActivation', 'Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.', 'undefined: Windows or macOS only', { ...ELSEWHERE }),
   ...each('Notification')('different', 'show', WHICH + ' A click on the browser\'s own brings the tab forward. A card left alone for ten seconds ' +
     'goes and fires `close`, unless `timeoutType` is `never`; the browser\'s own goes when the system takes it.', 'asks the person; else a card in the page', { level: 'partial', limit: 'Until the person allows notifications it is a card inside the page, seen only while the tab is in sight, as are `actions` and `hasReply`: no site may notify unasked.', fix: 'rule' }),
   ...each('Notification')('works', 'close', '', ''),
