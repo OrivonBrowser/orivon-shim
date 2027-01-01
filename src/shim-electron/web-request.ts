@@ -91,6 +91,8 @@ export interface RequestHooks {
   matches: (url: URL, type: ResourceType, events?: readonly HookEvent[]) => boolean
   /** Whether any listener's filter could take some WebSocket. */
   hearsSockets: () => boolean
+  /** Whether any listener is set. */
+  listens: () => boolean
 }
 
 /** The answer an `onBeforeRequest` redirect is: a 307 that never left. */
@@ -342,5 +344,5 @@ export function createWebRequest (deps: WebRequestDeps): ElectronWebRequest {
     deps.listening?.()
     return () => { hooks.delete(hook); if (hooks.size === 0) extras.delete(event) }
   }
-  return Object.assign(webRequest, { [HOOKS]: { trip, matches, hearsSockets } satisfies RequestHooks, [EXTRA]: add })
+  return Object.assign(webRequest, { [HOOKS]: { trip, matches, hearsSockets, listens: () => listeners.size > 0 || extras.size > 0 } satisfies RequestHooks, [EXTRA]: add })
 }

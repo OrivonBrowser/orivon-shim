@@ -63,8 +63,8 @@ export interface PageSeat {
    * Throws for an address the seat cannot show. Absent: the page cannot be replaced.
    */
   route?: ((address: string, from: string) => 'document' | 'history') | undefined
-  /** Puts the document of `address` in the page's place. */
-  renew?: ((address: string) => void) | undefined
+  /** Puts the document of `address` in the page's place, with the options `loadURL` was given. */
+  renew?: ((address: string, options?: unknown) => void) | undefined
   /** Ends the page's document with nothing in its place (`contents-life.ts`): the next load makes it anew. */
   crash?: (() => void) | undefined
   /** Brings a page shown in a window of the system back into a frame of the tab, loaded again; nothing elsewhere. */
@@ -462,7 +462,7 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
   }
 
   /** A later load in a frame: the document of `url` takes the page's place. */
-  async function newDocument (run: Run, url: string): Promise<void> {
+  async function newDocument (run: Run, url: string, options: unknown): Promise<void> {
     loading = true
     await nextTask()
     // What the page sent is heard while the address is still the one it was sent from.
@@ -477,13 +477,13 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     opened = false
     // The going page hears its own `navigate` here: this load is not one the page asked for.
     moving = true
-    try { seat.renew?.(url) } finally { moving = false }
+    try { seat.renew?.(url, options) } finally { moving = false }
     await carry(run, given, false)
   }
 
-  async function laterLoad (run: Run, url: string, from: URL | undefined): Promise<void> {
+  async function laterLoad (run: Run, url: string, from: URL | undefined, options: unknown): Promise<void> {
     if (seat.route !== undefined && seat.route(url, address) === 'document') {
-      await newDocument(run, url)
+      await newDocument(run, url, options)
       return
     }
     const to = parsed(url)
@@ -532,7 +532,7 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
       const run = queue(async () => {
         try {
           if (own.aborted) await own.cut
-          await (first === undefined ? firstLoad(own, url, options) : laterLoad(own, url, first.url))
+          await (first === undefined ? firstLoad(own, url, options) : laterLoad(own, url, first.url, options))
         } catch (error) {
           // A load that failed has stopped, as Electron says after `did-fail-load`; one ended by another is that one's.
           if (!own.aborted) {

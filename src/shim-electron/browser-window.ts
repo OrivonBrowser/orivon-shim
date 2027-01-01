@@ -559,6 +559,9 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       Object.assign(this, { id: ordinal })
       const seat = ordinal === 1 ? tabSeat : framedSeat(this, false, given)
       this.webContents = ordinal === 1 ? tab : new WebContents(pageEnv, ++contentsMade, seat)
+      // What Electron kept there up to 11, and an app of that age tells its windows apart by.
+      // orivon:locked-global -- the window's own webContents, made above, never a page global
+      Object.defineProperty(this.webContents, 'browserWindowOptions', { value: given, configurable: true, enumerable: false, writable: true })
       chooseSession(this.webContents, given.webPreferences, env.app.sandboxed())
       keepPictureOptions(this.webContents, given.webPreferences, given.transparent === true)
       guests.host(this.webContents, given.webPreferences as Preferences | null | undefined)

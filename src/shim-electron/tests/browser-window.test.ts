@@ -157,6 +157,15 @@ describe('the window model in the reference run of tests/seams.test.ts', () => {
 })
 
 describe('the first BrowserWindow', () => {
+  it('keeps the options of each window on its webContents, by which an app of Electron 11 and before tells its windows apart', () => {
+    const { BrowserWindow } = make({ config: THREE_PAGES })
+    const main = new BrowserWindow({ title: 'main' })
+    const hidden = new BrowserWindow({ title: 'hidden', show: false })
+    const titleOf = (window: unknown): unknown => (window as { webContents: { browserWindowOptions: { title: string } } }).webContents.browserWindowOptions.title
+    expect([titleOf(main), titleOf(hidden)]).toEqual(['main', 'hidden'])
+    expect(Object.keys(main.webContents)).not.toContain('browserWindowOptions')
+  })
+
   it('is the tab: it wraps the tab\'s webContents, which exists before any window does', () => {
     const { windows, BrowserWindow } = make()
     expect([windows.all(), windows.tab.id, typeof windows.ipcRenderer.send]).toEqual([[], 1, 'function'])
