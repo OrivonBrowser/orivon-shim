@@ -97,7 +97,7 @@ describe('a member no row names', () => {
     const electron = await composed()
     const missing: string[] = []
     // A function Electron has on macOS or Windows alone is absent on Linux, as its row says, and reads `undefined`.
-    const absent = new Set(of('inert').filter((row) => row.level === 'full' && row.returns === undefined).map((row) => `${row.kind} ${row.api}`))
+    const absent = new Set(of('inert').filter((row) => row.level === 'full' && row.returns === undefined && /\bundefined\b/.test(row.note)).map((row) => `${row.kind} ${row.api}`))
     for (const { owner, kind, names } of ELECTRON_FUNCTIONS) {
       for (const entry of names.split(' ')) {
         const member = entry.replace(/\*$/, '')

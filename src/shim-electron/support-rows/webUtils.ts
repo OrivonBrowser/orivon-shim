@@ -11,5 +11,5 @@ export const MEMBERS: readonly SupportRow[] = [
     '`File`. The asynchronous `fs` calls read it; the synchronous ones throw `ENOSYS`, writing to it is ' +
     'refused, and nothing beside it can be reached, so a program that writes its result next to the file it ' +
     'read cannot. A `Blob` that is no `File` answers `\'\'`, and a `File` made by script, which Electron answers ' +
-    '`\'\'` for, answers a path too.', 'a stand-in path: asynchronous reads only')
+    '`\'\'` for, answers a path too.', 'a stand-in path: asynchronous reads only', { level: 'partial', limit: 'The path is a stand-in, to protect the person\'s files: only asynchronous reads, no synchronous calls, no writing and nothing beside the file.', fix: 'rule' })
 ]

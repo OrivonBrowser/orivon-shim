@@ -1,6 +1,6 @@
 // The support rows of `MenuItem`.
 
-import { each, of, type SupportRow } from '../support-row.ts'
+import { ELSEWHERE, each, of, type SupportRow } from '../support-row.ts'
 
 /** The `about` of the export's module in `support.json`. */
 export const ABOUT = 'An item of a menu drawn in the page'
@@ -10,7 +10,7 @@ const ITEM = 'A click in a drawn menu, or its accelerator, toggles a checkbox or
 
 /** The row of the export itself. */
 export const OWN: readonly SupportRow[] = [
-  ...of('')('different', 'MenuItem', `${ITEM} An \`icon\` is drawn where it has \`toDataURL\`.`, 'drawn in the page')
+  ...of('')('different', 'MenuItem', `${ITEM} An \`icon\` is drawn where it has \`toDataURL\`.`, 'drawn in the page', { level: 'partial', limit: 'A menu is drawn only in the page, and a role does only what its member does here, so some roles do nothing.', fix: 'core' })
 ]
 
 /** The rows of its members. */
@@ -20,5 +20,5 @@ export const MEMBERS: readonly SupportRow[] = [
     'userAccelerator', 'Read as on Linux: `null` where the template gave no accelerator, icon or role, and `userAccelerator` is `null`.', ''),
   ...each('MenuItem')('inert', 'id menu', 'Read `undefined` until the template gives an id and the item is in a menu, as in Electron.', '',
     { level: 'full' }),
-  ...each('MenuItem')('inert', 'badge sharingItem', 'Reads `undefined`: Electron has it on macOS only.', '', { level: 'full' })
+  ...each('MenuItem')('inert', 'badge sharingItem', 'Reads `undefined`: Electron has it on macOS only.', '', { ...ELSEWHERE })
 ]

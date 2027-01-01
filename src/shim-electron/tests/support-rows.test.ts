@@ -10,15 +10,28 @@ const row = (fields: Partial<SupportRow>): SupportRow => ({
 describe('the Electron support rows', () => {
   it('reads a row\'s level off its behaviour', () => {
     expect(LEVEL_OF_BEHAVIOUR).toEqual({
-      works: 'full', partial: 'partial', different: 'different', inert: 'different', rejects: 'unsupported', throws: 'unsupported'
+      works: 'full', partial: 'partial', different: 'different', inert: 'partial', rejects: 'unsupported', throws: 'unsupported'
     })
     expect(levelOf(row({ behaviour: 'works' }))).toBe('full')
-    expect(levelOf(row({ behaviour: 'inert' }))).toBe('different')
+    expect(levelOf(row({ behaviour: 'inert' }))).toBe('partial')
     expect(levelOf(row({ behaviour: 'rejects' }))).toBe('unsupported')
   })
 
   it('keeps the level a row states, which is how a row says security', () => {
     expect(levelOf(row({ behaviour: 'different', level: 'security' }))).toBe('security')
+  })
+
+  it('says what is lost, and whether it can be built, in every row that loses something', () => {
+    const wrong: string[] = []
+    for (const each of [...SUPPORT_ROWS, ...REMOTE_MAIN_MODULE.rows, ...WEBVIEW_MODULE.rows]) {
+      const level = levelOf(each)
+      const loses = level === 'partial' || level === 'unsupported'
+      if (loses && (each.limit === undefined || each.fix === undefined)) wrong.push(`${each.api}: no limit and fix`)
+      if ((level === 'full' || level === 'different') && (each.limit !== undefined || each.fix !== undefined)) wrong.push(`${each.api}: a limit on a ${level} row`)
+      if ((each.limit === undefined) !== (each.fix === undefined)) wrong.push(`${each.api}: limit and fix go together`)
+      if (each.limit !== undefined && !/^[\x20-\x7e]+\.$/.test(each.limit)) wrong.push(`${each.api}: limit is not one plain sentence`)
+    }
+    expect(wrong).toEqual([])
   })
 
   it('names every row once', () => {
