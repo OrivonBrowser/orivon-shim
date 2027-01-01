@@ -21,6 +21,9 @@ export type SupportBehaviour =
 /** How the docs table and the build's report file a row. `security` is a row whose difference protects the person. */
 export type SupportLevel = 'full' | 'partial' | 'different' | 'security' | 'unsupported'
 
+/** Why a limit is there: not built yet, a page cannot do it, Orivon refuses it to protect the person, or not known. */
+export type SupportFix = 'can' | 'browser' | 'rule' | 'unknown'
+
 /** A value `support.json` can hold. */
 export type SupportValue = null | boolean | number | string | readonly SupportValue[] | { readonly [key: string]: SupportValue }
 
@@ -45,6 +48,10 @@ export interface SupportRow {
   readonly note: string
   /** The short line a build prints beside a use of the member. `{0}` stands for the call's first literal argument. */
   readonly report: string
+  /** What a developer loses, in one sentence. Every `partial` and `unsupported` row has it, and a `security` row that loses something. */
+  readonly limit?: string
+  /** Stated with `limit`. */
+  readonly fix?: SupportFix
   /** Where Electron offers the member. */
   readonly side: 'main' | 'renderer' | 'both'
   /** The manifest permission a use of the member implies. */
@@ -55,7 +62,7 @@ export const LEVEL_OF_BEHAVIOUR: Readonly<Record<SupportBehaviour, SupportLevel>
   works: 'full',
   partial: 'partial',
   different: 'different',
-  inert: 'different',
+  inert: 'partial',
   rejects: 'unsupported',
   throws: 'unsupported'
 }
@@ -65,7 +72,7 @@ export function levelOf (row: Pick<SupportRow, 'behaviour' | 'level'>): SupportL
   return row.level ?? LEVEL_OF_BEHAVIOUR[row.behaviour]
 }
 
-type More = Pick<SupportRow, 'level' | 'returns' | 'events' | 'permission'>
+type More = Pick<SupportRow, 'level' | 'returns' | 'events' | 'permission' | 'limit' | 'fix'>
 
 /** The rows of one export: `names` are its members, separated by spaces, that share a behaviour, a note and a report line. */
 function rowsOf (owner: string, kind: SupportRow['kind'], side: SupportRow['side']) {

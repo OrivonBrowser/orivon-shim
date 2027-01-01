@@ -11,7 +11,7 @@ const table = JSON.parse(readFileSync(FILE, 'utf8')) as SupportTable
 
 const LEVELS: readonly SupportLevel[] = ['full', 'partial', 'different', 'security', 'unsupported']
 const BEHAVIOURS = ['works', 'partial', 'different', 'inert', 'rejects', 'throws']
-const ROW_KEYS = ['level', 'members', 'note', 'report', 'absent', 'behaviour', 'kind', 'returns', 'events', 'side', 'permission']
+const ROW_KEYS = ['level', 'members', 'note', 'report', 'limit', 'fix', 'absent', 'behaviour', 'kind', 'returns', 'events', 'side', 'permission']
 
 const isText = (value: unknown): boolean => typeof value === 'string' && value !== ''
 const isAscii = (value: unknown): boolean => typeof value === 'string' && /^[\x20-\x7e]*$/.test(value)
@@ -31,6 +31,10 @@ function rowProblems (where: string, runtime: string, row: SupportTableRow): str
   if (!(silent ? typeof row.note === 'string' : isText(row.note)) || !isAscii(row.note)) wrong('note')
   if (!(silent ? typeof row.report === 'string' : isText(row.report)) || !isAscii(row.report)) wrong('report')
   else if (row.report !== '' && !isReportLine(row.report)) wrong('report line')
+  if (row.limit !== undefined && !(isText(row.limit) && isAscii(row.limit) && row.limit.endsWith('.'))) wrong('limit is one ASCII sentence')
+  if (row.fix !== undefined && !['can', 'browser', 'rule', 'unknown'].includes(row.fix)) wrong(`fix ${String(row.fix)}`)
+  if ((row.limit === undefined) !== (row.fix === undefined)) wrong('limit and fix are stated together')
+  if (row.limit !== undefined && (row.level === 'full' || row.level === 'different')) wrong(`limit on a ${row.level} row`)
   if (typeof row.absent !== 'boolean') wrong('absent')
   else if (row.absent && row.level !== 'unsupported') wrong('absent on a row that is not unsupported')
   if (runtime === 'node') {

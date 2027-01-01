@@ -67,7 +67,7 @@ import * as webview from './support-rows/webview.ts'
 import { ONE_REALM } from './support-rows/shared.ts'
 
 export { LEVEL_OF_BEHAVIOUR, levelOf } from './support-row.ts'
-export type { SupportBehaviour, SupportLevel, SupportRow, SupportValue } from './support-row.ts'
+export type { SupportBehaviour, SupportFix, SupportLevel, SupportRow, SupportValue } from './support-row.ts'
 
 /** What a member no row names does. Stated here once; the `electron` module of the table carries it to the docs. */
 export const UNLISTED = 'A function of a module below that no row names throws an error naming it when it is called, ' +
@@ -204,6 +204,5 @@ export const REMOTE_MAIN_MODULE: ModuleRows = {
   name: '@electron/remote/main',
   about: 'The main side of `@electron/remote`, which here is the `electron` module itself, so there is no bridge to set up. ' +
     'No member but `initialize` and `enable` works.',
-  rows: of('')('inert', 'initialize enable', `Do nothing: in Electron they let a page reach main's objects. ${ONE_REALM}`,
-    'does nothing: main and the page run in one realm')
+  rows: of('')('inert', 'initialize enable', `Do nothing: in Electron they let a page reach main's objects. ${ONE_REALM}`, 'does nothing: main and the page run in one realm', { level: 'full' })
 }
