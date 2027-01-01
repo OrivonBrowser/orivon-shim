@@ -26,7 +26,9 @@ describe.each<FixtureBuild>(['exceptions', 'asyncify'])('an input device the pag
     port2.onmessage = ({ data }: MessageEvent<FromDevice>) => {
       seen.push(data.type === 'rumble' ? `rumble ${data.strong} ${data.weak} ${data.length}` : data.type === 'play' ? `play ${data.effect} ${data.count}` : data.type)
       if (data.type === 'play' && data.count === 1) send({ type: 'report', events: Int32Array.of(1, 0x130, 1, 3, 0, 32767, 1, 0x131, 0) })
+      if (data.type === 'play' && data.count === 3) send({ type: 'report', events: Int32Array.of(1, 0x131, 1) })
       if (data.type === 'play' && data.count === 2) {
+        send({ type: 'report', events: Int32Array.of(1, 0x130, 0) })
         send({ type: 'remove' })
         setTimeout(() => { send({ type: 'add', describe: PAD }) }, 200)
       }
@@ -55,6 +57,8 @@ describe.each<FixtureBuild>(['exceptions', 'asyncify'])('an input device the pag
       'js 1 0 1',
       'js 2 0 32767',
       'now x 32767, south held 1',
+      'event 1 304 0',
+      'event 0 0 0',
       'gone: -1 1, hangup 1',
       'deleted event0',
       'deleted js0',
@@ -62,11 +66,14 @@ describe.each<FixtureBuild>(['exceptions', 'asyncify'])('an input device the pag
       'created js0',
       '/dev/input: event0 js0',
       'again: 1',
+      'event 1 305 1',
+      'event 0 0 0',
+      'still gone: -1 1',
       ''
     ].join('\n'))
     expect(result.code).toBe(0)
     // The last two were sent just before the program ended, over another port than its end is told on.
-    await vi.waitFor(() => { expect(seen).toEqual(['open', 'rumble 49152 16384 500', 'play 0 1', 'play 0 2', 'play 0 0', 'close', 'open', 'close']) })
+    await vi.waitFor(() => { expect(seen).toEqual(['open', 'rumble 49152 16384 500', 'play 0 1', 'play 0 2', 'rumble 49152 16384 500', 'play 0 3', 'play 0 0', 'play 0 0', 'close']) })
     port2.close()
   })
 })

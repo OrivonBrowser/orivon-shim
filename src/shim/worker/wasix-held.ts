@@ -156,7 +156,8 @@ export class Held {
     const env = Object.fromEntries(Object.entries(start.env).map(([name, value]) => [name, descriptors.get(value) ?? value]))
     const [name, file] = start.args
     const bytesAt = file === undefined ? undefined : descriptors.get(file)
-    if (name === undefined || file === undefined || bytesAt === undefined) return undefined
+    // Whether the file a path names is the program's own is known once the page's files can be looked at (`startedAs`).
+    if (name === undefined || file === undefined || bytesAt === undefined || name.includes('/')) return undefined
     const family = new Family({ ...start, env }, parent)
     let meet!: (locks: FarLocks) => void
     const met = new Promise<FarLocks>((resolve) => { meet = resolve })

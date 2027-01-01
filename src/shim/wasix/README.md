@@ -322,7 +322,7 @@ replaces the first. What is kept of unmapped files lies in one memory for all of
 `inPage.devices` names evdev devices whose driver is the page (`kernel/input/`): each a node `/dev/input/eventN`, and
 `/dev/input/jsN` beside it where asked, fed over a `MessagePort` in the messages `kernel/input/protocol.ts` types. The
 kernel knows nothing of what feeds them. `/dev/input` is a folder in memory, so it is listed, and inotify tells a device
-that comes (`add`) or goes (`remove`); an open file of a device that went reads `ENODEV`. A program is answered
+that comes (`add`) or goes (`remove`); an open file of a device that went reads what was reported before, then `ENODEV`. A program is answered
 `EVIOCGVERSION`, `GID`, `GNAME`, `GPROP`, `GKEY`, `GBIT`, `GABS`, `SFF` (rumble), `RMFF`, `GEFFECTS`, `GRAB` and
 `SCLOCKID`, and for a joystick `JSIOCGVERSION`, `GAXES`, `GBUTTONS`, `GNAME`, `GAXMAP` and `GBTNMAP`; corrections are
 not applied. The page hears `open` while a program holds the device, and reports only what changed. At most 1024 records
@@ -542,7 +542,8 @@ other way) or a `node:` module outside `tests/`.
   folder of PATH also looks like a file there to `stat`, `access`, `open` and a listing, which can only name
   the served programs already looked up. The program a page starts is found by its `argv0` too, wherever the site keeps it: a
   bare name is a file of `/usr/bin`, as where a shell found it by PATH, and one with a slash is that path. So it starts itself again by `argv[0]`,
-  by PATH and by `/proc/self/exe`, which names the file itself.
+  by PATH and by `/proc/self/exe`, which names the file itself: the path in `argv0`, where the start brings the program there or no other file is,
+  whatever address the site serves it at (`startedAs`). `$ORIGIN` is that file's folder, then the one of the address.
 - **What a site serves is, to its programs, a file of root's** that everyone may read, wherever it lies: below `/orivon/app`, below `/usr`, or beside the
   pages. Its owner is 0, its mode 0644, or 0755 for a program and a script, and what is told before a write (`access(W_OK)`, the mode) is what the write is
   told: EACCES to open it for writing, cut, remove, rename or rename over it, EPERM for its mode, owner and dates, EEXIST to make something at its name.

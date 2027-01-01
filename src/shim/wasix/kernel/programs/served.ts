@@ -54,6 +54,8 @@ export class Served {
   readonly #seen = new Set<string>()
   /** `null` where the site serves no program. */
   readonly #answers = new Recent<Promise<Uint8Array | null>>(MOST_REMEMBERED)
+  /** What the kernel was started with, which the site may not have at that path: never forgotten, however many names are asked for. */
+  readonly #kept = new Map<string, Uint8Array>()
 
   /** The same by folder, a path being its place in the site's files: a program that runs is a file in a folder, as those who look beside it expect. */
   readonly #within = new Map<string, Set<string>>()
@@ -86,7 +88,7 @@ export class Served {
 
   /** The program the kernel was started with, which the site may serve packed alone: asked for again, it is these bytes. */
   keep (path: string, bytes: Uint8Array): void {
-    this.#answers.set(confined(path), Promise.resolve(bytes))
+    this.#kept.set(confined(path), bytes)
     this.#place(confined(path))
   }
 
@@ -163,6 +165,8 @@ export class Served {
   async #at (path: string): Promise<Uint8Array | null> {
     const inside = confined(path)
     if (inside === '.') return null
+    const kept = this.#kept.get(inside)
+    if (kept !== undefined) return kept
     let answer = this.#answers.get(inside)
     if (answer === undefined) {
       answer = this.#fetch(`/${inside}`).then(

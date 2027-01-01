@@ -651,3 +651,25 @@ describe.each(PAIRS)('a %s overtaken by a %s, with %s', (one, two, mode) => {
     }
   })
 })
+
+describe('a reader that waits for a writer', () => {
+  it('is no reader to that writer: its mark is down from its second look on', async () => {
+    const [writer, reader, waiting] = [await realm('thread'), await realm('thread'), await realm('thread')]
+    writer.run(() => { writer.open().exec(SCHEMA) })
+    reader.run(() => { reader.open().exec('begin'); reader.open().prepare(SNAPSHOT).get() })
+    writer.run(() => { writer.open().exec("begin immediate; insert into t (body) values ('x')") })
+    expect(() => { writer.run(() => { writer.open().exec('commit') }) }).toThrow('database is locked')
+    const others = new Set(disk.files.keys())
+    // At each call of the one that waits: whether its mark is up.
+    const looks: boolean[] = []
+    atCall = (at) => { if (at === waiting) looks.push([...disk.files].some(([path, { bytes }]) => path.includes('.lock/s-') && !others.has(path) && bytes[0] === 1)) }
+    expect(() => waiting.run(() => new waiting.DatabaseSync(DB, { timeout: 300 }).prepare(SNAPSHOT).get())).toThrow('database is locked')
+    atCall = () => {}
+    expect(looks.length).toBeGreaterThan(60)
+    expect(looks.filter(Boolean).length).toBeLessThan(8)
+    expect(looks.lastIndexOf(true)).toBeLessThan(40)
+    reader.close()
+    writer.run(() => { writer.open().exec('commit') })
+    writer.close()
+  })
+})

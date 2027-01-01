@@ -4,7 +4,6 @@
 // hours, and does as the record says when it calls through a slot it has nothing in (call-casts.ts). A program whose calls
 // cannot ask that way (ORIVON_CALL_CASTS=0) waits until every thread that runs has caught up.
 
-import { dirname } from 'path/posix'
 import { PathError } from '../../../wasi/fds.js'
 import { DATA_BYTES, Flag } from '../../channel.js'
 import {
@@ -20,9 +19,8 @@ import { LIMITS } from '../limits.js'
 import { NEVER, type Call, type CallFamily, type Process, type Program, type Thread } from '../types.js'
 import { LibraryFailure, plan, SYSTEM_LIBRARIES, type Found, type Known, type Request } from './libraries-search.js'
 import { definedByBoth, interposedNames } from './libraries-names.js'
-import { programInterposed } from '../programs/index.js'
+import { foldersBeside, programInterposed } from '../programs/index.js'
 import { usesArena } from '../shared/program.js'
-import { programPlace } from '../vfs/started-from.js'
 import type { LinuxCalls } from './linux.js'
 import { pathText, text } from '../programs/arguments.js'
 
@@ -411,7 +409,7 @@ async function needed (call: Call): Promise<typeof NEVER> {
   const dynamic = program.info.dynamic as NonNullable<Program['info']['dynamic']>
   const found: Found[] = []
   const needs: number[] = []
-  const request = { cwd: call.process.cwd, libraryPath: libraryPathOf(call.process.env), runtimePath: dynamic.runtimePath, origin: dirname(programPlace(program)), call }
+  const request = { cwd: call.process.cwd, libraryPath: libraryPathOf(call.process.env), runtimePath: dynamic.runtimePath, origins: foldersBeside(call.kernel, program), call }
   try {
     await preload(call, request, state.known, found)
     for (const name of dynamic.needed) needs.push(await plan(call.kernel, name, request, state.known, found))
@@ -500,7 +498,7 @@ export const librariesCalls: CallFamily = {
     try {
       // The program's run path and folder, as for a library the program itself opens on Linux.
       const { program } = call.process
-      root = await plan(call.kernel, name, { cwd: call.process.cwd, libraryPath, runtimePath: program.info.dynamic?.runtimePath ?? [], origin: dirname(programPlace(program)), call }, state.known, found)
+      root = await plan(call.kernel, name, { cwd: call.process.cwd, libraryPath, runtimePath: program.info.dynamic?.runtimePath ?? [], origins: foldersBeside(call.kernel, program), call }, state.known, found)
       if ((flags & RTLD_NOLOAD) !== 0 && found.length > 0) throw new LibraryFailure(`${name} is not loaded`)
       if (!fits(planned(state, as(root), found))) throw new LibraryFailure(`too many libraries for one call at ${name}`)
       await interpose(call, state, found, as(root))

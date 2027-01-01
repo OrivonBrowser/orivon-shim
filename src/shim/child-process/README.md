@@ -156,6 +156,9 @@ its files, `in-page-checks.ts` what each member is made of):
 | `archives` | `[{ url, sha256, files: [{ path, offset, size, mode? }] }]`: many files as one. An archive is fetched and checked once for the page, kept in memory every kernel of the page shares, and none of its files is copied before a program reads it |
 | `packs`, `gzip`, `gzipOnly`, `ahead`, `sockets`, `devices` | below |
 
+Without `path`, an `argv0` that is a path says which file the program is to itself: list the program among `files` at that path, and `/proc/self/exe` answers it,
+so that a program finds what lies beside it. It stays the address the site serves where another file is at that path, and for an `argv0` that is a bare name.
+
 The files are read-only, those that are WebAssembly programs or `#!` scripts executable (0755) unless an archive says another
 `mode`, and only those of the start itself. All of it comes from the site's own origin, asked of the browser's cache first
 (`cache: 'force-cache'`), so that a site that names its files by their hashes is read once, and of the server again where the
