@@ -206,8 +206,8 @@ committed. The source exports stay: `orivon-shim/polyfills/util.js` is `src/shim
 module and every export of `electron`, each with its level (full, partial, different, security or
 unsupported), a note and the short line a build prints beside a use. `different` does the whole job another way.
 `partial` is a limitation, something a developer loses: it says what is missing in `limit`, and in `fix` whether it
-`can` be built, the `browser` gives a page no way, a `rule` of Orivon refuses it, or it is `unknown`. An
-`unsupported` row carries both too, and so does a `security` row that loses something. The package serves it as
+`can` be built here, needs a change in Orivon itself (`core`), the `browser` gives a page no way, a `rule` of Orivon
+refuses it, or it is `unknown`. An `unsupported` row carries both too, and so does a `security` row that loses something. The package serves it as
 `orivon-shim/support.json`, and `src/shim/tests/support-table.test.ts` holds every row to the real module.
 [`docs/compatibility/`](docs/compatibility/) keeps the reasons and the measurements behind a row. Start at
 [`table-2a-node-modules.md`](docs/compatibility/table-2a-node-modules.md), which has a row for each
