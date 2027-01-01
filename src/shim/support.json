@@ -1623,6 +1623,8 @@
           "members": ["Hmac", "createHmac"],
           "note": "OpenSSL 3.5.4's own code, written to take the same time whatever the key, compiled to WebAssembly in the page, which promises nothing about time. Do not assume constant-time behaviour with a secret key. Every digest Node makes a MAC with, with Node's bytes and errors. A `CryptoKey` of `crypto.webcrypto.subtle` is a key as a `KeyObject` is. A second `digest()` after the stream ended answers the MAC, where Node answers uninitialized bytes.",
           "report": "not constant-time: {0} runs as WebAssembly",
+          "limit": "Constant time is not guaranteed with a secret key.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -1630,6 +1632,8 @@
           "members": ["pbkdf2", "pbkdf2Sync"],
           "note": "OpenSSL 3.5.4's own code, written to take the same time whatever the key, compiled to WebAssembly in the page, which promises nothing about time. Do not assume constant-time behaviour with a secret key. `pbkdf2Sync` runs that, and fails for a key of 512 MiB or more, where Node makes it. Every digest Node derives with, with Node's keys and errors. The callback form with sha1, sha256, sha384 or sha512 goes to Web Crypto; any other digest it derives in JavaScript (`@noble/hashes`), between whose slices the page runs.",
           "report": "not constant-time: {0} runs as WebAssembly or JavaScript",
+          "limit": "Constant time is not guaranteed with a secret key, and pbkdf2Sync fails for a key of 512 MiB or more.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -1637,6 +1641,8 @@
           "members": ["Cipheriv", "Decipheriv", "createCipheriv", "createDecipheriv"],
           "note": "OpenSSL 3.5.4's own ciphers, compiled to WebAssembly in the page: do not assume constant-time behaviour with a secret key. Every cipher `getCiphers` lists, with Node's bytes, chunking and errors. The AES-CBC-HMAC ciphers take whole blocks and no padding, as without TLS records they do in Node.",
           "report": "not constant-time: {0} runs as WebAssembly",
+          "limit": "Constant time is not guaranteed with a secret key.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -1644,6 +1650,8 @@
           "members": ["Sign", "Verify", "createSign", "createVerify"],
           "note": "RSA and ECDSA are OpenSSL 3.5.4's own code, written to take the same time whatever the key, compiled to WebAssembly in the page, which promises nothing about time. Do not assume constant-time behaviour with a secret key. The same keys, digests and options as `sign` and `verify`: RSA with PKCS#1 v1.5 or PSS and any `saltLength`, ECDSA in DER or `ieee-p1363`. ECDSA nonces are random, as OpenSSL's are. A `CryptoKey` of `crypto.webcrypto.subtle` is a key, one of the page's own `crypto.subtle` is refused. X9.31 padding and the SHAKE, MD4, MDC2 and Whirlpool digests are refused by name.",
           "report": "not constant-time: {0} runs as WebAssembly",
+          "limit": "Constant time is not guaranteed with a secret key, and X9.31 padding, the SHAKE, MD4, MDC2 and Whirlpool digests and a key of the page's crypto.subtle are refused.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -1654,6 +1662,8 @@
           ],
           "note": "Public keys and shared secrets are computed by OpenSSL 3.5.4's own code compiled to WebAssembly in the page, which promises nothing about time. Do not assume constant-time behaviour with a secret key. Node's encodings, errors, `verifyError` flags and groups (`modp1`, `modp2`, `modp5`, `modp14` to `modp18`). `createDiffieHellman(size)` draws its safe prime in JavaScript, which takes seconds for 512 bits and far longer above, as does the first read of `verifyError` for a modulus of no known group. `createECDH` has 6 curves, secp256k1 and P-256 among them.",
           "report": "not constant-time: {0} runs as WebAssembly or JavaScript",
+          "limit": "Constant time is not guaranteed with a secret key, and only 6 elliptic curves exist and making a large prime takes very long.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -1661,20 +1671,26 @@
           "members": ["publicEncrypt", "publicDecrypt", "privateEncrypt", "privateDecrypt"],
           "note": "OpenSSL 3.5.4's own code, written to take the same time whatever the key, compiled to WebAssembly in the page, which promises nothing about time. Do not assume constant-time behaviour with a secret key. OAEP, PKCS#1 v1.5 (a bad ciphertext is answered with OpenSSL's implicit rejection, as in Node) and no padding, with Node's errors.",
           "report": "not constant-time: {0} runs as WebAssembly",
+          "limit": "Constant time is not guaranteed with a secret key.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["constants"],
           "note": "Every name of Node's with Node 24's Linux x64 values. Assigning `defaultCipherList` is kept and changes the ciphers of no connection.",
           "report": "assigning defaultCipherList changes no connection",
+          "limit": "Assigning defaultCipherList changes no connection.",
+          "fix": "can",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["subtle", "webcrypto"],
           "note": "`subtle` takes Node's algorithms with Node's argument checks and errors. Chromium computes SHA-1 and SHA-2, RSA, ECDSA, ECDH, Ed25519, X25519, AES-128 and AES-256, HMAC, HKDF and PBKDF2. SHA-3 (alone and with HMAC, HKDF, PBKDF2, RSA and ECDSA), cSHAKE, KMAC, Argon2, ChaCha20-Poly1305, AES-OCB, AES-192, Ed448, X448, ML-DSA and ML-KEM run as JavaScript in the page: slower, and not constant-time with a secret key. A key that JavaScript computes with, and a `KeyObject.toCryptoKey` key of any algorithm, cannot be cloned, posted or stored in IndexedDB (`DataCloneError`), where Node clones it. An error is Node's in its name, message and `cause.code`; the `cause` of a failure inside Chromium has its words, not OpenSSL's. Chromium generates RSA keys with a public exponent of 3 or 65537 only, a modulus of a multiple of 8 bits up to 8192, and refuses a JWK number with a leading zero byte, all of which Node takes. These are not the page's global `crypto`, which stays Chromium's own: `KeyObject.from` takes a key of this `subtle`, not one of the page's. `subtle` needs a secure context.",
-          "report": "some algorithms run as JavaScript, not constant-time",
+          "report": "some keys cannot be cloned or stored",
+          "limit": "Keys computed in JavaScript cannot be cloned or stored, some RSA keys Node accepts are refused, and those algorithms are not constant-time.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -1682,6 +1698,8 @@
           "members": ["timingSafeEqual"],
           "note": "Node's argument checks and errors. It reads every byte of both buffers with no early exit, in JavaScript, and a page gives no constant-time guarantee: do not rely on it against a timing attack.",
           "report": "not guaranteed constant-time: runs as JavaScript",
+          "limit": "Constant time is not guaranteed with a secret key.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -1689,6 +1707,8 @@
           "members": ["generateKey", "generateKeySync", "generateKeyPair", "generateKeyPairSync"],
           "note": "Runs as JavaScript in the page, not as OpenSSL: keys are made in page memory and nothing is constant-time. Makes HMAC and AES keys and RSA, RSA-PSS, EC (P-256, P-384, P-521, secp256k1), Ed25519, X25519, Ed448, X448, ML-DSA, ML-KEM and SLH-DSA key pairs, with Node's options, encodings (PEM, DER, JWK, a passphrase) and errors, and `util.promisify(generateKeyPair)` resolves with both keys as in Node. DSA, DH, other curves and explicit curve parameters, an RSA-PSS digest other than SHA-1 and SHA-2, and an RSA key above 16384 bits are refused by name. RSA takes about 0.1 s at 2048 bits and 1 to 4 s at 4096 bits (a laptop), and the synchronous forms hold the page while they search (as an SLH-DSA key of an `s` set does while it signs, for seconds); the callback forms give the page back between steps and ask the platform's Web Crypto for the primes where it takes the key.",
           "report": "not constant-time: keys are generated as JavaScript",
+          "limit": "Constant time is not guaranteed with a secret key, and DSA, DH and other curves are refused.",
+          "fix": "can",
           "absent": false
         },
         {
@@ -1696,6 +1716,8 @@
           "members": ["KeyObject", "createSecretKey", "createPublicKey", "createPrivateKey"],
           "note": "Runs as JavaScript in the page, not as OpenSSL: keys sit in page memory and nothing is constant-time. Secret, RSA, RSA-PSS, EC (P-256, P-384, P-521, secp256k1), Ed25519, X25519, Ed448, X448, ML-DSA, ML-KEM and SLH-DSA keys are read and written as PEM, DER (PKCS#1, PKCS#8, SEC1, SPKI) and, where Node has one, JWK (with `AKP` for ML-DSA), byte for byte as Node writes them, and a public key can come from an X.509 certificate. Other key types and curves (DSA, DH, P-224, Brainpool) are refused by name. `KeyObject.from`, `createPublicKey` and `toCryptoKey` work with keys of `crypto.webcrypto.subtle`; a key of the page's own `crypto.subtle` is refused. A protected private key is read with a PBES2 or traditional PEM passphrase under AES-CBC or 3DES-CBC and written under those ciphers only. The error of a key that fails to decode has Node's code and message but not OpenSSL's full error stack. A `KeyObject` is accepted wherever Node takes one in `createSign`, `createVerify`, `publicEncrypt`, `publicDecrypt`, `privateEncrypt`, `privateDecrypt`, `createCipheriv`, `createDecipheriv` and `createHmac`. A `KeyObject` sent to a thread, in `workerData` or a message of this package's `worker_threads`, arrives as a working key, as in Node. The platform's `structuredClone`, a bare `postMessage` and a `BroadcastChannel` give an empty object, where Node gives the key: send `key.export()` there and read it back.",
           "report": "not constant-time: keys are handled as JavaScript",
+          "limit": "Constant time is not guaranteed with a secret key, and DSA, DH and some curves are refused and structuredClone of a key gives an empty object.",
+          "fix": "can",
           "absent": false
         },
         {
@@ -1703,6 +1725,8 @@
           "members": ["scrypt", "scryptSync", "argon2", "argon2Sync"],
           "note": "The Sync forms: OpenSSL 3.5.4's own code, written to take the same time whatever the key, compiled to WebAssembly in the page, which promises nothing about time. The callback forms: JavaScript (`@noble/hashes`), slower, which gives the page back to its event loop every 10 ms. Do not assume constant-time behaviour with a secret key. The key is Node's, byte for byte. The Sync forms block the page for the whole derivation. A key of 512 MiB or more, or a derivation that needs 2 GiB of memory or more, fails with `Deriving bits failed`, where Node makes it.",
           "report": "not constant-time: {0} runs as WebAssembly or JavaScript",
+          "limit": "Constant time is not guaranteed with a secret key, and a very large key or memory cost fails.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -1710,6 +1734,8 @@
           "members": ["hkdfSync"],
           "note": "OpenSSL 3.5.4's own code, written to take the same time whatever the key, compiled to WebAssembly in the page, which promises nothing about time. Do not assume constant-time behaviour with a secret key. Every digest Node derives with, by every name Node knows it by. A length of 2^32 bytes or more is an error here, where Node's process aborts.",
           "report": "not constant-time: {0} runs as WebAssembly",
+          "limit": "Constant time is not guaranteed with a secret key.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -1717,6 +1743,8 @@
           "members": ["hkdf"],
           "note": "SubtleCrypto derives with sha1, sha256, sha384 and sha512. Every other digest runs as OpenSSL's code compiled to WebAssembly, which promises nothing about time. A length of 2^32 bytes or more is an error here, where Node's process aborts.",
           "report": "not constant-time: {0} runs as WebAssembly",
+          "limit": "Constant time is not guaranteed with a secret key.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -1724,6 +1752,8 @@
           "members": ["generatePrime", "generatePrimeSync", "checkPrime", "checkPrimeSync"],
           "note": "Runs as JavaScript over BigInt in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret. A search or a test takes a time that grows quickly with the size: about 3 to 10 times Node's for sizes up to 2048 bits (a 2048-bit prime takes about a second). The callback forms compute in slices of the event loop, not on another thread. `bits` is exact: a request no prime of that size fits (`add` 4 with `rem` 2, or a class whose only members are composite), where Node searches forever or answers a prime of another size, throws `ERR_OUT_OF_RANGE`.",
           "report": "not constant-time: prime search runs as JavaScript",
+          "limit": "Constant time is not guaranteed with a secret key, and a search is several times slower than Node and runs on the page's thread.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -1731,6 +1761,8 @@
           "members": ["sign", "verify", "diffieHellman"],
           "note": "RSA, ECDSA, Ed25519 and Ed448 signing and verifying, and `diffieHellman`, are OpenSSL 3.5.4's own code, written to take the same time whatever the key, compiled to WebAssembly in the page, which promises nothing about time. ML-DSA and SLH-DSA run as JavaScript. Do not assume constant-time behaviour with a secret key. `sign` and `verify` take RSA keys (PKCS#1 v1.5 and, with `padding` and `saltLength`, PSS), ECDSA keys (P-256, P-384, P-521, secp256k1, with `dsaEncoding` `der` or `ieee-p1363`), Ed25519 and Ed448 keys, and ML-DSA and SLH-DSA keys (with their `context`), as a `KeyObject`, a PEM, a DER or a JWK, with or without the callback; `diffieHellman` takes EC keys of one curve, X25519 keys and X448 keys. Their arguments and errors are Node's, and an RSA PKCS#1 v1.5, Ed25519 or Ed448 signature has Node's bytes; an ECDSA, PSS, ML-DSA or SLH-DSA signature differs from Node's by its random nonce or salt, as one of Node's does from the next. An SLH-DSA signature of an `s` set takes seconds, on the page's thread. The digests are md5, sha1, the SHA-2 and SHA-3 digests, ripemd160, sm3, md5-sha1 and, on an EC key, BLAKE2; SHAKE, X9.31 padding and a CryptoKey are refused by name. The callback runs after the call has returned, on the page's own thread, not a pool's.",
           "report": "not constant-time: {0} runs as WebAssembly or JavaScript",
+          "limit": "Constant time is not guaranteed with a secret key, and the SHAKE digests, X9.31 padding and a CryptoKey are refused.",
+          "fix": "can",
           "absent": false
         },
         {
@@ -1738,6 +1770,8 @@
           "members": ["Certificate"],
           "note": "Do not assume constant-time behaviour: RSA, ECDSA and EdDSA signatures are checked over OpenSSL's code compiled to WebAssembly, the rest runs as JavaScript. `exportChallenge`, `exportPublicKey` and `verifySpkac`, as static members and as members of an instance (`Certificate` is called with or without `new`), read a SPKAC as OpenSSL reads one: the base64 text, then a SEQUENCE of the public key and challenge, the signature algorithm and the signature. A text that is no SPKAC gives `''` from the two exports and `false` from `verifySpkac`, as in Node. `verifySpkac` checks RSA PKCS#1 v1.5 (md5, sha1, sha224, sha256, sha384, sha512, ripemd160), RSA-PSS with its parameters, ECDSA (sha1 to sha512), Ed25519, Ed448, ML-DSA and SLH-DSA signatures, and answers `false` for an algorithm OpenSSL does not verify. A signature with a SHA-3 or SHA-512/t digest, and a public key of a type the page does not hold (DSA, a curve other than P-256, P-384, P-521 and secp256k1, an EC key written with explicit parameters), are refused by name. A SPKAC written in BER with indefinite lengths, or with a challenge made of several pieces, is read as no SPKAC.",
           "report": "not constant-time: {0} runs as WebAssembly or JavaScript",
+          "limit": "Constant time is not guaranteed with a secret key, and SHA-3 and SHA-512/t signatures and some key types are refused.",
+          "fix": "can",
           "absent": false
         },
         {
@@ -1745,6 +1779,8 @@
           "members": ["encapsulate", "decapsulate"],
           "note": "RSA and the Diffie-Hellman KEMs run on OpenSSL's code compiled to WebAssembly, ML-KEM as JavaScript. Do not assume constant-time behaviour with a secret key. RSA keys use RSASVE (the shared key is a random value below the modulus, the ciphertext its power by the public exponent); P-256, P-384, P-521, X25519 and X448 keys use the Diffie-Hellman KEM of RFC 9180 with HKDF over SHA-256, SHA-384, SHA-512, SHA-256 and SHA-512; ML-KEM keys use ML-KEM. A ciphertext and shared key made by one side is decapsulated by the other. The key is a `KeyObject`, a PEM, a DER or a JWK, as in Node, and the arguments, results and errors are Node's: secp256k1, Ed25519, Ed448, ML-DSA, SLH-DSA and RSA-PSS keys fail with `ERR_CRYPTO_OPERATION_FAILED`, as they do there. So does `encapsulate` with an RSA public key OpenSSL runs no operation with (a modulus above 16384 bits, an exponent not below the modulus, or above 3072 bits of modulus an exponent of more than 64 bits): Node 24.11.1 gives such a key a random shared key and a ciphertext of zeros with no error, which this build does not copy. The callback runs after the call has returned, on the page's own thread, not a pool's. A key the page cannot read (the types `createPublicKey` refuses) cannot be used, and a CryptoKey is refused by name.",
           "report": "not constant-time: {0} runs as WebAssembly or JavaScript",
+          "limit": "Constant time is not guaranteed with a secret key, and a CryptoKey and some key types are refused.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -1752,6 +1788,8 @@
           "members": ["X509Certificate"],
           "note": "The certificate is read by this package's own DER reader; its RSA, ECDSA, Ed25519 and Ed448 signatures are checked over OpenSSL's code compiled to WebAssembly, ML-DSA and SLH-DSA ones in JavaScript. Node's class, over PEM or DER, with every property (subject, issuer, subjectAltName, infoAccess, the dates, the three fingerprints, keyUsage, serialNumber, raw, publicKey as a KeyObject, ca) and every method (checkHost, checkEmail, checkIP, checkIssued, checkPrivateKey, verify, toJSON, toString, toLegacyObject), its text forms byte for byte and its errors the OpenSSL ones, held to Node's own on the certificates `tls.rootCertificates` holds and on made ones. Left out, each refused by name: an attribute value that is a BIT STRING or a SEQUENCE (Node itself aborts on it), a certificate whose PEM is encrypted with a passphrase, `verify` of a signature by RSA with sha3 or sha512-224/256, DSA or SM2, of RSA-PSS whose mask digest is not its digest, `publicKey` and `toLegacyObject` of a key on a curve the page does not build (it has P-256, P-384, P-521 and secp256k1), a directory name written in BER (an indefinite length or a constructed string) inside the subjectAltName or the authority key identifier, which OpenSSL reads and the page cannot judge, so `subjectAltName`, `infoAccess`, `ca`, `checkHost`, `checkEmail`, `checkIP` and `checkIssued` of that certificate refuse, and `checkIssued` against an issuer whose key is DSA or SM2, or on a curve the page lacks, where the signature algorithm could suit it. An attribute value of a universal type that is no string (a REAL, an ObjectDescriptor, a RELATIVE-OID) is read by Node and refused by the page as no certificate. A name, algorithm or access method that OpenSSL has and the table of 276 this package carries lacks is printed by its dotted number. A KeyObject's text in an error message is the page's. A certificate is not structured-cloned or transferred.",
           "report": "not constant-time: {0} runs as WebAssembly or JavaScript",
+          "limit": "Constant time is not guaranteed with a secret key, and some signature types, curves and certificate encodings are refused.",
+          "fix": "can",
           "absent": false
         },
         {
@@ -1766,13 +1804,17 @@
           "members": ["ECDH"],
           "note": "Public keys and shared secrets are computed by OpenSSL 3.5.4's own code, written to take the same time whatever the key, compiled to WebAssembly in the page, which promises nothing about time. Do not assume constant-time behaviour with a secret key. The class `createECDH` makes, with Node's point formats, encodings, errors and `ECDH.convertKey`, for 6 of OpenSSL's 82 curves (prime192v1, prime256v1, secp224r1, secp256k1, secp384r1, secp521r1). A curve OpenSSL has and the page lacks is refused by name.",
           "report": "not constant-time: key exchange runs as WebAssembly",
+          "limit": "Constant time is not guaranteed with a secret key, and only 6 of Node's 82 curves exist.",
+          "fix": "can",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["getCurves"],
           "note": "Lists the 6 curves `createECDH` has, sorted as Node sorts its own list of 82.",
           "report": "lists 6 curves, where Node lists 82",
+          "limit": "Only 6 of Node's 82 elliptic curves exist.",
+          "fix": "can",
           "absent": false
         },
         {
@@ -1783,10 +1825,12 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["setFips", "setEngine"],
           "note": "`setFips(false)` and `setFips()` do nothing, as in a Node with FIPS off, and `setFips(true)` is refused by name, since a page has no FIPS-validated module. `setEngine` throws `ERR_CRYPTO_ENGINE_UNKNOWN` for every id: a page has no engine, not even the ones OpenSSL has built in.",
           "report": "turning FIPS on and loading an engine are refused",
+          "limit": "FIPS mode cannot be turned on and no OpenSSL engine can be loaded.",
+          "fix": "browser",
           "absent": false
         }
       ]
@@ -1841,13 +1885,15 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": [
             "ZstdCompress", "ZstdDecompress", "createZstdCompress", "createZstdDecompress", "zstdCompress",
             "zstdDecompress", "zstdCompressSync", "zstdDecompressSync"
           ],
           "note": "The zstd 1.5.7 library Node embeds, compiled to WebAssembly: the bytes, the errors and every parameter, flush and pledgedSrcSize are the library's. The engine is 32-bit and has one thread: a windowLog of 31, a chainLog or searchLog of 30, an ldmHashRateLog of 25 and a decoder windowLogMax of 31 are taken and held at the highest value it holds, and nbWorkers, jobSize and overlapLog are taken and left at their defaults, so a frame split over workers is not made. A page's main thread compiles the engine at the first call, a `Sync` one included; a page whose policy refuses WebAssembly has no engine, so every call refuses or fails. Where a host compiles only asynchronously, a stream made before the engine is loaded reports a parameter or dictionary the library refuses as an `error` event at its first write, where Node throws ERR_ZLIB_INITIALIZATION_FAILED from the constructor.",
-          "report": "some parameters are held at 32-bit limits",
+          "report": "large settings are lowered; no worker threads",
+          "limit": "The largest window and search settings are lowered, multi-threaded compression is not done, and a policy without WebAssembly blocks it.",
+          "fix": "browser",
           "absent": false
         }
       ]
@@ -1867,10 +1913,12 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["Buffer"],
           "note": "Every static and prototype method of Node 24, with its argument checks, error codes and messages, the 8 KiB pool, the `base64url` encoding and `ERR_STRING_TOO_LONG`, and the call form `Buffer(...)` and `new Buffer(...)`, on the `buffer` package's prototype. The class keeps the package's `_isBuffer` and `TYPED_ARRAY_SUPPORT` and an `isBuffer` that reads `_isBuffer`. The call form warns `DEP0005` once, also for a call from a dependency where the bundle keeps no `node_modules` path. The class replaces the page's `Buffer` global when the `buffer` module loads, so a reference to the global taken earlier has the same methods and instances but is not `===` it and keeps the package's call form. `util.inspect` shows a buffer's extra properties in full only through Node's own inspector. A transfer through a call the shim does not wrap (the page's own `postMessage`, `structuredClone`, a byte stream) empties every Buffer cut from the pool where Node refuses it with `DataCloneError`; the next small allocation cuts a new pool. The shim's own `MessagePort` and `Worker` refuse it as Node does.",
-          "report": "a few package members, and a swapped page global",
+          "report": "a page transfer can empty other buffers",
+          "limit": "Transferring a pooled buffer with the page's own postMessage or structuredClone empties other buffers, where Node refuses.",
+          "fix": "unknown",
           "absent": false
         },
         {
@@ -1888,10 +1936,12 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["resolveObjectURL"],
           "note": "Answers a new `Blob` of the bytes and the type behind a `blob:` URL the page's own `URL.createObjectURL` made, as Node does for its own `blob:nodedata:` URLs, but reads it through a synchronous `XMLHttpRequest`, since a page has no table of its URLs to look in: the thread waits while the bytes are copied. It answers `undefined`, as Node does for a URL it does not know, for a revoked URL, a `blob:nodedata:` URL (the page never makes one), a URL another origin made, a page whose Content-Security-Policy does not let `connect-src` reach `blob:`, and a context with no `XMLHttpRequest`, such as a service worker.",
           "report": "reads the page's own blob: URLs by a synchronous request",
+          "limit": "It answers nothing in a service worker or where the content security policy blocks blob: requests.",
+          "fix": "browser",
           "absent": false
         },
         {
