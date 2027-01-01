@@ -245,7 +245,7 @@
           "report": "at most 64 programs at once",
           "absent": false,
           "limit": "No more than 64 programs run at once, unless the manifest asks for more.",
-          "fix": "browser"
+          "fix": "rule"
         }
       ]
     },
@@ -321,7 +321,7 @@
           "report": "at most 512 threads at once",
           "absent": false,
           "limit": "No more than 512 threads run at once unless the manifest asks for more, and a tab holds some 350 on a computer of 16 GB.",
-          "fix": "browser"
+          "fix": "rule"
         }
       ]
     },

@@ -85,5 +85,5 @@ export type WasixSupportRow = Pick<SupportTableRow, 'level' | 'members' | 'note'
   /** For a `partial` or `unsupported` row, and a `security` row that loses something: one sentence, what a program cannot do. */
   readonly limit?: string
   /** With `limit`: `can` it is not built yet, `browser` a page cannot do it, `rule` Orivon refuses it, `unknown`. */
-  readonly fix?: 'can' | 'browser' | 'rule' | 'unknown'
+  readonly fix?: 'can' | 'core' | 'browser' | 'rule' | 'unknown'
 }

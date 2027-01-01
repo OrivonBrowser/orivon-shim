@@ -91,7 +91,7 @@ describe('the table of WASIX', () => {
       const where = members.join(', ')
       if (level === 'partial' || level === 'unsupported') {
         expect(limit, where).toBeTruthy()
-        expect(['can', 'browser', 'rule', 'unknown'], where).toContain(fix)
+        expect(['can', 'core', 'browser', 'rule', 'unknown'], where).toContain(fix)
       }
       expect(limit === undefined, where).toBe(fix === undefined)
       if (limit !== undefined) {
