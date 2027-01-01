@@ -21,6 +21,8 @@ What changes for a developer using this package, newest first.
 ### Fixed
 
 - A file opened to be emptied and appended to at once (`O_APPEND | O_TRUNC`) is, as `localdrive` writes every file.
+- A page's `fs` and the programs of its site give a file the same number (`ino`). A Corestore that one of them made was
+  refused by the other ("Invalid device file, was modified").
 
 ## 0.17.0 - 2027-01-01
 
