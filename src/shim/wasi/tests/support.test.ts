@@ -86,6 +86,21 @@ describe('the table of WASIX', () => {
     }
   })
 
+  it('says what is lost, and whether it can be built, on every row that is a limit', () => {
+    for (const { level, members, limit, fix } of rows) {
+      const where = members.join(', ')
+      if (level === 'partial' || level === 'unsupported') {
+        expect(limit, where).toBeTruthy()
+        expect(['can', 'browser', 'rule', 'unknown'], where).toContain(fix)
+      }
+      expect(limit === undefined, where).toBe(fix === undefined)
+      if (limit !== undefined) {
+        expect(level === 'full' || level === 'different', where).toBe(false)
+        expect(isAscii(limit), where).toBe(true)
+      }
+    }
+  })
+
   it('is served as orivon-shim/wasi/support.json', () => {
     expect(createRequire(import.meta.url).resolve('orivon-shim/wasi/support.json')).toBe(FILE)
   })
