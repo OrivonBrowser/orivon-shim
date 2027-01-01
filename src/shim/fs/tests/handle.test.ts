@@ -23,6 +23,20 @@ afterEach(() => {
 })
 
 describe('fs.promises.open -- the local cursor', () => {
+  it('O_TRUNC with O_APPEND empties the file, closes it, and opens it again to append, where the system puts every write at the end', async () => {
+    const fake = createFakeFileHandle(new Uint8Array())
+    const opened: string[] = []
+    ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
+      fs: { open: async (_path: string, flags: string) => { opened.push(flags); return fake.handle } }
+    } as unknown as Orivon)
+    const { openHandle } = await import('../handle.js')
+    const handle = await openHandle('piece-0', 1 | 64 | 512 | 1024)
+    await handle.write(new Uint8Array([1, 2, 3]))
+    await handle.write(new Uint8Array([4, 5]))
+    expect(opened).toEqual(['w', 'a'])
+    expect(fake.writeCalls.map((each) => each.position)).toEqual([0, 3])
+  })
+
   it('every positional call sends an EXPLICIT position underneath -- the contract has no cursor of its own', async () => {
     const fake = installFakeOrivon()
     const { openHandle } = await import('../handle.js')

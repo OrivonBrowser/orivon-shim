@@ -1154,7 +1154,7 @@ describe('the zlib rows', () => {
 
     for (const name of ['ZstdCompress', 'ZstdDecompress', 'createZstdCompress', 'createZstdDecompress', 'zstdCompress', 'zstdDecompress', 'zstdCompressSync', 'zstdDecompressSync']) {
       const row = zlibRow(name)
-      expect(row.level, name).toBe('different')
+      expect(row.level, name).toBe('partial')
       expect(row.note, name).toContain('`error` event at its first write, where Node throws ERR_ZLIB_INITIALIZATION_FAILED from the constructor')
       expect(row.note, name).not.toContain('rejectGarbageAfterEnd')
     }

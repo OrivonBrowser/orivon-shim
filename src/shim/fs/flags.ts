@@ -78,7 +78,8 @@ export function openRequest (flags: string | number | null | undefined): OpenReq
   if (exclusive && !create) refuse('O_EXCL without O_CREAT')
   if (append) {
     if (!create) refuse('O_APPEND without O_CREAT')
-    if (truncate) refuse('O_APPEND with O_TRUNC')
+    // A file that O_EXCL makes is empty already.
+    if (truncate && !exclusive) return request(`${EMPTIED_APPEND}${plus}`)
     return request(`${exclusive ? 'ax' : 'a'}${plus}`)
   }
   if (truncate) {
@@ -103,6 +104,14 @@ export function normalizeOpenFlags (flags: string | number | null | undefined): 
  */
 export const CREATE_IN_PLACE = 'r+ (create)'
 
+/**
+ * What O_APPEND asks for with O_TRUNC (localdrive writes every file this way): empty the file, then write at its end whoever
+ * else writes to it. No string flag says that, so openFlagged empties the file with one open and appends with the next, and
+ * orivon.fs never sees this value.
+ */
+export const EMPTIED_APPEND = 'a (emptied)'
+const EMPTIED = new Map([[EMPTIED_APPEND, 'a'], [`${EMPTIED_APPEND}+`, 'a+']])
+
 /** A second opener can create the file between the two steps; after this many rounds the last error stands. */
 const CREATE_ATTEMPTS = 3
 
@@ -112,6 +121,11 @@ function codeIs (error: unknown, ...codes: readonly string[]): boolean {
 
 /** `open(path, flags)` for any flag normalizeOpenFlags returns: CREATE_IN_PLACE is 'r+', then 'wx+' when the file is missing, then 'r+' again if it appeared meanwhile. */
 export async function openFlagged<H> (open: (path: string, flags: string) => Promise<H>, path: string, flags: string): Promise<H> {
+  const append = EMPTIED.get(flags)
+  if (append !== undefined) {
+    await (await open(path, 'w') as { close: () => unknown }).close()
+    return await open(path, append)
+  }
   if (flags !== CREATE_IN_PLACE) return await open(path, flags)
   for (let attempt = 1; ; attempt++) {
     try {
@@ -129,6 +143,11 @@ export async function openFlagged<H> (open: (path: string, flags: string) => Pro
 
 /** openFlagged's synchronous twin, for the *Sync family. */
 export function openFlaggedSync<H> (open: (path: string, flags: string) => H, path: string, flags: string): H {
+  const append = EMPTIED.get(flags)
+  if (append !== undefined) {
+    ;(open(path, 'w') as { close: () => unknown }).close()
+    return open(path, append)
+  }
   if (flags !== CREATE_IN_PLACE) return open(path, flags)
   for (let attempt = 1; ; attempt++) {
     try {

@@ -5,8 +5,10 @@
 // when it is made, and a read waits for the calls before it. A write made behind a read that has not answered claims its
 // bytes when it runs, since the read may move the cursor by less than it asked for.
 
-/** Node's own append-mode flag spellings -- the only ones that write at the end of the file. */
-const APPEND_FLAGS = new Set(['a', 'ax', 'a+', 'ax+', 'as', 'as+'])
+import { EMPTIED_APPEND } from './flags.js'
+
+/** Node's own append-mode flag spellings, and the shim's for an append to a file emptied first: the only ones that write at the end of the file. */
+const APPEND_FLAGS = new Set(['a', 'ax', 'a+', 'ax+', 'as', 'as+', EMPTIED_APPEND, `${EMPTIED_APPEND}+`])
 
 /** What a write at the cursor moved: its byte count, with the file's size after it where the caller read that (`a+`, whose reads continue from the end). */
 export type Moved = number | { readonly bytes: number, readonly end: number }

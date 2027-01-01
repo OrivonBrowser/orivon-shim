@@ -109,6 +109,14 @@ bytes and files, and one port carries every connection to its path.
 posts `add`, `remove` and `report` (triples of type, code and value, at most 256 events); it receives `open` and `close` as
 programs hold the device, and `rumble`, `play` and `gain` for force feedback.
 
+### An audio worklet made from text
+
+`audioWorklet.addModule(URL.createObjectURL(new Blob([code])))` is refused on a Web3site, whose policy runs no script of a
+`blob:` address. Put `orivon-shim/worklet/page` and `orivon-shim/worklet/run` in the site as `page.js` and `run.js` of one
+folder, and load `page.js` as a classic script ahead of the page's own: such a call then works as it does with no policy. A
+page with a policy of its own needs `'unsafe-eval'` in its `script-src`.
+[`src/shim/worklet/README.md`](src/shim/worklet/README.md) says how, what stays refused and what an extension could do with it.
+
 ### Electron apps
 
 `electron` is a row of the same table: `import { app, dialog, ipcRenderer } from 'electron'`
@@ -196,7 +204,10 @@ committed. The source exports stay: `orivon-shim/polyfills/util.js` is `src/shim
 
 [`src/shim/support.json`](src/shim/support.json) is the one table of what works: every member of every Node
 module and every export of `electron`, each with its level (full, partial, different, security or
-unsupported), a note and the short line a build prints beside a use. The package serves it as
+unsupported), a note and the short line a build prints beside a use. `different` does the whole job another way.
+`partial` is a limitation, something a developer loses: it says what is missing in `limit`, and in `fix` whether it
+`can` be built here, needs a change in Orivon itself (`core`), the `browser` gives a page no way, a `rule` of Orivon
+refuses it, or it is `unknown`. An `unsupported` row carries both too, and so does a `security` row that loses something. The package serves it as
 `orivon-shim/support.json`, and `src/shim/tests/support-table.test.ts` holds every row to the real module.
 [`docs/compatibility/`](docs/compatibility/) keeps the reasons and the measurements behind a row. Start at
 [`table-2a-node-modules.md`](docs/compatibility/table-2a-node-modules.md), which has a row for each
