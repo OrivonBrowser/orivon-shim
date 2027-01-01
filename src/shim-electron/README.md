@@ -270,7 +270,8 @@ window's own `webContents`. A view's first load opens its frame, and a later one
 that has an origin of its own, puts another frame in its place, but for a listed page, which a load moves by its history. A page the build lists loads there with its boot and
 joins through `adopt`, as a later window's does, with a runtime of its own; `about:blank` is the frame's empty document;
 a `data:` address of HTML is a frame with an origin of its own (below), with `baseURLForDataURL` as its `<base>`, which main
-scripts as Electron's main scripts any view. A page of another site is a `<webview>` under `web.embed`
+scripts as Electron's main scripts any view. Where the document is empty and its base is the root of another https
+origin the site holds `web.contexts` for, it is a context of `orivon.web` in place of a frame (`context-page.ts`). A page of another site is a `<webview>` under `web.embed`
 (`shown-page.ts`), and any other address is refused by name. A page with no boot has no Node, as a
 sandboxed view has none; before any of it runs the window model hands it to `openToOtherOrigins` with the origin the page
 has in Electron (`null`, or the origin of `baseURLForDataURL`), so its `fetch` and `XMLHttpRequest` reach other

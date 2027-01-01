@@ -16,9 +16,11 @@
 // away and destroys it. A later load gives the view another frame, but for a listed page, which a load moves by its
 // history. A page with no boot gets, before any of it runs, the network the window model is given for it
 // (`WindowModelOptions.openToOtherOrigins`): its requests leave as a page of the origin it has in Electron would send
-// them, in the view's session.
+// them, in the view's session. An empty page at another site's https origin that the site holds `web.contexts` for is a
+// context of `orivon.web` in place of a frame (`context-page.ts`).
 
 import { guardMessages } from './apart-messages.js'
+import { contextOrigin, contextPage, openGrantedContext } from './context-page.js'
 import { heardBy } from './scheme-hooks.js'
 import { webRequestHooks } from './web-request.js'
 import { EventEmitter } from './emitter.js'
@@ -29,7 +31,7 @@ import { openIsolatedPage } from './isolated-page.js'
 import type { PostedForm } from './served-page.js'
 import type { ShownListener } from './shown-events.js'
 import { proxyRefusal } from './proxy-page.js'
-import { sessionProxy } from './session.js'
+import { appUserAgent, sessionProxy } from './session.js'
 import { openShownPage, refuseUnlisted, type ShownPage } from './shown-page.js'
 import { otherSite } from './tab-page.js'
 import { matchPage } from './window-load.js'
@@ -172,6 +174,11 @@ export function createViews (deps: ViewDeps): Views {
   /** Where each view stands, as `layout` left them. */
   let placed = new Map<ViewLike, FramePlace>()
   const made: WebContents[] = []
+  /** The contexts being closed: one is open before the next is, against the limit of how many may be at once. */
+  let closing: Promise<unknown> = Promise.resolve()
+  const also = (closed: Promise<unknown>): void => { closing = Promise.all([closing, closed]) }
+  /** Whether it was said that a context takes nothing of its session. */
+  let warned = false
   const contentViews = new WeakMap<BrowserWindowLike, ViewLike>()
 
   /** The element that paints a view with no page. */
@@ -450,22 +457,54 @@ export function createViews (deps: ViewDeps): Views {
         return
       }
       if (page.kind === 'isolated') {
-        shown = openIsolatedPage({
-          tab: deps.tab,
-          runtime: deps.runtime,
-          lay: (made) => { mark(made); hold(made) },
-          network: (global, origin, allows) => { deps.openPage?.(global, contents, { origin, cors: webSecurity, apart: true, allows }) },
-          proxied: () => sessionProxy((contents as { session?: unknown }).session) !== undefined,
-          // What the app serves is heard by the hooks of the view's session too, as in a window's page.
-          schemes: () => {
-            const table = deps.schemes?.()
-            return table === undefined ? undefined : heardBy(table, () => webRequestHooks((contents as { session?: { webRequest?: unknown } }).session?.webRequest), contents)
-          },
-          go: leave,
-          reload,
-          report: deps.report
-        }, { ...page.page, scripts: scriptsOf(contents) })
-        seated(shown.global, shown.host)
+        const document = page.page
+        const apart = (): void => {
+          shown = openIsolatedPage({
+            tab: deps.tab,
+            runtime: deps.runtime,
+            lay: (made) => { mark(made); hold(made) },
+            network: (global, origin, allows) => { deps.openPage?.(global, contents, { origin, cors: webSecurity, apart: true, allows }) },
+            proxied: () => sessionProxy((contents as { session?: unknown }).session) !== undefined,
+            // What the app serves is heard by the hooks of the view's session too, as in a window's page.
+            schemes: () => {
+              const table = deps.schemes?.()
+              return table === undefined ? undefined : heardBy(table, () => webRequestHooks((contents as { session?: { webRequest?: unknown } }).session?.webRequest), contents)
+            },
+            go: leave,
+            reload,
+            report: deps.report
+          }, { ...document, scripts: scriptsOf(contents) })
+          seated(shown.global, shown.host)
+        }
+        const origin = sessionProxy((contents as { session?: unknown }).session) === undefined ? contextOrigin(deps.tab, document) : undefined
+        if (origin === undefined) { apart(); return }
+        const mayFail = failed
+        // The size the app gave the view, which the document reports.
+        const { width, height } = view[VIEW].emulated ?? view[VIEW].bounds
+        void closing.then(async () => await openGrantedContext(deps.orivon, origin, width > 0 && height > 0 ? { width, height } : undefined)).then((context) => {
+          if (contents.isDestroyed() || last !== mine) {
+            if (context !== undefined) also(context.close().catch(() => {}))
+            return
+          }
+          if (context === undefined) { apart(); return }
+          const { session } = contents as { session?: { webRequest?: unknown } }
+          if (sessionProxy(session) !== undefined) {
+            also(context.close().catch(() => {}))
+            apart()
+            return
+          }
+          if (!warned && (appUserAgent(session) !== undefined || webRequestHooks(session?.webRequest)?.listens() === true)) {
+            warned = true
+            console.warn(`A view's page is a context (web.contexts) at ${origin}: the webRequest listeners and the user agent of its session do not reach its requests.`)
+          }
+          const made: ShownPage = contextPage(deps.tab, context, address, {
+            closing: also,
+            session,
+            ended: () => { if (shown === made && !contents.isDestroyed()) (contents as unknown as { forcefullyCrashRenderer: () => void }).forcefullyCrashRenderer() }
+          })
+          shown = made
+          seated(shown.global, shown.host)
+        }).catch(mayFail)
         return
       }
       const element = addViewFrame(deps.tab, contents.id, page.kind === 'listed' ? page.path : undefined)
@@ -497,9 +536,9 @@ export function createViews (deps: ViewDeps): Views {
         read(address)
         return 'document'
       },
-      renew: (address) => {
+      renew: (address, options) => {
         expect()
-        try { open(address) } catch (error) { failed(error) }
+        try { open(address, options) } catch (error) { failed(error) }
       },
       reload,
       style: (css) => shown?.style?.(css),

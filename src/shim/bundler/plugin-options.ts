@@ -2,6 +2,7 @@
 // says what each is for); program-identity.ts's step runs with no option. Like the plugin, this file is erasable TypeScript that
 // imports only `node:` modules: index.js is the two files bundled into one.
 
+import { CONSOLE_SETTER, mainConsoleStep } from './main-console.ts'
 import { readFileSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -58,6 +59,7 @@ export function registerOptions (build: PluginBuild, options: ShimPluginOptions,
   // A preload runs beside the page's own program, which it does not name.
   if (options.role !== 'preload') steps.push(identityStep(build, placeOf, packageSources))
   steps.push(runtimeImportStep(build, shimTree))
+  if (options.modules === 'shared' && options.role === 'main') steps.push(mainConsoleStep(build, shimTree))
   return {
     steps,
     placeOf,
@@ -111,6 +113,10 @@ function namesSource (specifier: string, read: readonly string[], none: readonly
   ].join('\n')
 }
 
+/** Main's `console`, and the property through which a file that assigns the name writes it (`main-console.ts`). */
+const MAIN_CONSOLE = `export let console = /* @__PURE__ */ ${RUNTIME_GLOBAL}.runtime.console("main")\n` +
+  `export const ${CONSOLE_SETTER} = /* @__PURE__ */ { get console () { return console }, set console (value) { console = value } }\n`
+
 function registerShared (build: PluginBuild, role: BundleRole): NonNullable<OptionHooks['shared']> {
   // The free name `process`, in every file of the bundle: esbuild's `inject` binds it to this module's export. The
   // call is marked pure and the module free of side effects, so a bundle that never names `process` asks the runtime
@@ -120,7 +126,7 @@ function registerShared (build: PluginBuild, role: BundleRole): NonNullable<Opti
   if (!inject.includes(FREE_PROCESS)) build.initialOptions.inject = [...inject, FREE_PROCESS]
   build.onResolve({ filter: new RegExp(`(?:^|[\\\\/])${FREE_PROCESS}$`) }, () => ({ path: 'process', namespace: FREE_NAMESPACE, sideEffects: false }))
   build.onLoad({ filter: /.*/, namespace: FREE_NAMESPACE }, () => ({
-    contents: ['process', ...(role === 'main' ? ['console'] : [])].map((name) => `export const ${name} = /* @__PURE__ */ ${RUNTIME_GLOBAL}.runtime.${name}(${JSON.stringify(role)})\n`).join(''),
+    contents: `export const process = /* @__PURE__ */ ${RUNTIME_GLOBAL}.runtime.process(${JSON.stringify(role)})\n` + (role === 'main' ? MAIN_CONSOLE : ''),
     loader: 'js'
   }))
   build.onLoad({ filter: /.*/, namespace: SHARED_NAMESPACE }, (args) => ({ contents: stubSource(args.path, role), loader: 'js' }))
