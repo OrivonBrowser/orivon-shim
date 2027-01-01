@@ -2,7 +2,7 @@
 // instruction of its own, which no call of ours sees: so each is told how large it may be for now, a word its `memory.grow` looks
 // at, and the sizes are looked at again and again while there is a page to count for.
 
-import { boundMemory } from '../memory-size.js'
+import { boundMemory, pagesHeld } from '../memory-size.js'
 import { NEW_PAGES, type TabShare } from '../tab-share.js'
 import type { Kernel } from './types.js'
 import { vfsOf } from './vfs/index.js'
@@ -63,9 +63,8 @@ export class Holdings {
     }
     const sizes = new Map<WebAssembly.Memory, number>()
     let provisional = 0
-    for (const memory of programs.keys()) {
-      // A thread sees another's growth when it next asks.
-      const size = memory.grow(0)
+    for (const [memory, page] of programs) {
+      const size = pagesHeld(memory, page)
       sizes.set(memory, size)
       const pages = memory !== arena && this.#isNew(memory, begun.has(memory)) ? Math.max(size, NEW_PAGES) : size
       provisional += pages - size

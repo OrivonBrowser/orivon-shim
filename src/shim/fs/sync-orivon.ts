@@ -236,6 +236,11 @@ export function sleepSync (ms: number): boolean {
   }
 }
 
+/** Waits `ms` on a thread that may block, and spins on one that may not. */
+export function pauseSync (ms: number): void {
+  if (!sleepSync(ms)) spin(ms)
+}
+
 /** Runs `run`, asking again while the limiter refuses it; any other error, or the last refusal, is thrown as it came. */
 function retryLimited<T> (run: () => T, sleep: (ms: number) => boolean | void): T {
   let spun: number | undefined

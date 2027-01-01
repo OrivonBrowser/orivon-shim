@@ -55,7 +55,8 @@ function packageFolders (inputs: readonly string[]): string[] {
 /**
  * The WASIX Worker runs the kernel and a WebAssembly program, no code of an app, so nothing there asks `path` to match a
  * glob or for a Windows path (`path.win32`, and the names of the computers in one), calls `buffer.transcode` or `buffer.resolveObjectURL`, or reads how Node itself was built (`process.config`,
- * `process.moduleLoadList`, the flags `NODE_OPTIONS` may hold): all of it stays out of a script the Worker parses before it runs.
+ * `process.moduleLoadList`, the flags `NODE_OPTIONS` may hold). Nor is it a thread of a page that waits, which alone has a mailbox beside its
+ * port (`createOrivonClient`'s `mail`), written in V8's serialized form. All of it stays out of a script the Worker parses before it runs.
  */
 function kernelAlone (): Plugin {
   return {
@@ -69,6 +70,8 @@ function kernelAlone (): Plugin {
       build.onLoad({ filter: /.*/, namespace: 'no-object-url' }, () => ({ contents: 'export const resolveObjectURL = undefined', loader: 'js' }))
       build.onResolve({ filter: /(^|\/)url-idna\.js$/ }, () => ({ path: 'url-idna', namespace: 'no-idna' }))
       build.onLoad({ filter: /.*/, namespace: 'no-idna' }, () => ({ contents: 'export const domainToUnicode = undefined', loader: 'js' }))
+      build.onResolve({ filter: /(^|\/)port-mailbox\.js$/ }, () => ({ path: 'port-mailbox', namespace: 'no-mailbox' }))
+      build.onLoad({ filter: /.*/, namespace: 'no-mailbox' }, () => ({ contents: 'export const encode = undefined, Mailbox = undefined, PLATFORM = undefined', loader: 'js' }))
       build.onLoad({ filter: /[\\/]polyfills[\\/]path-node\.ts$/ }, ({ path }) => {
         const text = readFileSync(path, 'utf8')
         const methods = /^const win32Methods: [^\n]* = \{\n.*?^\}\n/ms
@@ -186,6 +189,7 @@ it('runtime-wasix.generated.json is the current bundle of runtime-wasix.ts, hold
   // names that are no text, find what is kept of files by their folder, answer readlink in the thread, and tell a file that is emptied from a link.
   // 2.5 kB answer Linux's small questions: a seek where there is no place, the clocks nothing sleeps on, a child's going on, a port given back at a disconnect.
   // 2.1 kB have a wait until a time of day follow the clock where it is set, give back the stacks no context runs on, look at a copy nobody read before it is read again, make none for a child that could not have it, know a file that has two records, and write the time zone file ahead of the first question.
+  // 1.2 kB ask again on Windows for the shim's own files that somebody has open: records, marks of the root, the link store's first token, the machine's id.
   expect(source.length).toBeLessThan(1_528_800)
 }, 300_000)
 

@@ -3,6 +3,7 @@
 // the addresses taken: a page never written takes no RAM, so a mapping of a file counts what the file holds.
 
 import { ARENA, ARENA_PAGES, PAGE } from '../../arena/layout.js'
+import { growTo } from '../../memory-size.js'
 import { E, fail } from '../errno.js'
 import type { Kernel } from '../types.js'
 import { tellResource } from '../family-resources.js'
@@ -86,7 +87,7 @@ export class Arena {
     const have = this.memory.grow(0)
     if (top <= have) return
     try {
-      this.memory.grow(top - have)
+      growTo(this.memory, have, top, ARENA_PAGES)
     } catch {
       throw fail(E.NOMEM)
     }

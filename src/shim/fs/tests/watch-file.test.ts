@@ -159,7 +159,8 @@ describe('watchFile of a path that is created, grown and removed', () => {
       const heard: boolean[] = []
       side.watchFile(side.at('dir'), { interval: 20, persistent: false }, (curr: Stats, prev: Stats) => { heard.push(curr.isDirectory() && prev.isDirectory() && curr.mtimeMs > prev.mtimeMs) })
       await firstPolled(side)
-      put(join(side.folder, 'dir'), 'x', 'x')
+      // One change of the folder: a file made by `put` is two, and a look between them hears both.
+      nodeFs.mkdirSync(join(side.folder, 'dir', 'x'))
       await heardAll(heard, 1)
       side.unwatchFile(side.at('dir'))
       return heard
@@ -367,7 +368,8 @@ describe('the poll', () => {
     })
     put(side.folder, 's.txt', 'x')
     side.watchFile('s.txt', { interval: 30, persistent: false }, () => {})
-    await sleep(15)
+    // At once: in the turns that follow, before any timer of 30 ms could be up.
+    for (let turn = 0; turn < 20 && stats === 0; turn++) await new Promise<void>((resolve) => { setImmediate(resolve) })
     expect(stats).toBe(1)
     await sleep(200)
     expect(stats).toBeGreaterThanOrEqual(4)

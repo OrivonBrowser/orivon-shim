@@ -16,7 +16,7 @@
 
 import { Moved } from './code-metadata.js'
 import { type ModuleInfo, readModuleInfo, Reader } from './module-info.js'
-import { firstPages, MOST_WORD, SIZE_SECTION, wordAt } from './memory-size.js'
+import { firstPages, LEAST_STEP, MOST_PAGES, MOST_STEP, MOST_WORD, SHARE_SHIFT, SIZE_SECTION, wordAt } from './memory-size.js'
 import { type Access, type Bulk, BULK, constant, extended, FUNC_TYPE, HEADER_BYTES, importedFunctions, instruction, joined, leb, pastPlain, type MemoryInstruction, PREFIX, ATOMIC_FENCE, I32, importKind, SECTION, type Section, sections, typeCount, blockType, Unknown, Writer } from './wasm-code.js'
 
 /** A fill below this is done as it is: looking first costs a small one more than it can save. */
@@ -100,6 +100,17 @@ function sameness (found: MemoryInstruction): number {
   return ((found.op[1] as number) * 64 + found.align) * 2 ** 32 + found.offset
 }
 
+/** Code in parts, as it is easiest to read. */
+type Code = ReadonlyArray<number | Code>
+
+const flat = (code: Code): number[] => (code as readonly unknown[]).flat(Infinity) as number[]
+
+/** The body of a function, with its size before it. */
+function bodyOf (code: Code): Uint8Array {
+  const body = flat(code)
+  return joined([leb(body.length), body])
+}
+
 const get = (index: number): number[] => [0x20, index]
 const set = (index: number): number[] => [0x21, index]
 const number = (value: number): number[] => [0x41, ...constant(value)]
@@ -108,37 +119,37 @@ const number = (value: number): number[] => [0x41, ...constant(value)]
  * Takes the whole pages off the front of a large fill with zeros (address 0, value 1, length 2, and 3 to count with): each
  * is written only where it holds something else. Skipped where the fill is to trap, which it does before it writes anything.
  */
-function clearPages (): number[] {
+function clearPages (): Code {
   const [BLOCK, LOOP, END, BR, BR_IF, VOID] = [0x02, 0x03, 0x0b, 0x0c, 0x0d, 0x40]
   const [ADD, SUB, AND, SHR_U, LT_U, GE_U] = [0x6a, 0x6b, 0x71, 0x76, 0x49, 0x4f]
   // v128.load, v128.or and v128.any_true.
   const [LOAD, OR, ANY] = [[0xfd, 0, 4], [0xfd, 0x50], [0xfd, 0x53]]
   const [at, value, length, count] = [0, 1, 2, 3]
   const fill = [PREFIX.MISC, BULK.FILL, 0]
-  const last = [...get(at), ...get(length), ADD, ...number(1), SUB]
-  const word = (offset: number): number[] => [...get(count), ...LOAD, offset]
+  const last = [get(at), get(length), ADD, number(1), SUB]
+  const word = (offset: number): Code => [get(count), LOAD, offset]
   return [
     BLOCK, VOID,
-    ...get(value), ...number(0xff), AND, BR_IF, 0,
-    ...get(length), ...number(ZEROS_FROM), LT_U, BR_IF, 0,
-    ...last, ...number(16), SHR_U, 0x3f, 0, GE_U, BR_IF, 0,
-    ...last, ...get(at), LT_U, BR_IF, 0,
+    get(value), number(0xff), AND, BR_IF, 0,
+    get(length), number(ZEROS_FROM), LT_U, BR_IF, 0,
+    last, number(16), SHR_U, 0x3f, 0, GE_U, BR_IF, 0,
+    last, get(at), LT_U, BR_IF, 0,
     // Up to the first whole page.
-    ...number(0), ...get(at), SUB, ...number(SYSTEM_PAGE - 1), AND, ...set(count),
-    ...get(at), ...number(0), ...get(count), ...fill,
-    ...get(at), ...get(count), ADD, ...set(at), ...get(length), ...get(count), SUB, ...set(length),
+    number(0), get(at), SUB, number(SYSTEM_PAGE - 1), AND, set(count),
+    get(at), number(0), get(count), fill,
+    get(at), get(count), ADD, set(at), get(length), get(count), SUB, set(length),
     LOOP, VOID,
-    ...get(at), ...set(count),
+    get(at), set(count),
     BLOCK, VOID, BLOCK, VOID,
     LOOP, VOID,
-    ...word(0), ...[16, 32, 48].flatMap((offset) => [...word(offset), ...OR]), ...ANY, BR_IF, 1,
-    ...get(count), ...number(64), ADD, ...set(count),
-    ...get(count), ...number(SYSTEM_PAGE - 1), AND, BR_IF, 0,
+    word(0), [16, 32, 48].map((offset) => [word(offset), OR]), ANY, BR_IF, 1,
+    get(count), number(64), ADD, set(count),
+    get(count), number(SYSTEM_PAGE - 1), AND, BR_IF, 0,
     END, BR, 1, END,
-    ...get(at), ...number(0), ...number(SYSTEM_PAGE), ...fill,
+    get(at), number(0), number(SYSTEM_PAGE), fill,
     END,
-    ...get(at), ...number(SYSTEM_PAGE), ADD, ...set(at), ...get(length), ...number(SYSTEM_PAGE), SUB, ...set(length),
-    ...get(length), ...number(SYSTEM_PAGE), GE_U, BR_IF, 0,
+    get(at), number(SYSTEM_PAGE), ADD, set(at), get(length), number(SYSTEM_PAGE), SUB, set(length),
+    get(length), number(SYSTEM_PAGE), GE_U, BR_IF, 0,
     END,
     END
   ]
@@ -146,38 +157,88 @@ function clearPages (): number[] {
 
 const [IF, END, DROP, VOID, I32_LOAD] = [0x04, 0x0b, 0x1a, 0x40, 0x28]
 const CATCH_UP = [0x41, 0, MEMORY_GROW, 0, DROP]
+/** `i32.atomic.load` and `i32.atomic.rmw.cmpxchg` of a word. */
+const WORD = [PREFIX.ATOMIC, 0x10, 2, 0]
+const EXCHANGE = [PREFIX.ATOMIC, 0x48, 2, 0]
 
-/** `memory.size` as the program knew it: the page of the word is not told while nobody has grown the memory. */
+/** The size the program has (memory-size.ts), and as it knew it: the page of the word is not told while nobody has grown the memory. */
 function sizeHelper (page: number): Uint8Array {
-  const code = [1, 1, I32, ...number(page), MEMORY_SIZE, 0, 0x22, 0, ...get(0), ...number(page + 1), 0x46, 0x1b, END]
-  return joined([leb(code.length), code])
+  return bodyOf([
+    1, 1, I32,
+    number(wordAt(page)), WORD, 0x22, 0, MEMORY_SIZE, 0, 0x4b, IF, VOID, CATCH_UP, END,
+    get(0), number(page), get(0), 0x1b, END
+  ])
 }
 
-/** `memory.grow`, which fails past the most the host allows now, and the word made to say what the memory has where it says less. */
+/**
+ * `memory.grow`, as `growMemory` is for the host: the program's size is moved on over pages the engine has already, and the
+ * engine's memory is grown ahead of it where it has too few. It fails past the most the host allows now.
+ */
 function growHelper (page: number): Uint8Array {
-  const [pages, before, now, told] = [0, 1, 2, 3]
-  const word = [2, 0]
-  const code = [
-    1, 3, I32,
-    0x02, VOID,
-    ...get(pages), 0x45, 0x0d, 0,
-    ...number(wordAt(page) + MOST_WORD), I32_LOAD, ...word, 0x22, told, 0x45, 0x0d, 0,
-    MEMORY_SIZE, 0, ...get(pages), 0x6a, ...get(told), 0x4d, 0x0d, 0,
-    ...number(-1), 0x0f,
-    END,
-    ...get(pages), MEMORY_GROW, 0, ...set(before),
-    0x02, VOID,
-    ...get(before), ...number(-1), 0x46, 0x0d, 0,
-    ...get(before), ...get(pages), 0x6a, ...set(now),
+  const [pages, told, want, most, have, to] = [0, 1, 2, 3, 4, 5]
+  const when = [IF, VOID]
+  const fail = [when, number(-1), 0x0f, END]
+  /** The smaller (0x49) or the larger (0x4b) of `to` and another, in `to`. */
+  const pick = (other: Code, compare: number): Code => [get(to), other, get(to), other, compare, 0x1b, set(to)]
+  /** Asks the engine for so many pages in all, and goes on where it refuses. */
+  const refused = (size: number): Code => [get(size), get(have), 0x6b, MEMORY_GROW, 0, number(-1), 0x46, when]
+  return bodyOf([
+    1, 5, I32,
+    get(pages), 0x45, when, CATCH_UP, END,
     0x03, VOID,
-    ...number(wordAt(page)), PREFIX.ATOMIC, 0x10, ...word, 0x22, told, ...get(now), 0x4f, 0x0d, 1,
-    ...number(wordAt(page)), ...get(told), ...get(now), PREFIX.ATOMIC, 0x48, ...word, ...get(told), 0x47, 0x0d, 0,
+    number(page + 1), number(wordAt(page)), WORD, 0x22, told, get(told), 0x45, 0x1b, get(pages), 0x6a, set(want),
+    get(pages), 0x45, when, get(want), 0x0f, END,
+    number(MOST_PAGES), number(wordAt(page) + MOST_WORD), WORD, 0x22, most, get(most), 0x45, 0x1b, set(most),
+    get(want), get(most), 0x4b, get(pages), number(MOST_PAGES), 0x4b, 0x72, fail,
+    get(want), MEMORY_SIZE, 0, 0x4b, when,
+    number(0), MEMORY_GROW, 0, 0x22, have, get(want), 0x49, when,
+    // As `stepTo` has it.
+    get(have), number(SHARE_SHIFT), 0x76, number(LEAST_STEP), 0x72, set(to), pick(number(MOST_STEP), 0x49),
+    get(have), get(to), 0x6a, set(to), pick(get(want), 0x4b), pick(get(most), 0x49),
+    refused(to), refused(want),
+    // Another thread grew it meanwhile, or there is no more.
+    number(0), MEMORY_GROW, 0, get(have), 0x46, fail,
+    0x0c, 4,
+    END, END, END, END,
+    number(wordAt(page)), get(told), get(want), EXCHANGE, get(told), 0x47, 0x0d, 0,
     END,
-    END,
-    ...get(before), END
-  ]
-  return joined([leb(code.length), code])
+    get(want), get(pages), 0x6b, END
+  ])
 }
+
+/**
+ * A program rewritten ahead by an older host, with these two as they are made now: it has an engine's `memory.grow` for each of
+ * its own. Only the sizes of its functions are read, so this costs little more than a copy of it.
+ */
+export function growAhead (bytes: Uint8Array): Uint8Array {
+  const page = readModuleInfo(bytes).sizePage
+  const code = sections(bytes).find((entry) => entry.id === SECTION.CODE)
+  if (page === undefined || code === undefined) return bytes
+  const size = String([1, 1, I32, number(page), MEMORY_SIZE, 0, 0x22, 0, get(0), number(page + 1), 0x46, 0x1b, END])
+  /** How each of the older ones told the size. */
+  const tell = `,${String([number(wordAt(page)), get(3), get(2), EXCHANGE])},`
+  const reader = new Reader(bytes, code.body, code.end)
+  const parts: Uint8Array[] = []
+  let written = code.body
+  for (let left = reader.unsigned(); left > 0; left--) {
+    const from = reader.at
+    const length = reader.unsigned()
+    const at = reader.at
+    reader.at += length
+    if (length > MOST_OLD_BYTES || bytes[at] !== 1 || bytes[at + 2] !== I32) continue
+    const body = String(bytes.subarray(at, reader.at))
+    const make = body === size ? sizeHelper : body.includes(tell) ? growHelper : undefined
+    if (make === undefined) continue
+    parts.push(bytes.subarray(written, from), make(page))
+    written = reader.at
+  }
+  if (written === code.body) return bytes
+  const body = joined([...parts, bytes.subarray(written, code.end)])
+  return joined([bytes.subarray(0, code.start), [SECTION.CODE, ...leb(body.length)], body, bytes.subarray(code.end)])
+}
+
+/** None of the older ones is longer. */
+const MOST_OLD_BYTES = 128
 
 /** Made once: each module a program writes as it runs may hold a fill. */
 let clearing: readonly number[] | undefined
@@ -192,7 +253,7 @@ function helper ({ bytes, params, reach, offset, size, fills, learns }: Shape, p
     else code.push(...get(length), 0x6a, 0x41, 1, 0x6b)
     code.push(0x41, 16, 0x76, 0x3f, 0, 0x4f, 0x04, 0x40, 0x41, 0, 0x40, 0, 0x1a, 0x0b)
   }
-  if (fills) code.push(...clearing ??= clearPages())
+  if (fills) code.push(...clearing ??= flat(clearPages()))
   params.forEach((_, index) => code.push(...get(index)))
   const after = learns && page !== undefined ? [...number(wordAt(page)), I32_LOAD, 2, 0, MEMORY_SIZE, 0, 0x4b, IF, VOID, ...CATCH_UP, END] : []
   const body = joined([code, bytes, after, [END]])

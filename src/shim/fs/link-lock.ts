@@ -20,8 +20,7 @@ import { announceStore, madeElsewhere, onStore, servedBy } from './notices.js'
 import { arrived } from './outside.js'
 import { isExists, isMissing, storeFs, writeAll, writeAllSync, type LinkEntry, type StoreFs } from './link-store.js'
 import { LINK_DIR } from './store-keys.js'
-import { spin } from './sync-agent.js'
-import { retriedSync, sleepSync, syncFs, trySyncFs, type SyncOrivonFs } from './sync-orivon.js'
+import { pauseSync, retriedSync, syncFs, trySyncFs, type SyncOrivonFs } from './sync-orivon.js'
 import type { FileHandle, FileStat } from '../../contracts/handles.js'
 import { onWindows } from './host-system.js'
 import { isHeld, waitAfter } from './while-held.js'
@@ -644,16 +643,37 @@ let folderSeen = false
 /** The lock's folder is there: the listing of the store showed it. */
 export function lockIsThere (): void { folderSeen = true }
 
+/**
+ * Gives a lock's folder that is whole at `from` its own name; false where another realm's has it. Windows refuses in the same words where there
+ * is one and where somebody reads a file of this one, so it is asked again only while there is none.
+ */
+function * intoPlace (from: string): Steps<boolean> {
+  return yield * pastHeld(function * () {
+    try {
+      yield * moveFile(from, LOCK_DIR)
+      return true
+    } catch (error) {
+      if ((yield * statOf(LOCK_DIR)) === undefined) throw error
+      return false
+    }
+  })
+}
+
+/** Removes a folder of a token that is not to be one. What cannot be removed is nobody's: only its room is lost. */
+function * discardFolder (path: string): Steps<void> {
+  try { yield * pastHeld(() => discard(path, true)) } catch {}
+}
+
 /** Makes the lock's folder with its token in it, whole, under another name, and gives it its own: one realm's stays. `hard`: as `State` says. */
 function * setUp (hard = false): Steps<void> {
   const made = `${LINK_DIR}/t${newId()}`
   yield * makeFolder(made)
   yield * writeBytes(`${made}/${FREE_NAME}`, encodeState(firstState(hard)))
+  let placed = false
   try {
-    yield * moveFile(made, LOCK_DIR)
-  } catch (error) {
-    yield * discard(made, true)
-    if ((yield * statOf(LOCK_DIR)) === undefined) throw error
+    placed = yield * intoPlace(made)
+  } finally {
+    if (!placed) yield * discardFolder(made)
   }
 }
 
@@ -666,8 +686,8 @@ function * tokenAnew (): Steps<void> {
   yield * moveFile(LOCK_DIR, aside)
   const had = (yield * listFolder(aside)).some((name) => name === FREE_NAME || name.startsWith(HELD))
   // Where it fails another realm has made one, or the next look finds no folder.
-  try { yield * (had ? moveFile(aside, LOCK_DIR) : setUp(true)) } catch {}
-  yield * discard(aside, true)
+  try { yield * (had ? intoPlace(aside) : setUp(true)) } catch {}
+  yield * discardFolder(aside)
 }
 
 /** The names the token has that is a dead holder's, none where the folder has no token, or `undefined` while there is one to wait for. */
@@ -708,7 +728,7 @@ function * tokenOf (names: readonly string[]): Steps<string | undefined> {
   let newest: { readonly name: string, readonly seq: number } | undefined
   for (const name of names) {
     try {
-      const seq = decodeState(yield * readBytes(`${LOCK_DIR}/${name}`))?.seq ?? -1
+      const seq = decodeState(yield * pastHeld(() => readBytes(`${LOCK_DIR}/${name}`)))?.seq ?? -1
       if (newest === undefined || seq > newest.seq) newest = { name, seq }
     } catch (error) {
       if (isMissing(error)) return undefined
@@ -854,7 +874,7 @@ function * ended (hold: Hold): Steps<void> {
     const { spares } = hold
     yield * hold.release()
     // Another holder that goes on with what this one did may use them.
-    if (!hold.over && spares.length > 0) try { yield * discardEach(spares.map((name) => `${LINK_DIR}/${name}`)) } catch { /* only their room is lost */ }
+    if (!hold.over && spares.length > 0) try { yield * pastHeld(() => discardEach(spares.map((name) => `${LINK_DIR}/${name}`))) } catch { /* only their room is lost */ }
   }
 }
 
@@ -975,11 +995,6 @@ export async function changing<T> (body: (hold: Hold) => Steps<T>, lingers = fal
     queued.push(mine)
     startDrain()
   })
-}
-
-/** Waits `ms` on a thread that may block, and spins on one that may not. */
-function pauseSync (ms: number): void {
-  if (!sleepSync(ms)) spin(ms)
 }
 
 /** `changing`, blocking. */

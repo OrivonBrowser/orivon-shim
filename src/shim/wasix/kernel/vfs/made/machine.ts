@@ -1,5 +1,6 @@
 // What the computer is, from what a page may read anyway; whoever starts a kernel may hand in fixed numbers.
 
+import { bytesHeld } from '../../../memory-size.js'
 import type { Kernel, KernelOptions } from '../../types.js'
 import type { KernelProcess } from '../../process.js'
 
@@ -61,7 +62,7 @@ export function uptimeSeconds (kernel: Parameters<typeof bootTime>[0]): number {
 
 export function memoryUsed (kernel: Kernel): number {
   let used = 0
-  for (const process of kernel.processes.values()) if (process.status === undefined) used += process.rawMemory.buffer.byteLength
+  for (const process of kernel.processes.values()) if (process.status === undefined) used += bytesHeld(process)
   return used
 }
 

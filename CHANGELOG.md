@@ -2,6 +2,24 @@
 
 What changes for a developer using this package, newest first.
 
+## 0.17.1 - 2027-01-01
+
+### Changed
+
+- A WASIX program's memory grows in few large steps: the engine's is grown ahead of what the program has, by an eighth,
+  1 MB at the least and 32 MB at the most. On Windows and macOS an engine gives the whole memory its rights again at each
+  growth, so a program that takes its memory in small pieces was slow there: 512 MB took 18.9 seconds on a Windows laptop
+  and take 0.2. A program rewritten ahead by an earlier version gets this at its start. A load or a call's pointer just
+  past the program's own memory may read zeros where it ended the program or answered `EFAULT`.
+- The script the kernel of each WASIX program starts from is 15 kB shorter.
+
+### Fixed
+
+- On Windows, `chmod`, `utimes` and a site's first hard link no longer fail because another tab or Worker of the site has
+  one of the shim's own files open at that moment: they are asked for again, for a second at most.
+- On Windows, two runs of `wasix-run` at once on one folder no longer end at their start with `EPERM` or `EBUSY`.
+- `/etc/machine-id` is not written over with a new id where it cannot be read for a moment.
+
 ## 0.17.0 - 2027-01-01
 
 ### Changed

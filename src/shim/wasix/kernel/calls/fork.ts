@@ -9,6 +9,7 @@ import { holdUntilReady } from '../early-signals.js'
 import { giveBack, lend } from '../lend.js'
 import { callerSignals, processSignals, threadSignals } from '../signal-state.js'
 import { catches } from '../signals.js'
+import { bytesHeld, pagesHeld, sayPages } from '../../memory-size.js'
 import type { Entry } from '../../messages.js'
 import { live } from '../call.js'
 import { E } from '../errno.js'
@@ -21,20 +22,21 @@ import { NEVER, type Call, type CallFamily, type ExitStatus, type Process, type 
 
 const PAGE = 65_536
 
-/** A new shared memory with the pages of `memory` and the limit the program imports it with. */
-function copyMemory (call: Call, program: Program, memory: WebAssembly.Memory): WebAssembly.Memory {
+/** A new shared memory with the pages the program has of `memory` and the limit the program imports it with. */
+export function copyMemory (call: Call, program: Program, memory: WebAssembly.Memory): WebAssembly.Memory {
   const imported = program.info.imports.find((entry) => entry.kind === 'memory')
   const maximum = maximumFor(program, imported?.kind === 'memory' ? imported.limits.maximum : undefined)
   // Read once: another thread may grow the memory meanwhile, and a second read is longer than the copy.
-  const from = memory.buffer
-  const pages = from.byteLength / PAGE
+  const pages = pagesHeld(memory, program.info.sizePage)
   let copy: WebAssembly.Memory
   try {
     copy = new call.kernel.options.wasm.Memory({ initial: pages, maximum, shared: true })
   } catch {
     throw new PathError(E.NOMEM)
   }
-  copyWritten(from, copy.buffer)
+  copyWritten(memory.buffer, copy.buffer)
+  // What the word says may be that later size.
+  sayPages(copy, program.info.sizePage, pages)
   return copy
 }
 
@@ -46,8 +48,8 @@ const CHUNK = 8192
  * leaving that unwritten costs a few times less than writing it, and takes no page of this computer's.
  */
 function copyWritten (from: ArrayBufferLike, to: ArrayBufferLike): void {
-  const source = new BigInt64Array(from)
   const target = new BigInt64Array(to)
+  const source = new BigInt64Array(from, 0, target.length)
   for (let start = 0; start < source.length; start += CHUNK) {
     const end = Math.min(start + CHUNK, source.length)
     let at = start
@@ -165,7 +167,7 @@ export const forkCalls: CallFamily = {
       owner.followed?.fork(made, made.memory)
       forkLibraries(owner, made)
     }
-    const memory = await call.kernel.withMemory(() => copyMemory(call, process.program, process.rawMemory), process.rawMemory.buffer.byteLength / PAGE)
+    const memory = await call.kernel.withMemory(() => copyMemory(call, process.program, process.rawMemory), bytesHeld(process) / PAGE)
     live(call)
     const child = startChild(call, { memory, entry: childEntry(thread.entry, saved), prepare })
     call.memory.u32(pidAt, child.pid)

@@ -1,5 +1,6 @@
 // What the files of one process are written from.
 
+import { bytesHeld } from '../../../../memory-size.js'
 import { cpuMsOf } from '../../../jobs/usage.js'
 import { parentPidOf } from '../../../jobs/groups.js'
 import { controllingOf } from '../../../pty/control.js'
@@ -37,7 +38,7 @@ export interface Facts {
 }
 
 export function sizeOf (process: Process): number {
-  return process.status === undefined ? process.rawMemory.buffer.byteLength : 0
+  return process.status === undefined ? bytesHeld(process) : 0
 }
 
 /**

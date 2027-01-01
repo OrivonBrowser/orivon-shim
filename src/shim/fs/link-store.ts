@@ -19,8 +19,9 @@ import { entryNameFor } from './link-entry-name.js'
 import { LINK_DIR, TRASH_NAME } from './store-keys.js'
 import { toFsError } from './errors.js'
 import { ownBytes } from './own-bytes.js'
-import { retriedSync, type SyncFileHandleWire, type SyncOrivonFs } from './sync-orivon.js'
+import { pauseSync, retriedSync, type SyncFileHandleWire, type SyncOrivonFs } from './sync-orivon.js'
 import { appFs } from './disk-names.js'
+import { pastHeldRecord, pastHeldRecordSync } from './while-held.js'
 
 /** The store's folder. Nothing lists the root, so no listing shows it. */
 export { LINK_DIR }
@@ -207,7 +208,10 @@ export function isExists (error: unknown): boolean {
   return codeIs(error, 'exists', 'EEXIST')
 }
 
-const asked = async <T>(run: () => Promise<T>): Promise<T> => await storeQueue(async () => await retryLimited(run))
+const admitted = async <T>(run: () => Promise<T>): Promise<T> => await storeQueue(async () => await retryLimited(run))
+/** A call by a file's name. Another realm may have that file open, or be putting one in its place: the wait for it is made without a place in the queue. */
+const asked = async <T>(run: () => Promise<T>): Promise<T> => await pastHeldRecord(async () => await admitted(run))
+const askedSync = <T>(run: () => T): T => pastHeldRecordSync(() => retriedSync(run), pauseSync)
 
 // ---- Asynchronous ---------------------------------------------------------------------------------------------------
 
@@ -261,7 +265,7 @@ export async function readEntry (name: string): Promise<LinkEntry | undefined> {
 export async function writeAll (handle: FileHandle, data: Uint8Array): Promise<void> {
   let written = 0
   while (written < data.length) {
-    const wrote = await asked(async () => await handle.write({ position: written, data: ownBytes(data.subarray(written)) }))
+    const wrote = await admitted(async () => await handle.write({ position: written, data: ownBytes(data.subarray(written)) }))
     if (wrote <= 0) throw new Error('the shim could not write a link entry')
     written += wrote
   }
@@ -271,7 +275,7 @@ export async function writeAll (handle: FileHandle, data: Uint8Array): Promise<v
 
 export function listStoreSync (twin: SyncOrivonFs): readonly string[] {
   try {
-    return swept(retriedSync(() => twin.readdir(LINK_DIR)))
+    return swept(askedSync(() => twin.readdir(LINK_DIR)))
   } catch (error) {
     if (isNoFolder(error)) return []
     throw storeError(error)
@@ -280,7 +284,7 @@ export function listStoreSync (twin: SyncOrivonFs): readonly string[] {
 
 function readRawSync (twin: SyncOrivonFs, name: string): LinkEntry | undefined {
   try {
-    return parseEntry(retriedSync(() => twin.readFile(pathOf(name))))
+    return parseEntry(askedSync(() => twin.readFile(pathOf(name))))
   } catch (error) {
     if (isMissing(error)) return undefined
     throw error
@@ -317,7 +321,7 @@ export async function readRecordFile (name: string): Promise<{ readonly path: st
 
 export function readRecordFileSync (twin: SyncOrivonFs, name: string): { readonly path: string, readonly record: FileRecord } | undefined {
   try {
-    return parseRecord(retriedSync(() => twin.readFile(pathOf(name))))
+    return parseRecord(askedSync(() => twin.readFile(pathOf(name))))
   } catch (error) {
     if (isMissing(error)) return undefined
     throw storeError(error)
@@ -338,13 +342,13 @@ export async function writeRecordFile (name: string, data: Uint8Array): Promise<
 }
 
 export function writeRecordFileSync (twin: SyncOrivonFs, name: string, data: Uint8Array): void {
-  const write = (): void => { retriedSync(() => { twin.writeFile(pathOf(name), data) }) }
+  const write = (): void => { askedSync(() => { twin.writeFile(pathOf(name), data) }) }
   try {
     try {
       write()
     } catch (error) {
       if (!isMissing(error)) throw error
-      retriedSync(() => { twin.mkdir(LINK_DIR, { recursive: true }) })
+      askedSync(() => { twin.mkdir(LINK_DIR, { recursive: true }) })
       write()
     }
   } catch (error) {
@@ -362,7 +366,7 @@ export async function removeRecordFile (name: string): Promise<void> {
 
 export function removeRecordFileSync (twin: SyncOrivonFs, name: string): void {
   try {
-    retriedSync(() => { twin.rm(pathOf(name)) })
+    askedSync(() => { twin.rm(pathOf(name)) })
   } catch (error) {
     if (!isMissing(error)) throw storeError(error)
   }

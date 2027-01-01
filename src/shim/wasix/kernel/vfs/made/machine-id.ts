@@ -3,6 +3,8 @@
 
 import { MACHINE_ID_FILE as KEY } from '../../../../fs/shim-folders.js'
 import type { Kernel } from '../../types.js'
+import { isErrno } from '../errno.js'
+import { pastHeld } from '../past-held.js'
 
 const FORM = /^[0-9a-f]{32}$/
 
@@ -10,8 +12,11 @@ const made = new WeakMap<Kernel, Promise<string>>()
 
 const fresh = (): string => [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 
+/** The file, once nobody else has it: another family of the site may be at it too. */
+const opened = async ({ options: { fs } }: Kernel, flags: string): ReturnType<typeof fs.open> => await pastHeld(fs, KEY, async () => await fs.open(KEY, flags))
+
 async function read (kernel: Kernel): Promise<string | undefined> {
-  const handle = await kernel.options.fs.open(KEY, 'r')
+  const handle = await opened(kernel, 'r')
   try {
     const text = new TextDecoder().decode(await handle.read({ position: 0, length: 32 }))
     return FORM.test(text) ? text : undefined
@@ -21,11 +26,16 @@ async function read (kernel: Kernel): Promise<string | undefined> {
 }
 
 async function keep (kernel: Kernel): Promise<string> {
-  const found = await read(kernel).catch(() => undefined)
-  if (found !== undefined) return found
   const id = fresh()
   try {
-    const handle = await kernel.options.fs.open(KEY, 'w')
+    const found = await read(kernel)
+    if (found !== undefined) return found
+  } catch (error) {
+    // One that is there and cannot be read stays the site's: it is not written over.
+    if (!isErrno(error, 'ENOENT')) return id
+  }
+  try {
+    const handle = await opened(kernel, 'w')
     try { await handle.write({ position: 0, data: new TextEncoder().encode(id) }) } finally { await handle.close() }
   } catch {
     // A site that may write no file has the same id for as long as the program runs.

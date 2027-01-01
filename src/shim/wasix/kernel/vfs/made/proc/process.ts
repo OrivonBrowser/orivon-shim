@@ -5,6 +5,7 @@ import { Inotify } from '../../../events/inotify.js'
 import { SignalFile } from '../../../events/signal-file.js'
 import { TimerFile } from '../../../events/timer-file.js'
 import { EVENTS, IN } from '../../../events/masks.js'
+import { bytesHeld } from '../../../../memory-size.js'
 import type { KernelProcess, KernelThread } from '../../../process.js'
 import { argumentBytes } from '../../../programs/arguments.js'
 import { mappingsFor } from '../../../shared/mappings.js'
@@ -123,8 +124,8 @@ function entries (kernel: Kernel, target: KernelProcess, thread: KernelThread | 
     stat: file(() => statLine(facts())),
     statm: file(() => statmLine(facts())),
     status: file((asker) => statusText(target, facts(), machineOf(asker.kernel).processors)),
-    maps: file(() => dead ? '' : mapsText(programPath(target.program), target.rawMemory.buffer.byteLength, mappingsFor(kernel).of(target))),
-    smaps: file(() => dead ? '' : smapsText(mapsText(programPath(target.program), target.rawMemory.buffer.byteLength, mappingsFor(kernel).of(target)))),
+    maps: file(() => dead ? '' : mapsText(programPath(target.program), bytesHeld(target), mappingsFor(kernel).of(target))),
+    smaps: file(() => dead ? '' : smapsText(mapsText(programPath(target.program), bytesHeld(target), mappingsFor(kernel).of(target)))),
     smaps_rollup: file(() => {
       const kb = Math.floor(facts().size / 1024)
       const row = (name: string, value: number): string => `${`${name}:`.padEnd(16)}${String(value).padStart(8)} kB`

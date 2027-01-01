@@ -112,6 +112,9 @@ net calls and other realms of the origin keep room.
 a file is waited for half a minute, since a scanner on a busy computer may have it for longer than a second; the console says how long it was. The
 browser says `denied` for it with no errno, so it is told by the browser's words, which an error in Node's words is still known by (`asThrown`
 in `errors.ts`); a site with no permission reads others.
+The files the shim keeps for itself (a record, a mark of the root's index, the link store's own) are asked for again in the same way, for a second,
+by calls that block and by others (`pastHeldRecord`): they are open for a moment in any realm of the site that reads them. After that second the
+call fails with the refusal as it came. A program's own `unlink` and `rm` are not waited for, as Node's are not there.
 
 **A synchronous call the broker's per-origin limiter refuses is asked again** (`sync-orivon.ts`'s
 `guardedSync`): it backs off from 25 ms up to 200 ms for at most 40 attempts, then throws the error. The

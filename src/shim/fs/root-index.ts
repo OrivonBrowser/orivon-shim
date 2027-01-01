@@ -13,6 +13,7 @@ import { originChannel, type OriginChannel } from '../origin-channel.js'
 import { storeFs } from './link-store.js'
 import { isShimFolder, ROOT_INDEX_DIR } from './shim-folders.js'
 import { trySyncFs } from './sync-orivon.js'
+import { pastHeldRecord } from './while-held.js'
 
 const CHANNEL_NAME = 'orivon.fs.root'
 const EMPTY = new Uint8Array(0)
@@ -51,7 +52,7 @@ function queue (run: () => Promise<void>): void {
   pending = pending.then(run).catch(() => {})
 }
 
-const asked = async (run: () => Promise<unknown>): Promise<unknown> => await storeQueue(async () => await retryLimited(run))
+const asked = async (run: () => Promise<unknown>): Promise<unknown> => await pastHeldRecord(async () => await storeQueue(async () => await retryLimited(run)))
 
 const markPath = (name: string): string => `${ROOT_INDEX_DIR}/${name}`
 
