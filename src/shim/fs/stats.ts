@@ -5,6 +5,7 @@
 // webtorrent's own torrent.js calls `stat.mtime.getTime()`, which a plain `mtimeMs` field would not satisfy.
 
 import { onePlace } from '../../shim-electron/picked-places.js'
+import { inodeFor } from '../wasi/inode.js'
 import type { FileStat } from '../../contracts/handles.js'
 import { modeOf } from './modes.js'
 import { linkCount } from './links.js'
@@ -191,15 +192,9 @@ Object.defineProperty(deprecated, 'name', { value: 'deprecated', configurable: t
 /** `fs.Stats`. */
 export const FsStats = deprecated as unknown as StatsConstructor
 
-/** FNV-1a over the confined path, kept below 2^53 so it stays a safe integer. */
+/** The number the kernel of a program gives the same path (../wasi/inode.ts), so that what one wrote down of a file the other reads. */
 export function inodeOf (identity: string): number {
-  let high = 0x811c9dc5
-  let low = 0x01000193
-  for (let i = 0; i < identity.length; i++) {
-    high = Math.imul(high ^ identity.charCodeAt(i), 0x01000193)
-    low = Math.imul(low + identity.charCodeAt(i), 0x85ebca6b) ^ (high >>> 13)
-  }
-  return (((high >>> 0) & 0x1fffff) * 0x100000000) + (low >>> 0) || 1
+  return Number(inodeFor(identity)) || 1
 }
 
 /**

@@ -128,18 +128,18 @@ describe('util/types, a value that only looks like the kind', () => {
     expect(shim.isMap?.(new Map())).toBe(true)
   })
 
-  it('files the three no call can tell without advancing the value as different, and the note says what passes them', () => {
+  it('files the three no call can tell without advancing the value as limited, and the note says what passes them', () => {
     const rows = typesRows.filter((row) => BY_ADVANCING.some((name) => row.members.includes(name)))
-    expect(rows.map((row) => [row.level, [...row.members].sort()])).toEqual([['different', [...BY_ADVANCING].sort()]])
+    expect(rows.map((row) => [row.level, [...row.members].sort()])).toEqual([['partial', [...BY_ADVANCING].sort()]])
     expect(rows[0]?.note).toMatch(/anything that carries the (string )?tag/)
     expect(rows[0]?.note).toContain('Proxy')
     expect(fullChecks).not.toEqual(expect.arrayContaining(BY_ADVANCING))
     expect(fullChecks).toHaveLength(FULL_CHECKS)
   })
 
-  it('files isPromise as different, and the note names what answers otherwise: no prototype, a constructor that is no function, a Proxy\'s trap', () => {
+  it('files isPromise as limited, and the note names what answers otherwise: no prototype, a constructor that is no function, a Proxy\'s trap', () => {
     const rows = typesRows.filter((row) => row.members.includes('isPromise'))
-    expect(rows.map((row) => [row.level, row.members])).toEqual([['different', ['isPromise']]])
+    expect(rows.map((row) => [row.level, row.members])).toEqual([['partial', ['isPromise']]])
     expect(rows[0]?.note).toMatch(/prototype/)
     expect(rows[0]?.note).toMatch(/`constructor`/)
     expect(rows[0]?.note).toMatch(/getPrototypeOf/)

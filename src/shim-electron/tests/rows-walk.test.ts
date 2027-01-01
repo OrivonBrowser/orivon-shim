@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { ELECTRON_FUNCTIONS } from '../inert.js'
 import { ELECTRON_SPECIFIERS, type ElectronModule } from '../runtime.js'
 import { MODULE_ABOUT, SUPPORT_ROWS, UNLISTED, type SupportBehaviour, type SupportRow } from '../support-rows.js'
+import { ELSEWHERE } from '../support-row.js'
 import { bodyIsRefusal } from '../../shim/tests/support/support-surface.js'
 import { realPage } from './support/real-page.js'
 import { refOf, rowTarget } from './support/row-target.js'
@@ -97,7 +98,7 @@ describe('a member no row names', () => {
     const electron = await composed()
     const missing: string[] = []
     // A function Electron has on macOS or Windows alone is absent on Linux, as its row says, and reads `undefined`.
-    const absent = new Set(of('inert').filter((row) => row.level === 'full' && row.returns === undefined).map((row) => `${row.kind} ${row.api}`))
+    const absent = new Set(of('inert').filter((row) => (row.level === 'full' || row.limit === ELSEWHERE.limit) && row.returns === undefined && /\bundefined\b/.test(row.note)).map((row) => `${row.kind} ${row.api}`))
     for (const { owner, kind, names } of ELECTRON_FUNCTIONS) {
       for (const entry of names.split(' ')) {
         const member = entry.replace(/\*$/, '')

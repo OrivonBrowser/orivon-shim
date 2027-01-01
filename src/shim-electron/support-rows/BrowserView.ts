@@ -8,7 +8,7 @@ export const ABOUT = 'A page inside a window, the older way'
 /** The row of the export itself. */
 export const OWN: readonly SupportRow[] = [
   ...of('')('different', 'BrowserView', 'A view over `WebContentsView`, with what that one is here: its page is drawn over the tab\'s own in the ' +
-    'first window and runs unseen anywhere else.', 'as a WebContentsView')
+    'first window and runs unseen anywhere else.', 'as a WebContentsView', { level: 'partial', limit: 'The view shows only over a window\'s page in the tab, and its page has the limits of a `WebContentsView`.', fix: 'core' })
 ]
 
 /** The rows of its members. */

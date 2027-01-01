@@ -67,8 +67,8 @@ describe('the row of PerformanceObserverEntryList and PerformanceResourceTiming'
 describe('the rows of performance and Performance', () => {
   const rows = [rowOf('performance'), rowOf('Performance')]
 
-  it('are filed at `different`, each as a row of its own', () => {
-    expect(rows.map((row) => row?.level)).toEqual(['different', 'different'])
+  it('are filed at `partial`, each as a row of its own', () => {
+    expect(rows.map((row) => row?.level)).toEqual(['partial', 'partial'])
     expect(rows[0]).not.toBe(rows[1])
   })
 

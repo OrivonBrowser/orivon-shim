@@ -9,8 +9,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'gets once it is started, with ports passed along.', ''),
   ...each('net')('works', 'ClientRequest.abort ClientRequest.end ClientRequest.followRedirect ClientRequest.getHeader ' +
     'ClientRequest.getUploadProgress ClientRequest.removeHeader ClientRequest.setHeader ClientRequest.write', 'As in Electron.', ''),
-  ...each('net')('different', 'ClientRequest.chunkedEncoding', 'Keeps what it is set to; the body is read whole before the request leaves.',
-    'the body is sent whole'),
+  ...each('net')('different', 'ClientRequest.chunkedEncoding', 'Keeps what it is set to; the body is read whole before the request leaves.', 'the body is sent whole', { level: 'partial', limit: 'The request body is read whole before it leaves, so it cannot be streamed.', fix: 'can' }),
   ...each('net')('works', 'IncomingMessage.headers IncomingMessage.httpVersion IncomingMessage.httpVersionMajor ' +
     'IncomingMessage.httpVersionMinor IncomingMessage.rawHeaders IncomingMessage.statusCode IncomingMessage.statusMessage', 'As in Electron.', ''),
   ...each('session')('works', 'DownloadItem.cancel DownloadItem.getContentDisposition DownloadItem.getETag DownloadItem.getFilename ' +

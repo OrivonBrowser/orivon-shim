@@ -1,6 +1,6 @@
 {
   "name": "orivon-shim",
-  "version": "0.17.0",
+  "version": "0.17.1",
   "description": "Node's net, fs, http, tls, dns and the core modules rebuilt on orivon.*, so ordinary Node libraries run unmodified in the Orivon browser",
   "license": "MIT",
   "engines": {
@@ -55,6 +55,8 @@
     "./electron/utility-process": "./dist/electron/utility-process.js",
     "./electron/program-kernel": "./dist/electron/program-kernel.js",
     "./electron/remote-main": "./dist/electron/remote-main.js",
+    "./worklet/page": "./dist/worklet/page.js",
+    "./worklet/run": "./dist/worklet/run.js",
     "./electron/*.js": "./src/shim-electron/*.ts",
     "./*.js": "./src/shim/*.ts",
     "./*.json": "./src/shim/*.json",

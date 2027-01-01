@@ -36,14 +36,14 @@ describe('the Electron modules the rows give', () => {
   })
 
   it('hold the member, not the api, with the level the behaviour gives unless the row says one', () => {
-    expect(modules[0]?.rows.map((row) => [row.members, row.level])).toEqual([[['getPath'], 'full'], [['dock'], 'different']])
+    expect(modules[0]?.rows.map((row) => [row.members, row.level])).toEqual([[['getPath'], 'full'], [['dock'], 'partial']])
     expect(modules[1]?.rows[0]).toMatchObject({ members: ['show'], level: 'security', kind: 'instance', behaviour: 'throws', absent: false })
     expect(modules[2]?.rows[0]).toMatchObject({ members: ['ipcMain'], level: 'unsupported', behaviour: 'rejects' })
   })
 
   it('carry the fields a row states and leave the ones it does not', () => {
     expect(modules[0]?.rows[1]).toEqual({
-      level: 'different', members: ['dock'], note: 'There is no dock.', report: 'does nothing', absent: false,
+      level: 'partial', members: ['dock'], note: 'There is no dock.', report: 'does nothing', absent: false,
       behaviour: 'inert', kind: 'static', returns: null, events: ['ready'], side: 'main', permission: 'secrets'
     })
     expect(Object.keys(modules[0]?.rows[0] ?? {})).not.toContain('returns')
@@ -84,7 +84,7 @@ describe('the table a write produces', () => {
   it('holds @electron/remote/main under its own name after the electron modules, each of its members a row', () => {
     const built = buildTable(current, ROWS)
     const row = (member: string): object => ({
-      level: 'different', members: [member], note: REMOTE_MAIN_MODULE.rows[0]?.note, report: 'does nothing: main and the page run in one realm',
+      level: 'full', members: [member], note: REMOTE_MAIN_MODULE.rows[0]?.note, report: 'does nothing: main and the page run in one realm',
       absent: false, behaviour: 'inert', kind: 'static', side: 'main'
     })
     expect(built.modules.at(-1)).toEqual({ runtime: 'electron', name: '@electron/remote/main', about: REMOTE_MAIN_MODULE.about, rows: [row('initialize'), row('enable')] })

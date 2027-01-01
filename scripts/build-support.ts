@@ -44,6 +44,8 @@ function tableRow (row: SupportRow, member: string): SupportTableRow {
     members: [member],
     note: row.note,
     report: row.report,
+    ...(row.limit !== undefined && { limit: row.limit }),
+    ...(row.fix !== undefined && { fix: row.fix }),
     absent: false,
     behaviour: row.behaviour,
     kind: row.kind,

@@ -12,12 +12,17 @@ const rowOf = (name: string): (typeof rows)[number] | undefined => rows.find((ro
 
 describe('the url rows of support.json', () => {
   it.each([
-    'parse', 'format', 'resolve', 'resolveObject', 'fileURLToPath', 'fileURLToPathBuffer', 'pathToFileURL', 'domainToASCII', 'domainToUnicode', 'URLPattern'
-  ])('%s is different: the engine\'s parser answers where Node\'s ada does, and the note says what a run in Chromium measured', (name) => {
+    'parse', 'format', 'resolve', 'resolveObject', 'fileURLToPath', 'fileURLToPathBuffer', 'domainToASCII', 'domainToUnicode', 'URLPattern'
+  ])('%s is limited: the engine\'s parser answers where Node\'s ada does, and the note says what a run in Chromium measured', (name) => {
     const row = rowOf(name)
-    expect(row?.level).toBe('different')
+    expect(row?.level).toBe('partial')
     expect(row?.note).toMatch(/Chromium 151/)
     expect(row?.report).not.toBe('')
+  })
+
+  it('pathToFileURL is different: one path of sixty is written another way', () => {
+    expect(rowOf('pathToFileURL')?.level).toBe('different')
+    expect(rowOf('pathToFileURL')?.note).toMatch(/Chromium 151/)
   })
 
   it.each(['URL', 'URLSearchParams', 'Url', 'urlToHttpOptions'])('%s is full', (name) => {

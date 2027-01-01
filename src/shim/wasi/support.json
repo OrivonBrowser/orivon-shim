@@ -27,17 +27,19 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["fd_filestat_get", "path_filestat_get"],
           "note": "Reading a file does not move its access time, and the device number of the site's files is 1.",
           "report": "reading does not move the access time",
-          "absent": false
+          "absent": false,
+          "limit": "The access time of a file does not move when it is read.",
+          "fix": "can"
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["fd_readdir"],
-          "note": "The top folder of the site's files lists what programs and the site's Node code made or opened there. A file only the page wrote with `orivon.fs` appears once something has opened it. Every other folder lists all.",
-          "report": "the top folder lists what programs made or opened",
+          "note": "Orivon before 0.2.2 leaves out of the top folder of the site's files a file only the page wrote, until something opens it.",
+          "report": "",
           "absent": false
         },
         {
@@ -48,10 +50,10 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["path_remove_directory"],
-          "note": "The folder is moved aside for a moment before it is removed, so that a file another program adds is never lost.",
-          "report": "the folder is moved aside for a moment first",
+          "note": "Orivon before 0.2.2 moves the folder aside for a moment before it removes it.",
+          "report": "",
           "absent": false
         },
         {
@@ -95,11 +97,13 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["clock_time_get", "clock_res_get"],
           "note": "Wall and monotonic clocks are exact to the microsecond. The two processor-time clocks count the time a thread is not blocked: a page cannot read a processor time.",
           "report": "processor-time clocks count time not blocked",
-          "absent": false
+          "absent": false,
+          "limit": "Processor time cannot be read: its two clocks count the time a thread is not blocked.",
+          "fix": "browser"
         }
       ]
     },
@@ -115,11 +119,13 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["poll_oneoff"],
           "note": "A sleep goes on after a signal's handler has run, as under Wasmer. Orivon's C library ends it early, as Linux does.",
-          "report": "a sleep goes on after a signal handler",
-          "absent": false
+          "report": "a sleep is not cut short by a signal",
+          "absent": false,
+          "limit": "A sleep is not ended early when a signal's handler runs, and does not report that it was cut short.",
+          "fix": "can"
         }
       ]
     },
@@ -142,45 +148,49 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["sock_bind"],
-          "note": "Binds to this computer only (`127.0.0.1`, `::1`) or to every address. Any other address answers `EADDRNOTAVAIL`. A TCP port that another program outside the site holds is reported by `listen`.",
-          "report": "binds to loopback or to every address",
+          "note": "Orivon before 0.2.2 binds to this computer only (`127.0.0.1`, `::1`) or to every address.",
+          "report": "",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["sock_listen"],
-          "note": "Others on the network reach a listener over IPv4. A socket bound to port 0 is open from `bind` on.",
-          "report": "others reach a listener over IPv4",
+          "note": "Orivon before 0.2.2 is reached by others over IPv4 only.",
+          "report": "",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["sock_connect"],
-          "note": "The other side sees a port the system chose, not the one the program bound.",
-          "report": "the other side sees a port the system chose",
-          "absent": false
+          "note": "Orivon 0.2.2 or newer connects from the port the program bound; before it the computer chooses one.",
+          "report": "cannot connect from a port the program listens on",
+          "absent": false,
+          "limit": "A program cannot connect out from a port it is listening on.",
+          "fix": "browser"
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["sock_send_to"],
-          "note": "Datagrams to and from other computers go over IPv4.",
-          "report": "datagrams to others go over IPv4",
+          "note": "Orivon before 0.2.2 sends datagrams to other computers over IPv4 only.",
+          "report": "",
           "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["sock_get_opt_flag", "sock_set_opt_flag", "sock_get_opt_size", "sock_set_opt_size", "sock_get_opt_time", "sock_set_opt_time"],
+          "note": "No-delay, keep-alive, broadcast, the buffer sizes, linger and the timeouts work, and time to live goes out with datagrams in Orivon 0.2.2 or newer. Don't-route and the send low-water mark are kept and read back.",
+          "report": "some options are kept and change nothing",
+          "absent": false,
+          "limit": "Don't-route and the send low-water mark are kept and have no effect.",
+          "fix": "browser"
         },
         {
           "level": "different",
-          "members": ["sock_get_opt_flag", "sock_set_opt_flag", "sock_get_opt_size", "sock_set_opt_size", "sock_get_opt_time", "sock_set_opt_time"],
-          "note": "No-delay, keep-alive and the timeouts work. Broadcast, time to live and buffer sizes are kept and read back, and change nothing on the network.",
-          "report": "some options are kept and change nothing",
-          "absent": false
-        },
-        {
-          "level": "unsupported",
           "members": ["sock_join_multicast_v4", "sock_leave_multicast_v4", "sock_join_multicast_v6", "sock_leave_multicast_v6"],
-          "note": "Joining fails with `ENODEV`, as on a network card without multicast: a site has no way to receive what is sent to a group. Programs that look for devices on the local network find none.",
-          "report": "no multicast: joining a group fails with ENODEV",
+          "note": "Programs of one start hear each other with no grant. Groups on the network need the `udp.discovery` grant and Orivon 0.2.2 or newer; without them joining fails with `ENODEV`.",
+          "report": "groups on the network need the udp.discovery grant",
           "absent": false
         }
       ]
@@ -197,39 +207,45 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["proc_fork"],
           "note": "Needs a build without WebAssembly exceptions, as under Wasmer. Memory is copied while other threads run, so what they write during the copy may arrive in the child in part.",
           "report": "memory is copied while other threads run",
-          "absent": false
+          "absent": false,
+          "limit": "Memory is copied while other threads run, so a child can see half of a write, and one build cannot have both fork and C++ exceptions.",
+          "fix": "unknown"
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["proc_fork_env"],
           "note": "A child that is killed after `vfork` and before it runs a program does not give control back to its parent.",
           "report": "a child killed before exec holds its parent",
-          "absent": false
+          "absent": false,
+          "limit": "A child killed after vfork and before it runs a program never gives control back to its parent.",
+          "fix": "can"
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["proc_exec3", "proc_exec4"],
           "note": "The environment given is the whole environment, as on Linux. Wasmer adds it to the one the program had.",
-          "report": "the environment given is the whole one",
+          "report": "",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["proc_join"],
           "note": "With `WNOHANG` it answers at once, as on Linux. Wasmer waits when no child is named.",
-          "report": "WNOHANG never waits",
+          "report": "",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["proc_spawn", "proc_spawn2", "proc_spawn3"],
-          "note": "One program and those it starts may be 64 at once. Past that the call answers `EAGAIN`.",
+          "note": "One program and those it starts may be 64 at once, or more if the manifest asks. Past that the call answers `EAGAIN`.",
           "report": "at most 64 programs at once",
-          "absent": false
+          "absent": false,
+          "limit": "No more than 64 programs run at once, unless the manifest asks for more.",
+          "fix": "rule"
         }
       ]
     },
@@ -245,17 +261,19 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["callback_signal", "proc_signal"],
           "note": "A thread that only computes hears a signal at its next call. When a signal that would end the program is not heard within 3 seconds, the program is ended.",
           "report": "a computing thread hears a signal at its next call",
-          "absent": false
+          "absent": false,
+          "limit": "A thread that only computes hears a signal at its next call, and a program that does not hear an ending signal within 3 seconds is ended.",
+          "fix": "can"
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["proc_raise_interval"],
-          "note": "Repeats a signal, as `setitimer` does. `alarm` does nothing, here and under Wasmer: the C library drops its delay.",
-          "report": "alarm does nothing, as under Wasmer",
+          "note": "Sends a signal once or repeatedly, as `setitimer` does. `alarm` of the plain WASIX C library does nothing, as under Wasmer: it drops its delay. Orivon's C library has a working `alarm`.",
+          "report": "",
           "absent": false
         },
         {
@@ -279,25 +297,31 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["thread_sleep"],
           "note": "A sleep goes on after a signal's handler has run, as under Wasmer. Orivon's C library ends it early, as Linux does.",
-          "report": "a sleep goes on after a signal handler",
-          "absent": false
+          "report": "a sleep is not cut short by a signal",
+          "absent": false,
+          "limit": "A sleep is not ended early when a signal's handler runs, and does not report that it was cut short.",
+          "fix": "can"
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["thread_signal"],
           "note": "A thread that only computes hears a signal at its next call. When a signal that would end the program is not heard within 3 seconds, the program is ended.",
           "report": "a computing thread hears a signal at its next call",
-          "absent": false
+          "absent": false,
+          "limit": "A thread that only computes hears a signal at its next call, and a program that does not hear an ending signal within 3 seconds is ended.",
+          "fix": "can"
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["thread-spawn", "thread_spawn_v2"],
           "note": "One program and those it starts may have 512 threads at once, all programs of a tab some 350 on a computer of 16 GB. Past that `pthread_create` answers `EAGAIN`.",
           "report": "at most 512 threads at once",
-          "absent": false
+          "absent": false,
+          "limit": "No more than 512 threads run at once unless the manifest asks for more, and a tab holds some 350 on a computer of 16 GB.",
+          "fix": "rule"
         }
       ]
     },
@@ -314,10 +338,19 @@
         },
         {
           "level": "different",
-          "members": ["context_create", "context_switch", "context_destroy"],
-          "note": "Each context has a stack of its own, so it uses more memory than under Wasmer. A signal handler cannot switch: it gets `ENOTSUP`.",
-          "report": "a signal handler cannot switch",
+          "members": ["context_create", "context_destroy"],
+          "note": "Each context has a stack of its own, so it uses more memory than under Wasmer.",
+          "report": "each context has its own stack",
           "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["context_switch"],
+          "note": "Each context has a stack of its own. A signal handler cannot switch: it gets `ENOTSUP`.",
+          "report": "a signal handler cannot switch",
+          "absent": false,
+          "limit": "A signal handler cannot switch to another context.",
+          "fix": "unknown"
         }
       ]
     },
@@ -333,11 +366,13 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["tty_set"],
           "note": "Echo and line mode, as under Wasmer. Ctrl-C always sends `SIGINT`.",
           "report": "Ctrl-C always sends SIGINT",
-          "absent": false
+          "absent": false,
+          "limit": "Only echo and line mode can be set, and Ctrl-C always sends SIGINT.",
+          "fix": "can"
         }
       ]
     },
@@ -359,9 +394,18 @@
       "about": "The addresses and routes of a virtual network card",
       "rows": [
         {
+          "level": "unsupported",
+          "members": ["port_bridge", "port_unbridge", "port_dhcp_acquire", "port_mac", "port_addr_add", "port_addr_remove", "port_addr_clear", "port_gateway_set", "port_route_add", "port_route_remove", "port_route_clear", "port_route_list"],
+          "note": "Answer `ENOTSUP`, as under Wasmer on an ordinary network.",
+          "report": "a program cannot set up a network card",
+          "absent": false,
+          "limit": "A program cannot set up or read a virtual network card.",
+          "fix": "browser"
+        },
+        {
           "level": "full",
-          "members": ["port_bridge", "port_unbridge", "port_dhcp_acquire", "port_mac", "port_addr_add", "port_addr_remove", "port_addr_clear", "port_addr_list", "port_gateway_set", "port_route_add", "port_route_remove", "port_route_clear", "port_route_list"],
-          "note": "Answer `ENOTSUP`, as under Wasmer on an ordinary network; `port_addr_list` lists the addresses.",
+          "members": ["port_addr_list"],
+          "note": "Lists the addresses.",
           "report": "",
           "absent": false
         }

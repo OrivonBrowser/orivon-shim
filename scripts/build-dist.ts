@@ -84,8 +84,9 @@ interface NodeExports { readonly modules: Readonly<Record<string, { readonly fun
  * app's): `all` is esbuild's `minify`; `keep-marks` is its syntax and identifiers, with the whitespace left, because
  * esbuild writes the comments inside an `import()` (the three marks a site's bundler reads) only while it leaves
  * whitespace alone. Names are kept in both, so `fn.name`, `constructor.name` and the names of errors read as written.
+ * `asyncContext: false`: its own `await`s carry no store, for a script that runs no code of an app after one.
  */
-interface ClassicEntry { readonly out: string, readonly source: string, readonly minify?: 'all' | 'keep-marks' }
+interface ClassicEntry { readonly out: string, readonly source: string, readonly minify?: 'all' | 'keep-marks', readonly asyncContext?: false }
 
 /** What esbuild is given for each way of minifying a classic script. */
 const MINIFY = {
@@ -101,8 +102,34 @@ const CLASSIC_ENTRIES: readonly ClassicEntry[] = [
   // The one shared runtime the boot loads: `electron`, and every built-in but `node:sqlite`.
   { out: 'electron/runtime.js', source: 'src/shim/bundler/shared-runtime.ts', minify: 'all' },
   // What the Worker of a utility process starts from, in the place of a page's boot and runtime: the same built-ins.
-  { out: 'electron/utility-process.js', source: 'src/shim/child-process/utility-worker.ts', minify: 'keep-marks' }
+  { out: 'electron/utility-process.js', source: 'src/shim/child-process/utility-worker.ts', minify: 'keep-marks' },
+  // An audio worklet made from text: what a page starts with, and the one file of the site the worklet is given.
+  { out: 'worklet/page.js', source: 'src/shim/worklet/page-script.ts', asyncContext: false },
+  { out: 'worklet/run.js', source: 'src/shim/worklet/run.ts', minify: 'all', asyncContext: false }
 ]
+
+async function buildClassic (entry: ClassicEntry, outDir: string): Promise<void> {
+  await build({
+    entryPoints: [join(ROOT, entry.source)],
+    outfile: join(outDir, entry.out),
+    absWorkingDir: ROOT,
+    bundle: true,
+    format: 'iife',
+    platform: 'browser',
+    target: 'es2023',
+    logLevel: 'silent',
+    // No build of an app reads these again, and each loads before anything is known of it.
+    plugins: [orivonShimPlugin({ asyncContext: entry.asyncContext ?? true })],
+    ...(entry.minify === undefined ? {} : MINIFY[entry.minify])
+  })
+}
+
+/** The classic scripts below `folder/` alone, written into `outDir`, for a test that needs those and no other file of dist/. */
+export async function buildClassicScripts (folder: string, outDir: string): Promise<string[]> {
+  const entries = CLASSIC_ENTRIES.filter((entry) => entry.out.startsWith(`${folder}/`))
+  for (const entry of entries) await buildClassic(entry, outDir)
+  return entries.map((entry) => entry.out)
+}
 
 /** What one build wrote. */
 export interface DistResult {
@@ -486,19 +513,7 @@ export async function buildDist (outDir: string = join(ROOT, 'dist')): Promise<D
 
   for (const entry of CLASSIC_ENTRIES) {
     if (!existsSync(join(ROOT, entry.source))) continue
-    await build({
-      entryPoints: [join(ROOT, entry.source)],
-      outfile: join(outDir, entry.out),
-      absWorkingDir: ROOT,
-      bundle: true,
-      format: 'iife',
-      platform: 'browser',
-      target: 'es2023',
-      logLevel: 'silent',
-      // No build of an app reads these again, and each loads before anything is known of it.
-      plugins: [orivonShimPlugin({ asyncContext: true })],
-      ...(entry.minify === undefined ? {} : MINIFY[entry.minify])
-    })
+    await buildClassic(entry, outDir)
     written.push(entry.out)
   }
 

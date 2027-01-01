@@ -1,3 +1,4 @@
+import { isAppendFlag } from '../cursor.js'
 import { describe, expect, it } from 'vitest'
 import { FS_CONSTANTS as C } from '../constants.js'
 import { CREATE_IN_PLACE, normalizeOpenFlags, openFlagged, openFlaggedSync, openRequest } from '../flags.js'
@@ -22,6 +23,9 @@ describe('normalizeOpenFlags', () => {
     [C.O_WRONLY | C.O_CREAT | C.O_APPEND, 'a'],
     [C.O_RDWR | C.O_CREAT | C.O_APPEND, 'a+'],
     [C.O_WRONLY | C.O_CREAT | C.O_APPEND | C.O_EXCL, 'ax'],
+    [C.O_WRONLY | C.O_CREAT | C.O_APPEND | C.O_TRUNC, 'a (emptied)'],
+    [C.O_RDWR | C.O_CREAT | C.O_APPEND | C.O_TRUNC, 'a (emptied)+'],
+    [C.O_WRONLY | C.O_CREAT | C.O_APPEND | C.O_TRUNC | C.O_EXCL, 'ax'],
     [C.O_RDWR | C.O_CREAT, CREATE_IN_PLACE],
     [C.O_WRONLY | C.O_CREAT, CREATE_IN_PLACE]
   ])('maps %i to %s', (flags, expected) => {
@@ -36,7 +40,6 @@ describe('normalizeOpenFlags', () => {
     ['O_EXCL without O_CREAT', C.O_WRONLY | C.O_EXCL],
     ['O_APPEND without O_CREAT', C.O_WRONLY | C.O_APPEND],
     ['O_TRUNC without O_CREAT', C.O_WRONLY | C.O_TRUNC],
-    ['O_APPEND with O_TRUNC', C.O_WRONLY | C.O_CREAT | C.O_APPEND | C.O_TRUNC],
     ['NaN', Number.NaN],
     ['a fraction', 1.5],
     ['a negative number', -1]
@@ -137,3 +140,28 @@ describe('openFlagged: O_CREAT without O_TRUNC, as random-access-file opens ever
     expect(disk.calls).toEqual(['r+', 'wx+', 'r+'])
   })
 })
+
+describe('openFlagged: O_APPEND with O_TRUNC, as localdrive writes every file', () => {
+  const disk = (): { calls: string[], open: (path: string, flags: string) => { flags: string, close: () => void } } => {
+    const calls: string[] = []
+    return { calls, open: (_path, flags) => { calls.push(flags); return { flags, close: () => { calls.push(`close ${flags}`) } } } }
+  }
+
+  it('empties the file with one open, closes it, and hands back an open that appends', async () => {
+    const { calls, open } = disk()
+    const flags = normalizeOpenFlags(C.O_WRONLY | C.O_CREAT | C.O_TRUNC | C.O_APPEND)
+    expect((await openFlagged(async (p, f) => open(p, f), 'a', flags)).flags).toBe('a')
+    expect(calls).toEqual(['w', 'close w', 'a'])
+  })
+
+  it('does the same synchronously, and reads where the flags ask to', () => {
+    const { calls, open } = disk()
+    expect(openFlaggedSync(open, 'a', normalizeOpenFlags(C.O_RDWR | C.O_CREAT | C.O_TRUNC | C.O_APPEND)).flags).toBe('a+')
+    expect(calls).toEqual(['w', 'close w', 'a+'])
+  })
+
+  it('leaves the cursor of an append: every write at the end', () => {
+    for (const extra of [0, C.O_RDWR]) expect(isAppendFlag(normalizeOpenFlags((extra === 0 ? C.O_WRONLY : extra) | C.O_CREAT | C.O_TRUNC | C.O_APPEND))).toBe(true)
+  })
+})
+

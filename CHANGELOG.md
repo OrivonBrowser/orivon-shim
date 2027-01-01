@@ -2,6 +2,28 @@
 
 What changes for a developer using this package, newest first.
 
+## 0.17.1 - 2027-01-01
+
+### Changed
+
+- `support.json`, for a tool that reads it: a member that loses something has the level `partial`, where it had
+  `different`, and two new fields: `limit` says what you do not get, and `fix` whether that can be lifted (`can`, `core`,
+  `browser`, `rule` or `unknown`). A member marked `different` loses nothing. The WebAssembly table has both fields too.
+- A build's report names the members of Electron that only Windows or macOS has as limits.
+
+### Added
+
+- An audio worklet made from text, `addModule(URL.createObjectURL(new Blob([code])))`, as Tone.js,
+  standardized-audio-context and RNNoise load theirs. The site carries `orivon-shim/worklet/page` and
+  `orivon-shim/worklet/run`; the README says where they go. One that imports another module, or waits at its top level,
+  does not load. A `<script>` and an `import()` of a `blob:` address stay refused.
+
+### Fixed
+
+- A file opened to be emptied and appended to at once (`O_APPEND | O_TRUNC`) is, as `localdrive` writes every file.
+- A page's `fs` and the programs of its site give a file the same number (`ino`). A Corestore that one of them made was
+  refused by the other ("Invalid device file, was modified").
+
 ## 0.17.0 - 2027-01-01
 
 ### Changed

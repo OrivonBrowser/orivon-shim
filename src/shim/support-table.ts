@@ -4,8 +4,17 @@
 // `@electron/remote/main`) are written from `src/shim-electron/support-rows.ts`, which may not import this folder and
 // so declares its row on its own; tests/support-json.test.ts holds the two declarations compatible.
 
-/** How a row is filed. `security` is a row whose difference protects the person. */
+/**
+ * How a row is filed. `different` does the whole job another way. `partial`, shown as Limited, loses something.
+ * `security` is a row whose difference protects the person.
+ */
 export type SupportLevel = 'full' | 'partial' | 'different' | 'security' | 'unsupported'
+
+/**
+ * What would lift a limit. `can`: this package or the SDK, as they are. `core`: a new function of the browser Orivon. `browser`: nothing,
+ * since neither the web engine nor Electron offers a way. `rule`: nothing, since Orivon refuses it to protect the person. `unknown`: not settled.
+ */
+export type SupportFix = 'can' | 'core' | 'browser' | 'rule' | 'unknown'
 
 /** A value the file can hold. */
 export type SupportValue = null | boolean | number | string | readonly SupportValue[] | { readonly [key: string]: SupportValue }
@@ -41,6 +50,10 @@ export interface SupportTableRow {
   readonly note: string
   /** The short line a build prints beside a use. `{0}` stands for the call's first literal argument. */
   readonly report: string
+  /** One sentence saying what is missing: on a `partial` or `unsupported` row, and on a `security` row that loses something. */
+  readonly limit?: string
+  /** Stated with `limit`. */
+  readonly fix?: SupportFix
   /** For an `unsupported` row: the member reads `undefined`, where otherwise it is a function that throws by name. */
   readonly absent: boolean
   // The rest are stated by `electron` rows only.
@@ -81,4 +94,9 @@ export interface WasixSupportGroup {
  * `absent` on an `unsupported` row: the host has no such function, and a program that imports it does not start.
  * Otherwise the function is there, and answers the error the note names.
  */
-export type WasixSupportRow = Pick<SupportTableRow, 'level' | 'members' | 'note' | 'report' | 'absent'>
+export type WasixSupportRow = Pick<SupportTableRow, 'level' | 'members' | 'note' | 'report' | 'absent'> & {
+  /** For a `partial` or `unsupported` row, and a `security` row that loses something: one sentence, what a program cannot do. */
+  readonly limit?: string
+  /** With `limit`: `can` it is not built yet, `browser` a page cannot do it, `rule` Orivon refuses it, `unknown`. */
+  readonly fix?: 'can' | 'core' | 'browser' | 'rule' | 'unknown'
+}
