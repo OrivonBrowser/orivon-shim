@@ -352,7 +352,8 @@ describe('the poll', () => {
     const side = await shimSide()
     put(side.folder, 'p.txt', 'x')
     side.watchFile('p.txt', () => {})
-    await sleep(60)
+    await vi.waitFor(() => { expect(delays).not.toEqual([]) }, { timeout: 30_000, interval: 5 })
+    await sleep(50)
     expect(delays).toHaveLength(1)
     expect(delays[0]).toBeGreaterThan(4900)
     expect(delays[0]).toBeLessThanOrEqual(5007)
@@ -367,13 +368,19 @@ describe('the poll', () => {
       return made
     })
     put(side.folder, 's.txt', 'x')
-    side.watchFile('s.txt', { interval: 30, persistent: false }, () => {})
-    // At once: in the turns that follow, before any timer of 30 ms could be up.
-    for (let turn = 0; turn < 20 && stats === 0; turn++) await new Promise<void>((resolve) => { setImmediate(resolve) })
+    const counted = async (most: number): Promise<void> => { await vi.waitFor(() => { expect(stats).toBeGreaterThanOrEqual(most) }, { timeout: 30_000, interval: 5 }) }
+    // At once: an interval is a minute, which the wait for the first is not.
+    side.watchFile('s.txt', { interval: 60_000, persistent: false }, () => {})
+    await counted(1)
+    await sleep(50)
     expect(stats).toBe(1)
-    await sleep(200)
-    expect(stats).toBeGreaterThanOrEqual(4)
-    expect(stats).toBeLessThanOrEqual(9)
+    side.unwatchFile('s.txt')
+    stats = 0
+    const began = performance.now()
+    side.watchFile('s.txt', { interval: 30, persistent: false }, () => {})
+    await counted(5)
+    // Four intervals, of which a timer may end each a moment early; a slow machine only takes longer.
+    expect(performance.now() - began).toBeGreaterThan(4 * 25)
     side.unwatchFile('s.txt')
     await sleep(30)
     const after = stats

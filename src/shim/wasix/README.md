@@ -448,9 +448,19 @@ other way) or a `node:` module outside `tests/`.
   no step fits: on Windows and macOS an engine gives the whole memory its rights again at each growth, so 64 KiB at a time would cost the
   square of the size. `/proc`, `getrusage`, a fork's copy and what a page counts of a program go by the word; the bounds of a call's pointers, and of a
   load or a store, are the engine's. So one just past the program's size reads zeros where it trapped or answered `EFAULT`; what it writes
-  there is found by the next growth, which a program takes to be zeros. A program rewritten ahead by an older host
-  (`wasix-runnable.mjs`) gets this at its start (`growAhead`). One without the word (it has no atomic instruction that reads and loads no
-  library) grows its memory as it asks. The memories of the host's own (`kernel/shared/arena.ts`, `kept-pages.ts`, `kernel/vfs/thread-copies.ts`) grow ahead too.
+  there is found by the next growth, which a program takes to be zeros. The memories of the host's own (`kernel/shared/arena.ts`, `kept-pages.ts`,
+  `kernel/vfs/thread-copies.ts`) grow ahead too; the one a family shares is cleared as it is handed out.
+- **Which memory is grown ahead.** An engine's own `memory.grow` starts where the engine's memory ends, past what was ahead, and what it takes
+  would be given out again. So a memory is grown ahead only where all that grows it goes by the word. A rewritten program says so in its
+  section `orivon.size`, and the host then sets a second word beside the first (`stepsAhead`), which the program's `memory.grow`, that of every
+  library and module it loads, and the host's (`growMemory`) look at each time. Where it is not set each growth is what was asked and starts at
+  the engine's end, and the word follows it. It is not set for a program an older host rewrote that is compiled as it arrives, and it is taken
+  back (`stepsNoMore`) when code is loaded that the rewriter cannot read. One thread at a time has the engine take a step, never past what the
+  host allows.
+- **A program rewritten ahead by an older host** (`wasix-runnable.mjs`) has its two functions made anew (`growAhead`) where the host compiles it
+  from its bytes: run from a file, or started by another program. A page that starts one with `inPage` compiles it as it arrives, which is not
+  done a second time: that one grows its memory as it asks until it is published again with this version's `wasix-runnable.mjs`. One without the
+  word (it has no atomic instruction that reads and loads no library) always does.
 - **Memory cleared again.** A `memory.fill` of 1 MiB or more with zeros writes only the pages that hold something else
   (`memory-bounds.ts`): a program that reserves half a gigabyte twice, which its C library clears the second time, takes none of the
   computer's memory for it on Linux (Windows and macOS take a page that is only read as well). Clearing zeros takes no longer than writing them, and clearing what was used a little longer.

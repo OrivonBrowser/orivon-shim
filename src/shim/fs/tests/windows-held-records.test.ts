@@ -103,6 +103,44 @@ describe('the record of a mode, while somebody has its file open', () => {
   })
 })
 
+describe.each(['page', 'worker'] as const)('records that nobody may read for good, in a call that blocks: a %s', (twin) => {
+  it('hold it up for a second between them, and the next ones not at all', async () => {
+    const on = await start(twin)
+    await on.fs.promises.mkdir('d')
+    for (const name of ['a', 'b', 'd/1', 'd/2', 'd/3', 'd/4']) {
+      await on.fs.promises.writeFile(name, 'text')
+      await on.fs.promises.chmod(name, 0o600)
+    }
+    const other = await on.another()
+    // It lists the records, and reads none of them.
+    await other.promises.stat('d')
+    on.refuse('readFile', `${LINK_DIR}/m`, Infinity)
+    const took = (call: () => void): number => { const before = performance.now(); call(); return performance.now() - before }
+    const first = took(() => { other.renameSync('d', 'e') })
+    expect(first).toBeGreaterThan(900)
+    expect(first).toBeLessThan(1900)
+    expect(took(() => { other.renameSync('e', 'f') })).toBeLessThan(500)
+    expect(took(() => { other.statSync('b'); other.unlinkSync('a') })).toBeLessThan(500)
+    // Each is asked for all the same, and read once it can be.
+    on.refuse('readFile', `${LINK_DIR}/m`, 0)
+    expect(modeOf(other.statSync('b'))).toBe(0o600)
+  })
+})
+
+it('a mode set by a call that blocks stays, where an earlier one still waited for its record', async () => {
+  const on = await start('worker')
+  await on.fs.promises.writeFile('a', 'text')
+  on.refuse('writeFile', RECORD, 5)
+  const earlier = on.fs.promises.chmod('a', 0o600)
+  await vi.waitFor(() => { expect(on.refused()).toBeGreaterThan(2) }, { interval: 1 })
+  // Nobody has the file open now.
+  on.refuse('writeFile', RECORD, 0)
+  on.fs.chmodSync('a', 0o640)
+  await earlier
+  expect(modeOf(await on.fs.promises.stat('a'))).toBe(0o640)
+  expect(modeOf(await (await on.another()).promises.stat('a'))).toBe(0o640)
+})
+
 it('the mark of a name in the root is made and removed while somebody has it open', async () => {
   const on = await start(undefined)
   on.refuse('writeFile', '.orivon-shim-root/', 2)

@@ -16,7 +16,7 @@
 
 import { Moved } from './code-metadata.js'
 import { type ModuleInfo, readModuleInfo, Reader } from './module-info.js'
-import { firstPages, LEAST_STEP, MOST_PAGES, MOST_STEP, MOST_WORD, SHARE_SHIFT, SIZE_SECTION, wordAt } from './memory-size.js'
+import { AHEAD_WORD, firstPages, LEAST_STEP, MOST_PAGES, MOST_STEP, MOST_WORD, SHARE_SHIFT, SIZE_SECTION, stepsNoMore, TURN_MS, TURN_WORD, wordAt } from './memory-size.js'
 import { type Access, type Bulk, BULK, constant, extended, FUNC_TYPE, HEADER_BYTES, importedFunctions, instruction, joined, leb, pastPlain, type MemoryInstruction, PREFIX, ATOMIC_FENCE, I32, importKind, SECTION, type Section, sections, typeCount, blockType, Unknown, Writer } from './wasm-code.js'
 
 /** A fill below this is done as it is: looking first costs a small one more than it can save. */
@@ -60,6 +60,12 @@ function shapeOf (found: MemoryInstruction | undefined): Omit<Shape, 'bytes'> | 
   return { params, results, offset: 0, size: 0, reach: bulk.code === BULK.COPY ? [[0, 2], [1, 2]] : [[0, 2]], fills: bulk.code === BULK.FILL, learns: false }
 }
 
+/** Where a number at `at` ends that is 0, which may be written longer than it needs; undefined for another. */
+function zeroEnd (bytes: Uint8Array, at: number): number | undefined {
+  while (bytes[at] === 0x80) at++
+  return bytes[at] === 0 ? at + 1 : undefined
+}
+
 /**
  * Where the next instruction to rewrite may be: the next prefix byte followed by such an opcode, with `sizes` also a
  * `memory.size` or `memory.grow`, or `end`. Most functions hold none, and the engine looks for a byte many times faster than
@@ -70,10 +76,10 @@ function candidates (bytes: Uint8Array, end: number, sizes: boolean): (at: numbe
     const found = bytes.indexOf(byte, at)
     return found < 0 || found >= end - 1 ? end : found
   }
-  /** The next `op` of memory 0, whose number is the byte behind it. */
+  /** The next `op` of memory 0, whose number is behind it. */
   const plain = (op: number, at: number): number => {
     let found = find(op, at)
-    while (found < end && bytes[found + 1] !== 0) found = find(op, found + 1)
+    while (found < end && zeroEnd(bytes, found + 1) === undefined) found = find(op, found + 1)
     return found
   }
   let [atomic, misc] = [-1, -1]
@@ -155,86 +161,125 @@ function clearPages (): Code {
   ]
 }
 
-const [IF, END, DROP, VOID, I32_LOAD] = [0x04, 0x0b, 0x1a, 0x40, 0x28]
+const [IF, END, DROP, VOID, I32_LOAD, I64_CONST] = [0x04, 0x0b, 0x1a, 0x40, 0x28, 0x42]
+/** What a wait answers that nobody ended. */
+const TIMED_OUT = 2
 const CATCH_UP = [0x41, 0, MEMORY_GROW, 0, DROP]
-/** `i32.atomic.load` and `i32.atomic.rmw.cmpxchg` of a word. */
-const WORD = [PREFIX.ATOMIC, 0x10, 2, 0]
-const EXCHANGE = [PREFIX.ATOMIC, 0x48, 2, 0]
+/** `i32.atomic.load`, `.store`, `.rmw.cmpxchg`, `memory.atomic.wait32` and `.notify` of a word. */
+const [WORD, STORE, EXCHANGE, WAIT, WAKE] = [0x10, 0x17, 0x48, 0x01, 0x00].map((op) => [PREFIX.ATOMIC, op, 2, 0]) as [number[], number[], number[], number[], number[]]
 
-/** The size the program has (memory-size.ts), and as it knew it: the page of the word is not told while nobody has grown the memory. */
+/**
+ * The size the program has (memory-size.ts), and as it knew it: the page of the word is not told while nobody has grown the memory.
+ * It is the word where the memory is grown ahead, and the engine's size elsewhere.
+ */
 function sizeHelper (page: number): Uint8Array {
+  const [GT, EQ, TEE, SELECT] = [0x4b, 0x46, 0x22, 0x1b]
   return bodyOf([
     1, 1, I32,
-    number(wordAt(page)), WORD, 0x22, 0, MEMORY_SIZE, 0, 0x4b, IF, VOID, CATCH_UP, END,
-    get(0), number(page), get(0), 0x1b, END
+    number(wordAt(page)), WORD, TEE, 0, MEMORY_SIZE, 0, GT, IF, VOID, CATCH_UP, END,
+    get(0), number(page), get(0), SELECT,
+    number(page), MEMORY_SIZE, 0, TEE, 0, get(0), number(page + 1), EQ, SELECT,
+    number(wordAt(page) + AHEAD_WORD), WORD, SELECT, END
   ])
 }
 
 /**
- * `memory.grow`, as `growMemory` is for the host: the program's size is moved on over pages the engine has already, and the
- * engine's memory is grown ahead of it where it has too few. It fails past the most the host allows now.
+ * `memory.grow`, as `growMemory` is for the host: where the memory may be grown ahead, the program's size is moved on over pages the
+ * engine has already, and the engine's memory is grown by a step where it has too few. Else each growth is the engine's, and the word
+ * follows. It fails past the most the host allows now.
  */
 function growHelper (page: number): Uint8Array {
   const [pages, told, want, most, have, to] = [0, 1, 2, 3, 4, 5]
+  const [LOOP, BR, BR_IF, RETURN, EQZ, ADD, SUB, EQ, NE, LT, GT, OR, TEE, SELECT] = [0x03, 0x0c, 0x0d, 0x0f, 0x45, 0x6a, 0x6b, 0x46, 0x47, 0x49, 0x4b, 0x72, 0x22, 0x1b]
   const when = [IF, VOID]
-  const fail = [when, number(-1), 0x0f, END]
-  /** The smaller (0x49) or the larger (0x4b) of `to` and another, in `to`. */
-  const pick = (other: Code, compare: number): Code => [get(to), other, get(to), other, compare, 0x1b, set(to)]
+  const fail = [when, number(-1), RETURN, END]
+  const at = number(wordAt(page))
+  const turn = number(wordAt(page) + TURN_WORD)
+  const ahead = [number(wordAt(page) + AHEAD_WORD), WORD]
+  /** The word `of` bytes on, also in `local`, or `other` where it is 0. */
+  const wordOr = (of: number, local: number, other: number): Code => [number(other), number(wordAt(page) + of), WORD, TEE, local, get(local), EQZ, SELECT]
+  /** The smaller or the larger of `to` and another, in `to`. */
+  const pick = (other: Code, compare: number): Code => [get(to), other, get(to), other, compare, SELECT, set(to)]
+  const engine = [number(0), MEMORY_GROW, 0]
   /** Asks the engine for so many pages in all, and goes on where it refuses. */
-  const refused = (size: number): Code => [get(size), get(have), 0x6b, MEMORY_GROW, 0, number(-1), 0x46, when]
+  const refused = (size: number): Code => [get(size), get(have), SUB, MEMORY_GROW, 0, number(-1), EQ, when]
   return bodyOf([
     1, 5, I32,
-    get(pages), 0x45, when, CATCH_UP, END,
-    0x03, VOID,
-    number(page + 1), number(wordAt(page)), WORD, 0x22, told, get(told), 0x45, 0x1b, get(pages), 0x6a, set(want),
-    get(pages), 0x45, when, get(want), 0x0f, END,
-    number(MOST_PAGES), number(wordAt(page) + MOST_WORD), WORD, 0x22, most, get(most), 0x45, 0x1b, set(most),
-    get(want), get(most), 0x4b, get(pages), number(MOST_PAGES), 0x4b, 0x72, fail,
-    get(want), MEMORY_SIZE, 0, 0x4b, when,
-    number(0), MEMORY_GROW, 0, 0x22, have, get(want), 0x49, when,
-    // As `stepTo` has it.
-    get(have), number(SHARE_SHIFT), 0x76, number(LEAST_STEP), 0x72, set(to), pick(number(MOST_STEP), 0x49),
-    get(have), get(to), 0x6a, set(to), pick(get(want), 0x4b), pick(get(most), 0x49),
-    refused(to), refused(want),
-    // Another thread grew it meanwhile, or there is no more.
-    number(0), MEMORY_GROW, 0, get(have), 0x46, fail,
-    0x0c, 4,
-    END, END, END, END,
-    number(wordAt(page)), get(told), get(want), EXCHANGE, get(told), 0x47, 0x0d, 0,
+    LOOP, VOID,
+    wordOr(0, told, page + 1), get(pages), ADD, set(want),
+    ahead, EQZ, when, engine, get(pages), ADD, set(want), END,
+    // After the word is read: what is answered is a size this thread's engine knows of.
+    get(pages), EQZ, when, CATCH_UP, get(want), RETURN, END,
+    wordOr(MOST_WORD, most, MOST_PAGES), set(most),
+    get(want), get(most), GT, get(pages), number(MOST_PAGES), GT, OR, fail,
+    ahead, EQZ, when,
+    get(pages), MEMORY_GROW, 0, TEE, have, number(-1), EQ, fail,
+    get(have), get(pages), ADD, set(want),
+    LOOP, VOID,
+    at, WORD, TEE, told, get(want), LT, when, at, get(told), get(want), EXCHANGE, get(told), NE, BR_IF, 1, END,
     END,
-    get(want), get(pages), 0x6b, END
+    get(have), RETURN,
+    END,
+    get(want), MEMORY_SIZE, 0, GT, when,
+    engine, get(want), LT, when,
+    // Another thread is at it: what it does is waited for, and looked at anew.
+    turn, number(0), number(1), EXCHANGE, when,
+    turn, number(1), I64_CONST, constant(TURN_MS * 1e6), WAIT, number(TIMED_OUT), EQ, when, turn, number(0), STORE, END,
+    BR, 3,
+    END,
+    engine, TEE, have, get(want), LT, when,
+    // As `stepTo` has it.
+    get(have), number(SHARE_SHIFT), 0x76, number(LEAST_STEP), OR, set(to), pick(number(MOST_STEP), LT),
+    get(have), get(to), ADD, set(to), pick(get(want), GT), pick(get(most), LT),
+    refused(to), refused(want), END, END,
+    END,
+    turn, number(0), STORE, turn, number(-1), WAKE, DROP,
+    engine, get(want), LT, fail,
+    END, END,
+    at, get(told), get(want), EXCHANGE, get(told), NE, BR_IF, 0,
+    END,
+    get(want), get(pages), SUB, END
   ])
 }
 
 /**
- * A program rewritten ahead by an older host, with these two as they are made now: it has an engine's `memory.grow` for each of
- * its own. Only the sizes of its functions are read, so this costs little more than a copy of it.
+ * A program rewritten ahead by an older host, with these two as they are made now, which its section then says: it has an engine's
+ * `memory.grow` for each of its own. Only the sizes of its functions are read, so this costs little more than a copy of it. One
+ * where either is not found is answered as it came, and its memory is not grown ahead.
  */
 export function growAhead (bytes: Uint8Array): Uint8Array {
-  const page = readModuleInfo(bytes).sizePage
-  const code = sections(bytes).find((entry) => entry.id === SECTION.CODE)
-  if (page === undefined || code === undefined) return bytes
+  const { sizePage: page, goesBySize } = readModuleInfo(bytes)
+  const all = sections(bytes)
+  const code = all.find((entry) => entry.id === SECTION.CODE)
+  if (page === undefined || goesBySize === true || code === undefined) return bytes
   const size = String([1, 1, I32, number(page), MEMORY_SIZE, 0, 0x22, 0, get(0), number(page + 1), 0x46, 0x1b, END])
   /** How each of the older ones told the size. */
   const tell = `,${String([number(wordAt(page)), get(3), get(2), EXCHANGE])},`
   const reader = new Reader(bytes, code.body, code.end)
   const parts: Uint8Array[] = []
+  const made = new Set<unknown>()
   let written = code.body
   for (let left = reader.unsigned(); left > 0; left--) {
     const from = reader.at
     const length = reader.unsigned()
     const at = reader.at
     reader.at += length
-    if (length > MOST_OLD_BYTES || bytes[at] !== 1 || bytes[at + 2] !== I32) continue
+    // One or three locals, all numbers.
+    if (length > MOST_OLD_BYTES || bytes[at] !== 1 || (bytes[at + 1] !== 1 && bytes[at + 1] !== 3) || bytes[at + 2] !== I32) continue
     const body = String(bytes.subarray(at, reader.at))
     const make = body === size ? sizeHelper : body.includes(tell) ? growHelper : undefined
     if (make === undefined) continue
+    made.add(make)
     parts.push(bytes.subarray(written, from), make(page))
     written = reader.at
   }
-  if (written === code.body) return bytes
+  if (made.size < 2) return bytes
   const body = joined([...parts, bytes.subarray(written, code.end)])
-  return joined([bytes.subarray(0, code.start), [SECTION.CODE, ...leb(body.length)], body, bytes.subarray(code.end)])
+  const said = sizeSection(page)
+  return joined([bytes.subarray(0, HEADER_BYTES), ...all.map((entry) => {
+    if (entry === code) return joined([[SECTION.CODE, ...leb(body.length)], body])
+    return entry.id === SECTION.CUSTOM && new Reader(bytes, entry.body, entry.end).name() === SIZE_SECTION ? said : bytes.subarray(entry.start, entry.end)
+  })])
 }
 
 /** None of the older ones is longer. */
@@ -266,7 +311,8 @@ interface Helper { readonly params: readonly number[], readonly results: readonl
 /** `learns` tells whether an instruction of it may read what another thread wrote. */
 interface Rewritten { readonly bytes: Uint8Array, readonly learns: boolean }
 
-function rewrite (bytes: Uint8Array, page: number | undefined): Rewritten {
+/** `sizes`: its `memory.size` and `memory.grow` too, which a program that was given the page before has in its own two functions only. */
+function rewrite (bytes: Uint8Array, page: number | undefined, sizes = page !== undefined): Rewritten {
   const same = { bytes, learns: false }
   const all = sections(bytes)
   const find = (id: number): Section | undefined => all.find((entry) => entry.id === id)
@@ -276,7 +322,7 @@ function rewrite (bytes: Uint8Array, page: number | undefined): Rewritten {
   if (types === undefined || functions === undefined || code === undefined) return same
   const reader = new Reader(bytes, code.body, code.end)
   const count = reader.unsigned()
-  const next = candidates(bytes, code.end, page !== undefined)
+  const next = candidates(bytes, code.end, sizes)
   // A module that code makes while it runs is small and mostly has none: nothing more of it is read.
   if (next(reader.at) === code.end) return same
 
@@ -295,8 +341,9 @@ function rewrite (bytes: Uint8Array, page: number | undefined): Rewritten {
   /** The helper for the instruction that starts at `at`, past which it reads. */
   const standIn = (body: Reader, at: number): number | undefined => {
     const op = bytes[at]
-    if (page !== undefined && (op === MEMORY_SIZE || op === MEMORY_GROW) && bytes[at + 1] === 0) {
-      body.at = at + 2
+    const past = sizes && (op === MEMORY_SIZE || op === MEMORY_GROW) ? zeroEnd(bytes, at + 1) : undefined
+    if (page !== undefined && past !== undefined) {
+      body.at = past
       return op === MEMORY_SIZE
         ? helperFor('size', () => ({ params: [], results: [I32], body: sizeHelper(page) }))
         : helperFor('grow', () => ({ params: [I32], results: [I32], body: growHelper(page) }))
@@ -359,6 +406,13 @@ function rewrite (bytes: Uint8Array, page: number | undefined): Rewritten {
   return { learns, bytes: joined([bytes.subarray(0, HEADER_BYTES), ...all.map((entry) => replaced.get(entry) ?? moved.section(bytes, entry))]) }
 }
 
+/** The section that names the page, of a program that goes by the word in it. */
+function sizeSection (page: number): Uint8Array {
+  const name = new TextEncoder().encode(SIZE_SECTION)
+  const said = [name.length, ...name, ...leb(page), 1]
+  return joined([[SECTION.CUSTOM, said.length, ...said]])
+}
+
 /** The program with a page more at its start, `page`, and a section that names it. */
 function withPage (bytes: Uint8Array, page: number): Uint8Array {
   const imports = sections(bytes).find((entry) => entry.id === SECTION.IMPORT) as Section
@@ -372,9 +426,7 @@ function withPage (bytes: Uint8Array, page: number): Uint8Array {
     reader.byte()
     reader.unsigned()
     const body = joined([bytes.subarray(imports.body, flags + 1), leb(page + 1), bytes.subarray(reader.at, imports.end)])
-    const name = new TextEncoder().encode(SIZE_SECTION)
-    const said = [name.length, ...name, ...leb(page)]
-    return joined([bytes.subarray(0, imports.start), [SECTION.IMPORT, ...leb(body.length)], body, bytes.subarray(imports.end), [SECTION.CUSTOM, said.length, ...said]])
+    return joined([bytes.subarray(0, imports.start), [SECTION.IMPORT, ...leb(body.length)], body, bytes.subarray(imports.end), sizeSection(page)])
   }
   throw new Unknown()
 }
@@ -392,6 +444,19 @@ export function followMemoryGrowth (bytes: Uint8Array, page?: number): Uint8Arra
   }
 }
 
+/**
+ * `followMemoryGrowth` for code that is about to run in `memory`, a library or what a program wrote, which grows by steps until then:
+ * code this cannot read may grow it by an engine's instruction, so it does no more (memory-size.ts).
+ */
+export function followIn (memory: WebAssembly.Memory, bytes: Uint8Array, page: number | undefined): Uint8Array {
+  try {
+    return rewrite(bytes, page).bytes
+  } catch {
+    stepsNoMore(memory, page)
+    return bytes
+  }
+}
+
 const isLibrary = (info: ModuleInfo): boolean => info.dynamic !== undefined && !info.exports.some(({ name }) => name === '_start')
 
 /**
@@ -402,6 +467,8 @@ const isLibrary = (info: ModuleInfo): boolean => info.dynamic !== undefined && !
 export function followOwnGrowth (bytes: Uint8Array): Uint8Array {
   try {
     const info = readModuleInfo(bytes)
+    // One that is rewritten once more, for the arena say, may be running: what lies behind its page is its data.
+    if (info.sizePage !== undefined) return rewrite(bytes, info.sizePage, false).bytes
     const page = isLibrary(info) ? undefined : firstPages(info)
     if (page !== undefined) {
       const { bytes: made, learns } = rewrite(bytes, page)

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Does this host's rewriting of a WASIX program once, for the program to be published with it (kernel/programs/runnable.ts):
 //   node scripts/wasix-runnable.mjs <program.wasm> [<out.wasm>]
-// Without <out.wasm> the program is replaced. One that is rewritten already stays as it is.
+// Without <out.wasm> the program is replaced. One that is rewritten already stays as it is, unless an older host did that whose
+// programs grow their memory by what they ask for: it is made to grow by steps.
 
 import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

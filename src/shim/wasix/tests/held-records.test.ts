@@ -154,16 +154,11 @@ describe('/etc/machine-id', () => {
     expect(await asked(2)).toBe(ID)
   })
 
-  it('is not written over where its file stays held', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    vi.useFakeTimers({ toFake: ['setTimeout'] })
-    try {
-      const id = asked(Infinity)
-      await vi.runAllTimersAsync()
-      await vi.waitFor(async () => { await vi.runAllTimersAsync(); expect(await Promise.race([id, undefined])).toMatch(/^[0-9a-f]{32}$/) }, { timeout: 5000 })
-    } finally {
-      vi.useRealTimers()
-    }
+  it('is not written over where its file stays held, for which a program waits a second', async () => {
+    const before = performance.now()
+    expect(await asked(Infinity)).toMatch(/^[0-9a-f]{32}$/)
+    expect(performance.now() - before).toBeGreaterThan(900)
+    expect(performance.now() - before).toBeLessThan(2500)
     expect(readFileSync(join(root, KEY), 'utf8')).toBe(ID)
   })
 

@@ -59,7 +59,10 @@ async function readAhead (urls: readonly string[]): Promise<Ready> {
   return { bytes, made }
 }
 
-/** The program ready to run: as it was compiled on its way, where its bytes run as they are. */
+/**
+ * The program ready to run: as it was compiled on its way, where its bytes run as they are. One an older version rewrote is not made anew
+ * here, which would be a second compilation, kept for no later visit: its memory grows by what it asks for (../wasix/memory-size.ts).
+ */
 async function madeOf (bytes: Uint8Array, streamed: Promise<WebAssembly.Module | undefined>): Promise<Ready['made']> {
   if (!isRunnable(bytes)) return await prepareProgram(bytes)
   const key = await digestOf(bytes)

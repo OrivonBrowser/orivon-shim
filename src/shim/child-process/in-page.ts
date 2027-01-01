@@ -150,7 +150,7 @@ async function compiledAsItComes (response: Response): Promise<WebAssembly.Modul
   return undefined
 }
 
-/** The program's bytes, checked: a WASIX one, or a refusal. One published rewritten is compiled into `kept` as it arrives, which is what lets the browser keep its compiled code for the next visit. */
+/** The program's bytes, checked: a WASIX one, or a refusal. One published rewritten is compiled into `kept` as it arrives, which is what lets the browser keep its compiled code for the next visit: one that an older version rewrote too, whose memory then grows by what it asks for (../wasix/memory-size.ts). */
 async function wasixBytes (from: Omit<ProgramFrom, 'seen'>, command: string, kept: Kept): Promise<Uint8Array> {
   let streamed: Promise<WebAssembly.Module | undefined> | undefined
   const bytes = await programBytes({ ...from, seen: (answer) => { if (kept.prepared === undefined) streamed = compiledAsItComes(answer).catch(() => undefined) } }, command)

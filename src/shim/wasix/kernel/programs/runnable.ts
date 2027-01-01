@@ -1,6 +1,7 @@
 // A program whose bytes are rewritten before it is published, so that no start has to: `runnable` does what a start does
 // (prepare.ts) and marks the result with a custom section, the first of the module, which engines pass over. A start
-// takes marked bytes as they are. A mark that lies takes the rewriting from that program alone: its memory may then trap
+// takes marked bytes as they are, but that one which compiles them itself, and whoever publishes them again, gives those of an older
+// host this one's two functions to grow the memory by (memory-bounds.ts growAhead). A mark that lies takes the rewriting from that program alone: its memory may then trap
 // where another thread grew it.
 
 import { Reader } from '../../module-info.js'

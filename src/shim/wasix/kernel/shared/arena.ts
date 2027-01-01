@@ -3,7 +3,7 @@
 // the addresses taken: a page never written takes no RAM, so a mapping of a file counts what the file holds.
 
 import { ARENA, ARENA_PAGES, PAGE } from '../../arena/layout.js'
-import { growTo } from '../../memory-size.js'
+import { stepTo } from '../../memory-size.js'
 import { E, fail } from '../errno.js'
 import type { Kernel } from '../types.js'
 import { tellResource } from '../family-resources.js'
@@ -16,9 +16,9 @@ const SPARE_PAGES = 1024
 /** From this size on, pages are looked at before they are cleared, so that clearing does not touch what never was. */
 const LOOK_BYTES = 1 << 20
 
-/** Zeroes `from` to `to` of `buffer`, writing only where something is not zero already. */
-export function zero (buffer: ArrayBufferLike, from: number, to: number): void {
-  if (to - from < LOOK_BYTES) {
+/** Zeroes `from` to `to` of `buffer`; what is large, or `looks` asks for it, is written only where something is not zero already. */
+export function zero (buffer: ArrayBufferLike, from: number, to: number, looks = to - from >= LOOK_BYTES): void {
+  if (!looks) {
     new Uint8Array(buffer, from, Math.max(0, to - from)).fill(0)
     return
   }
@@ -83,14 +83,18 @@ export class Arena {
     this.#counted += pages
   }
 
+  /**
+   * Has the pages up to `top` be there and zero. The memory is grown ahead (../../memory-size.ts), and every program of the family
+   * reaches what is ahead: one that wrote past its last mapping, or had one there before, leaves that in it.
+   */
   #grow (top: number): void {
     const have = this.memory.grow(0)
-    if (top <= have) return
-    try {
-      growTo(this.memory, have, top, ARENA_PAGES)
-    } catch {
-      throw fail(E.NOMEM)
+    if (top > have) {
+      try { this.memory.grow(stepTo(have, top, ARENA_PAGES) - have) } catch {
+        try { this.memory.grow(top - have) } catch { throw fail(E.NOMEM) }
+      }
     }
+    zero(this.memory.buffer, this.#top * PAGE, Math.min(top, have) * PAGE, true)
   }
 
   #clear (at: number, pages: number): void {
@@ -189,9 +193,8 @@ export class Arena {
       else merged.push(run)
     }
     const last = merged[merged.length - 1]
-    // What reaches the top lowers it, and is cleared here since the next take expects zeros there.
+    // What reaches the top lowers it, and is cleared as it is taken again.
     if (last !== undefined && last.at + last.pages === this.#top) {
-      this.#clear(last.at, last.pages)
       this.#top = last.at
       merged.pop()
     }

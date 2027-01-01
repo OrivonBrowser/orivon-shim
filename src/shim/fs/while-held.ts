@@ -70,13 +70,20 @@ export async function pastHeldRecord<T> (run: () => Promise<T>): Promise<T> {
   }
 }
 
-/** `pastHeldRecord` for calls that block; `pause` blocks too. */
-export function pastHeldRecordSync<T> (run: () => T, pause: (ms: number) => void): T {
-  for (let tried = 0; ; tried++) {
+/** The waits of several calls that share one second: how many of them are spent. */
+export interface SharedWaits { tried: number }
+
+/** What is given for a call that is made once. */
+export const noWaits = (): SharedWaits => ({ tried: WAITS_MS.length })
+
+/** `pastHeldRecord` for calls that block; `pause` blocks too. Calls given the same `waits` wait for a second between them. */
+export function pastHeldRecordSync<T> (run: () => T, pause: (ms: number) => void, waits: SharedWaits = { tried: 0 }): T {
+  for (;;) {
     try {
       return run()
     } catch (error) {
-      if (!onWindows() || !isHeld(error) || !heldAWhileSync(tried, pause)) throw error
+      if (!onWindows() || !isHeld(error) || !heldAWhileSync(waits.tried, pause)) throw error
+      waits.tried++
     }
   }
 }

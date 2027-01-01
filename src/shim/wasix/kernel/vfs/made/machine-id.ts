@@ -2,9 +2,9 @@
 // nothing of the computer.
 
 import { MACHINE_ID_FILE as KEY } from '../../../../fs/shim-folders.js'
+import { pastHeldRecord } from '../../../../fs/while-held.js'
 import type { Kernel } from '../../types.js'
 import { isErrno } from '../errno.js'
-import { pastHeld } from '../past-held.js'
 
 const FORM = /^[0-9a-f]{32}$/
 
@@ -12,8 +12,8 @@ const made = new WeakMap<Kernel, Promise<string>>()
 
 const fresh = (): string => [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 
-/** The file, once nobody else has it: another family of the site may be at it too. */
-const opened = async ({ options: { fs } }: Kernel, flags: string): ReturnType<typeof fs.open> => await pastHeld(fs, KEY, async () => await fs.open(KEY, flags))
+/** The file, once nobody else has it, a second at most: another family of the site may be at it too. */
+const opened = async ({ options: { fs } }: Kernel, flags: string): ReturnType<typeof fs.open> => await pastHeldRecord(async () => await fs.open(KEY, flags))
 
 async function read (kernel: Kernel): Promise<string | undefined> {
   const handle = await opened(kernel, 'r')

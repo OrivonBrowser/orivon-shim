@@ -55,6 +55,8 @@ export interface ModuleInfo {
   readonly dynamic: DynamicLinking | undefined
   /** The page that holds the word with the memory's size, in a program rewritten to have one (memory-size.ts). */
   readonly sizePage?: number
+  /** Whether that word is all its `memory.grow` and `memory.size` go by, so that its memory may be grown ahead. */
+  readonly goesBySize?: boolean
   /** The functions whose callers in the module go through a table the dynamic linker fills, in its order (interposed.ts). */
   readonly interposed?: readonly string[]
   /**
@@ -325,6 +327,7 @@ export function readModuleInfo (bytes: Uint8Array): ModuleInfo {
   let ownGlobals: Array<{ value: ValueKind, mutable: boolean }> = []
   let dynamic: DynamicLinking | undefined
   let sizePage: number | undefined
+  let goesBySize = false
   let interposed: string[] | undefined
   if (HEADER.some((byte, index) => bytes[index] !== byte)) throw new MalformedModule('these bytes are not a WebAssembly module')
   const file = new Reader(bytes, HEADER.length, bytes.length)
@@ -353,11 +356,14 @@ export function readModuleInfo (bytes: Uint8Array): ModuleInfo {
     } else if (id === SECTION.CUSTOM) {
       const name = reader.name()
       if (name === 'dylink.0') dynamic = dynamicSection(reader)
-      else if (name === SIZE_SECTION) sizePage = reader.unsigned()
+      else if (name === SIZE_SECTION) {
+        sizePage = reader.unsigned()
+        goesBySize = reader.at < reader.end && reader.byte() === 1
+      }
       else if (name === INTERPOSED_SECTION) interposed = reader.list(() => reader.name())
     }
   }
   const functions = [...imports.flatMap((entry) => entry.kind === 'function' ? [entry.type] : []), ...own]
   const globals = [...imports.flatMap((entry) => entry.kind === 'global' ? [{ value: entry.value, mutable: entry.mutable }] : []), ...ownGlobals]
-  return { types, imports, exports, functions, globals, dynamic, ...(sizePage === undefined ? {} : { sizePage }), ...(interposed === undefined ? {} : { interposed }) }
+  return { types, imports, exports, functions, globals, dynamic, ...(sizePage === undefined ? {} : { sizePage, goesBySize }), ...(interposed === undefined ? {} : { interposed }) }
 }

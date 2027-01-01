@@ -190,6 +190,7 @@ it('runtime-wasix.generated.json is the current bundle of runtime-wasix.ts, hold
   // 2.5 kB answer Linux's small questions: a seek where there is no place, the clocks nothing sleeps on, a child's going on, a port given back at a disconnect.
   // 2.1 kB have a wait until a time of day follow the clock where it is set, give back the stacks no context runs on, look at a copy nobody read before it is read again, make none for a child that could not have it, know a file that has two records, and write the time zone file ahead of the first question.
   // 1.2 kB ask again on Windows for the shim's own files that somebody has open: records, marks of the root, the link store's first token, the machine's id.
+  // 3.2 kB keep a memory from being grown ahead where not all that grows it goes by its size, and have the waits for those files share a second.
   expect(source.length).toBeLessThan(1_528_800)
 }, 300_000)
 

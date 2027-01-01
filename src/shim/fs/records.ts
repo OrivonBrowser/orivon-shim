@@ -12,6 +12,7 @@ import {
 } from './link-store.js'
 import { recordNameFor, under } from './store-keys.js'
 import { syncFs, trySyncFs, type SyncOrivonFs } from './sync-orivon.js'
+import { noWaits, type SharedWaits } from './while-held.js'
 
 export type { FileRecord }
 
@@ -109,13 +110,29 @@ export async function loadRecord (key: string): Promise<void> {
   if (name !== undefined) take(await readRecordFile(name))
 }
 
+/** When a call that blocks last waited in vain for each record file. */
+const refusedAt = new Map<string, number>()
+/** How long none waits for such a file again: it is asked for once by each. */
+const NO_WAIT_MS = 30_000
+
+/** Reads the record file `name` in a call that blocks, which the files it reads may hold for the second of `waits` and no longer. */
+function takeSync (twin: SyncOrivonFs, name: string, waits: SharedWaits): void {
+  const now = performance.now()
+  const wait = now - (refusedAt.get(name) ?? -Infinity) >= NO_WAIT_MS
+  try {
+    take(readRecordFileSync(twin, name, wait ? waits : noWaits()))
+    refusedAt.delete(name)
+  } catch {
+    // Whoever asks goes on without it.
+    if (wait) refusedAt.set(name, performance.now())
+  }
+}
+
 /** `key`'s record; one not read yet is read now where the synchronous channel is there. */
 export function recordOf (key: string): FileRecord | undefined {
   const name = unread(key)
   const twin = name === undefined ? undefined : trySyncFs()
-  if (name !== undefined && twin !== undefined) {
-    try { take(readRecordFileSync(twin, name)) } catch { /* the stat answers without it */ }
-  }
+  if (name !== undefined && twin !== undefined) takeSync(twin, name, { tried: 0 })
   return cache.get(key) ?? undefined
 }
 
@@ -166,9 +183,8 @@ export function loadRecordsSync (): void {
   const files = unreadFiles()
   const twin = files.length === 0 ? undefined : trySyncFs()
   if (twin === undefined) return
-  for (const name of files) {
-    try { take(readRecordFileSync(twin, name)) } catch { /* the others are read */ }
-  }
+  const waits = { tried: 0 }
+  for (const name of files) takeSync(twin, name, waits)
 }
 
 /** Sets or (with `null`) removes `key`'s record. The file is written by the next flush, or at the end of this turn. */
@@ -250,8 +266,9 @@ async function writePending (due: boolean): Promise<void> {
     for (const one of rest) {
       const [key, record] = one
       try {
-        if (record === null) await removeRecordFile(recordNameFor(key))
-        else await writeRecordFile(recordNameFor(key), encodeRecord(key, record))
+        const name = recordNameFor(key)
+        // What a call that blocks made of it meanwhile, that call has told.
+        if (!await (record === null ? removeRecordFile(name) : writeRecordFile(name, encodeRecord(key, record)))) continue
       } catch (error) {
         restore([one], 0)
         failures.push(error)

@@ -7,7 +7,7 @@ import type { Call, Program } from '../kernel/types.js'
 import { followMemoryGrowth, followOwnGrowth, growAhead } from '../memory-bounds.js'
 import { boundMemory, growMemory, pagesHeld, stepTo } from '../memory-size.js'
 import { readModuleInfo } from '../module-info.js'
-import { made, MOST, PAGES, program } from './support/growing-program.js'
+import { made, MOST, OLD, PAGES, program } from './support/growing-program.js'
 
 const WHOLE = 65_536
 const sizeOf = (memory: WebAssembly.Memory): number => memory.grow(0)
@@ -89,13 +89,6 @@ it('a fork is as large as its program, without what was grown ahead', () => {
 })
 
 describe('a program rewritten ahead', () => {
-  /** `program(MOST, 1)` as hosts before this one rewrote it: three ways to grow a memory, the last with a bound. */
-  const OLD = {
-    'one without a bound': 'AGFzbQEAAAABGAVgAAF/YAF/AX9gAX8Bf2ABfwF/YAABfwIRAQNlbnYGbWVtb3J5AgMEoB8DBwYAAQACAwQHFQMDdXNlAAAEZ3JvdwABBHNpemUAAgqyAQYfAQF/AkBBgAgQAyIADQBBfw8LIABBBzYCACAAKAIACwYAIAAQBAsEABAFCy0AIABBA2pBEHY/AE8EQEEAQAAaCyAA/hACAEGAgAwoAgA/AEsEQEEAQAAaCwtFAQN/IABAACEBAkAgAEUNACABQX9GDQAgASAAaiECA0BBgIAM/hACACIDIAJPDQFBgIAMIAMgAv5IAgAgA0cNAAsLIAELEAEBf0EDPwAiACAAQQRGGwsADQtvcml2b24uc2l6ZQM=',
-    'one that leaves a growth by nothing': 'AGFzbQEAAAABGAVgAAF/YAF/AX9gAX8Bf2ABfwF/YAABfwIRAQNlbnYGbWVtb3J5AgMEoB8DBwYAAQACAwQHFQMDdXNlAAAEZ3JvdwABBHNpemUAAgq5AQafgICAAAEBfwJAQYAIEAMiAA0AQX8PCyAAQQc2AgAgACgCAAuGgICAAAAgABAEC4SAgIAAABAFCy0AIABBA2pBEHY/AE8EQEEAQAAaCyAA/hACAEGAgAwoAgA/AEsEQEEAQAAaCwtAAQN/IABAACEBAkAgAUF/Rg0AIAEgAGohAgNAQYCADP4QAgAiAyACTw0BQYCADCADIAL+SAIAIANHDQALCyABCxABAX9BAz8AIgAgAEEERhsLAA0Lb3Jpdm9uLnNpemUD',
-    'one with a bound': 'AGFzbQEAAAABGAVgAAF/YAF/AX9gAX8Bf2ABfwF/YAABfwIRAQNlbnYGbWVtb3J5AgMEoB8DBwYAAQACAwQHFQMDdXNlAAAEZ3JvdwABBHNpemUAAgraAQafgICAAAEBfwJAQYAIEAMiAA0AQX8PCyAAQQc2AgAgACgCAAuGgICAAAAgABAEC4SAgIAAABAFCy0AIABBA2pBEHY/AE8EQEEAQAAaCyAA/hACAEGAgAwoAgA/AEsEQEEAQAAaCwthAQN/AkAgAEUNAEGEgAwoAgAiA0UNAD8AIABqIANNDQBBfw8LIABAACEBAkAgAUF/Rg0AIAEgAGohAgNAQYCADP4QAgAiAyACTw0BQYCADCADIAL+SAIAIANHDQALCyABCxABAX9BAz8AIgAgAEEERhsLAA0Lb3Jpdm9uLnNpemUD'
-  }
-
   it.each(Object.entries(OLD))('by %s grows in steps too, and is as large as it was', (_, text) => {
     const old = new Uint8Array(Buffer.from(text, 'base64'))
     const ready = growAhead(old)

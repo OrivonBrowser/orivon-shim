@@ -9,7 +9,7 @@ import { followMemoryGrowth, followOwnGrowth } from '../memory-bounds.js'
 import { boundMemory, growMemory, wordAt } from '../memory-size.js'
 import { readModuleInfo } from '../module-info.js'
 import { joined, leb } from '../wasm-code.js'
-import { type Exports, made, MOST, PAGES, program, TOLD } from './support/growing-program.js'
+import { type Exports, made, MOST, PAGES, program, TOLD, withGrow } from './support/growing-program.js'
 
 const PAGE = 65_536
 
@@ -56,6 +56,25 @@ describe('memory another thread grew', () => {
     const bytes = followOwnGrowth(program())
     expect(await told(bytes, 150, ({ exports }) => exports.grow(2))).toEqual(new Set([7]))
     expect(await told(bytes, 150, ({ memory, sizePage }) => growMemory(memory, 2, sizePage))).toEqual(new Set([7]))
+  })
+
+  it('is known to a thread that asks for the size by growing by nothing', async () => {
+    // Loads the last word of the memory it is told of.
+    const bytes = followOwnGrowth(withGrow(65_536, [0, 0x20, 0, 0x40, 0, 0x41, 0x80, 0x80, 4, 0x6c, 0x41, 4, 0x6b, 0x28, 2, 0, 0x0b]))
+    const at = made(bytes, 65_536)
+    const ended = new Int32Array(new SharedArrayBuffer(4))
+    const worker = new Worker(`const { workerData: { memory, module, ended }, parentPort } = require('node:worker_threads')
+const { grow } = new WebAssembly.Instance(module, { env: { memory } }).exports
+parentPort.postMessage('ready')
+let said = 'nothing'
+try { while (Atomics.load(ended, 0) === 0) grow(0) } catch (error) { said = error.message }
+parentPort.postMessage(said)`, { eval: true, workerData: { memory: at.memory, module: at.module, ended } })
+    const next = async (): Promise<unknown> => await new Promise((resolve, reject) => { worker.once('message', resolve).once('error', reject) })
+    await next()
+    const said = next()
+    for (let pages = 0; pages < 20_000; pages++) growMemory(at.memory, 1, at.sizePage)
+    Atomics.store(ended, 0, 1)
+    expect(await said).toBe('nothing')
   })
 
   it('is known to a module of code the program made', async () => {
