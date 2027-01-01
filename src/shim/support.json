@@ -3399,45 +3399,57 @@
       "about": "Children run as Web Workers and WebAssembly",
       "rows": [
         {
-          "level": "different",
+          "level": "partial",
           "members": ["fork"],
           "note": "The module runs in a Web Worker with a Node-shaped `process`. The plugin bundles a module whose path the build can read, under `orivon-child/`, and the site lists it in its manifest's assets. A path made only as the program runs is named in the plugin's `forks` option. `forks: false` leaves the bundling to a tool that already does it. Without the plugin, the site serves an ES module already bundled for the browser at its path. `execArgv` is accepted and only `--expose-gc` has an effect (a `gc()` that returns at once), `execPath` may only name Node, a pipe past stderr is a stream both ways, which the child reads and writes by its descriptor, `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` (or `SIGINT`, `SIGHUP`, `SIGQUIT`, `SIGUSR2`) reaches a child that listens for it, whatever its bundle imports (a child bundled by another tool and run by a child host with an older runtime needs an import of `fs`, `net`, `http` or `child_process`); any other signal, or a child with no listener, ends at once. Where the site's manifest sets `crossOriginIsolated`, the child reads stdin synchronously (`readFileSync(0)`), `stdin.write` answers false while it is behind, and `'inherit'` gives it this process's own input; a child run by the site's child host reads synchronously from the browser release that carries this shim, with no backpressure. Without shared memory, input comes as messages. Where the site is cross-origin isolated, a thread the child starts runs even while the child waits for it in `Atomics.wait` (`synckit`), except in a child the browser runs for the app with an older shim. A forked child ends when nothing holds it, as in Node: a child it started, a referenced port, socket, server or watcher, a timer, a file call in flight or standard input being read holds it. A `detached` child leads a group that `process.kill(-pid)` reaches, and a forked child that ends leaves the children it has not waited for running, as Node's does; nothing outlives the tab. A `net.Socket`, `net.Server` or `dgram.Socket` given to `send` works on the other side: the side that sent it keeps the connection, listener or socket and carries it over, so it works only while that side runs (a child's ends close when the child ends, a page's when the page does), and only in a browser release that carries this shim, `setNoDelay` and `setKeepAlive` on a received socket do nothing, and a handle's `_handle` cannot be sent.",
           "report": "runs in a Web Worker, not in a process of its own",
+          "limit": "The child is a Web Worker: execArgv has no effect, only Node can be run, and reading input synchronously needs crossOriginIsolated.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["ChildProcess"],
           "note": "The type `spawn` returns, so `instanceof` works, but `new ChildProcess()` throws and there is no `spawn()` method.",
           "report": "new ChildProcess() throws",
+          "limit": "new ChildProcess() throws and it has no spawn method.",
+          "fix": "can",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["spawn", "execFile"],
           "note": "Run `node` and WebAssembly programs the site ships; a program that is not installed is `ENOENT` and a native one `ENOEXEC`. `node` (`process.execPath`, `node.exe`, `/usr/bin/env node`) runs a script the site serves as `fork` does, and `-e`, `-p`, `-` and a file the program wrote in the site's folder in the site's `orivon-node.js` (one of `shimAssets()`, listed in the manifest's assets; `-e`, `-p` and stdin need `'unsafe-eval'`), where a file's further `require`s need a cross-origin isolated site. `stdio` takes modes, descriptors and streams, nothing past stderr; `shell`, `sh -c` and a utility such as `ls` that the site ships no program for run in the shell `exec` uses; A script started by its path, or found on `PATH` in the site's folder, runs by its `#!` line (`node`, `sh`, `bash` or a utility; an interpreter that is not installed is `ENOENT`), and needs no executable bit. `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` reaches a child that listens for it, on the terms of `fork`. In a cross-origin isolated site the child reads its stdin synchronously and `stdin.write` answers false while it is behind; a child run by the site's child host does the first from the browser release that carries this shim, and never the second. Without shared memory input comes as messages. `node`'s flags are read as Node 24 reads them: `-e`, `-p`, `-c`, `-v`, `-r`, `--import`, `--input-type`, `--env-file`, `--env-file-if-exists`, `--title`, `--expose-gc` (a `gc()` that returns at once) and `NODE_OPTIONS` act; every other flag Node knows, such as `--max-old-space-size`, `--conditions`, `--unhandled-rejections` or `--no-warnings`, is accepted and does nothing; a flag it does not know, and `--run`, `--test` or `--help`, ends it with status 9 as a bad option.",
           "report": "runs node, WebAssembly and a shell, not installed programs",
+          "limit": "Only node, the built-in shell and WebAssembly programs of the site run: no program installed on the computer.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["exec"],
           "note": "The line runs in a shell written in JavaScript, over the site's files, with `sh`'s builtins and the usual utilities (`ls`, `grep`, `sed`, `awk`, `find`, `xargs`, `tar`, `gzip` and the rest); `node` and the site's own programs run from it, and a program that is not there answers 127 as `/bin/sh` does. No operating-system program exists, so `git`, `curl` and the like are not found. `&`, `$!`, `wait`, `jobs`, `kill` and `trap` work, with made-up process ids. A `&` inside `eval` or `source`, or where the output is captured (`$( )`, a redirected group, the left side of a pipe), runs in turn, so a job there that never ends holds the line. `options.shell` is `sh`, `bash` or `dash`, and any other program is `ENOENT`. A utility refuses an option it does not have; its own words differ from GNU's in places, and `tar` reads no `.bz2` or `.xz`. `awk` has no `system()` and no `print` into a command. A hard link (`ln` without `-s`) fails where the folder holds none. In a pipeline whose left side does not end, `sort`, `awk`, `wc` and `while read` still take all of their input first. `child.kill()` ends the shell and its jobs at once without running a `trap`, `'exit'` comes only when jobs writing to the pipes have ended, a `&` inside `eval`, `source`, `$( )`, a redirected group or the left side of a pipe runs in turn, and a line with a function, `eval` or a command named by a variable delivers its output when it ends.",
           "report": "a shell written in JavaScript; no installed programs",
+          "limit": "The shell is a rewrite: no installed program such as git or curl exists, and some shell and utility features are missing.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["spawnSync", "execSync", "execFileSync"],
           "note": "The child is one `spawn` can run: the shell and its utilities, `node`, or a program of the site. The page waits for it, so a long command freezes the page, which the browser may offer to close; `exec` does not. Its output arrives when it ends, and it cannot hear from the page that waits for it. On a page the site is built with this package's plugin for esbuild, Vite or webpack, which lays `orivon-shim-sync-agent.js` and `orivon-shim-sync-run.js` for the manifest's assets to list; with the aliases alone the call throws. In a Worker the manifest sets `crossOriginIsolated` instead.",
           "report": "the page waits while the child runs",
+          "limit": "The page freezes until the child ends, its output arrives only then, and only node, the shell and the site's programs run.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["_forkChild"],
           "note": "A descriptor here is no pipe, so `process` gets the channel's members and each send fails `EBADF`, as in Node with such a descriptor.",
           "report": "the channel over a descriptor carries nothing",
+          "limit": "The channel carries nothing: every send fails.",
+          "fix": "browser",
           "absent": false
         }
       ]
@@ -3458,13 +3470,15 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": [
             "fork", "Worker", "setupPrimary", "setupMaster", "disconnect", "workers", "settings",
             "schedulingPolicy"
           ],
           "note": "A worker is a module started by `child_process.fork` in a Web Worker, with `NODE_UNIQUE_ID` in its env and the cluster's messages on the fork's IPC channel. `exec` defaults to `process.argv[1]`, which a bundle built through the plugin sets to its entry point and which loads the script the bundle is served as. A page with no `argv[1]` names the worker with `setupPrimary({ exec })`, and `fork()` without one refuses by name. A worker's `net.Server#listen` is shared by a relay in the primary: the primary listens, accepts, and pipes each connection to a worker over a channel named with random bytes (one that reaches a worker in the site's child host only in a browser release that carries this shim), so a connection costs the primary a hop and its socket has no `_handle` and no file descriptor. `SCHED_RR` hands the next connection to the next worker that took the last, and `SCHED_NONE` (no operating system to choose) to the worker holding the fewest; `dgram` sockets are not shared. A worker module imports `cluster` before it listens, since a Worker has no start-up that does it as Node's does (a listen without it refuses by name; `exclusive: true` listens for the worker alone). A named import of `settings` is the object at load, and `worker.process` never sees the cluster's own messages.",
           "report": "workers are Web Workers; the port is shared by a relay",
+          "limit": "UDP sockets are not shared among workers, and a worker must import cluster before it listens.",
+          "fix": "can",
           "absent": false
         }
       ]
@@ -3482,10 +3496,12 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["MessagePort"],
           "note": "Node's shape over the platform's port. What reached a port and was not read goes with it when it is handed on, as in Node, and the holder it left hears `'close'`. A started port that had already read messages cannot give them back to the platform, so it hands on a new channel's end, posts them into it and relays both ways: the thread that handed it on stays alive until one end closes, and ending that thread ends the port. A port whose other end closed keeps what reached it and delivers it, then emits `'close'` once nothing unread is left, as in Node; a port whose other end is in another thread hears that the end closed only from the platform's own `close` event, which Chromium fires with its MessagePortCloseEvent feature (Electron turns it on), so where it is off that port delivers the messages and never emits `'close'`.",
           "report": "a port handed on with read messages keeps its thread",
+          "limit": "A port handed on with read messages keeps its thread running, and in an older browser a port never emits close.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -3503,10 +3519,12 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["markAsUntransferable", "isMarkedAsUntransferable"],
           "note": "The `postMessage` of this module's ports and a `Worker`'s `transferList` refuse a marked object with `DataCloneError`, as Node's do. `structuredClone` and the page's own `postMessage` never read the mark, so a marked `ArrayBuffer` transferred there is transferred anyway.",
           "report": "only this module's ports and Worker read the mark",
+          "limit": "structuredClone and the page's own postMessage ignore the mark.",
+          "fix": "can",
           "absent": false
         },
         {
@@ -3514,13 +3532,17 @@
           "members": ["Worker"],
           "note": "`eval: true` runs the string with the engine's `eval` in the thread, so it needs your site to allow `'unsafe-eval'`, which weakens its own content security policy; where the site does not, the thread ends with the engine's `EvalError`. A thread may start threads of its own, and they end with it. A string run with `eval: true`, and a dependency's run-time `require` in a thread, can require `worker_threads`, `child_process`, `wasi` and `module`, as Node's can. A `data:` URL as the script is refused by name, where Node runs it as a module: pass a path, or the code as a string with `eval: true`. `execArgv` is checked against Node's flag names, but no flag has an effect. `resourceLimits` is reported and never enforced, so a thread over it is not stopped and `ERR_WORKER_OUT_OF_MEMORY` never comes. A thread's `fs` reads of descriptor 0 give the process's own input, as in Node, in a cross-origin isolated site; without shared memory they give what its `process.stdin` holds. `getHeapStatistics` and `cpuUsage` are estimates, `getHeapSnapshot`, `startCpuProfile` and `startHeapProfile` refuse by name, and `worker.performance` and `worker[Symbol.asyncDispose]` are absent.",
           "report": "eval needs 'unsafe-eval', which weakens the site's policy",
+          "limit": "A data: URL is refused, execArgv and resourceLimits have no effect, and heap snapshots and profiles are refused.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["threadId"],
           "note": "0 on the page and in a forked child. A thread started from the page or a forked child reads 1, 2, 3 in the order started, as in Node. A thread started inside a thread reads an id from a block of the page's, so the id never repeats but is not the next number, unless the site is cross-origin isolated, where every thread takes the next number as in Node. Where it is not, the ids do not run out while the page answers: a thread numbers the threads it starts from 65536 ids at a time (17 for each) and asks the page for more when half are used, so in Chromium a chain of 200 nested threads and one thread starting 2100 in turn ran (Node ran 200 and 500). One thread can start about 3800 threads in a single turn, before the page can answer, and then `ERR_WORKER_INIT_FAILED`; a page held in a synchronous wait cannot answer, and a thread under it can start 16.",
-          "report": "a nested thread's id is unique, not the next number",
+          "report": "a limit on threads started in one turn",
+          "limit": "Where the site is not crossOriginIsolated, one thread can start only about 3800 threads in a single turn.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -3531,24 +3553,30 @@
           "absent": false
         },
         {
-          "level": "full",
+          "level": "partial",
           "members": ["workerData"],
           "note": "`null` on the page and in a forked child; in a thread what the parent sent, `undefined` when it sent none, with a port in it in Node's shape at any depth. A `SharedArrayBuffer` or a shared `WebAssembly.Memory` in it is shared with the thread when your site is cross-origin isolated (`crossOriginIsolated` in its manifest).",
-          "report": "",
+          "report": "shared memory needs crossOriginIsolated",
+          "limit": "Shared memory in it is shared with the thread only when the site sets crossOriginIsolated.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["resourceLimits"],
           "note": "`{}` on the page and in a forked child. A thread reads Node's four limits: the defaults Node 24.11.1 reports on a 64-bit Linux machine (they follow the machine's memory in Node) under the ones its `Worker` was given. They are reported and never enforced, so a thread over them is not stopped and `ERR_WORKER_OUT_OF_MEMORY` never comes.",
           "report": "resource limits are reported, never enforced",
+          "limit": "The limits are reported and never enforced.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["SHARE_ENV"],
           "note": "Gives the thread a copy of the environment.",
           "report": "the environment is copied, not shared",
+          "limit": "The thread gets a copy of the environment: later changes are not shared.",
+          "fix": "can",
           "absent": false
         },
         {
@@ -3559,24 +3587,30 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["receiveMessageOnPort"],
           "note": "Reads what has reached the port. Where the site is cross-origin isolated, what another thread posted is read at once, also by a thread that waits in `Atomics.wait` and never returns to its event loop. A message that holds a port, a `Blob`, shared memory or anything else `v8.serialize` cannot hold, or that transfers more than `ArrayBuffer`s, is read only after the caller returns to its event loop, and so are the messages behind it; where the site is not isolated, so is every message from another thread. The page's main thread waits too, where the bundle names `Atomics.wait`: it spins, using a processor, and a wait with no limit throws where no thread could ever end it, as when the thread was made in the same turn and the bundle gave no spare to start ahead.",
           "report": "some messages from a thread arrive only after a wait ends",
+          "limit": "Some messages from another thread can be read only after the caller returns to its event loop.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["markAsUncloneable"],
           "note": "A port, a `Worker` and a `BroadcastChannel` of this package refuse a value that holds a marked object with a `DataCloneError`, as Node's do. The platform's `structuredClone` and a bare `postMessage` never read the mark.",
           "report": "the platform's own postMessage ignores the mark",
+          "limit": "structuredClone and the page's own postMessage ignore the mark.",
+          "fix": "can",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["moveMessagePortToContext"],
           "note": "Checks the port and the context and returns a bare port as Node's is (`postMessage`, `start`, `close`, `ref`, `unref`, `hasRef`, no `on`), which delivers by calling its own `onmessage` after `start()` with an event of `data`, `target`, `type` and `ports`; the port it was made from goes quiet. A context is a scope in the page's own realm, so a message is the page's structured clone with the page's prototypes, where Node re-creates it in the context's realm. A port named only in the transfer list, with no place in the data, is not in `ports`.",
           "report": "messages are the page's own clones, not a context's",
+          "limit": "Messages use the page's own objects, not the context's, and a port only in the transfer list is lost from ports.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -3598,6 +3632,8 @@
           "members": ["runInThisContext", "Script"],
           "note": "Runs in the page's own realm and is not a security boundary: code can reach the page and `orivon`; needs `'unsafe-eval'`, which weakens your site's own content security policy. `Script` also has `runInContext`, `runInNewContext`, `createCachedData`, `sourceURL` and `sourceMapURL`, and the constructor raises a syntax error as Node's does. `createCachedData` returns the shim's own marker, not engine data, so `cachedDataRejected` is `true` for data from anywhere else. With a `timeout`, the script's text gets a clock check in each loop and function, so loops and recursion throw `ERR_SCRIPT_EXECUTION_TIMEOUT` past the script's own `catch` and `finally`. What no check is in runs on: one call into the engine (a regular expression that backtracks, a sort of a huge array) ends first and the error follows it, and an endless loop never ends in code the run did not read (a function an earlier run defined, one of the page's, text given to the page's `Function` or to an indirect `eval`). Under a `timeout` a function's `toString()` shows the checks and a column moves. `breakOnSigint` is checked and does nothing: no signal reaches a page during a run. A loop inside an `async` function throws into that function's promise, which rejects, where Node leaves it pending; the run still throws. `displayErrors` is accepted and a stack trace is not headed with the source line. An `import()` in the text goes to the page's own loader and never asks `importModuleDynamically`, where Node 24 without `--experimental-vm-modules` rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING` (no callback) or `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG` (a callback, never called).",
           "report": "needs 'unsafe-eval', which weakens the site's policy",
+          "limit": "Runs in the page's own realm, isolates nothing and needs 'unsafe-eval'; timeout cannot stop every loop and cachedData is not real.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -3605,6 +3641,8 @@
           "members": ["compileFunction"],
           "note": "Runs in the page's own realm and is not a security boundary: code can reach the page and `orivon`; needs `'unsafe-eval'`, which weakens your site's own content security policy. `parsingContext` and `contextExtensions` work as in Node (the last extension is the innermost layer, in front of the parameters). The function is anonymous and `toString()` reads as Node's, but a stack frame counts one line more than Node's when `lineOffset` is 0, and a `columnOffset` is spaces before the first line. A function made in a context that uses `this` is called through a proxy, so a plain call sees the context's global, and its `toString()` reads as native code. `cachedData` is the shim's own marker, as for `Script`. `importModuleDynamically` is checked. An `import()` in a function made with no `parsingContext` goes to the page's own loader and never asks the callback; in one made with `parsingContext` it asks the callback and rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING` with none, as Node does. Node 24 without `--experimental-vm-modules` rejects an `import()` here whatever it is given (`ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING`, or `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG` with a callback, never called), so a callback that is called is a difference. A parameter that is not a plain identifier (`b = 2`, `...rest`, `a,b`, an empty name) aborts Node 24; here it is a `SyntaxError` before anything is evaluated, and a reserved word, which Node takes, is refused by the engine as in `new Function`.",
           "report": "needs 'unsafe-eval', which weakens the site's policy",
+          "limit": "Runs in the page's own realm, isolates nothing and needs 'unsafe-eval'; cachedData is not real.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -3619,13 +3657,17 @@
           "members": ["createContext", "runInContext", "runInNewContext", "createScript"],
           "note": "Runs in the page's own realm and is not a security boundary: code can reach the page and `orivon`; needs `'unsafe-eval'`. `runInThisContext` refuses to declare a `let`, `const` or `class` again and keeps each for later runs, as Node does, by declaring it as a `var`: the name is then a property of the global object and a `const` can be assigned to; a name the global object already has, and a strict script's, stay in the script. `createContext` contextifies the object: its properties are the code's globals. A name that is a property of the page's global (`window`, `fetch`, `orivon`, `process`) reads as `undefined` where Node throws ReferenceError, as does a name that a non-strict script assigns anywhere, read before the assignment runs. A top-level `let`, `const` or `class` of a page script is found by name, with its value. `var` and function declarations become properties of the object; `let`, `const` and `class` stay in the context for later runs, without a temporal dead zone across runs. The intrinsics are the page's own, so `[] instanceof Array` is true inside a context and an `Error` thrown inside is the page's `Error`, where Node's are another realm's. A function called by name sees the context's global as `this`, a strict one too, and one called any other way with no receiver sees the page's global. A function declared inside a block, and a `var` in text passed to `eval`, stay local to the run. Text passed to `eval` is not read for assignments: one to a name nothing declares lands on the page's global. `contextCodeGeneration: { strings: false }` stops `eval` and `Function` by name only, and `{ wasm: false }` is accepted and stops nothing: `new WebAssembly.Module` still compiles, where Node throws a `CompileError`. An `import()` in a script's own text asks the `importModuleDynamically` callback and rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING` with none, as Node does; with a callback Node 24 without `--experimental-vm-modules` rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG` and never calls it, where it is called here. An `import()` in text passed to `eval`, or in a function the context's `Function` makes, goes to the page's own loader. `vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER` is refused, where Node loads through the main context's loader. `timeout` works as the `runInThisContext` row says; `microtaskMode: 'afterEvaluate'` is checked and not enforced. In a context, a name the script assigns to anywhere in its text reads `undefined` until then, where Node throws ReferenceError.",
           "report": "not a security boundary; needs 'unsafe-eval'",
+          "limit": "Runs in the page's own realm, isolates nothing and needs 'unsafe-eval'; some missing globals read undefined and contextCodeGeneration and microtaskMode are not enforced.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["measureMemory"],
           "note": "Answers with Node's shape from `performance.measureUserAgentSpecificMemory()` on a cross-origin isolated page (the estimate is both ends of the range), else from Chromium's `performance.memory`, and rejects with an error naming `vm.measureMemory` on a page with neither. The numbers are the page's, not a context's: `other` is empty, `WebAssembly` is zero and `execution` changes nothing.",
           "report": "the page's memory, not a context's",
+          "limit": "It measures the whole page, not a context, and rejects where the browser gives no figure.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -3660,17 +3702,21 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["getHeapStatistics", "getHeapSpaceStatistics", "getHeapCodeStatistics"],
           "note": "Every key Node returns, as whole numbers. The sizes come from `performance.memory` where the page has it (Chromium) and are zero, with a 2 GiB limit, where it does not; the space sizes are all in `old_space`.",
           "report": "sizes come from the page's own memory figures, or are zero",
+          "limit": "Only a few figures are real: the rest come from the page's memory readings or are zero.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["getCppHeapStatistics"],
           "note": "Every key Node returns, with every size 0; the detailed form lists Node's five spaces, empty.",
           "report": "every size is 0",
+          "limit": "Every size is zero.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -3681,24 +3727,30 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["setFlagsFromString", "setHeapSnapshotNearHeapLimit"],
           "note": "Validates its argument as Node does and sets nothing, as a page cannot set the engine's flags or write a heap snapshot; `--expose-gc` gives the realm a `gc()` that returns at once, which the current global shows too.",
           "report": "sets no engine flag",
+          "limit": "No engine flag is set and no heap snapshot is written.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["GCProfiler"],
           "note": "`stop()` returns the profile's frame with an empty `statistics`: a page does not report its collections.",
           "report": "records no collections",
+          "limit": "No garbage collection is ever recorded.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["isStringOneByteRepresentation"],
           "note": "True when every character fits in one byte. V8 may also hold such a string in two bytes, which this cannot see.",
           "report": "cannot see how the engine holds the string",
+          "limit": "It can answer true for a string the engine holds in two bytes.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -3706,13 +3758,17 @@
           "members": ["getHeapSnapshot", "writeHeapSnapshot", "queryObjects"],
           "note": "A page cannot read the engine's heap. A call throws by name.",
           "report": "the engine's heap is not reachable from a page",
+          "limit": "The engine's memory cannot be read, so each call throws.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["promiseHooks"],
           "note": "`createHook`, `onInit`, `onBefore`, `onAfter` and `onSettled` with Node's argument checks and stop functions, told of a `then`, `Promise.resolve`, `Promise.reject` and, in code the plugin reads, `new Promise`, an `await` and the promise of a function that awaits. Those last three are stand-in promises: the hooks agree with each other about them, not with the promise the caller holds. A function with no `await` is not told.",
           "report": "some promises are stand-ins or not told",
+          "limit": "Promises of functions that never await are not told, and some are stand-ins for the real promise.",
+          "fix": "unknown",
           "absent": false
         }
       ]
@@ -3723,24 +3779,30 @@
       "about": "Loading modules",
       "rows": [
         {
-          "level": "different",
+          "level": "partial",
           "members": ["isBuiltin", "builtinModules"],
           "note": "Both read the modules this package maps. `builtinModules` lists `electron` and `node:sqlite`, and leaves out the Node modules that have no row.",
           "report": "lists what is mapped, not all of Node",
+          "limit": "Node modules this package does not provide are not counted as built in.",
+          "fix": "can",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["createRequire"],
           "note": "Takes a file URL, a file URL string, an absolute path or a folder, and refuses anything else with Node's error. It also takes an `https:` or `http:` address, by its path below `/orivon/app`, which is where a bundle's `import.meta.url` points and which Node refuses. The `require` it returns loads the site's own CommonJS files, Node's modules and `.node` addons as their WebAssembly builds, and finds a package by `_resolveFilename`. In a bundle built through the plugin, a call of `createRequire(import.meta.url)` with one string is bundled, so it finds a package or a file beside the source; one the build cannot resolve stays a call at run time, and like a request built at run time finds only what something wrote to the app's folder. A bundled CommonJS file has the same `require` for a request made at run time, `require.resolve`, `resolve.paths`, `cache` and `extensions` (bundler/README.md).",
-          "report": "also takes an https: address",
+          "report": "run-time requests find only files in the app folder",
+          "limit": "A package asked for only while the program runs is found only if something wrote it into the app's folder.",
+          "fix": "unknown",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["runMain"],
           "note": "Loads the file, or `process.argv[1]`, as the main module (`require.main`, `process.mainModule`, id `.`), and a file that does not exist throws `MODULE_NOT_FOUND`. An ES module entry, a `.mjs` file or a `.js` file of a package whose `package.json` says `\"type\": \"module\"`, is linked and run after the call returns, as in Node, with `import.meta.main` true; what it throws is an uncaught exception. It runs through the shim's own loader, so it needs a policy with `'unsafe-eval'`, as `import()` of a file does.",
           "report": "an ES module entry needs 'unsafe-eval'",
+          "limit": "An ES module entry needs a policy that allows 'unsafe-eval'.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -3751,31 +3813,39 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["_preloadModules"],
           "note": "Requires each request from the working directory as Node does, with the same `isPreloading` and dummy `internal/preload` parent, through `_load`, so it has `_load`'s differences. `inspector` and `node:test` load in Node and fail here: this package maps them, but a `require` at run time returns a module only when the bundle imported it, and these two register themselves when imported, so each throws a named refusal (`node:sea` loads, as in Node). A `node:` name Node does not have throws a named refusal, not `ERR_UNKNOWN_BUILTIN_MODULE`.",
           "report": "has _load's differences: builtins not bundled",
+          "limit": "Requiring inspector or node:test at run time fails unless the bundle imports it.",
+          "fix": "can",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["_extensions"],
           "note": "Handlers for `.js`, `.json` and `.node`, called with the module and the file's name, and a handler added for another extension is called for a file of that name. `.js` reads the file as CommonJS, or evaluates it as an ES module when its name or its package says so; it does not strip types from a TypeScript file. `.node` loads the addon's WebAssembly build.",
           "report": "no TypeScript handling",
+          "limit": "TypeScript types are not stripped.",
+          "fix": "can",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["Module"],
           "note": "Node's class: `new Module(id, parent)`, `load`, `require`, `_compile`, `parent`, `wrap` and `wrapper`, and `require('module') === Module`. It loads the site's own files only, and evaluates each as a function expression in `Module.wrapper`'s text, which needs the page's `'unsafe-eval'`. `require` of an ES module answers its namespace, as in Node, over a rewrite of the module's text, so inspecting the namespace shows accessors. A stack frame of a loaded file has the line and column Node gives, except on the file's first line, whose columns also count the 62 characters of the wrapper's head. It names the file by its `file:` URL (a space or any character a URL escapes is written as a URL writes it) where Node names its path, and the function `eval` where Node's is `<anonymous>`.",
           "report": "loads only the site's own files",
+          "limit": "Only the site's own files load, and loading them needs 'unsafe-eval'.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["_load"],
           "note": "Node's order: the cache, a `node:` name or a builtin, then a new `Module` that is cached and loaded, and dropped again when it throws. A function assigned over it is called by every later `require`. A builtin is one of the modules this package maps, and a `node:` name it does not map throws a named refusal, not `ERR_UNKNOWN_BUILTIN_MODULE`.",
           "report": "loads the site's own files and mapped builtins",
+          "limit": "Only the built-in modules this package provides and the site's own files load.",
+          "fix": "can",
           "absent": false
         },
         {
@@ -3793,10 +3863,12 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["_findPath", "_initPaths", "_resolveFilename", "_resolveLookupPaths"],
           "note": "Node 24's resolution, with its errors and `requireStack`: files, folders, `.json`, `main`, `exports`, `imports`, a package's own name, `options.paths` and a replaced `_findPath` or `_resolveLookupPaths` that every later `require` goes through. Only the app's own folder is searched: a package is found in a `node_modules` folder there once something has written it at run time, and no install prefix, home folder or `NODE_PATH` entry outside it is. A request for a `.node` file is answered as written, never looked for. The conditions are `require`, `node`, `node-addons` and `module-sync`; `--conditions` has no effect.",
           "report": "searches only the app's own folder",
+          "limit": "Only the app's own folder is searched, and --conditions has no effect.",
+          "fix": "unknown",
           "absent": false
         },
         {
@@ -3814,10 +3886,12 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["findSourceMap"],
           "note": "Answers a `SourceMap` only for a file the shim's loader ran while source maps were on, and `undefined` for the page's own bundle and for a module loaded by `import()`. It takes the file's path or the `file:` URL a frame names it by, and `findOrigin(line, column)` on a frame of such a file answers the origin Node answers, except on the file's first line, where a frame's column also counts the 62 characters of the loader's wrapper head, so the origin is that many columns late.",
           "report": "sees only files the shim's loader ran",
+          "limit": "Only files loaded at run time have a source map, and positions on a file's first line are shifted.",
+          "fix": "can",
           "absent": false
         },
         {
@@ -3828,17 +3902,28 @@
           "absent": false
         },
         {
-          "level": "different",
-          "members": ["getSourceMapsSupport", "setSourceMapsSupport"],
-          "note": "Keep Node's `{ enabled, nodeModules, generatedCode }` flag and check their arguments as Node does, but the flag only switches `findSourceMap` on: `error.stack` is never rewritten, and `generatedCode` has no effect.",
-          "report": "the flag does not rewrite error.stack",
+          "level": "full",
+          "members": ["getSourceMapsSupport"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
+          "members": ["setSourceMapsSupport"],
+          "note": "Keep Node's `{ enabled, nodeModules, generatedCode }` flag and check their arguments as Node does, but the flag only switches `findSourceMap` on: `error.stack` is never rewritten, and `generatedCode` has no effect.",
+          "report": "stacks are never rewritten",
+          "limit": "It does not rewrite error stacks, and generatedCode has no effect.",
+          "fix": "can",
+          "absent": false
+        },
+        {
+          "level": "partial",
           "members": ["enableCompileCache", "flushCompileCache", "getCompileCacheDir"],
           "note": "A page keeps no compile cache: `enableCompileCache()` answers `{ status: DISABLED, message }`, `getCompileCacheDir()` answers `undefined` and `flushCompileCache()` writes nothing. Arguments are checked as Node checks them.",
           "report": "no compile cache is ever enabled",
+          "limit": "No compile cache exists: it is always disabled.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -3849,24 +3934,30 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["register"],
           "note": "Runs Node's asynchronous hook chain (`initialize`, `resolve`, `load`) over the `import()` calls this package's loader serves, on the page itself and not on a thread of its own, so a hook shares the app's globals. A hook module that fails to load is reported by the next such `import()`. An import the bundler resolved and the engine's own imports meet no hook.",
           "report": "hooks see only imports this package's loader serves",
+          "limit": "Imports the build already resolved, and the browser's own imports, never reach a hook.",
+          "fix": "unknown",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["registerHooks"],
           "note": "Node's own chain, with its context objects, checks and error codes: hooks run last registered first, and a request keeps the chain it began with. Only a `require` or an `import()` that this package's loader serves meets a hook; what the bundler resolved and the engine's own imports never do. A load hook is not called for a builtin, and a hook's own `conditions` do not change which file is found.",
           "report": "hooks see only what this package's loader serves",
+          "limit": "Imports the build already resolved, and the browser's own imports, never reach a hook.",
+          "fix": "unknown",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["syncBuiltinESMExports"],
           "note": "Does nothing and returns `undefined`: the named exports of a module here are fixed bindings of its own source, so a function patched onto the default object is not what a later named import names, where Node updates it.",
           "report": "does nothing: a named import does not follow a patch",
+          "limit": "It does nothing: a named import does not follow a patched member.",
+          "fix": "can",
           "absent": false
         },
         {
@@ -3884,10 +3975,12 @@
       "about": "SQLite's WebAssembly build",
       "rows": [
         {
-          "level": "different",
+          "level": "partial",
           "members": ["DatabaseSync"],
           "note": "A database file is one of the app's files and opens on a page, and in a forked child or a Worker of a cross-origin isolated app; a thread or child that opens one in its first statement runs that statement once the engine has loaded. Several connections, `ATTACH` and `VACUUM INTO` on one file behave as in Node in a thread, and pages, threads and children that share a file read the same rows and get the same errors, in WAL mode too, and `database is locked` up to 0.1 s later than `timeout` says. It is also the answer for up to 20 s after one of them was killed inside a transaction, once more after that in WAL mode where no `timeout` is set, and to a page that waits in `timeout` for one of its own threads whose write was on its way when the wait began. `PRAGMA wal_checkpoint` copies nothing while another of them reads or writes, and after one was killed the last close can leave the `-wal` file, without which a copy of the database lacks the last commits. A commit takes the writers' lock and gives it back with calls that name a path, 2 of them in WAL mode and 5 without it, and a site has 200 of those at once and then 100 a second: rows committed one at a time without a pause settle near 50 commits a second in WAL mode and 20 without it, and a transaction pays once for all its rows. One that stands still for over 20 s inside a transaction (a long computation) can lose it to another writer: its next statement fails with `disk I/O error` and nothing of the transaction is committed. A page built without the plugin has no helper for synchronous calls (`orivon-shim-sync-agent.js`), so it holds a database of 2 MiB at most, and none in WAL mode. `loadExtension` throws Node's `ERR_LOAD_SQLITE_EXTENSION` for a file that cannot be opened, since WebAssembly loads no native library. The three constructors are bound functions: `String(DatabaseSync)` prints `function () { [native code] }` where Node prints `function DatabaseSync() { [native code] }`, and `instanceof` reads the `prototype` the constructor had when the module loaded, so a later assignment to `DatabaseSync.prototype` is not seen by it.",
-          "report": "a killed writer can keep the others out for up to 20 s",
+          "report": "commits are rate limited; no extensions",
+          "limit": "Commits are rate limited (about 50 a second, 20 without WAL), a killed writer can lock others out for 20 s, and extensions cannot be loaded.",
+          "fix": "rule",
           "absent": false
         },
         {
@@ -3912,10 +4005,12 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["backup"],
           "note": "The copy is one compacted step of 8 KiB pages, made when the code that called `backup` has run to its end, so the pages written can be fewer than Node's and a write made while Node's copy runs is not carried into it. `progress` runs at most once, from a later task, with Node's first-step counts and only when the source has more pages than `rate`; a `rate` of 0 finishes, where Node never does. A source inside a transaction, or a destination that is a database the source or any other connection of the app has open, or the journal of one, is refused with a message that begins `cannot back up`, where Node says `not an error` (and copies over another connection's file); the `-wal` or `-shm` of an open database is `file is not a database` as Node's, even when no such file exists, where Node writes the copy there. A file destination opens where a database file does.",
           "report": "the copy is one compacted step; progress runs at most once",
+          "limit": "progress is called at most once, and writes made during the copy are not in it.",
+          "fix": "can",
           "absent": false
         }
       ]
@@ -3940,10 +4035,12 @@
       "about": "WASI programs",
       "rows": [
         {
-          "level": "different",
+          "level": "partial",
           "members": ["WASI"],
           "note": "Runs preview1 and unstable programs: on a page, and in a Worker of a cross-origin isolated site, `start()` returns the exit number and `initialize()` has run `_initialize` when it returns. In any other Worker both return promises, so declare `crossOriginIsolated`. `preopens` name paths in the site's own files, and a program sees the links, the file times and the list of the root that `fs` keeps. It has no sockets. The default `stdin` of a forked child of a cross-origin isolated site waits for input, as Node's does; without shared memory it reads what has already arrived, then fails with `EAGAIN` until the parent ends it. No `ExperimentalWarning` is printed.",
           "report": "start() is a promise in a Worker without isolation",
+          "limit": "In a Worker of a site without crossOriginIsolated, start() and initialize() return promises.",
+          "fix": "browser",
           "absent": false
         }
       ]
@@ -3954,34 +4051,42 @@
       "about": "Node's test runner, for an app's own tests",
       "rows": [
         {
-          "level": "different",
+          "level": "partial",
           "members": [
             "test", "it", "describe", "suite", "before", "after", "beforeEach", "afterEach", "skip", "todo",
             "only", "assert"
           ],
-          "note": "Subtests, hooks, `skip`, `todo`, `only`, timeouts, `concurrency`, `t.plan`, `t.assert` and `assert.register` run and report Node's events, with `spec` on `process.stdout`. A test's location is the line in the page's script (the bundle, when the app is bundled) that declared it, and `spec` and the diagnostics print it as the script's URL where Node prints a path. An exception thrown from a timer, `setImmediate` or `process.nextTick` of a running test fails that test, and so does a promise it leaves unhandled, with Node's failure types `uncaughtException` and `unhandledRejection`; one that belongs to a test that has ended is a diagnostic of the run. A page reports a timer's throw once the callback has returned, so one from a timer the shim wrapped is charged to the test that scheduled it, as in Node; any other error the page reports, and every rejection (a native promise keeps no link to the test that made it), is charged to the test that is running then, and is a diagnostic naming none when several tests run at once. The runner leaves the page's `error` and `unhandledrejection` events as they are, so the console and the app's own handlers still see the error (it is one listener among the page's; one from `setImmediate` or `process.nextTick` reaches the runner's `process` listener alone, as the shim delivers it). It listens from the first test to the end of the run, so an error that comes after it reaches the page alone. The `--test-*` flags are read from `process.execArgv` and `NODE_OPTIONS`. Nothing is covered. `process.argv` is empty, so the root has no location and `spec` lists the failed tests with the summary; there is no `exit` event and no exit code beyond `process.exitCode = 1`. The page's `process` never emits `beforeExit`, so a run ends once every declared test has settled and no timer or handle is left; a `fetch` or a promise that never settles does not hold it, where Node cancels what a settled loop left pending. In an app built through the plugin, a test declared after an `await` belongs to the test it was declared in, in a file loaded at run time too. A test whose promise never settles is waited for, where Node cancels it once nothing else is pending.",
-          "report": "flags come from execArgv and NODE_OPTIONS; no exit event",
+          "note": "Subtests, hooks, `skip`, `todo`, `only`, timeouts, `concurrency`, `t.plan`, `t.assert` and `assert.register` run and report Node's events, with `spec` on `process.stdout`. A test's location is the line in the page's script (the bundle, when the app is bundled) that declared it, and `spec` and the diagnostics print it as the script's URL where Node prints a path. An exception thrown from a timer, `setImmediate` or `process.nextTick` of a running test fails that test, and so does a promise it leaves unhandled, with Node's failure types `uncaughtException` and `unhandledRejection`; one that belongs to a test that has ended is a diagnostic of the run. A page reports a timer's throw once the callback has returned, so one from a timer the shim wrapped is charged to the test that scheduled it, as in Node; any other error the page reports, and every rejection (a native promise keeps no link to the test that made it), is charged to the test that is running then, and is a diagnostic naming none when several tests run at once. The runner leaves the page's `error` and `unhandledrejection` events as they are, so the console and the app's own handlers still see the error (it is one listener among the page's; one from `setImmediate` or `process.nextTick` reaches the runner's `process` listener alone, as the shim delivers it). It listens from the first test to the end of the run, so an error that comes after it reaches the page alone. The `--test-*` flags are read from `process.execArgv` and `NODE_OPTIONS`. Nothing is covered. In a script not built with the plugin `process.argv` is empty, so the root has no location; there is no `exit` event and no exit code beyond `process.exitCode = 1`. The page's `process` never emits `beforeExit`, so a run ends once every declared test has settled and no timer or handle is left; a `fetch` or a promise that never settles does not hold it, where Node cancels what a settled loop left pending. In an app built through the plugin, a test declared after an `await` belongs to the test it was declared in, in a file loaded at run time too. A test whose promise never settles is waited for, where Node cancels it once nothing else is pending.",
+          "report": "no coverage or exit event",
+          "limit": "There is no coverage and no exit code, and a test that never settles is waited for instead of cancelled.",
+          "fix": "unknown",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["mock"],
           "note": "`mock.fn`, `method`, `getter`, `setter`, `property`, `reset` and `restoreAll` record calls and restore as Node's do, `t.mock` is reset when its test ends, and `mock.timers` (`enable`, `tick`, `runAll`, `setTime`, `reset`) moves a clock under `setTimeout`, `setInterval`, `setImmediate` and `Date` and the matching members of `timers` and `timers/promises`. The module's own `mock` is reset when the run ends, which Node's never is (its process exits there, and a page keeps running), so a timer or a method a test left mocked, by an assertion that threw before its `reset()`, is the page's own again. `mock.module` is there under `--experimental-test-module-mocks` and replaces what is loaded at run time (`require`, `import()` of a file), not an `import` the bundle already linked.",
           "report": "mock.module replaces run-time loads only",
+          "limit": "mock.module cannot replace an import the bundle already linked.",
+          "fix": "can",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["snapshot"],
-          "note": "`t.assert.snapshot`, `t.assert.fileSnapshot`, `snapshot.setDefaultSnapshotSerializers` and `snapshot.setResolveSnapshotPath` compare with and write the files Node's do, byte for byte. The test file is `process.argv[1]`, which a page leaves empty, so name the snapshot file with `setResolveSnapshotPath`. Snapshots are written when `process.execArgv` holds `--test-update-snapshots` as the first test is declared. A snapshot file is read as data, not run: only `exports[<text>] = <text>;` lines and comments are read, and any other code in it is a syntax error.",
+          "note": "`t.assert.snapshot`, `t.assert.fileSnapshot`, `snapshot.setDefaultSnapshotSerializers` and `snapshot.setResolveSnapshotPath` compare with and write the files Node's do, byte for byte. The test file is `process.argv[1]`, which is empty in a script not built with the plugin: there, name the snapshot file with `setResolveSnapshotPath`. Snapshots are written when `process.execArgv` holds `--test-update-snapshots` as the first test is declared. A snapshot file is read as data, not run: only `exports[<text>] = <text>;` lines and comments are read, and any other code in it is a syntax error.",
           "report": "snapshot files are read as data, not run",
+          "limit": "A snapshot file may hold only plain exports lines: any other code is a syntax error.",
+          "fix": "can",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["run"],
           "note": "Runs each file in a `worker_threads` thread, which needs `'unsafe-eval'`, and reports Node's events; `isolation: 'none'` imports the files into the page. What a file prints comes back as `test:stdout` and `test:stderr`. Of `execArgv`, the `--test-*` flags and `--import` act and other runtime flags do nothing. In an app built through the plugin, the files a run loads carry async context too. A test whose promise never settles is not cancelled when nothing else is pending, as Node cancels it (a page cannot tell that nothing can settle it): the run waits, so give it `timeout`. `watch` and `coverage` throw by name.",
           "report": "a thread per file; watch and coverage refused",
+          "limit": "watch and coverage throw, and most execArgv flags do nothing.",
+          "fix": "can",
           "absent": false
         }
       ]
@@ -4020,24 +4125,30 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["AsyncLocalStorage"],
           "note": "The store follows `run`, `enterWith`, a bound callback, a `.then`, the callbacks of timers, ticks and the shim's own I/O and, in the code the esbuild plugin, `orivon-shim/vite` or `orivon-shim/webpack` builds and in what `require`, `import()` and `vm` load, every `await`: the engine carries nothing across one, so the code that awaits is rewritten, and does what it did, turn by turn. A Vite or webpack site adds that line itself. The store is lost, silently, after an `await` in the page's own `eval` and `new Function`, in code run at run time that holds an `await using`, and in a file or function the build names in a warning (one another plugin loaded, one that declares a function twice or stands in a `with`). It is also lost in a callback the page's own objects make later (a `ReadableStream`'s `pull`, a `MessagePort`'s `onmessage`), in the mapper of `Array.fromAsync`, and in the `then` of an object that is no promise where a `finally` callback, `Promise.try` or `Promise.withResolvers` takes it. A rewritten function's `toString()` shows the calls.",
           "report": "the store is lost in eval'd code and some page callbacks",
+          "limit": "The store is silently lost after an await in eval'd code and in some callbacks the page makes later.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["executionAsyncId", "executionAsyncResource", "triggerAsyncId"],
           "note": "Answer the running resource's ids and object inside an `AsyncResource` scope; once a hook is enabled or a storage holds a store, inside the callback of a timer, an immediate, a tick or a microtask; and while a hook is enabled, in a promise's callback, in one of the shim's own I/O and after an `await` of rewritten code (the row of `AsyncLocalStorage` says which code is). The numbers are the shim's own count. In an event or another callback of the page's own objects, and after an `await` nothing rewrote, they answer the entry code's: 1, 0 and an empty object.",
           "report": "ids stay the entry code's in an event of the page",
+          "limit": "Inside a page event or an await the build did not rewrite, the ids are those of the entry code.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["createHook"],
           "note": "Tells `init`, `before`, `after`, `destroy` and `promiseResolve` for an `AsyncResource`, for the page's timers, immediates, ticks and microtasks (their global functions are wrapped, so one an app took earlier is not seen), and for promises: a `then`, `Promise.resolve`, `Promise.reject` and, in code the plugin reads, `new Promise`, an `await` and the promise of a function that awaits. The resource of those last three is a stand-in promise, not the one the caller holds, and a function with no `await`, or a `Promise.all` and its like by themselves, adds none of Node's inner promises, so ids and counts differ while each `before` keeps its `init`, `after` and trigger. The network is told under Node's names, with Node's triggers: `TCPWRAP`, `TCPCONNECTWRAP`, `TCPSERVERWRAP`, `TLSWRAP`, `UDPWRAP`, `GETADDRINFOREQWRAP` for a name, `SHUTDOWNWRAP`, `WRITEWRAP` for a write past the socket's high-water mark, `HTTPINCOMINGMESSAGE` and `HTTPCLIENTREQUEST`, so a library that follows a request by these events keeps it. `before` and `after` may be told more often for a socket than in Node, the resource objects are not Node's, a request's `HTTPCLIENTREQUEST` begins with the request and not with its connection, a raw `_http_common` parser tells none, and no `UDPSENDWRAP` is told, as Node tells none for a datagram sent at once. Another I/O resource is told only where the shim's handle keeps one. `destroy` arrives from a microtask, and for a promise when the engine collects it. A hook that throws is reported as an uncaught error and the operation goes on, where Node ends the process.",
           "report": "some promises are stand-ins or not told",
+          "limit": "Some promises are stand-ins or not reported, and ids and counts differ from Node's.",
+          "fix": "unknown",
           "absent": false
         },
         {
@@ -4154,25 +4265,36 @@
       "rows": [
         {
           "level": "full",
-          "members": [
-            "PerformanceEntry", "PerformanceMark", "PerformanceMeasure", "PerformanceObserver"
-          ],
+          "members": ["PerformanceEntry", "PerformanceMark", "PerformanceMeasure"],
           "note": "",
           "report": "",
           "absent": false
         },
         {
-          "level": "different",
-          "members": ["performance"],
-          "note": "The page's own `performance`, whose class carries Node's four extra members: `timerify` records into a histogram but no `PerformanceObserver` receives its entries, `eventLoopUtilization` and `nodeTiming` are estimates read off the page's timers, and `markResourceTiming` checks its cache mode, then adds no entry to the timeline and answers `undefined`, where Node answers the entry. `performance.toJSON()` and `JSON.stringify(performance)` answer Chromium's `timeOrigin`, `timing` and `navigation`, where Node answers `nodeTiming`, `timeOrigin` and `eventLoopUtilization`. `nodeTiming.idleTime` reads 0 until `eventLoopUtilization` is first called, and `nodeStart` and `v8Start` read 0.",
-          "report": "the page's performance, with estimated timings",
+          "level": "partial",
+          "members": ["PerformanceObserver"],
+          "note": "The page's `PerformanceObserver`, which also delivers `http2` entries. The other entry types Node records are never delivered.",
+          "report": "no gc, function, http, net or dns entries",
+          "limit": "It never receives gc, function, http, net or dns entries.",
+          "fix": "can",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
+          "members": ["performance"],
+          "note": "The page's own `performance`, whose class carries Node's four extra members: `timerify` records into a histogram but no `PerformanceObserver` receives its entries, `eventLoopUtilization` and `nodeTiming` are estimates read off the page's timers, and `markResourceTiming` checks its cache mode, then adds no entry to the timeline and answers `undefined`, where Node answers the entry. `performance.toJSON()` and `JSON.stringify(performance)` answer Chromium's `timeOrigin`, `timing` and `navigation`, where Node answers `nodeTiming`, `timeOrigin` and `eventLoopUtilization`. `nodeTiming.idleTime` reads 0 until `eventLoopUtilization` is first called, and `nodeStart` and `v8Start` read 0.",
+          "report": "the page's performance, with estimated timings",
+          "limit": "Timerified calls reach no observer, markResourceTiming adds nothing, and loop figures are estimates.",
+          "fix": "can",
+          "absent": false
+        },
+        {
+          "level": "partial",
           "members": ["monitorEventLoopDelay"],
           "note": "Records the time between ticks of a repeating timer, which the engine clamps to four milliseconds once timers nest and to a second in a hidden tab, so it measures the page's timers and not libuv's loop; one sent to a Worker arrives as a plain object without its methods, where Node's arrives as the class.",
           "report": "measures the page's timer, not the loop",
+          "limit": "It measures the page's timers, no finer than 4 ms and 1 s in a hidden tab, not the event loop.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -4183,17 +4305,21 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["createHistogram"],
           "note": "Node's histogram over the same bucket arithmetic, equal to Node's on every corpus tried; one sent to a Worker or MessagePort is refused by the page's structured clone, where Node's arrives as a histogram, and a layout the arithmetic cannot hold throws a RangeError where Node ends its process.",
           "report": "cannot be posted to a Worker",
+          "limit": "A histogram cannot be sent to a Worker or MessagePort.",
+          "fix": "can",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["Performance"],
           "note": "The page's own `Performance` class, which carries Node's four extra members: `timerify` records into a histogram but no `PerformanceObserver` receives its entries, `eventLoopUtilization` and `nodeTiming` are estimates read off the page's timers, and `markResourceTiming` checks its cache mode, then adds no entry to the timeline and answers `undefined`, where Node answers the entry. `performance.toJSON()` and `JSON.stringify(performance)` answer Chromium's `timeOrigin`, `timing` and `navigation`, where Node answers `nodeTiming`, `timeOrigin` and `eventLoopUtilization`. `nodeTiming.idleTime` reads 0 until `eventLoopUtilization` is first called, and `nodeStart` and `v8Start` read 0.",
           "report": "the page's class, with estimated timings",
+          "limit": "Timerified calls reach no observer, markResourceTiming adds nothing, and loop figures are estimates.",
+          "fix": "can",
           "absent": false
         },
         {
@@ -4211,10 +4337,12 @@
       "about": "Trace categories",
       "rows": [
         {
-          "level": "different",
+          "level": "partial",
           "members": ["createTracing", "getEnabledCategories"],
           "note": "A `Tracing` keeps the categories it enables and `getEnabledCategories` reports them, as Node does; nothing is traced, as a page has no trace sink for Node's categories.",
           "report": "records the enabled categories and traces nothing",
+          "limit": "Nothing is traced.",
+          "fix": "browser",
           "absent": false
         }
       ]
@@ -4232,10 +4360,12 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["ReadStream", "WriteStream"],
           "note": "Node's shape (function constructors that answer a call without `new`, `WriteStream`'s `isTTY`, `getColorDepth`, `hasColors`, `getWindowSize`, `cursorTo`, `moveCursor`, `clearLine`, `clearScreenDown`, `_refreshSize`, and `ReadStream`'s `setRawMode`), over the page's `stream.Duplex` where Node's extend `net.Socket`. Every constructor throws what Node throws for a descriptor that is no terminal, which a page has none of: `SystemError` `ERR_TTY_INIT_FAILED` for an integer, `RangeError` `ERR_INVALID_FD` for anything else.",
           "report": "no instance can be made: an app has no terminal",
+          "limit": "Neither can be made: every constructor throws, as there is no terminal.",
+          "fix": "browser",
           "absent": false
         }
       ]
@@ -4281,17 +4411,21 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["start", "REPLServer"],
           "note": "Node's lib/repl.js over the page's readline.Interface, so the prompt, the multi-line buffer and what makes an input unfinished, _ and _error, the dot commands (.break, .clear, .exit, .help, .save, .load, .editor), the editor mode, tab completion of commands, globals, properties, require and import paths, the history file, defineCommand, a custom eval and writer and top-level await are measured equal in a scripted session beside Node. What differs: code runs in the page's own realm through vm, so a context is a scope in front of that realm; with useGlobal a let, const or class is kept as a property of the global object, so a const can be assigned to, and in strict mode it does not reach the next line; an error thrown by a timer, and an unhandled rejection, are printed when the value carries a stack that names the line (an Error does), and any other rejected value is left to the page; a syntax error is printed without the line and caret Node puts above it; a stack frame reads Proxy.eval (REPL1:1:1) where Node's reads REPL1:1:1; the inspector is absent, so there is no preview of an input and no names of the global lexical scope in a completion; breakEvalOnSigint is accepted and cannot interrupt a script; util.types.isProxy cannot tell a proxy, so completion can run a getter behind one; a REPL takes the streams it is given and never process.stdin. The text a value prints as is the page's util.inspect's, so a Promise prints `<pending>` and a Proxy as the object it stands for.",
           "report": "runs in the page's realm",
+          "limit": "A Promise or Proxy prints without its contents, and input preview and breakEvalOnSigint do nothing.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["writer"],
           "note": "Prints with the page's `util.inspect`, with `showProxy` as Node's does, so it prints as Node's does except where `inspect` cannot read what the engine reads: a Promise prints `<pending>` where Node prints its value, and a Proxy prints as the object it stands for, since `util.types.isProxy` cannot tell one.",
           "report": "a Promise or a Proxy prints differently",
+          "limit": "A Promise or Proxy prints without its contents.",
+          "fix": "browser",
           "absent": false
         }
       ]
