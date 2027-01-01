@@ -10,7 +10,10 @@
  */
 export type SupportLevel = 'full' | 'partial' | 'different' | 'security' | 'unsupported'
 
-/** Whether a limit can be built here, the browser gives a page no way, Orivon refuses to protect the person, or it is not settled. */
+/**
+ * What would lift a limit. `can`: this package or the SDK, as they are. `core`: a new function of the browser Orivon. `browser`: nothing,
+ * since neither the web engine nor Electron offers a way. `rule`: nothing, since Orivon refuses it to protect the person. `unknown`: not settled.
+ */
 export type SupportFix = 'can' | 'core' | 'browser' | 'rule' | 'unknown'
 
 /** A value the file can hold. */
