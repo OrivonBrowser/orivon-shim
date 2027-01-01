@@ -52,10 +52,10 @@ describe('module._preloadModules beside Node\'s', () => {
     })
   }, 60_000)
 
-  it('has a row at different whose note names each of these differences', () => {
+  it('has a limited row whose note names each of these differences', () => {
     const row = rowOf('_preloadModules')
     expect(row?.members).toEqual(['_preloadModules'])
-    expect(row?.level).toBe('different')
+    expect(row?.level).toBe('partial')
     for (const word of ['inspector', 'node:test', 'ERR_UNKNOWN_BUILTIN_MODULE']) expect(row?.note, word).toContain(word)
     expect(row?.note).toContain('`node:sea` loads, as in Node')
   })
@@ -74,10 +74,10 @@ describe('the stack frames of a loaded file beside Node\'s', () => {
 
   it('have rows that say so: Module for the frame, findSourceMap for the column of a map lookup', () => {
     const module = rowOf('Module')
-    expect(module?.level).toBe('different')
+    expect(module?.level).toBe('partial')
     for (const word of ['Module.wrapper', 'first line', '62 characters', '`file:` URL', '`eval`', '`<anonymous>`']) expect(module?.note, word).toContain(word)
     const maps = rowOf('findSourceMap')
-    expect(maps?.level).toBe('different')
+    expect(maps?.level).toBe('partial')
     for (const word of ['first line', '62 characters', '`file:` URL', 'findOrigin']) expect(maps?.note, word).toContain(word)
   })
 })

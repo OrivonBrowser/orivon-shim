@@ -4,8 +4,14 @@
 // `@electron/remote/main`) are written from `src/shim-electron/support-rows.ts`, which may not import this folder and
 // so declares its row on its own; tests/support-json.test.ts holds the two declarations compatible.
 
-/** How a row is filed. `security` is a row whose difference protects the person. */
+/**
+ * How a row is filed. `different` does the whole job another way. `partial`, shown as Limited, loses something.
+ * `security` is a row whose difference protects the person.
+ */
 export type SupportLevel = 'full' | 'partial' | 'different' | 'security' | 'unsupported'
+
+/** Whether a limit can be built here, the browser gives a page no way, Orivon refuses to protect the person, or it is not settled. */
+export type SupportFix = 'can' | 'browser' | 'rule' | 'unknown'
 
 /** A value the file can hold. */
 export type SupportValue = null | boolean | number | string | readonly SupportValue[] | { readonly [key: string]: SupportValue }
@@ -41,6 +47,10 @@ export interface SupportTableRow {
   readonly note: string
   /** The short line a build prints beside a use. `{0}` stands for the call's first literal argument. */
   readonly report: string
+  /** One sentence saying what is missing: on a `partial` or `unsupported` row, and on a `security` row that loses something. */
+  readonly limit?: string
+  /** Stated with `limit`. */
+  readonly fix?: SupportFix
   /** For an `unsupported` row: the member reads `undefined`, where otherwise it is a function that throws by name. */
   readonly absent: boolean
   // The rest are stated by `electron` rows only.

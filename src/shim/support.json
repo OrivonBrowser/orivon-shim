@@ -201,7 +201,7 @@
           "level": "different",
           "members": ["realpath"],
           "note": "`access` answers `R_OK`, `W_OK` and `X_OK` from the owner bits of the mode the shim keeps, which reads and writes do not enforce; a picked file is only checked to exist. `realpath` follows the links the shim keeps and answers the confined path.",
-          "report": "answers from the mode the shim keeps",
+          "report": "answers the confined path",
           "absent": false
         },
         {
@@ -572,7 +572,7 @@
           "level": "different",
           "members": ["realpath"],
           "note": "`access` answers `R_OK`, `W_OK` and `X_OK` from the owner bits of the mode the shim keeps, which reads and writes do not enforce; a picked file is only checked to exist. `realpath` follows the links the shim keeps and answers the confined path.",
-          "report": "answers from the mode the shim keeps",
+          "report": "answers the confined path",
           "absent": false
         },
         {
@@ -1465,7 +1465,7 @@
             "DEFAULT_CIPHERS", "DEFAULT_ECDH_CURVE", "DEFAULT_MIN_VERSION", "DEFAULT_MAX_VERSION"
           ],
           "note": "Node's values, writable as Node's are. Assigning one of the four `DEFAULT_*` values moves later connections and servers to the shim's own TLS, which applies it. `CLIENT_RENEG_LIMIT` and `CLIENT_RENEG_WINDOW` are not enforced.",
-          "report": "client renegotiation limits are not enforced",
+          "report": "an assigned value moves TLS into the page",
           "absent": false
         },
         {
@@ -1939,7 +1939,7 @@
           "level": "partial",
           "members": ["resolveObjectURL"],
           "note": "Answers a new `Blob` of the bytes and the type behind a `blob:` URL the page's own `URL.createObjectURL` made, as Node does for its own `blob:nodedata:` URLs, but reads it through a synchronous `XMLHttpRequest`, since a page has no table of its URLs to look in: the thread waits while the bytes are copied. It answers `undefined`, as Node does for a URL it does not know, for a revoked URL, a `blob:nodedata:` URL (the page never makes one), a URL another origin made, a page whose Content-Security-Policy does not let `connect-src` reach `blob:`, and a context with no `XMLHttpRequest`, such as a service worker.",
-          "report": "reads the page's own blob: URLs by a synchronous request",
+          "report": "nothing under a policy that blocks blob:",
           "limit": "It answers nothing in a service worker or where the content security policy blocks blob: requests.",
           "fix": "browser",
           "absent": false
@@ -2215,7 +2215,7 @@
         {
           "level": "full",
           "members": ["callbackify"],
-          "note": "`deprecate` warns through `process.emitWarning`, so what is printed is that function's. Its fourth argument, `useEmitSync`, has no effect.",
+          "note": "",
           "report": "",
           "absent": false
         },
@@ -2360,8 +2360,8 @@
         {
           "level": "different",
           "members": ["isExternal"],
-          "note": "`isExternal` and `isProxy` always answer `false`, and `isModuleNamespaceObject` reads the string tag.",
-          "report": "a Proxy cannot be told from its target",
+          "note": "`isExternal` answers `false`: a page has no external values.",
+          "report": "always false: a page has no external values",
           "absent": false
         },
         {
@@ -2424,14 +2424,14 @@
         {
           "level": "different",
           "members": ["callbackify"],
-          "note": "`deprecate` warns through `process.emitWarning`, so what is printed is that function's. Its fourth argument, `useEmitSync`, has no effect. Node prints DEP0025 as the module loads and `process.on('warning')` hears it; this module prints nothing, because it is evaluated as an app loads and cannot tell who required it.",
+          "note": "Node prints DEP0025 as the module loads and `process.on('warning')` hears it; this module prints nothing, because it is evaluated as an app loads and cannot tell who required it.",
           "report": "no deprecation warning is printed",
           "absent": false
         },
         {
           "level": "partial",
           "members": ["deprecate"],
-          "note": "`deprecate` warns through `process.emitWarning`, so what is printed is that function's. Its fourth argument, `useEmitSync`, has no effect. Node prints DEP0025 as the module loads and `process.on('warning')` hears it; this module prints nothing, because it is evaluated as an app loads and cannot tell who required it.",
+          "note": "`deprecate` warns through `process.emitWarning`, so what is printed is that function's. Its fourth argument, `useEmitSync`, has no effect.",
           "report": "useEmitSync is ignored",
           "limit": "The fourth argument, useEmitSync, is ignored.",
           "fix": "can",
@@ -3276,7 +3276,7 @@
           "level": "different",
           "members": ["_rawDebug"],
           "note": "`_fatalException(error, fromPromise)` runs the monitor event, then the capture callback or the `'uncaughtException'` listeners, and answers whether one took the error; when none did it does not end the page, where Node exits. `_rawDebug` writes its arguments to `console.error` at once, never through `process.stderr`, formatted by the page's `util.format` when the `util` module is loaded and joined with spaces when it is not.",
-          "report": "does not end the page; writes to the console",
+          "report": "writes to the console, not to process.stderr",
           "absent": false
         },
         {
@@ -4414,7 +4414,7 @@
           "level": "partial",
           "members": ["start", "REPLServer"],
           "note": "Node's lib/repl.js over the page's readline.Interface, so the prompt, the multi-line buffer and what makes an input unfinished, _ and _error, the dot commands (.break, .clear, .exit, .help, .save, .load, .editor), the editor mode, tab completion of commands, globals, properties, require and import paths, the history file, defineCommand, a custom eval and writer and top-level await are measured equal in a scripted session beside Node. What differs: code runs in the page's own realm through vm, so a context is a scope in front of that realm; with useGlobal a let, const or class is kept as a property of the global object, so a const can be assigned to, and in strict mode it does not reach the next line; an error thrown by a timer, and an unhandled rejection, are printed when the value carries a stack that names the line (an Error does), and any other rejected value is left to the page; a syntax error is printed without the line and caret Node puts above it; a stack frame reads Proxy.eval (REPL1:1:1) where Node's reads REPL1:1:1; the inspector is absent, so there is no preview of an input and no names of the global lexical scope in a completion; breakEvalOnSigint is accepted and cannot interrupt a script; util.types.isProxy cannot tell a proxy, so completion can run a getter behind one; a REPL takes the streams it is given and never process.stdin. The text a value prints as is the page's util.inspect's, so a Promise prints `<pending>` and a Proxy as the object it stands for.",
-          "report": "runs in the page's realm",
+          "report": "no input preview; a Promise prints without its value",
           "limit": "A Promise or Proxy prints without its contents, and input preview and breakEvalOnSigint do nothing.",
           "fix": "browser",
           "absent": false

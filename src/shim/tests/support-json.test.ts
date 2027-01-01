@@ -11,7 +11,7 @@ const table = JSON.parse(readFileSync(FILE, 'utf8')) as SupportTable
 
 const LEVELS: readonly SupportLevel[] = ['full', 'partial', 'different', 'security', 'unsupported']
 const BEHAVIOURS = ['works', 'partial', 'different', 'inert', 'rejects', 'throws']
-const ROW_KEYS = ['level', 'members', 'note', 'report', 'absent', 'behaviour', 'kind', 'returns', 'events', 'side', 'permission']
+const ROW_KEYS = ['level', 'members', 'note', 'report', 'limit', 'fix', 'absent', 'behaviour', 'kind', 'returns', 'events', 'side', 'permission']
 
 const isText = (value: unknown): boolean => typeof value === 'string' && value !== ''
 const isAscii = (value: unknown): boolean => typeof value === 'string' && /^[\x20-\x7e]*$/.test(value)
@@ -31,6 +31,10 @@ function rowProblems (where: string, runtime: string, row: SupportTableRow): str
   if (!(silent ? typeof row.note === 'string' : isText(row.note)) || !isAscii(row.note)) wrong('note')
   if (!(silent ? typeof row.report === 'string' : isText(row.report)) || !isAscii(row.report)) wrong('report')
   else if (row.report !== '' && !isReportLine(row.report)) wrong('report line')
+  if (row.limit !== undefined && !(isText(row.limit) && isAscii(row.limit) && row.limit.endsWith('.'))) wrong('limit is one ASCII sentence')
+  if (row.fix !== undefined && !['can', 'browser', 'rule', 'unknown'].includes(row.fix)) wrong(`fix ${String(row.fix)}`)
+  if ((row.limit === undefined) !== (row.fix === undefined)) wrong('limit and fix are stated together')
+  if (row.limit !== undefined && (row.level === 'full' || row.level === 'different')) wrong(`limit on a ${row.level} row`)
   if (typeof row.absent !== 'boolean') wrong('absent')
   else if (row.absent && row.level !== 'unsupported') wrong('absent on a row that is not unsupported')
   if (runtime === 'node') {
@@ -126,7 +130,7 @@ describe('the rows of util', () => {
 
   it('names what util.inspect prints differently in the real engine, and not the page\'s URL as a plain object', () => {
     const row = rowOf('inspect')
-    expect(row?.level).toBe('different')
+    expect(row?.level).toBe('partial')
     for (const named of ['Promise', 'Proxy of a Map, a Set or a Date', '`[Function: A]`', 'whose `get` trap throws', '<items unknown>', 'Blob', 'AbortSignal', 'CryptoKey', '`Event { isTrusted: [Getter] }`', 'DOMException', '[Symbol(context)]']) {
       expect(row?.note, named).toContain(named)
     }
@@ -138,8 +142,8 @@ describe('the rows of util', () => {
 describe('the row of util.isDeepStrictEqual', () => {
   const row = table.modules.find((module) => module.runtime === 'node' && module.name === 'util')?.rows.find((r) => r.members.includes('isDeepStrictEqual'))
 
-  it('stays different, and names the platform objects whose state the engine keeps', () => {
-    expect(row?.level).toBe('different')
+  it('is limited, and names the platform objects whose state the engine keeps', () => {
+    expect(row?.level).toBe('partial')
     for (const named of ['`CryptoKey`', '`Event`', '`AbortSignal`', 'own symbol properties', 'typed array']) expect(row?.note, named).toContain(named)
     expect(row?.report).toBe('two different Events compare equal')
   })
@@ -158,8 +162,8 @@ describe('the row of crypto.KeyObject', () => {
 describe('the row of child_process.fork', () => {
   const row = table.modules.find((module) => module.runtime === 'node' && module.name === 'child_process')?.rows.find((r) => r.members.includes('fork'))
 
-  it('is different: the module runs as in Node, in a Web Worker', () => {
-    expect(row?.level).toBe('different')
+  it('is limited: the module runs in a Web Worker', () => {
+    expect(row?.level).toBe('partial')
   })
 
   it('says which modules the plugin bundles, and what a path made at run time needs', () => {

@@ -51,6 +51,15 @@ describe('the Node modules of the table', () => {
   }, 60_000)
 })
 
+describe('a Node member a developer loses something of', () => {
+  it('says what is missing and whether it can be built', () => {
+    const silent = nodeModules.flatMap((module) => module.rows
+      .filter((row) => (row.level === 'partial' || row.level === 'unsupported') && (row.limit === undefined || row.fix === undefined))
+      .map((row) => `${module.name}.${row.members[0]}`))
+    expect(silent).toEqual([])
+  })
+})
+
 describe('the Node modules the package has nothing for', () => {
   it('are not also in the table, and are listed once', () => {
     const inTable = new Set(nodeModules.map((module) => module.name))
