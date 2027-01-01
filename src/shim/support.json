@@ -1188,24 +1188,30 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["request", "get", "Agent", "ClientRequest", "globalAgent"],
           "note": "Needs the site's net grant, as every connection does. A request asks its agent for the connection, a proxy agent among them, and the global agent keeps connections alive, as Node's does. a socket has no `parser` or native handle, and `socketPath` reaches only a server this app itself listens on at that path, as `net.connect` by path does. `proxyEnv` sends `http` requests to the proxy and tunnels `https` ones through it with `CONNECT`, their TLS made by the shim's engine; neither is ever sent straight out. `blockList` is passed to the socket as in Node, an agent's overriding the request's; the address the browser picks for a name is checked once connected.",
-          "report": "socket.unref() does nothing; socketPath is in-app only",
+          "report": "socketPath reaches only this app's own servers",
+          "limit": "Sockets have no parser or native handle, and socketPath reaches only a server of this app.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["createServer", "Server"],
           "note": "Requests are read by llhttp as WebAssembly, so the page's policy needs `'wasm-unsafe-eval'`. Bytes sent with a request that closes its connection are `HPE_CLOSED_CONNECTION`, and `insecureHTTPParser` loosens the parsing, as in Node. `close()` is `net.Server`'s, and closes idle connections at once; while a request is in flight the browser still holds the port, so a connection made meanwhile is accepted and dropped where Node refuses it.",
           "report": "close() frees the port only after requests end",
+          "limit": "A site with a content security policy must allow wasm-unsafe-eval, and after close() the port stays open until requests end.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["_connectionListener"],
           "note": "Serves HTTP on any duplex stream for the server it is called on, and is what an `http.Server` listens to `'connection'` with. The connection is read by this package's `http` parser: `socket.parser` is not set. On an emitter that is no `http.Server`, a missing `IncomingMessage` or `ServerResponse` class is `http`'s where Node throws, and its `insecureHTTPParser`, `maxHeadersCount` and `maxRequestsPerSocket` are not read.",
           "report": "socket.parser is not set",
+          "limit": "socket.parser is not set, and some options are ignored on an emitter that is not an http.Server.",
+          "fix": "can",
           "absent": false
         },
         {
@@ -1213,6 +1219,8 @@
           "members": ["WebSocket"],
           "note": "Connects through `orivon.net`, as `request` does, so it needs the site's net grant, and the browser checks the certificate of a `wss:` address (see `tls.connect`). What differs from Node: no extension is offered, so `extensions` stays empty and nothing is compressed, where Node offers permessage-deflate; the `dispatcher` option is ignored; a frame, or a message in parts, past 128 MiB fails the connection with 1009, to bound the page's memory, where Node delivers a message of 129 MiB; the handshake is given up after 300 s from the socket's connect, as Node's is, but making the connection has no timeout here where Node's gives up after 10 s, and neither has a closing handshake one; the app's header names go out in lower case, not as written; a `Sec-WebSocket-Protocol` set through `headers` with no `protocols` fails the connection, where Node opens it; a function is the only handler an `on*` attribute keeps, where Node reads an object back; the `error` event's `TypeError` has a message and a `cause`, where Node's message is empty; the accept key is hashed with `crypto.subtle`, which only a secure context has.",
           "report": "needs the net grant; no permessage-deflate; 128 MiB cap",
+          "limit": "No compression extension, the dispatcher option is ignored, messages over 128 MiB fail, and connecting has no timeout.",
+          "fix": "can",
           "absent": false
         },
         {
@@ -1223,10 +1231,12 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["setMaxIdleHTTPParsers"],
           "note": "Checks its argument as Node does and changes nothing: there is no pool of parsers to size.",
           "report": "checks its argument and does nothing",
+          "limit": "It does nothing: there is no parser pool.",
+          "fix": "unknown",
           "absent": false
         }
       ]
@@ -1241,13 +1251,17 @@
           "members": ["request", "get", "Agent", "globalAgent"],
           "note": "The browser makes the TLS connection, not your code, unless an option it cannot honour is named: see `tls.connect`. An agent is used as `http`'s is. The `http` client's limits apply too. `blockList` is ignored, as in Node.",
           "report": "the browser checks the certificate, not your code",
+          "limit": "Without options that move TLS into the page, getCipher, getSession, getProtocol and getFinished answer nothing.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["createServer", "Server"],
           "note": "An `http.Server` that answers `instanceof tls.Server`. Its TLS is `tls.createServer`'s: see that row. `blockList` works as there.",
           "report": "slower than native TLS; a local path is in-app only",
+          "limit": "A server on a local path is reachable only by the app's own parts, and TLS is much slower than Node's.",
+          "fix": "browser",
           "absent": false
         }
       ]
@@ -1258,10 +1272,12 @@
       "about": "The module of http's Agent",
       "rows": [
         {
-          "level": "different",
+          "level": "partial",
           "members": ["Agent", "globalAgent"],
           "note": "Needs the site's net grant, as every connection does. A request asks its agent for the connection, a proxy agent among them, and the global agent keeps connections alive, as Node's does. a socket has no `parser` or native handle, and `socketPath` reaches only a server this app itself listens on at that path, as `net.connect` by path does. `proxyEnv` sends `http` requests to the proxy and tunnels `https` ones through it with `CONNECT`, their TLS made by the shim's engine; neither is ever sent straight out. `blockList` is passed to the socket as in Node, an agent's overriding the request's; the address the browser picks for a name is checked once connected.",
-          "report": "socket.unref() does nothing; socketPath is in-app only",
+          "report": "socketPath reaches only this app's own servers",
+          "limit": "Sockets have no parser or native handle, and socketPath reaches only a server of this app.",
+          "fix": "browser",
           "absent": false
         }
       ]
@@ -1272,10 +1288,12 @@
       "about": "The module of http's ClientRequest",
       "rows": [
         {
-          "level": "different",
+          "level": "partial",
           "members": ["ClientRequest"],
           "note": "Needs the site's net grant, as every connection does. A request asks its agent for the connection, a proxy agent among them, and the global agent keeps connections alive, as Node's does. a socket has no `parser` or native handle, and `socketPath` reaches only a server this app itself listens on at that path, as `net.connect` by path does. `proxyEnv` sends `http` requests to the proxy and tunnels `https` ones through it with `CONNECT`, their TLS made by the shim's engine; neither is ever sent straight out. `blockList` is passed to the socket as in Node, an agent's overriding the request's; the address the browser picks for a name is checked once connected.",
-          "report": "socket.unref() does nothing; socketPath is in-app only",
+          "report": "socketPath reaches only this app's own servers",
+          "limit": "Sockets have no parser or native handle, and socketPath reaches only a server of this app.",
+          "fix": "browser",
           "absent": false
         }
       ]
@@ -1324,10 +1342,12 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["Server"],
           "note": "`close()` waits for requests in flight and closes idle connections at once; the port is freed when the last one ends, and until then it keeps accepting connections and then drops them.",
           "report": "close() frees the port only after requests end",
+          "limit": "After close() the port stays open until requests end, and a connection made meanwhile is accepted and dropped.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -1341,10 +1361,12 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["_connectionListener"],
           "note": "Serves HTTP on any duplex stream for the server it is called on, and is what an `http.Server` listens to `'connection'` with. The connection is read by this package's `http` parser: `socket.parser` is not set. On an emitter that is no `http.Server`, a missing `IncomingMessage` or `ServerResponse` class is `http`'s where Node throws, and its `insecureHTTPParser`, `maxHeadersCount` and `maxRequestsPerSocket` are not read.",
           "report": "socket.parser is not set",
+          "limit": "socket.parser is not set, and some options are ignored on an emitter that is not an http.Server.",
+          "fix": "can",
           "absent": false
         }
       ]
@@ -1365,17 +1387,21 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["kSkipPendingData"],
           "note": "The symbol Node marks a message with to drop its pending data. The callbacks of `parsers`' parsers read it; `http`'s own client and server, which keep no pool, do not.",
           "report": "read by parsers' parsers, not by http",
+          "limit": "Marking a message has no effect on the http client or server.",
+          "fix": "can",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["HTTPParser", "freeParser", "parsers"],
           "note": "llhttp 9.3.0, the parser Node embeds, compiled to WebAssembly, with the binding's callbacks, limits and errors. `consume()` throws, as no socket here has a native handle, `kOnTimeout` is never called, and the position an already stopped parser answers is 0 where Node's is a meaningless number. A page whose engine will not compile a module of this size synchronously refuses the first use by name and loads it for the next. `parsers` and `freeParser` are Node's pool; `http` itself does not draw from it.",
           "report": "a parser consumes no socket; kOnTimeout never fires",
+          "limit": "A parser cannot consume a socket, kOnTimeout is never called, and a page may refuse its first use until it has loaded.",
+          "fix": "browser",
           "absent": false
         }
       ]
@@ -1397,20 +1423,26 @@
           "members": ["connect", "TLSSocket"],
           "note": "With nothing but `ca`, `cert`, `key`, `pfx`, `servername`, ALPN, `rejectUnauthorized` and `checkServerIdentity`, the browser runs the handshake, and `getCipher`, `getSession`, `getFinished` and `getProtocol` answer nothing. Versions, ciphers, curves, `session`, PSK, OCSP, a `'session'` or `'keylog'` listener added before the code that called `connect` returns (one added later, in the connect callback too, is not heard on the browser's handshake, which reports no session and no protocol), an existing `socket` or `new TLSSocket(socket)` run on OpenSSL 3.5.4 in the page over `net.connect`, so the site declares `net.tcp.connect` for the host; `getCipher`, `getPeerCertificate(true)`, `exportKeyingMaterial`, resumption and the other members answer as Node's there. That side verifies against Node's root certificates, not the browser's store, and sends no SNI without `servername`, as Node does.",
           "report": "the browser checks the certificate, not your code",
+          "limit": "Without options that move TLS into the page, getCipher, getSession, getProtocol and getFinished answer nothing.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["createServer", "Server"],
           "note": "Runs on OpenSSL 3.5.4 in the page over `net.listen`, under the same `net.tcp.listen` grant: every option, event and method of Node's server works as there, `addContext`, `setSecureContext`, `SNICallback`, `ALPNCallback`, `requestCert`, session tickets and resumption among them. A certificate, key or bundle that does not read is refused at once, as Node refuses it. A local socket path works as `net`'s does, between the app's own parts. Each handshake and record runs on the page's thread. Measured on loopback in Node, the browser's listener stood in by Node's TLS: 64 against 89 handshakes a second with a 1 KiB answer, and 41 against 167 MiB/s for 10 MiB answers.",
           "report": "slower than native TLS; a local path is in-app only",
+          "limit": "A server on a local path is reachable only by the app's own parts, and TLS is much slower than Node's.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["createSecureContext", "SecureContext"],
           "note": "Checks the options as Node does and applies all of them to connections: see `tls.connect`. A certificate, key or bundle that does not read, a pair that does not match, and a cipher list or curve that names nothing are refused at once, as Node refuses them. An OpenSSL engine refuses, and `context` has the methods that configure it, not `getCertificate` or `getIssuer`.",
           "report": "no OpenSSL engines",
+          "limit": "OpenSSL engines are refused, and the context has no getCertificate or getIssuer.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -1430,18 +1462,44 @@
         {
           "level": "different",
           "members": [
-            "DEFAULT_CIPHERS", "DEFAULT_ECDH_CURVE", "DEFAULT_MIN_VERSION", "DEFAULT_MAX_VERSION",
-            "CLIENT_RENEG_LIMIT", "CLIENT_RENEG_WINDOW"
+            "DEFAULT_CIPHERS", "DEFAULT_ECDH_CURVE", "DEFAULT_MIN_VERSION", "DEFAULT_MAX_VERSION"
           ],
           "note": "Node's values, writable as Node's are. Assigning one of the four `DEFAULT_*` values moves later connections and servers to the shim's own TLS, which applies it. `CLIENT_RENEG_LIMIT` and `CLIENT_RENEG_WINDOW` are not enforced.",
           "report": "client renegotiation limits are not enforced",
           "absent": false
         },
         {
-          "level": "different",
-          "members": ["rootCertificates", "getCACertificates", "setDefaultCACertificates"],
+          "level": "partial",
+          "members": ["CLIENT_RENEG_LIMIT", "CLIENT_RENEG_WINDOW"],
+          "note": "Node's values, writable as Node's are. Assigning one of the four `DEFAULT_*` values moves later connections and servers to the shim's own TLS, which applies it. `CLIENT_RENEG_LIMIT` and `CLIENT_RENEG_WINDOW` are not enforced.",
+          "report": "renegotiation limits are not enforced",
+          "limit": "The client renegotiation limits are not enforced.",
+          "fix": "can",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["setDefaultCACertificates"],
           "note": "`rootCertificates` and `getCACertificates('bundled')` are Node 24.11.1's 146 roots, frozen: a bundle that uses `tls` as an object carries about 210 KB more. The browser verifies against its own store, which a page cannot read, so `getCACertificates('system')` answers an empty list. `('extra')` is the file `NODE_EXTRA_CA_CERTS` names among the app's files, read at the first TLS use, and `('default')` is the bundled list with those until `setDefaultCACertificates` sets one. A connection with extra roots and no `ca` is verified against Node's roots and them, not the browser's store. That call reads the certificates and rejects what Node rejects, keeps them in the order given (Node answers in its store's order), and from then on `tls.connect` and `https.request` send the list as `ca` when a call names none; the browser then also checks each address the name resolves to against the site's permission, as it does for any connection that names its own `ca`. A `secureContext` holds the list that stood when it was made, as in Node: one made before the call is verified by the browser's own store, one made after keeps the list when it is replaced. `createServer` is not affected. A `ca` of more than 64 entries, such as `[...rootCertificates, mine]`, is sent to the browser as one string.",
-          "report": "the browser's own store decides; the system list is empty",
+          "report": "a server does not use the new list",
+          "limit": "It does not change the certificates a TLS server uses.",
+          "fix": "can",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["getCACertificates"],
+          "note": "`rootCertificates` and `getCACertificates('bundled')` are Node 24.11.1's 146 roots, frozen: a bundle that uses `tls` as an object carries about 210 KB more. The browser verifies against its own store, which a page cannot read, so `getCACertificates('system')` answers an empty list. `('extra')` is the file `NODE_EXTRA_CA_CERTS` names among the app's files, read at the first TLS use, and `('default')` is the bundled list with those until `setDefaultCACertificates` sets one. A connection with extra roots and no `ca` is verified against Node's roots and them, not the browser's store. That call reads the certificates and rejects what Node rejects, keeps them in the order given (Node answers in its store's order), and from then on `tls.connect` and `https.request` send the list as `ca` when a call names none; the browser then also checks each address the name resolves to against the site's permission, as it does for any connection that names its own `ca`. A `secureContext` holds the list that stood when it was made, as in Node: one made before the call is verified by the browser's own store, one made after keeps the list when it is replaced. `createServer` is not affected. A `ca` of more than 64 entries, such as `[...rootCertificates, mine]`, is sent to the browser as one string.",
+          "report": "the system certificate list is empty",
+          "limit": "The computer's trusted certificates cannot be read: the 'system' list is empty.",
+          "fix": "browser",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["rootCertificates"],
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
@@ -1452,10 +1510,12 @@
       "about": "The module of tls's SecureContext",
       "rows": [
         {
-          "level": "different",
+          "level": "partial",
           "members": ["SecureContext", "createSecureContext"],
           "note": "`createSecureContext` and `SecureContext` are the ones `tls` exports: see that row.",
           "report": "no OpenSSL engines",
+          "limit": "OpenSSL engines are refused, and the context has no getCertificate or getIssuer.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -1477,13 +1537,17 @@
           "members": ["TLSSocket", "connect"],
           "note": "`tls.TLSSocket`'s and `tls.connect`'s: see that row.",
           "report": "the browser checks the certificate, not your code",
+          "limit": "Without options that move TLS into the page, getCipher, getSession, getProtocol and getFinished answer nothing.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["Server", "createServer"],
           "note": "`tls.createServer`'s: see that row.",
           "report": "slower than native TLS; a local path is in-app only",
+          "limit": "A server on a local path is reachable only by the app's own parts, and TLS is much slower than Node's.",
+          "fix": "browser",
           "absent": false
         }
       ]
@@ -1494,13 +1558,15 @@
       "about": "HTTP/2 sessions, client and server, as Node's own code over nghttp2",
       "rows": [
         {
-          "level": "different",
+          "level": "partial",
           "members": [
             "connect", "createServer", "createSecureServer", "Http2ServerRequest", "Http2ServerResponse",
             "performServerHandshake"
           ],
-          "note": "Sessions run over the shim's `net` and `tls` sockets, so a server listens and a secure one takes options as those do (see `tls.createServer`, whose `'tlsClientError'` never fires on the browser's TLS), and a plain socket given to a secure server by `emit('connection')` is not wrapped in TLS.",
-          "report": "limits of the net and tls sockets under it",
+          "note": "Sessions run over the shim's `net` and `tls` sockets, so a server listens and a secure one takes options as those do (see `tls.createServer`).",
+          "report": "has the limits of net and tls under it",
+          "limit": "A server listens only as net and tls servers can, and a strict content security policy must allow wasm-unsafe-eval.",
+          "fix": "browser",
           "absent": false
         },
         {
