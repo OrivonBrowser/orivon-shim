@@ -2990,65 +2990,113 @@
         },
         {
           "level": "different",
-          "members": ["hrtime", "uptime"],
+          "members": ["uptime"],
           "note": "Counted from `performance.timeOrigin` plus `performance.now()` in whole microseconds, so a reading is epoch-based and equal across a page and its workers, where Node's starts at an arbitrary point; nanoseconds are a multiple of 1000 and the resolution is the platform's, which a browser may coarsen. `uptime()` counts seconds from the page's time origin.",
-          "report": "readings are epoch-based, at the platform's resolution",
+          "report": "counted from the page's start",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
+          "members": ["hrtime"],
+          "note": "Counted from `performance.timeOrigin` plus `performance.now()` in whole microseconds, so a reading is epoch-based and equal across a page and its workers, where Node's starts at an arbitrary point; nanoseconds are a multiple of 1000 and the resolution is the platform's, which a browser may coarsen. `uptime()` counts seconds from the page's time origin.",
+          "report": "the browser coarsens the clock",
+          "limit": "The clock is no finer than the browser allows, so very short durations are not measured exactly.",
+          "fix": "browser",
+          "absent": false
+        },
+        {
+          "level": "partial",
           "members": ["exit"],
           "note": "Ends a forked child or a thread, with the exit code Node gives. On a page it emits `'exit'` once and then throws: an app tab cannot end its own process.",
           "report": "throws after emitting exit",
+          "limit": "On a page it cannot end the program: it emits exit and then throws.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["memoryUsage"],
           "note": "Reports the page heap only.",
           "report": "reports the page heap only",
+          "limit": "Only the page's JavaScript heap is reported.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["umask"],
-          "note": "Stores the value, and nothing uses it.",
-          "report": "the mask is stored, never used",
+          "note": "Stores the value; it is taken from the mode the shim records for a new file or folder, which nothing enforces.",
+          "report": "changes only the recorded mode of new files",
+          "limit": "It changes only the mode recorded for new files, which nothing enforces.",
+          "fix": "can",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["dlopen"],
           "note": "Loads an addon's WebAssembly build; a native binary fails with `ERR_DLOPEN_FAILED`, as one built for another platform does. Present in a bundle whose code names `dlopen` or imports `module`.",
           "report": "a native addon needs its WebAssembly build",
+          "limit": "A native addon cannot be loaded, only one built for WebAssembly.",
+          "fix": "browser",
           "absent": false
         },
         {
           "level": "full",
-          "members": ["platform", "arch", "title", "version"],
+          "members": ["title", "version"],
           "note": "`'linux'`, `'x64'`, `'node'` and `'v24.11.1'` on every host.",
           "report": "",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
+          "members": ["platform", "arch"],
+          "note": "`'linux'`, `'x64'`, `'node'` and `'v24.11.1'` on every host.",
+          "report": "always linux on x64",
+          "limit": "Every computer is reported as linux on x64.",
+          "fix": "unknown",
+          "absent": false
+        },
+        {
+          "level": "partial",
           "members": ["versions", "config", "features", "moduleLoadList"],
           "note": "Node 24.11.1's own values, recorded from Node: they describe Node's build (`v8`, `uv`, `openssl`, `modules` and `napi` among its 27 `versions`), not the engine that runs the page. `versions` has no `electron` or `chrome`, `features.inspector` is `false` because the page has no inspector, `config` is frozen at every depth as Node freezes it, and `moduleLoadList` is the list a fresh CommonJS program has. Node's four are read-only properties; here they are plain properties an app may replace, as every other global the page gets is.",
           "report": "describes Node's build, not the page's engine",
+          "limit": "They describe the Node build being imitated, not the browser engine that runs the code.",
+          "fix": "browser",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["ppid"],
+          "note": "`ppid` is 1 on a page, and the parent's `pid` in a forked child.",
+          "report": "fixed at 1 on a page",
+          "limit": "The parent process id is fixed at 1 on a page.",
+          "fix": "browser",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["env"],
+          "note": "`env` holds what a Linux login has: `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP`, `TEMP`, `PATH`, `USER`, `LOGNAME`, `SHELL`, `LANG` and `PWD`, and nothing of this device's. `PATH` is `/usr/local/bin:/usr/bin:/bin` and `SHELL` `/bin/sh`, whose programs `fs` finds; `platform` is `linux` on every device, so there is no `ComSpec`, `PATHEXT` or `cmd.exe`.",
+          "report": "the computer's environment is not given",
+          "limit": "None of the computer's environment variables are there, only a fixed Linux set.",
+          "fix": "rule",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["pid", "ppid", "execArgv", "execPath", "env"],
-          "note": "`pid` is a number chosen at random for each tab, between 1000 and 4001000 (a forked child's is the one its parent holds, a thread's its parent's), `ppid` 1 (the parent's in a forked child), `execArgv` empty, `execPath` `'/usr/local/bin/node'`, which names Node though no file is there. `env` holds what a Linux login has: `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP`, `TEMP`, `PATH`, `USER`, `LOGNAME`, `SHELL`, `LANG` and `PWD`, and nothing of this device's. `PATH` is `/usr/local/bin:/usr/bin:/bin` and `SHELL` `/bin/sh`, whose programs `fs` finds; `platform` is `linux` on every device, so there is no `ComSpec`, `PATHEXT` or `cmd.exe`.",
-          "report": "answers a fixed value, not this device",
+          "members": ["pid", "execArgv", "execPath"],
+          "note": "`pid` is a number chosen at random for each tab, between 1000 and 4001000 (a forked child's is the one its parent holds, a thread's its parent's). `execArgv` is empty and `execPath` is `'/usr/local/bin/node'`, which names Node though no file is there.",
+          "report": "a random pid; execPath names no real file",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["argv"],
           "note": "In a bundle built through the plugin, `argv` is `execPath` (`/usr/local/bin/node` where that is empty) and the entry point's source file below `/orivon/app`, with a forked child's arguments after it. Nothing of a command line follows on a page. A script built another way reads an empty `argv`, or in a forked child the path it is served at.",
           "report": "holds the program's own path and no command line",
+          "limit": "A page has no command line, so no arguments reach the program.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -3073,38 +3121,48 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["stdin"],
           "note": "A `Readable` of the page's `stream` module (a small stand-in until that module loads) that is already at its end, as Node's is on `/dev/null`: the first read ends it and no data comes. A forked child has an input of its own.",
           "report": "an input that is already at its end",
+          "limit": "On a page there is no input: it is already at its end.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["execve"],
           "note": "Node's warning and argument checks, then `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, as Node gives on a platform that cannot replace a process: a page has no program image to replace. In a thread it throws `ERR_WORKER_UNSUPPORTED_OPERATION`, as in Node.",
           "report": "throws ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
+          "limit": "It always throws: a page cannot replace its process.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["chdir"],
           "note": "Keeps a working directory for the realm, which `cwd()` answers and a relative fs path follows, and a `..` never leaves the site's folder. A directory outside it fails `EACCES`, as every fs path there does. Where the synchronous fs is there it checks the directory (`ENOENT`, `ENOTDIR`, worded as Node words them); where it is not, the directory is taken as given. `fs.watchFile` and `fs.unwatchFile` follow it like the rest; `fs.glob`, and the check `fs.cp` makes for a folder copied into itself, still read a relative path from the site's folder.",
           "report": "a folder outside the site fails EACCES",
+          "limit": "A folder outside the site is refused, and fs.glob and one check of fs.cp ignore the new folder.",
+          "fix": "can",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["kill", "_kill"],
           "note": "Node's checks and errors (`ERR_INVALID_ARG_TYPE`, `ERR_UNKNOWN_SIGNAL`, `ESRCH`, `EINVAL`), signal 0 only asking whether the pid exists. The realm's own `pid` (and the group, 0) runs the signal's listeners later, as Node does; with none, a signal that ends a Node process ends the program: on a page that throws, in a forked child or a thread it ends the child with that signal and no `'exit'` event. A pid `child_process` handed out ends that child, whatever the signal (a Worker cannot handle one), and only in the realm that started it. Pid 1 is another user's, `EPERM`; no other pid exists, so `ESRCH`.",
           "report": "signals reach only this page's own children",
+          "limit": "Only the program itself and children it started can be signalled, and a child cannot handle the signal.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["abort", "reallyExit"],
           "note": "A forked child ends: with the signal `SIGABRT` and no exit code (`abort`), or with the code and no `'exit'` event (`reallyExit`, which `exit` calls last). A thread refuses `abort()` with `ERR_WORKER_UNSUPPORTED_OPERATION`, as a Node worker does, and `reallyExit` ends it with the code and no `'exit'` event. On a page both throw, as `exit` does. There is no core dump.",
           "report": "throws on a page, ends a forked child",
+          "limit": "On a page they cannot end the program and throw.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -3115,45 +3173,71 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": [
             "cpuUsage", "threadCpuUsage", "resourceUsage", "availableMemory", "constrainedMemory"
           ],
           "note": "A page cannot read its CPU time: `cpuUsage` and `threadCpuUsage` answer the microseconds since the realm started as `user`, with `system` 0, so they never decrease and say nothing of what ran. `resourceUsage` adds Node's other fourteen keys: `maxRSS` from the engine's heap reading where it has one, the rest 0. `availableMemory` is the heap the engine may still grow into, else the browser's rounded device memory, else a large finite number; `constrainedMemory` is what Node answers with no limit, 2 ** 64. The argument checks and their messages are Node's.",
           "report": "the page cannot read its CPU time or free memory",
+          "limit": "CPU time cannot be read: the figures are elapsed time and zeros, and memory limits are estimates.",
+          "fix": "browser",
           "absent": false
         },
         {
           "level": "different",
-          "members": [
-            "getuid", "geteuid", "getgid", "getegid", "getgroups", "setuid", "seteuid", "setgid", "setegid",
-            "setgroups", "initgroups"
-          ],
+          "members": ["setuid", "seteuid", "setgid", "setegid", "setgroups", "initgroups"],
           "note": "The page is a user who is not root: `getuid`, `geteuid`, `getgid` and `getegid` answer 1000 and `getgroups` `[1000]`, the ids `os.userInfo()` gives. The setters answer as Node does for such a user: the own id or name changes nothing, any other id throws `EPERM, Operation not permitted`, `setgroups` and `initgroups` always end in `EPERM`, and an argument that is not an id throws Node's `ERR_INVALID_ARG_TYPE` or `ERR_OUT_OF_RANGE`. The shim knows two names, `root` and `user`, so any other name throws `ERR_UNKNOWN_CREDENTIAL`, and a number is taken to be an existing id except 4294967295, where Node asks the system.",
           "report": "answers as a user who is not root",
           "absent": false
         },
         {
-          "level": "different",
-          "members": ["setSourceMapsEnabled", "sourceMapsEnabled"],
+          "level": "partial",
+          "members": ["getuid", "geteuid", "getgid", "getegid", "getgroups"],
+          "note": "The page is a user who is not root: `getuid`, `geteuid`, `getgid` and `getegid` answer 1000 and `getgroups` `[1000]`, the ids `os.userInfo()` gives. The setters answer as Node does for such a user: the own id or name changes nothing, any other id throws `EPERM, Operation not permitted`, `setgroups` and `initgroups` always end in `EPERM`, and an argument that is not an id throws Node's `ERR_INVALID_ARG_TYPE` or `ERR_OUT_OF_RANGE`. The shim knows two names, `root` and `user`, so any other name throws `ERR_UNKNOWN_CREDENTIAL`, and a number is taken to be an existing id except 4294967295, where Node asks the system.",
+          "report": "a fixed user id",
+          "limit": "The user and group ids are a fixed 1000, not the person's.",
+          "fix": "browser",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["sourceMapsEnabled"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["setSourceMapsEnabled"],
           "note": "A validated flag, kept where the `module` source-map functions keep it. Nothing maps a stack, so `error.stack` is never rewritten.",
-          "report": "a flag is kept, nothing maps a stack",
+          "report": "stacks are never mapped",
+          "limit": "Turning source maps on does not change error stacks.",
+          "fix": "can",
           "absent": false
         },
         {
           "level": "different",
-          "members": [
-            "openStdin", "setUncaughtExceptionCaptureCallback", "hasUncaughtExceptionCaptureCallback"
-          ],
+          "members": ["setUncaughtExceptionCaptureCallback", "hasUncaughtExceptionCaptureCallback"],
           "note": "`openStdin` resumes `process.stdin`, which ends at once on a page. An uncaught error (a tick, a timer, a DOM listener) reaches the capture callback, else the `'uncaughtException'` listeners, after `'uncaughtExceptionMonitor'`; a rejection nobody handled reaches `'unhandledRejection'`, else the same as an error, and `'rejectionHandled'` follows. A page's `error` event that carries no thrown value (a `ResizeObserver` loop notice, an error of a `Worker` the page itself started) reaches none of them. A page listens to its own `error` and `unhandledrejection` only while the program listens, and what nothing takes is the page's to print: the page goes on, where Node exits. A forked child or a thread routes uncaught errors and unhandled rejections to them too. An error the callback throws is reported to the page, where Node exits with code 7.",
           "report": "an unhandled error is reported to the page, not fatal",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
+          "members": ["openStdin"],
+          "note": "`openStdin` resumes `process.stdin`, which ends at once on a page. An uncaught error (a tick, a timer, a DOM listener) reaches the capture callback, else the `'uncaughtException'` listeners, after `'uncaughtExceptionMonitor'`; a rejection nobody handled reaches `'unhandledRejection'`, else the same as an error, and `'rejectionHandled'` follows. A page's `error` event that carries no thrown value (a `ResizeObserver` loop notice, an error of a `Worker` the page itself started) reaches none of them. A page listens to its own `error` and `unhandledrejection` only while the program listens, and what nothing takes is the page's to print: the page goes on, where Node exits. A forked child or a thread routes uncaught errors and unhandled rejections to them too. An error the callback throws is reported to the page, where Node exits with code 7.",
+          "report": "there is no input on a page",
+          "limit": "On a page there is no input: it is already at its end.",
+          "fix": "browser",
+          "absent": false
+        },
+        {
+          "level": "partial",
           "members": ["binding"],
           "note": "In a bundle whose code calls `process.binding`, it answers the bindings that are data or plain calls: `config`, `constants`, `util`, `os`, `uv`, `natives` (Node's ids, each value a line naming it and not Node's source), `buffer`, `icu`, `tty_wrap`, `zlib`, `cares_wrap`, `spawn_sync` and the synchronous path calls of `fs`, several with fewer members than Node's own object. The bindings that are libuv handles (`tcp_wrap`, `pipe_wrap`, `udp_wrap`, `tls_wrap`, `stream_wrap`, `js_stream`, `process_wrap`, `fs_event_wrap`), `contextify` and `inspector` throw Node's own `No such module`.",
           "report": "no handle bindings, and some members are left out",
+          "limit": "The bindings for native handles are missing and several others have fewer members.",
+          "fix": "unknown",
           "absent": false
         },
         {
@@ -3164,17 +3248,21 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["loadEnvFile"],
           "note": "Reads the file from the site's folder with the synchronous `fs`, as `readFileSync` does, and parses it with `util.parseEnv`; the plugin adds both modules to a bundle whose own code names it. A bundle built without the plugin imports `fs` and `util`, or gets the ENOENT of an unreadable path or a refusal that names the parser (`ERR_ORIVON_PROCESS_NO_PARSER`). A page with no synchronous channel gets the ENOENT.",
           "report": "reads from the site's own folder",
+          "limit": "It needs the plugin build, and a file it cannot read synchronously answers ENOENT.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["getActiveResourcesInfo"],
           "note": "Lists `'Timeout'` and `'Immediate'` for each of the shim's own that is still ref'd, and the kind a module registered for what it started (a child process is `'ProcessWrap'`, a `worker_threads` Worker `'MessagePort'` while it is ref'd and has a `'message'` listener, as Node lists its port), requests first and then handles, as Node orders them. It knows only what the shim started: an unref'd timer of a forked child, which has its own timer functions, is still listed.",
           "report": "lists only what the shim started",
+          "limit": "Only what the Node emulation itself started is listed.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -3186,18 +3274,45 @@
         },
         {
           "level": "different",
-          "members": ["_fatalException", "_rawDebug"],
+          "members": ["_rawDebug"],
           "note": "`_fatalException(error, fromPromise)` runs the monitor event, then the capture callback or the `'uncaughtException'` listeners, and answers whether one took the error; when none did it does not end the page, where Node exits. `_rawDebug` writes its arguments to `console.error` at once, never through `process.stderr`, formatted by the page's `util.format` when the `util` module is loaded and joined with spaces when it is not.",
           "report": "does not end the page; writes to the console",
           "absent": false
         },
         {
-          "level": "different",
-          "members": [
-            "_debugEnd", "_debugProcess", "_getActiveHandles", "_getActiveRequests", "_tickCallback"
-          ],
+          "level": "partial",
+          "members": ["_fatalException"],
+          "note": "`_fatalException(error, fromPromise)` runs the monitor event, then the capture callback or the `'uncaughtException'` listeners, and answers whether one took the error; when none did it does not end the page, where Node exits. `_rawDebug` writes its arguments to `console.error` at once, never through `process.stderr`, formatted by the page's `util.format` when the `util` module is loaded and joined with spaces when it is not.",
+          "report": "does not end the page",
+          "limit": "An error nobody takes does not end the page.",
+          "fix": "browser",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["_tickCallback"],
           "note": "`_debugProcess` checks that it was given a pid and signals nothing, and `_debugEnd` does nothing: there is no inspector. `_getActiveHandles` and `_getActiveRequests` return the owners of what a module registered, as `getActiveResourcesInfo` does, and no timer. `_tickCallback` runs the queued ticks, where Node's also runs the microtasks, which a script cannot do.",
-          "report": "no inspector, and only what the shim started",
+          "report": "does not run microtasks",
+          "limit": "It does not run waiting microtasks.",
+          "fix": "browser",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["_getActiveHandles", "_getActiveRequests"],
+          "note": "`_debugProcess` checks that it was given a pid and signals nothing, and `_debugEnd` does nothing: there is no inspector. `_getActiveHandles` and `_getActiveRequests` return the owners of what a module registered, as `getActiveResourcesInfo` does, and no timer. `_tickCallback` runs the queued ticks, where Node's also runs the microtasks, which a script cannot do.",
+          "report": "lists only what the shim started, no timers",
+          "limit": "Timers and the page's own work are not listed.",
+          "fix": "browser",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["_debugEnd", "_debugProcess"],
+          "note": "`_debugProcess` checks that it was given a pid and signals nothing, and `_debugEnd` does nothing: there is no inspector. `_getActiveHandles` and `_getActiveRequests` return the owners of what a module registered, as `getActiveResourcesInfo` does, and no timer. `_tickCallback` runs the queued ticks, where Node's also runs the microtasks, which a script cannot do.",
+          "report": "does nothing: there is no inspector",
+          "limit": "They do nothing: a page has no inspector.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -3229,10 +3344,12 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["channel"],
           "note": "In a forked child an object with `ref()` and `unref()`, which hold or release the child's channel as Node's do; it has none of Node's other members. On a page it reads `undefined`.",
           "report": "only ref and unref, in a forked child",
+          "limit": "The channel object has only ref and unref.",
+          "fix": "unknown",
           "absent": false
         },
         {
@@ -3257,17 +3374,21 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["finalization"],
           "note": "`register`, `registerBeforeExit` and `unregister` over `FinalizationRegistry` and the process's `'exit'` and `'beforeExit'` events. A tab that closes is a terminal that closes: the `'SIGHUP'` listeners run, synchronously, and `'exit'` with these callbacks only if one calls `process.exit`. A tab kept for the back button, or a browser that ends without telling the page, runs nothing.",
           "report": "a closing tab sends SIGHUP, not exit",
+          "limit": "A closing tab runs the exit callbacks only if the program calls process.exit on SIGHUP.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["report"],
           "note": "Node's settings, validated as Node validates them, and `getReport()` answers a document with Node's keys whose values are the page's: ids and versions from `process`, the heap from `performance.memory` where Chromium has it, and no native stack, libuv handles or limits. `writeReport()` writes the JSON into the site's folder where the page has `fs`, and throws the `ENOENT` a missing folder throws where it has not. `reportOnFatalError` and `reportOnUncaughtException` are kept and write nothing.",
           "report": "a report of the page, written to the site's folder",
+          "limit": "There is no native stack or handle list, and the reportOnFatalError and reportOnUncaughtException settings write nothing.",
+          "fix": "can",
           "absent": false
         }
       ]
@@ -3961,13 +4082,17 @@
           "members": ["open"],
           "note": "Node opens a DevTools port on the host and port asked for. A page that did would hand itself, with everything the person granted it, to whoever connects, so `open` checks its arguments as Node does and then refuses by name.",
           "report": "refused: a debugging port would hand over the page",
+          "limit": "No debugging port can be opened: it would hand the page to whoever connects.",
+          "fix": "rule",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["console", "Network", "NetworkResources"],
           "note": "`console` accepts the calls of the inspector's console and `Network` the functions that broadcast, and deliver them as `Runtime.consoleAPICalled` and `Network.*` notifications to the sessions that enabled `Runtime` or `Network`; a message sent before `Runtime.enable` is not replayed, and nothing is shown in DevTools. `NetworkResources.put` warns as Node does without its flag and does nothing.",
           "report": "no DevTools: only sessions in the page hear it",
+          "limit": "Nothing is shown in DevTools, and NetworkResources.put does nothing.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -3975,6 +4100,8 @@
           "members": ["Session"],
           "note": "`connect`, `disconnect` and `post` work in the page, which answers `Runtime.evaluate` (as indirect eval: `returnByValue`, `awaitPromise`, a thrown value as `exceptionDetails`; an object comes back described, with an `objectId` nothing can read back, and a `let` or `const` does not outlive its expression), `Runtime.enable`, `Runtime.disable`, `Runtime.getHeapUsage`, `Network.enable` and `Network.disable`. Any other method fails with `ERR_INSPECTOR_COMMAND` (`Inspector error -32601: 'X' wasn't found`), which V8 would answer. The callback runs during `post`, as Node's. `connectToMainThread` throws `ERR_INSPECTOR_NOT_WORKER` on the page and refuses by name in a worker.",
           "report": "answers a few DevTools methods; the rest are not found",
+          "limit": "Only a few DevTools methods are answered; the rest fail as not found.",
+          "fix": "browser",
           "absent": false
         }
       ]
@@ -3996,13 +4123,17 @@
           "members": ["open"],
           "note": "Node opens a DevTools port on the host and port asked for. A page that did would hand itself, with everything the person granted it, to whoever connects, so `open` checks its arguments as Node does and then refuses by name.",
           "report": "refused: a debugging port would hand over the page",
+          "limit": "No debugging port can be opened: it would hand the page to whoever connects.",
+          "fix": "rule",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["console", "Network", "NetworkResources"],
           "note": "`console` accepts the calls of the inspector's console and `Network` the functions that broadcast, and deliver them as `Runtime.consoleAPICalled` and `Network.*` notifications to the sessions that enabled `Runtime` or `Network`; a message sent before `Runtime.enable` is not replayed, and nothing is shown in DevTools. `NetworkResources.put` warns as Node does without its flag and does nothing.",
           "report": "no DevTools: only sessions in the page hear it",
+          "limit": "Nothing is shown in DevTools, and NetworkResources.put does nothing.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -4010,6 +4141,8 @@
           "members": ["Session"],
           "note": "As `inspector`'s, with `post` returning a promise.",
           "report": "answers a few DevTools methods; the rest are not found",
+          "limit": "Only a few DevTools methods are answered; the rest fail as not found.",
+          "fix": "browser",
           "absent": false
         }
       ]
