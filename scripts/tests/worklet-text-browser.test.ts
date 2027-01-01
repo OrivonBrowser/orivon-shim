@@ -67,7 +67,7 @@ describe.skipIf(playwright === undefined)('an audio worklet made from text, in C
     mkdirSync(join(dir, 'site', 'orivon-worklet'), { recursive: true })
     await buildClassicScripts('worklet', dir)
     for (const name of ['page.js', 'run.js']) copyFileSync(join(dir, 'worklet', name), join(dir, 'site', 'orivon-worklet', name))
-    writeFileSync(join(dir, 'site', 'page.js'), `${readFileSync(join(FILES, 'page.js'), 'utf8')}\ndocument.documentElement.setAttribute('data-page-blob', address('document.documentElement.setAttribute("data-ran-replay", 1)'))\n`)
+    writeFileSync(join(dir, 'site', 'page.js'), `${readFileSync(join(FILES, 'page.js'), 'utf8')}\ndocument.documentElement.append(Object.assign(document.createElement('a'), { id: 'made', href: address('document.documentElement.setAttribute("data-ran-replay", 1)') }))\n`)
     writeFileSync(join(dir, 'site', 'level.js'), 'export const level = 0.5\n')
     writeFileSync(join(dir, 'site', 'file-worklet.js'), 'registerProcessor("file", class extends AudioWorkletProcessor { process (_in, [[out]]) { out.fill(0.5); return true } })\n')
     const extension = join(dir, 'extension')

@@ -12,10 +12,11 @@ const add = (fill) => new Promise((resolve) => {
 })
 const REACHES = ['window', 'document', 'fetch', 'orivon', 'navigator', 'localStorage', 'indexedDB', 'XMLHttpRequest', 'WebSocket', 'Worker', 'BroadcastChannel']
 addEventListener('load', async () => {
-  while (!document.documentElement.hasAttribute('data-page-blob')) await new Promise((resolve) => { setTimeout(resolve, 50) })
+  const made = () => document.querySelector('a#made')
+  while (made() === null) await new Promise((resolve) => { setTimeout(resolve, 50) })
   say('a-script-from-a-blob', await add((script) => { script.src = address('document.documentElement.setAttribute("data-ran-blob", 1)') }))
   say('an-inline-script', await add((script) => { script.textContent = 'document.documentElement.setAttribute("data-ran-inline", 1)' }))
-  say('the-blob-the-page-made', await add((script) => { script.src = document.documentElement.getAttribute('data-page-blob') }))
+  say('the-blob-the-page-made', await add((script) => { script.src = made().href }))
   say('the-file-the-worklet-runs', await add((script) => { script.src = 'orivon-worklet/run.js' }))
   say('the-page-script-again', await add((script) => { script.src = 'orivon-worklet/page.js' }))
   say('the-page-sees-its-wrapper', String(URL.createObjectURL).includes('[native code]') ? 'no' : 'yes')
