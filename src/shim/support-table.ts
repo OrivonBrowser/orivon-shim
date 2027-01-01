@@ -11,7 +11,7 @@
 export type SupportLevel = 'full' | 'partial' | 'different' | 'security' | 'unsupported'
 
 /** Whether a limit can be built here, the browser gives a page no way, Orivon refuses to protect the person, or it is not settled. */
-export type SupportFix = 'can' | 'browser' | 'rule' | 'unknown'
+export type SupportFix = 'can' | 'core' | 'browser' | 'rule' | 'unknown'
 
 /** A value the file can hold. */
 export type SupportValue = null | boolean | number | string | readonly SupportValue[] | { readonly [key: string]: SupportValue }
