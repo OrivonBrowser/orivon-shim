@@ -315,6 +315,23 @@ describe('the Electron files', () => {
     expect(code).toContain('data-orivon-rel')
   })
 
+  it('writes the two scripts of a worklet made from text as classic scripts, the rewriter of modules in the worklet\'s alone', () => {
+    const [page, run] = ['page.js', 'run.js'].map((name) => readFileSync(join(out, 'worklet', name), 'utf8')) as [string, string]
+    for (const code of [page, run]) {
+      expect(() => new Script(code)).not.toThrow()
+      expect(code).toContain('orivon-shim, MIT License.')
+    }
+    // A page loads the one before its own code; the other is fetched when a worklet is first made from text.
+    expect(page.length).toBeLessThan(8192)
+    expect(page).not.toContain('acorn')
+    // Loaded in a page, which has no audio worklet scope, the second does nothing.
+    const realm: Record<string, unknown> = {}
+    runInNewContext(run, realm)
+    expect(Object.keys(realm)).toEqual([])
+    const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { exports: Record<string, unknown> }
+    expect([manifest.exports['./worklet/page'], manifest.exports['./worklet/run']]).toEqual(['./dist/worklet/page.js', './dist/worklet/run.js'])
+  })
+
   it('writes the identity script as a classic script with no import, which a tag runs with the versions of its attributes', async () => {
     const code = readFileSync(join(out, 'electron', 'identity.js'), 'utf8')
     // A script compiles only where the file has no import and no export.

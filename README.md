@@ -109,6 +109,14 @@ bytes and files, and one port carries every connection to its path.
 posts `add`, `remove` and `report` (triples of type, code and value, at most 256 events); it receives `open` and `close` as
 programs hold the device, and `rumble`, `play` and `gain` for force feedback.
 
+### An audio worklet made from text
+
+`audioWorklet.addModule(URL.createObjectURL(new Blob([code])))` is refused on a Web3site, whose policy runs no script of a
+`blob:` address. Put `orivon-shim/worklet/page` and `orivon-shim/worklet/run` in the site as `page.js` and `run.js` of one
+folder, and load `page.js` as a classic script ahead of the page's own: such a call then works as it does with no policy. A
+page with a policy of its own needs `'unsafe-eval'` in its `script-src`.
+[`src/shim/worklet/README.md`](src/shim/worklet/README.md) says how, what stays refused and what an extension could do with it.
+
 ### Electron apps
 
 `electron` is a row of the same table: `import { app, dialog, ipcRenderer } from 'electron'`

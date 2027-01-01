@@ -141,6 +141,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm run check:root-certificates
 
+      # A real Chromium and a real extension on the page, which no other test here has. Without PLAYWRIGHT the specs are left out.
+      - name: An audio worklet made from text, in Chromium
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/playwright" --no-audit --no-fund playwright@1.62.1
+          "$RUNNER_TEMP/playwright/node_modules/.bin/playwright" install --with-deps chromium
+          PLAYWRIGHT="$RUNNER_TEMP/playwright/node_modules/playwright" npx vitest run scripts/tests/worklet-text-browser.test.ts
+
   # The package as a consumer gets it: packed, installed beside esbuild, and used to bundle examples/node-server.
   pack-smoke:
     name: pack-smoke (${{ matrix.os }})
