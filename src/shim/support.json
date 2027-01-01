@@ -2149,17 +2149,28 @@
           "absent": false
         },
         {
-          "level": "different",
-          "members": ["getMaxListeners", "setMaxListeners"],
-          "note": "An emitter's, an `EventTarget`'s and an `AbortSignal`'s number is kept and read back as Node's is. An `EventTarget` with more listeners than that raises no leak warning, as nothing here can count them.",
-          "report": "no leak warning for an EventTarget",
+          "level": "full",
+          "members": ["getMaxListeners"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
+          "members": ["setMaxListeners"],
+          "note": "An emitter's, an `EventTarget`'s and an `AbortSignal`'s number is kept and read back as Node's is. An `EventTarget` with more listeners than that raises no leak warning, as nothing here can count them.",
+          "report": "no leak warning for an EventTarget",
+          "limit": "An EventTarget over its listener limit raises no leak warning.",
+          "fix": "browser",
+          "absent": false
+        },
+        {
+          "level": "partial",
           "members": ["getEventListeners"],
           "note": "A platform `EventTarget` keeps its listeners where a page cannot read them, so a bundle whose code names `getEventListeners` records them from the moment that file loads: one added before then, by a module evaluated earlier or by the engine itself, is not listed. What is listed, and when a listener leaves the list, is Node's.",
           "report": "listeners added before it is recording are not listed",
+          "limit": "Listeners added to an EventTarget before the recording starts are not listed.",
+          "fix": "browser",
           "absent": false
         }
       ]
@@ -2170,10 +2181,12 @@
       "about": "Error handling across asynchronous code (pending deprecation in Node)",
       "rows": [
         {
-          "level": "different",
+          "level": "partial",
           "members": ["Domain", "create", "createDomain", "active", "_stack"],
           "note": "Names are Node's lib/domain.js, and run, bind, intercept, add, remove, enter, exit and the 'error' event of a domain, the properties it puts on an error (domain, domainThrown, domainEmitter, domainBound) and an emitter made inside a domain keeping it as emitter.domain are measured equal. A domain follows what the page's async_hooks tells: an AsyncResource, a tick, an immediate, a timer, a microtask, a then and, in code the plugin reads, an await; an error thrown from a tick, an immediate, an event handler or a timer callback, and a rejection nobody handled that was made inside it, reach its 'error' event, and process.domain is the domain after an await. A promise made in another realm (vm) carries none, and an I/O callback carries one only where the shim's handle keeps its context. An async function that never awaits and throws is not attributed to a domain. An error thrown inside AsyncResource#runInAsyncScope or a queueMicrotask callback is the program's, as in Node. Nothing is installed when the module loads: process.domain stays null and EventEmitter.usingDomains false until the first Domain is made, so an app that never makes one pays nothing; an app that took process.setUncaughtExceptionCaptureCallback first hears the error from new Domain(), where Node throws it from require. The DEP0097 warning of MakeCallback has no counterpart.",
           "report": "a few errors inside a domain are the program's",
+          "limit": "Errors from an async function without await, from a vm context and from some I/O callbacks do not reach the domain.",
+          "fix": "unknown",
           "absent": false
         }
       ]
@@ -2191,31 +2204,46 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["isDeepStrictEqual"],
           "note": "Node's own comparison, but for three things. Two `CryptoKey`s whose material cannot be read (keys of the page's own `crypto.subtle`, and any while the shim's `crypto` is not loaded) are equal only when they are one object, where Node calls two of the same key equal; `KeyObject`s and the keys of the shim's `subtle` are compared as Node compares them. A platform object whose state the engine keeps, such as an `Event` or an `AbortSignal`, is compared by its own properties, which hold none of that state, so two different Events and an aborted and a live signal are equal, where Node's classes keep the state in own symbol properties and call them unequal. A typed array of more than 65,536 elements is compared by its bytes and symbols and not asked for named own properties (the engine lists every index of a typed array with them), so two such arrays that differ only in a named property are equal.",
           "report": "two different Events compare equal",
+          "limit": "Two different Events, an aborted and a live signal, or large typed arrays with different named properties compare equal.",
+          "fix": "browser",
           "absent": false
         },
         {
           "level": "full",
-          "members": ["callbackify", "deprecate"],
+          "members": ["callbackify"],
           "note": "`deprecate` warns through `process.emitWarning`, so what is printed is that function's. Its fourth argument, `useEmitSync`, has no effect.",
           "report": "",
           "absent": false
         },
         {
-          "level": "different",
-          "members": ["format", "formatWithOptions"],
-          "note": "Node's own. An argument that prints through `inspect` prints as `inspect` prints it, so it differs where `inspect` does.",
-          "report": "an argument printed by inspect differs where inspect does",
+          "level": "partial",
+          "members": ["deprecate"],
+          "note": "`deprecate` warns through `process.emitWarning`, so what is printed is that function's. Its fourth argument, `useEmitSync`, has no effect.",
+          "report": "useEmitSync is ignored",
+          "limit": "The fourth argument, useEmitSync, is ignored.",
+          "fix": "can",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
+          "members": ["format", "formatWithOptions"],
+          "note": "Node's own. An argument that prints through `inspect` prints as `inspect` prints it, so it differs where `inspect` does.",
+          "report": "an argument printed by inspect differs where inspect does",
+          "limit": "A Promise always shows as pending, a Proxy does not show its target's contents, and Map or Set iterators show no items.",
+          "fix": "browser",
+          "absent": false
+        },
+        {
+          "level": "partial",
           "members": ["inspect"],
           "note": "Node's own engine, including `inspect.custom`, `inspect.defaultOptions`, `inspect.colors` and `inspect.styles`. A script cannot read what the engine reads. A Promise always prints `<pending>`. A live Proxy is read through its traps, so a Proxy of a Map, a Set or a Date prints as `Map {}`, `Set {}` or `Date {}`, of a class as `[Function: A]` and of an Error as `[Error: x]` without its stack, and one whose `get` trap throws makes `inspect` throw; `showProxy` prints its target. A Map or Set iterator and a WeakMap or WeakSet print `<items unknown>`, and an object with no prototype that a class made is named `Object`. A typed array of more than 65,536 elements prints none of its named string properties. An object made on the Map or Set iterator prototype prints as an iterator, and a frozen null-prototype object tagged `Module` prints as a namespace. A platform class that Node prints through an inspector of its own prints as `Name {}` (`Blob`, `File`, `Headers`, `FormData`, `AbortController`, `AbortSignal`, `TextEncoder`, `TextDecoder`, `MessageChannel`, `ReadableStream`, `Response`, `Request`, `CryptoKey`) and an `Event` as `Event { isTrusted: [Getter] }`. A `DOMException` has no `stack` in Chromium, so it prints in brackets with no frames. The page's `URL` and `URLSearchParams` print as Node prints them, but `showHidden` adds no `[Symbol(context)]` to a `URL`.",
           "report": "a Promise, Proxy, iterator or platform class differs",
+          "limit": "A Promise always shows as pending, a Proxy does not show its target's contents, and Map or Set iterators show no items.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -2240,17 +2268,21 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["getCallSites"],
           "note": "`getCallSites` reads the stack text the page's engine writes, so a position is the line and column of the script the page loaded (a bundle), `scriptId` is a number this build gives each script, and no more frames come back than the page's `Error.stackTraceLimit` allows, which this build never changes. A function V8 named from an assignment to a capitalised object (`Foo.run = function () {}`) reads as `run`. `options.sourceMap` is checked and has no effect: the page has no source map to read.",
           "report": "positions are the bundle's, no script ids",
+          "limit": "Positions are those of the built bundle, and the sourceMap option has no effect.",
+          "fix": "can",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["setTraceSigInt"],
           "note": "`setTraceSigInt` checks where it is called (a thread refuses, as in Node) and keeps nothing: no SIGINT reaches a page.",
           "report": "does nothing: no SIGINT reaches a page",
+          "limit": "It does nothing: no SIGINT reaches a page.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -2271,10 +2303,12 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["transferableAbortController", "transferableAbortSignal"],
           "note": "The signal is marked and validated as Node does, and this package's `MessagePort`, a `Worker`'s `transferList` with `workerData` and `postMessageToThread` carry it: it arrives as a signal that aborts with the source and its reason. The page's own `postMessage` and `structuredClone` refuse it with `DataCloneError`, where Node's `structuredClone` with it in the transfer list copies it.",
           "report": "the page's own postMessage and structuredClone refuse it",
+          "limit": "The page's own postMessage and structuredClone refuse a marked signal.",
+          "fix": "browser",
           "absent": false
         }
       ]
@@ -2299,17 +2333,21 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["isPromise"],
           "note": "Asking changes nothing about the promise, as in Node: a rejection nothing handles is still reported. A promise whose prototype was set to `null`, or whose `constructor` is not a function, answers `false` (Node: `true`), and a Proxy is asked for its prototype, which runs its `getPrototypeOf` trap (Node's check runs no trap).",
           "report": "false for a promise with no prototype; runs a Proxy's trap",
+          "limit": "It answers false for a promise whose prototype or constructor was tampered with.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["isGeneratorObject", "isMapIterator", "isSetIterator"],
           "note": "Answer `true` for anything that carries the string tag of their kind, a plain object and a Proxy of one included (Node: `false`). No call tells these three from a look-alike without advancing the value.",
           "report": "true for anything with the tag of the kind",
+          "limit": "It answers true for any object that only looks like one.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -2321,9 +2359,27 @@
         },
         {
           "level": "different",
-          "members": ["isExternal", "isModuleNamespaceObject", "isProxy"],
+          "members": ["isExternal"],
           "note": "`isExternal` and `isProxy` always answer `false`, and `isModuleNamespaceObject` reads the string tag.",
           "report": "a Proxy cannot be told from its target",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["isModuleNamespaceObject"],
+          "note": "`isExternal` and `isProxy` always answer `false`, and `isModuleNamespaceObject` reads the string tag.",
+          "report": "true for any object with the tag",
+          "limit": "It answers true for any object tagged as a module.",
+          "fix": "browser",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["isProxy"],
+          "note": "`isExternal` and `isProxy` always answer `false`, and `isModuleNamespaceObject` reads the string tag.",
+          "report": "always answers false",
+          "limit": "It always answers false: a Proxy cannot be detected.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -2334,10 +2390,12 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["isCryptoKey"],
           "note": "Asks the platform's `CryptoKey`, so a Proxy of a key is not one, where Node's check passes a Proxy through and answers `true`. `false` for every value in an engine that has no `CryptoKey`.",
           "report": "false for a Proxy of a key",
+          "limit": "It answers false for a Proxy of a key.",
+          "fix": "browser",
           "absent": false
         }
       ]
@@ -2355,31 +2413,46 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["isDeepStrictEqual"],
           "note": "Node's own comparison, but for three things. Two `CryptoKey`s whose material cannot be read (keys of the page's own `crypto.subtle`, and any while the shim's `crypto` is not loaded) are equal only when they are one object, where Node calls two of the same key equal; `KeyObject`s and the keys of the shim's `subtle` are compared as Node compares them. A platform object whose state the engine keeps, such as an `Event` or an `AbortSignal`, is compared by its own properties, which hold none of that state, so two different Events and an aborted and a live signal are equal, where Node's classes keep the state in own symbol properties and call them unequal. A typed array of more than 65,536 elements is compared by its bytes and symbols and not asked for named own properties (the engine lists every index of a typed array with them), so two such arrays that differ only in a named property are equal.",
           "report": "two different Events compare equal",
+          "limit": "Two different Events, an aborted and a live signal, or large typed arrays with different named properties compare equal.",
+          "fix": "browser",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["callbackify", "deprecate"],
+          "members": ["callbackify"],
           "note": "`deprecate` warns through `process.emitWarning`, so what is printed is that function's. Its fourth argument, `useEmitSync`, has no effect. Node prints DEP0025 as the module loads and `process.on('warning')` hears it; this module prints nothing, because it is evaluated as an app loads and cannot tell who required it.",
           "report": "no deprecation warning is printed",
           "absent": false
         },
         {
-          "level": "different",
-          "members": ["format", "formatWithOptions"],
-          "note": "Node's own. An argument that prints through `inspect` prints as `inspect` prints it, so it differs where `inspect` does.",
-          "report": "an argument printed by inspect differs where inspect does",
+          "level": "partial",
+          "members": ["deprecate"],
+          "note": "`deprecate` warns through `process.emitWarning`, so what is printed is that function's. Its fourth argument, `useEmitSync`, has no effect. Node prints DEP0025 as the module loads and `process.on('warning')` hears it; this module prints nothing, because it is evaluated as an app loads and cannot tell who required it.",
+          "report": "useEmitSync is ignored",
+          "limit": "The fourth argument, useEmitSync, is ignored.",
+          "fix": "can",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
+          "members": ["format", "formatWithOptions"],
+          "note": "Node's own. An argument that prints through `inspect` prints as `inspect` prints it, so it differs where `inspect` does.",
+          "report": "an argument printed by inspect differs where inspect does",
+          "limit": "A Promise always shows as pending, a Proxy does not show its target's contents, and Map or Set iterators show no items.",
+          "fix": "browser",
+          "absent": false
+        },
+        {
+          "level": "partial",
           "members": ["inspect"],
           "note": "Node's own engine, including `inspect.custom`, `inspect.defaultOptions`, `inspect.colors` and `inspect.styles`. A script cannot read what the engine reads. A Promise always prints `<pending>`. A live Proxy is read through its traps, so a Proxy of a Map, a Set or a Date prints as `Map {}`, `Set {}` or `Date {}`, of a class as `[Function: A]` and of an Error as `[Error: x]` without its stack, and one whose `get` trap throws makes `inspect` throw; `showProxy` prints its target. A Map or Set iterator and a WeakMap or WeakSet print `<items unknown>`, and an object with no prototype that a class made is named `Object`. A typed array of more than 65,536 elements prints none of its named string properties. An object made on the Map or Set iterator prototype prints as an iterator, and a frozen null-prototype object tagged `Module` prints as a namespace. A platform class that Node prints through an inspector of its own prints as `Name {}` (`Blob`, `File`, `Headers`, `FormData`, `AbortController`, `AbortSignal`, `TextEncoder`, `TextDecoder`, `MessageChannel`, `ReadableStream`, `Response`, `Request`, `CryptoKey`) and an `Event` as `Event { isTrusted: [Getter] }`. A `DOMException` has no `stack` in Chromium, so it prints in brackets with no frames. The page's `URL` and `URLSearchParams` print as Node prints them, but `showHidden` adds no `[Symbol(context)]` to a `URL`.",
           "report": "a Promise, Proxy, iterator or platform class differs",
+          "limit": "A Promise always shows as pending, a Proxy does not show its target's contents, and Map or Set iterators show no items.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -2404,17 +2477,21 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["getCallSites"],
           "note": "`getCallSites` reads the stack text the page's engine writes, so a position is the line and column of the script the page loaded (a bundle), `scriptId` is a number this build gives each script, and no more frames come back than the page's `Error.stackTraceLimit` allows, which this build never changes. A function V8 named from an assignment to a capitalised object (`Foo.run = function () {}`) reads as `run`. `options.sourceMap` is checked and has no effect: the page has no source map to read.",
           "report": "positions are the bundle's, no script ids",
+          "limit": "Positions are those of the built bundle, and the sourceMap option has no effect.",
+          "fix": "can",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["setTraceSigInt"],
           "note": "`setTraceSigInt` checks where it is called (a thread refuses, as in Node) and keeps nothing: no SIGINT reaches a page.",
           "report": "does nothing: no SIGINT reaches a page",
+          "limit": "It does nothing: no SIGINT reaches a page.",
+          "fix": "browser",
           "absent": false
         },
         {
@@ -2435,10 +2512,12 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["transferableAbortController", "transferableAbortSignal"],
           "note": "The signal is marked and validated as Node does, and this package's `MessagePort`, a `Worker`'s `transferList` with `workerData` and `postMessageToThread` carry it: it arrives as a signal that aborts with the source and its reason. The page's own `postMessage` and `structuredClone` refuse it with `DataCloneError`, where Node's `structuredClone` with it in the transfer list copies it.",
           "report": "the page's own postMessage and structuredClone refuse it",
+          "limit": "The page's own postMessage and structuredClone refuse a marked signal.",
+          "fix": "browser",
           "absent": false
         }
       ]
@@ -2456,24 +2535,30 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["parse", "format", "resolve", "resolveObject"],
           "note": "Node's own `lib/url.js` rules, including its refusal of a host IDNA turns into something unsafe. A host is made ASCII by the platform's own host parser, as `domainToASCII` does, so the engine's IDNA tables decide it: in Chromium 151, 21 of 459 measured inputs throw `ERR_INVALID_URL` where Node parses them (a host with a right-to-left label beside a digit or a Latin letter, such as `1.` followed by a Hebrew word), and a host that holds a control character may get its stand-in placed differently (3 of 459, in Node as well). The DEP0169 warning is printed once for any caller, where Node stays silent for a caller under `node_modules` and keeps the warning for the next caller: a bundle holds no file paths to tell them apart. An app sees it through `process.on('warning')`.",
-          "report": "prints DEP0169 once, even for a caller in node_modules",
+          "report": "some international host names are refused",
+          "limit": "Some host names Node accepts, mostly right-to-left ones, throw ERR_INVALID_URL.",
+          "fix": "can",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["fileURLToPath", "fileURLToPathBuffer"],
           "note": "Node 24.11.1's own conversions over the engine's `URL`: a string argument is parsed by the engine, and Chromium parses some strings differently from ada. Measured in Chromium 151 on Linux, 7 of 39 file URLs differ: a `C|` drive letter is kept (`file:///C|/x` gives `/C|/x` where Node gives `/C:/x`, and with `{ windows: true }` it throws `ERR_INVALID_FILE_URL_PATH` where Node gives `C:\\x`); `file:////srv/share` gives `/srv/share` where Node keeps `//srv/share`, and `file://///x` gives `/x` where Node gives `///x`; `..` climbs past a drive letter (`file:///C:/../../x` gives `/x` where Node gives `/C:/x`); and `file://C:/x` throws `ERR_INVALID_URL` where Node reads the drive. A `URL` the app already holds carries the engine's parse. A UNC path whose host the engine's URL parser refuses throws `ERR_INVALID_URL`, where Node aborts the process. An `http:` or `https:` address of the page's own origin, which is what a bundle's `import.meta.url` holds, converts as the file at its path below `/orivon/app`, where Node throws `ERR_INVALID_URL_SCHEME`.",
           "report": "reads a file URL string as the engine's parser does",
+          "limit": "Some file URLs with drive letters, extra slashes or .. give another path or throw.",
+          "fix": "can",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["domainToASCII", "domainToUnicode"],
           "note": "The platform's own host parser answers, as it does for `URL`, so the engine's IDNA tables decide which domains it accepts, where Node's are ada's. Each `xn--` label is checked and decoded by the shim: one that does not decode, decodes to ASCII only or does not come back from the parser as the same label is refused, as Node refuses it. Measured in Chromium 151 over 69546 domains (the shim in Node differs for none), 1102 differ: Chromium refuses 1010 that Node accepts, the ones with a right-to-left label beside a digit or a Latin letter, which its stricter bidi rule refuses; it accepts 61 that Node refuses, code points its tables hold and ada's do not (U+0C5C, U+0CDC, U+1ACF to U+1AEB, U+20C1, U+A7F1, U+FBC3 to U+FBD2 and others); a space, typed or made by the mapping, comes back as `%20` in 27 where Node answers an empty string; and `*` comes back as `%2A` in 4 where Node keeps it.",
           "report": "the engine's IDNA tables decide which domains pass",
+          "limit": "Some domains Node accepts, mostly right-to-left ones, are refused.",
+          "fix": "can",
           "absent": false
         },
         {
@@ -2484,10 +2569,12 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["URLPattern"],
           "note": "The platform's own, as `URL` is: the page engine's pattern parser answers where Node's answers with ada. Measured in Chromium 151 over 60 patterns, each run on 42 inputs, 13 of about 5100 checks differ: a refused pattern throws a `TypeError` with Chromium's message and no `code`, where Node's has the code `ERR_INVALID_URL_PATTERN` and the message `Failed to construct URLPattern` (a hostname of `[::1]` or `a b.com`, a pathname of `(`, a port of `99999`, `/a/:b/c` with the base `not a url`); and a pathname with an escaped backslash between `a` and `b` is read as `/a/b` and matches `https://example.com/a/b`, where Node keeps the backslash and matches neither.",
           "report": "a refused pattern throws without Node's code and message",
+          "limit": "A refused pattern has no error code, and a pathname with a backslash matches differently.",
+          "fix": "can",
           "absent": false
         },
         {
@@ -2620,17 +2707,21 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["rejects"],
           "note": "A promise whose prototype was set to `null`, or whose `constructor` is not a function, is refused with `ERR_INVALID_ARG_TYPE`, where Node accepts it: no script can read the internal slot that makes an object a promise without attaching a handler to it (see `util.types.isPromise`). A message prints each value as `util.inspect` prints it here, so a Promise is always `<pending>` and a live Proxy is read through its traps.",
           "report": "refuses a promise whose prototype was removed",
+          "limit": "A promise whose prototype or constructor was tampered with is refused, where Node accepts it.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["doesNotReject"],
           "note": "A promise whose prototype was set to `null`, or whose `constructor` is not a function, is refused with `ERR_INVALID_ARG_TYPE`, where Node accepts it: no script can read the internal slot that makes an object a promise without attaching a handler to it (see `util.types.isPromise`). An argument error prints the value it names as `util.inspect` prints it here: an argument with no prototype that is a Map or Set with entries, a typed array, an ArrayBuffer, a WeakMap, or an object a class made, reads `[Object: null prototype]`, where Node names its kind (`[Map: null prototype]`).",
           "report": "refuses a promise whose prototype was removed",
+          "limit": "A promise whose prototype or constructor was tampered with is refused, where Node accepts it.",
+          "fix": "browser",
           "absent": false
         }
       ]
@@ -2707,17 +2798,21 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["rejects"],
           "note": "A promise whose prototype was set to `null`, or whose `constructor` is not a function, is refused with `ERR_INVALID_ARG_TYPE`, where Node accepts it: no script can read the internal slot that makes an object a promise without attaching a handler to it (see `util.types.isPromise`). A message prints each value as `util.inspect` prints it here, so a Promise is always `<pending>` and a live Proxy is read through its traps.",
           "report": "refuses a promise whose prototype was removed",
+          "limit": "A promise whose prototype or constructor was tampered with is refused, where Node accepts it.",
+          "fix": "browser",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["doesNotReject"],
           "note": "A promise whose prototype was set to `null`, or whose `constructor` is not a function, is refused with `ERR_INVALID_ARG_TYPE`, where Node accepts it: no script can read the internal slot that makes an object a promise without attaching a handler to it (see `util.types.isPromise`). An argument error prints the value it names as `util.inspect` prints it here: an argument with no prototype that is a Map or Set with entries, a typed array, an ArrayBuffer, a WeakMap, or an object a class made, reads `[Object: null prototype]`, where Node names its kind (`[Map: null prototype]`).",
           "report": "refuses a promise whose prototype was removed",
+          "limit": "A promise whose prototype or constructor was tampered with is refused, where Node accepts it.",
+          "fix": "browser",
           "absent": false
         }
       ]
@@ -2739,10 +2834,12 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["Console"],
           "note": "Node's own class, a port of its constructor, and `console.Console` is set on the page's console when the `console` module loads, and the plugin loads it in a bundle whose code reads `console.Console`; code that reaches the name another way reads `undefined`. A stream with no `once`, `listenerCount` or `removeListener` (the page's `process.stdout`) is written to without Node's error handler, where Node throws, and `table` of a Map or Set iterator prints a table with no rows, since a script cannot read what an iterator has left. The trace event Node writes for each `count` and `time` call is not written, as a page has no sink for it.",
-          "report": "writes no trace event, and a Map iterator has no rows",
+          "report": "no trace events; an iterator table is empty",
+          "limit": "A table of a Map or Set iterator is empty, no trace events are written, and some ways of reaching Console give undefined.",
+          "fix": "browser",
           "absent": false
         },
         {
