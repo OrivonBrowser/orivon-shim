@@ -18,19 +18,19 @@ const ROLE = 'A `role` has Electron\'s label and accelerator on Linux, and its a
 
 /** The row of the export itself. */
 export const OWN: readonly SupportRow[] = [
-  ...of('')('different', 'Menu', `${BAR} \`popup\` draws a menu in the page. ${KEYS}`, 'drawn in the page')
+  ...of('')('different', 'Menu', `${BAR} \`popup\` draws a menu in the page. ${KEYS}`, 'drawn in the page', { level: 'partial', limit: 'The menu lies over the page as a bar that hides, and keys the browser keeps for itself, such as Ctrl+W and Ctrl+T, never reach the app.', fix: 'browser' })
 ]
 
 /** The rows of its members. */
 export const MEMBERS: readonly SupportRow[] = [
-  ...of('Menu')('different', 'setApplicationMenu', `${BAR} ${KEYS}`, 'a menu bar over the page'),
+  ...of('Menu')('different', 'setApplicationMenu', `${BAR} ${KEYS}`, 'a menu bar over the page', { level: 'partial', limit: 'The menu lies over the page as a bar that hides, and keys the browser keeps for itself, such as Ctrl+W and Ctrl+T, never reach the app.', fix: 'browser' }),
   ...of('Menu')('works', 'buildFromTemplate getApplicationMenu', 'Submenus, ids, checkboxes, radio groups, roles, `before`, `after`, the ' +
     'group positions and the separators are as in Electron.', ''),
-  ...of('Menu')('inert', 'sendActionToFirstResponder', 'Reads `undefined`, as on Linux: macOS has it.', 'undefined, as on Linux'),
+  ...of('Menu')('inert', 'sendActionToFirstResponder', 'Reads `undefined`, as on Linux: macOS has it.', 'undefined, as on Linux', { level: 'full' }),
   ...each('Menu')('works', 'items append insert getMenuItemById closePopup', '', ''),
   ...each('Menu')('different', 'popup', 'The menu is drawn in the page, at `x` and `y` of the page of `window`, or of the focused window, or where the pointer last was, at its natural size whatever the zoom, with submenus, ' +
     'the keyboard, and its `callback`. It reaches past the edges of a later window, never past the tab\'s, and `frame`, `window` of a hidden window and `sourceType` are ' +
-    'not read. ' + ROLE, 'drawn in the page'),
+    'not read. ' + ROLE, 'drawn in the page', { level: 'partial', limit: 'The menu cannot reach past the tab, and `frame`, `sourceType` and a hidden window are ignored.', fix: 'browser' }),
   ...each('Menu')('different', LISTEN, '`menu-will-show` and `menu-will-close` fire for the menus drawn here: by `popup` and from the bar.',
     'fire for the menus drawn in the page')
 ]

@@ -7,17 +7,17 @@ export const ABOUT = 'A tab has no tray icon'
 
 /** The row of the export itself. */
 export const OWN: readonly SupportRow[] = [
-  ...of('')('different', 'Tray', 'Constructing one does nothing: a tab has no tray icon, so none is shown.', 'does nothing: a tab has no tray icon')
+  ...of('')('different', 'Tray', 'Constructing one does nothing: a tab has no tray icon, so none is shown.', 'does nothing: a tab has no tray icon', { level: 'partial', limit: 'There is no tray icon: nothing is shown.', fix: 'browser' })
 ]
 
 /** The rows of its members. */
 export const MEMBERS: readonly SupportRow[] = [
-  ...each('Tray')('different', LISTEN, 'A listener is kept and never called, as on a Linux desktop with no tray: there is no icon to click.', 'kept and never called', { events: [] }),
-  ...each('Tray')('inert', 'setImage setPressedImage setToolTip setTitle setContextMenu popUpContextMenu closeContextMenu displayBalloon ' +
-    'removeBalloon focus destroy setIgnoreDoubleClickEvents',
-    'Do nothing: a tab has no tray icon.', 'does nothing: a tab has no tray icon'),
-  ...each('Tray')('inert', 'isDestroyed getIgnoreDoubleClickEvents', 'Answer `false`.', 'always false', { returns: false }),
-  ...each('Tray')('inert', 'getTitle', 'Answers `\'\'`.', 'always empty', { returns: '' }),
-  ...each('Tray')('inert', 'getGUID', 'Answers `null`.', 'always null', { returns: null }),
-  ...each('Tray')('inert', 'getBounds', 'Answers an empty rectangle.', 'always an empty rectangle', { returns: { x: 0, y: 0, width: 0, height: 0 } })
+  ...each('Tray')('different', LISTEN, 'A listener is kept and never called, as on a Linux desktop with no tray: there is no icon to click.', 'kept and never called', { events: [], level: 'partial', limit: 'No tray event ever fires: there is no icon to click.', fix: 'browser' }),
+  ...each('Tray')('inert', 'setImage setToolTip setContextMenu destroy', 'Do nothing: a tab has no tray icon.', 'does nothing: a tab has no tray icon', { limit: 'There is no tray icon: nothing is shown.', fix: 'browser' }),
+  ...each('Tray')('inert', 'setPressedImage setTitle popUpContextMenu closeContextMenu displayBalloon removeBalloon focus setIgnoreDoubleClickEvents', 'Do nothing: a tab has no tray icon.', 'does nothing: a tab has no tray icon', { level: 'full' }),
+  ...each('Tray')('inert', 'isDestroyed', 'Answer `false`.', 'always false', { returns: false, limit: 'Answers `false` even after `destroy`.', fix: 'can' }),
+  ...each('Tray')('inert', 'getIgnoreDoubleClickEvents', 'Answer `false`.', 'always false', { returns: false, level: 'full' }),
+  ...each('Tray')('inert', 'getTitle', 'Answers `\'\'`.', 'always empty', { returns: '', level: 'full' }),
+  ...each('Tray')('inert', 'getGUID', 'Answers `null`.', 'always null', { returns: null, level: 'full' }),
+  ...each('Tray')('inert', 'getBounds', 'Answers an empty rectangle.', 'always an empty rectangle', { returns: { x: 0, y: 0, width: 0, height: 0 }, level: 'full' })
 ]

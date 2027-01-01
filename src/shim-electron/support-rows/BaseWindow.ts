@@ -11,7 +11,7 @@ export const OWN: readonly SupportRow[] = [
   ...of('')('different', 'BaseWindow', 'A window with no page of its own, which draws its `contentView`. The first window of an app is the tab, ' +
     'whose views are drawn over it; a later one is painted inside the tab, with the members of `BrowserWindow` that need no page, those of ' +
     'the menu bar among them. ' +
-    '`getAllWindows` answers every window, `BrowserWindow`s among them.', 'a painted window with no page')
+    '`getAllWindows` answers every window, `BrowserWindow`s among them.', 'a painted window with no page', { level: 'partial', limit: 'The first window is the tab, which cannot be sized or moved, and a later one is painted inside the tab.', fix: 'browser' })
 ]
 
 /** What Electron declares on a `BaseWindow`: each is a `BrowserWindow`'s too, whose row says what it does. */

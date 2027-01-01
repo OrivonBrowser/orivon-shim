@@ -10,7 +10,7 @@ const ITEM = 'A click in a drawn menu, or its accelerator, toggles a checkbox or
 
 /** The row of the export itself. */
 export const OWN: readonly SupportRow[] = [
-  ...of('')('different', 'MenuItem', `${ITEM} An \`icon\` is drawn where it has \`toDataURL\`.`, 'drawn in the page')
+  ...of('')('different', 'MenuItem', `${ITEM} An \`icon\` is drawn where it has \`toDataURL\`.`, 'drawn in the page', { level: 'partial', limit: 'A menu is drawn only in the page, and a role does only what its member does here, so some roles do nothing.', fix: 'browser' })
 ]
 
 /** The rows of its members. */

@@ -8,8 +8,7 @@ export const ABOUT = 'A page in a frame of the tab'
 
 /** The row of the export itself. */
 export const OWN: readonly SupportRow[] = [
-  ...of('')('different', 'WebContentsView',
-    'A page in a frame of the tab, not a page of its own, with the members of `View`. Its first load opens it: a page `orivon.json` lists, ' +
+  ...of('')('different', 'WebContentsView', 'A page in a frame of the tab, not a page of its own, with the members of `View`. Its first load opens it: a page `orivon.json` lists, ' +
     'which has its own runtime and modules as a later window\'s page has; `about:blank`; or a `data:` address of HTML, which ' +
     'main scripts with `executeJavaScript`. A `data:` page has an origin of its own, as in Electron, and reaches nothing of the tab (see ' +
     '`webContents.loadURL` for what does not work in it): `baseURLForDataURL` gives it a `<base>` and the origin its requests are sent as. An ' +
@@ -26,8 +25,7 @@ export const OWN: readonly SupportRow[] = [
     'is a `<webview>`, shown where `orivon.json` lists its origin under `web.embed`, with no Node, no preload and no script from main; else it ' +
     'is refused with an error that names the line to add. A handler of the app\'s for `http` or `https` is not asked for that page, which comes from ' +
     'the network (the view warns). ' +
-    `${VIEW_SHOWN} The \`webContents\` option throws.`,
-    'a frame, or a webview for another site; data: pages apart')
+    `${VIEW_SHOWN} The \`webContents\` option throws.`, 'a frame, or a webview for another site; data: pages apart', { level: 'partial', limit: 'The view is a frame in the tab: pages of other sites have no preload or script from main, and `contextIsolation` is ignored.', fix: 'browser' })
 ]
 
 /** The rows of its members. */
