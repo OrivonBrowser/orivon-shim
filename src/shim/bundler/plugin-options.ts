@@ -70,13 +70,35 @@ export function registerOptions (build: PluginBuild, options: ShimPluginOptions,
 
 // ---- modules: 'shared', and role
 
+/** What `electron` has in a page and not in main (generated/electron-exports.json, which a test holds this equal to). */
+export const PAGE_ONLY: readonly string[] = ['contextBridge', 'ipcRenderer', 'webFrame', 'webUtils']
+
+/** The names main asks for that module by. They are one object, in every bundle of main. */
+const MAIN_NAMES = ['electron', 'electron/main', 'electron/common', '@electron/remote']
+
+/** A module that is `all`, read and written through, with none of `PAGE_ONLY`; the first that is made is kept for the rest. */
+function mainOnly (all: string): string {
+  return [
+    `const page = new Set(${JSON.stringify(PAGE_ONLY)})`,
+    `module.exports = globalThis[Symbol.for('orivon.shim.main-electron')] ??= new Proxy(${all}, {`,
+    '  get: (all, name) => page.has(name) ? undefined : all[name],',
+    '  has: (all, name) => !page.has(name) && name in all,',
+    '  ownKeys: (all) => Reflect.ownKeys(all).filter((name) => !page.has(name)),',
+    '  getOwnPropertyDescriptor: (all, name) => page.has(name) ? undefined : Reflect.getOwnPropertyDescriptor(all, name)',
+    '})',
+    ''
+  ].join('\n')
+}
+
 /**
  * A module of the runtime, in place of the module itself: `require()` gets the very object the runtime holds, and an
  * `import` reads each name that object owns off it when the name is used. It is CommonJS, which esbuild evaluates at
  * the first `require()` or at the importing module's start, not when the bundle loads. The `process` module is the
- * bundle's own `process`, and main's `console` module main's own `console`: the free names below.
+ * bundle's own `process`, and main's `console` module main's own `console`: the free names below. Main's `electron` is
+ * that one module without the names only a page has: a package tells by `ipcRenderer` that it runs in a page.
  */
 function stubSource (specifier: string, role: BundleRole): string {
+  if (role === 'main' && MAIN_NAMES.includes(specifier)) return mainOnly(`${RUNTIME_GLOBAL}.runtime.require(${JSON.stringify(specifier)})`)
   return specifier === 'process' || (specifier === 'console' && role === 'main') ? `module.exports = ${specifier}\n` : `module.exports = ${RUNTIME_GLOBAL}.runtime.require(${JSON.stringify(specifier)})\n`
 }
 
@@ -179,13 +201,13 @@ function placeIn (build: PluginBuild, mode: ShimPluginOptions['dirname'], appRoo
     if (mode === undefined) {
       const filename = `${virtualRoot}/${path}`
       const url = new URL(`file://${filename.replace(URL_ESCAPED, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`)}`)
-      return { filename: JSON.stringify(filename), dirname: JSON.stringify(folder === '' ? virtualRoot : `${virtualRoot}/${folder}`), url: JSON.stringify(url.href) }
+      return { filename: JSON.stringify(filename), dirname: JSON.stringify(folder === '' ? virtualRoot : `${virtualRoot}/${folder}`), url: JSON.stringify(url.href), id: JSON.stringify(filename) }
     }
     const main = mode === 'main-folder'
     const base = main ? `${config}.mainDirname` : `${config}.appPath`
     const below = (part: string): string => part === '' ? base : `${base} + ${JSON.stringify(`/${part}`)}`
     const filename = below(main ? basename(file) : path)
-    return { filename, dirname: below(main ? '' : folder), url: `new URL("file://" + encodeURI(${filename})).href` }
+    return { filename, dirname: below(main ? '' : folder), url: `new URL("file://" + encodeURI(${filename})).href`, id: main ? `${config}.appPath + ${JSON.stringify(`/${path}`)}` : filename }
   }
 }
 

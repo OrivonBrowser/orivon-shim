@@ -235,6 +235,8 @@ describe('the <webview> of the tab\'s own page, in a session with a proxy', () =
 
   it('with no proxy, the same guest goes where it is sent', async () => {
     const { tab, log } = await open('', true)
+    const reported: unknown[] = []
+    Object.assign(tab.view, { reportError: (error: unknown) => { reported.push(error) } })
     const tag = await added(tab, 'https://other.test/a')
     await until('the guest', () => log.includes('did-attach 2'))
     tag.ready()
@@ -242,5 +244,6 @@ describe('the <webview> of the tab\'s own page, in a session with a proxy', () =
     await (tag as any).loadURL('https://other.test/c')
     tag.setAttribute('src', 'https://other.test/d')
     expect([tag.asked, tag.getAttribute('src')]).toEqual([['loadURL https://other.test/b', 'loadURL https://other.test/c'], 'https://other.test/d'])
+    expect(reported).toEqual([])
   })
 })

@@ -9,6 +9,7 @@ import { builtinModules, createRequire } from 'node:module'
 import { dirname, join, relative } from 'node:path'
 import type { PluginBuild } from 'esbuild'
 import { placeName, rootOf } from './places.ts'
+import type { MayReach } from './resolve-cache.ts'
 import type { BareHook } from './resolve-filters.ts'
 import { maskSource } from './source-mask.ts'
 
@@ -70,9 +71,11 @@ function isOwnQuestion (pluginData: unknown): boolean {
   return typeof pluginData === 'string' && pluginData.startsWith('orivon-')
 }
 
-export function registerNodeDefaultExport (build: PluginBuild): BareHook {
+export function registerNodeDefaultExport (build: PluginBuild, mayReach: MayReach = () => true): BareHook {
   const bare: BareHook = async (args) => {
     if (/^[./]/.test(args.path) || (args.kind !== 'import-statement' && args.kind !== 'dynamic-import') || isOwnQuestion(args.pluginData) || args.importer === '' || args.path.startsWith('node:') || BUILTINS.has(args.path)) return undefined
+    // Only a package with a `node` condition can need the wrapper, and its manifest says so.
+    if (!mayReach(args.path, args.importer, args.resolveDir, (file) => /\.m?js$/.test(file) && hasNodeCondition(file))) return undefined
     const resolved = await build.resolve(args.path, { kind: args.kind, resolveDir: args.resolveDir, importer: args.importer, pluginData: MARK })
     if (resolved.errors.length > 0 || resolved.external || resolved.namespace !== 'file' || !/\.m?js$/.test(resolved.path)) return undefined
     if (!hasNodeCondition(resolved.path) || !isEsmWithoutDefault(resolved.path) || !commonjsInNode(args.path, args.importer)) return undefined

@@ -441,6 +441,8 @@ export function createGuests (deps: GuestDeps): Guests {
           if (String(name).toLowerCase() !== 'src' || refused(value) === undefined) set.call(tag, name, value)
         }
       })
+      // The browser's own element defines its `src` for good, and its setter goes through `setAttribute`, the one above.
+      if (Object.getOwnPropertyDescriptor(tag, 'src')?.configurable === false) return
       Object.defineProperty(tag, 'src', { configurable: true, enumerable: true, get: () => srcOf(tag), set: (value: unknown) => { tag.setAttribute('src', String(value)) } })
     }
     const leaving = new Observer(() => {

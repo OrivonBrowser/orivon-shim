@@ -122,9 +122,13 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
   /** A module that stands in for a package: the shim's, or one the build gave. */
   const own = (file: string): boolean => shimTree(file) || replaced.holds(file)
   let cached = false
+  let entries = entryFiles(build, packageSources)
   build.onStart(() => {
-    cached = build.initialOptions.bundle === true && programReadsCache(entryFiles(build, packageSources), shimTree, apart)
+    entries = entryFiles(build, packageSources)
+    cached = build.initialOptions.bundle === true && programReadsCache(entries, shimTree, apart)
   })
+  /** The path a module is kept under. The program's own is the one `require.main` has. */
+  const idOf = (file: string): string => entries.has(file) ? placeOf(file).filename : placeOf(file).id
 
   /** The file the build bundles for `request` made from `file`, if it is one it can write a `require` of. */
   const bundledFile = async (request: string, file: string, kind: 'require-call' | 'require-resolve'): Promise<string | undefined> => {
@@ -166,7 +170,7 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
     const target = await bundledFile(request, file, 'require-resolve')
     const named = target === undefined ? undefined : namedFile(target, request, file)
     if (target === undefined || named === undefined) return []
-    const path = placeOf(named).filename
+    const path = idOf(named)
     const given = (call.arguments as AnyNode[])[1]
     const lines = (from: number, to: number): string => source.slice(from, to).replace(/[^\n]/g, '')
     const answer = LOADABLE.has(extname(target)) && !apart(target)
@@ -190,7 +194,7 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
       if (request === undefined || members.has(request) || !REQUEST_NAME.test(request)) continue
       const target = await bundledFile(request, file, 'require-resolve')
       const named = target === undefined ? undefined : namedFile(target, request, file)
-      if (named !== undefined) members.set(request, placeOf(named).filename)
+      if (named !== undefined) members.set(request, idOf(named))
     }
     return [...members].map(([request, path]) => `${JSON.stringify(request)}: ${path}`).join(', ')
   }
@@ -249,7 +253,7 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
       const target = await bundledFile(request, file, 'require-call')
       if (target === undefined || extname(target) === '.json' || shimTree(target)) return
       insert(call.start, `${HELPER}.use(`)
-      insert(call.end, `, ${placeOf(target).filename}, module)`)
+      insert(call.end, `, ${idOf(target)}, module)`)
     }
     // Outer nodes first, so a call claims the member expression it is made of before that one is met.
     for (const node of nodes.sort((a, b) => a.start - b.start || b.end - a.end)) {
@@ -319,9 +323,8 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
       if (changes.length === 0 && !wraps) return undefined
       let contents = compiled
       for (const change of changes.sort((a, b) => b.start - a.start || b.end - a.end)) contents = contents.slice(0, change.start) + change.text + contents.slice(change.end)
-      const path = placeOf(file).filename
-      const head = `var ${HELPER} = require(${JSON.stringify(RUNTIME)}).bundleRequire(${path});${own?.head ?? ''}`
-      if (wraps) contents = `${head}module.exports = ${HELPER}.define(${path}, module, function (exports, module) {${contents.replace(/^#!/, '//')}\n})`
+      const head = `var ${HELPER} = require(${JSON.stringify(RUNTIME)}).bundleRequire(${placeOf(file).filename});${own?.head ?? ''}`
+      if (wraps) contents = `${head}module.exports = ${HELPER}.define(${idOf(file)}, module, function (exports, module) {${contents.replace(/^#!/, '//')}\n})`
       else if (usesHelper) contents = afterPrologue(contents, head)
       return { contents, loader: 'js' }
     }

@@ -2,6 +2,25 @@
 
 What changes for a developer using this package, newest first.
 
+## 0.17.4 - 2027-01-02
+
+### Fixed
+
+- `app.getVersion()` answers the version in the app's own `package.json`, as Electron does, and the site's version only
+  where that file says none or `0.0.0`. It answered the site's version, and an app whose updater holds it to semver
+  (`electron-updater`) stopped at its start on a site of four numbers, `2.105.0.1`.
+- `require('electron')` in an app's main process has no `ipcRenderer`, `contextBridge`, `webFrame` or `webUtils`, as in Electron. A
+  package that tells by `ipcRenderer` that it runs in a page (`electron-store` up to 8.2) took main for one, and stopped it at
+  `sendSync`.
+- A `<webview>` the browser shows itself no longer reports `Cannot redefine property: src` in the page as it starts.
+- With `dirname: 'main-folder'`, packages whose files have one name stay apart in a build whose program reads
+  `require.cache`: each `index.js` was kept under one path, and a `require` was answered with another package's exports.
+  `require.resolve()` of a bundled file answers its place in the app there.
+- A large app builds much sooner with the esbuild plugin: it asked esbuild where about every import of the bundle went,
+  and esbuild reads the folders and every `tsconfig.json` anew for each question. It asks once for each package now, and
+  not at all where the package's manifest and files show there is nothing to change. The bundle is the same. A plugin
+  that stands after it in `plugins` keeps every question.
+
 ## 0.17.3 - 2027-01-02
 
 ### Added

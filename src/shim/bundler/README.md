@@ -9,7 +9,9 @@ bundle's Node builtins (`fs`, `net`, `http`, `child_process`, `events`, ...) at 
 [`alias-table.generated.json`](alias-table.generated.json), the table it reads;
 [`shared-names.generated.json`](shared-names.generated.json), the names it gives an `import` of a shared module;
 [`page-electron.ts`](page-electron.ts), the `electron` of a bundle that holds its own modules; and
-[`shared-runtime.ts`](shared-runtime.ts), the entry of the script those bundles share their modules through. The
+[`shared-runtime.ts`](shared-runtime.ts), the entry of the script those bundles share their modules through;
+[`resolve-cache.ts`](resolve-cache.ts) and [`package-look.ts`](package-look.ts), which keep the plugin's questions to
+esbuild few. The
 plugin is tied to no Electron API: it runs in the build tool's Node, never in a page. Five files here are what it
 puts in a page: `page-electron.ts`, `shared-runtime.ts` and [`frame-globals.ts`](frame-globals.ts), its first module, and the stand-in
 modules `empty.cjs` and `remote-main.cjs`.
@@ -270,6 +272,31 @@ compiles the file as the build runs. A checkout with no `dist/` compiles every f
 `node scripts/plugin-bench.mjs` prints the seconds and the calls of a build for each `modules` and `role`, and
 `tests/round-trips.test.ts` bounds the calls for a page of one line.
 
+### Asking where a name goes
+
+A hook that has to know where a name goes asks esbuild (`build.resolve`), which makes a new resolver for each question:
+it lists the folders and parses every `tsconfig.json` above the importer again. [`resolve-cache.ts`](resolve-cache.ts)
+stands between every hook of this plugin and that call, and [`package-look.ts`](package-look.ts) reads what the
+installed packages say. Both keep what they read for one build: a rebuild starts afresh.
+
+- The wrappers for `require()` of an ES module and for a default export only Node lacks are not asked about at all
+  where no file the name can go to, in any `node_modules` folder above the importer, is an ES module (`.mjs`, or `.js`
+  under `"type": "module"`), or lies in a package with a `node` condition.
+- An answer is kept by what it depends on: the package folders found, by their real paths, for a package name; the
+  importer's folder for a relative one.
+- A name that something may send elsewhere is asked about for each folder that imports it: one that `alias` names; one
+  a `paths` pattern of any `tsconfig.json` or `jsconfig.json` above the importer matches, or that has an entry in its
+  `baseUrl` (with `extends` followed, and `tsconfig` and `tsconfigRaw` read); one the `browser` map of a package above
+  the importer names; that package's own name and `#` imports; anything under Yarn's PnP; and any name where a config
+  cannot be read. `external` needs no look.
+- A package `replace` answers is asked about for each importer: the module that stands for it may import the package itself.
+- **Plugins placed before this one** need no look either: the plugin is asked about a name only after they have declined
+  it, and they decline the same question again. One exception: the walk that looks for waits in an app's program asks
+  about names nothing has declined yet, and a plugin that sends one package name to different places by which file of
+  the same installed packages imports it is taken at its first answer there.
+- **A plugin placed after this one** may answer what this one declines, by who imports: then nothing is kept across
+  files and everything is asked. Put `orivonShimPlugin()` last where a build is slow.
+
 ## Browser builds in a program written for Node
 
 With `builds` left out, a page bundle whose own files import a system built-in (`fs`, `net`, `readline`,
@@ -375,7 +402,8 @@ is read off the object where the code uses it, and the default import and `requi
 member one bundle replaces (`fs.readFile = wrapped`) is what the others read. A module with no listed name
 (`events`, `string_decoder`) resolves to the stub alone. So does `electron`, under each of its names: the runtime's
 module owns every name its namespace exports, `getOrivon` and `ElectronShimError` among them. So does `process`: an
-import of it reads the `process` of the bundle's role. A name Node's module does not have is not listed, and an
+import of it reads the `process` of the bundle's role. Main is given `electron` through one object of its own, which reads and writes
+through and has no `ipcRenderer`, `contextBridge`, `webFrame` or `webUtils`: a package tells by them that it runs in a page. A name Node's module does not have is not listed, and an
 import of it reads `undefined`: a module's namespace holds Node's names and a few helpers one file of the shim exports for
 another (`tls.connectTls`), which `tests/namespace-names.test.ts` lists and fails on any other. `tests/shared-names.test.ts` reads every name of every module in a
 shared bundle and in one that carries the modules, calls each name to read, and fails when the file is stale;
@@ -401,7 +429,8 @@ line moves. The values are expressions over `globalThis.__orivonElectron.env.con
 given, evaluated when the module starts: the bundle holds no app path.
 
 - `'main-folder'`: `config.mainDirname` in every module, and that folder with the module's own file name for
-  `__filename`. It is for an app whose own build writes main as one file: every module of it saw that file's folder.
+  `__filename`. It is for an app whose own build writes main as one file: every module of it saw that file's folder. A module is kept in
+  `require.cache` under its place in the app instead, since every package's `index.js` would be one there.
 - `'source-folder'`: `config.appPath` with the module's folder as it lies below `appRoot`, so `src/main/lib/x.js`
   reads `<appPath>/src/main/lib`, and a package's module `<appPath>/node_modules/<package>/...`. A file outside
   `appRoot` has the name [A file's name](#a-files-name) gives it.

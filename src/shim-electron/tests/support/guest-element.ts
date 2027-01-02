@@ -51,5 +51,7 @@ export function dressGuest (element: HTMLElement, view: HeldPage['view']): Guest
     insertCSS: method(async () => 'key'),
     reload: method(() => { asked.push('reload') })
   }))
+  // Its `src` is the element's own and is defined for good, and setting it goes through `setAttribute`.
+  Object.defineProperty(element, 'src', { enumerable: true, get: () => { const src = element.getAttribute('src'); return src === null || src === '' ? '' : new URL(src, element.ownerDocument.baseURI).href }, set: (value: unknown) => { element.setAttribute('src', String(value)) } })
   return Object.assign(element, { asked, says, ready: () => { ready = true; says('dom-ready') } }) as GuestElement
 }

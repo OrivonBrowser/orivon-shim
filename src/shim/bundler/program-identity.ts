@@ -26,7 +26,11 @@ import { afterPrologue } from './source-pass.ts'
 import type { SourceStep } from './source-pass.ts'
 
 /** Where a module's file is, as expressions of the bundle: its path, its folder and its `file:` URL. */
-export interface Place { readonly filename: string, readonly dirname: string, readonly url: string }
+/**
+ * Where a file of the bundle stands, as expressions. `id` tells it from every other file: it is `filename`, but where the
+ * `dirname` option gives every module the built main's folder, in which each package's `index.js` has one name.
+ */
+export interface Place { readonly filename: string, readonly dirname: string, readonly url: string, readonly id: string }
 export type PlaceOf = (file: string) => Place
 
 const ENTRY = 'orivon-shim-entry:'

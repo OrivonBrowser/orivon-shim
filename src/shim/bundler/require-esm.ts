@@ -9,6 +9,7 @@ import { dirname, join, resolve } from 'node:path'
 import type { OnResolveArgs, OnResolveResult, PluginBuild } from 'esbuild'
 import { placeName, rootOf } from './places.ts'
 import { fileAt } from './program-platform.ts'
+import type { MayReach } from './resolve-cache.ts'
 import { literalSpecifiers, marked } from './resolve-filters.ts'
 import type { BareHook, Specifier } from './resolve-filters.ts'
 import { maskSource } from './source-mask.ts'
@@ -67,12 +68,14 @@ async function wrapperFor (build: PluginBuild, request: string, args: OnResolveA
  * package name is asked about as it is resolved; a relative path cannot be filtered by what it names, so the source
  * pass reads the file it names and marks the specifier.
  */
-export function registerRequireEsm (build: PluginBuild, shimTree: (file: string) => boolean): { readonly step: SourceStep, readonly bare: BareHook } {
+export function registerRequireEsm (build: PluginBuild, shimTree: (file: string) => boolean, mayReach: MayReach = () => true): { readonly step: SourceStep, readonly bare: BareHook } {
   // One answer for each folder and name: a package is required from many files of one folder.
   const answers = new Map<string, Promise<OnResolveResult | undefined>>()
   build.onStart(() => { answers.clear() })
   const bare: BareHook = async (args) => {
     if (args.path.startsWith('.') || args.kind !== 'require-call' || args.pluginData === MARK || args.namespace === NAMESPACE || args.path.startsWith('node:') || BUILTINS.has(args.path) || shimTree(args.importer)) return undefined
+    // A package none of whose files is an ES module has nothing to wrap, and its folders say so.
+    if (!mayReach(args.path, args.importer, args.resolveDir, isEsm)) return undefined
     const key = `${args.namespace}\0${args.resolveDir}\0${args.path}`
     let answer = answers.get(key)
     if (answer === undefined) answers.set(key, answer = wrapperFor(build, args.path, args))

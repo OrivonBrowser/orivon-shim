@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { RUNTIME_GLOBAL } from '../../../shim-electron/seams.js'
 import { orivonShimPlugin } from '../esbuild-plugin.js'
 import type { ShimPluginOptions, StandIn } from '../esbuild-plugin.js'
+import { PAGE_ONLY } from '../plugin-options.js'
 import { REPOSITORY_ROOT } from './installed-layout.js'
 import { APP_PATH, MAIN_DIRNAME, runBundles } from './run-bundles.js'
 
@@ -249,6 +250,31 @@ describe('role', () => {
     expect((await bundle(root, 'main.js', { modules: 'shared', role: 'main' }, 'iife', { drop: ['console'] })).text).not.toContain('"dropped"')
   })
 
+  it.each(FORMATS)('gives main the electron module without what only a page has, by which a package tells where it runs (%s)', async (format) => {
+    const source = [
+      "import all, { app } from 'electron'",
+      "import * as named from 'electron/main'",
+      "const required = require('electron')",
+      "const page = ['ipcRenderer', 'contextBridge', 'webFrame', 'webUtils']",
+      'globalThis.out = {',
+      '  app: required.app === app && all.app === app && named.app === app,',
+      '  page: page.filter((name) => required[name] !== undefined || named[name] !== undefined || name in required),',
+      '  keys: Object.keys(required).filter((name) => page.includes(name))',
+      '}'
+    ].join('\n')
+    const root = app(`role-electron-${format}`, { 'main.js': source })
+    const { text } = await bundle(root, 'main.js', { modules: 'shared', role: 'main' }, format)
+    const ran = runBundles(dir, [{ text, format }])
+    expect(ran.status, ran.stderr).toBe(0)
+    expect(ran.out).toEqual({ app: true, page: [], keys: [] })
+    expect((await bundle(root, 'main.js', { modules: 'shared', role: 'page' }, format)).text).toContain(`module.exports = globalThis.${RUNTIME_GLOBAL}.runtime.require("electron");`)
+  })
+
+  it('leaves out of main what the list of the exports gives to a page alone', () => {
+    const listed = JSON.parse(readFileSync(new URL('../../../shim-electron/generated/electron-exports.json', import.meta.url), 'utf8')) as { exports: Array<{ name: string, process: string[] }> }
+    expect([...PAGE_ONLY].sort()).toEqual(listed.exports.filter(({ process }) => process.join() === 'renderer').map(({ name }) => name).sort())
+  })
+
   it('is page where none is given', async () => {
     const root = app('role-default', { 'main.js': 'globalThis.out = process.type\n' })
     expect((await bundle(root, 'main.js', { modules: 'shared' })).text).toContain('runtime.process("page")')
@@ -280,6 +306,16 @@ describe('dirname', () => {
       outside: [MAIN_DIRNAME, `${MAIN_DIRNAME}/shared.js`],
       index: [MAIN_DIRNAME, `${MAIN_DIRNAME}/index.js`]
     })
+  })
+
+  it('main-folder keeps packages apart whose files have one name, where the program reads require.cache', async () => {
+    const root = app('dirname-main-same-name/app', {
+      'src/main/index.js': "const main = require.main\nglobalThis.out = { one: require('one')(), two: require('two')(), again: require('one')(), main: main === module, filename: main.filename, kept: Object.keys(require.cache).length }\n",
+      'node_modules/one/index.js': "const two = require('two')\nmodule.exports = () => `one, with ${two()}`\n",
+      'node_modules/two/index.js': "module.exports = () => 'two'\n"
+    })
+    const { text } = await bundle(root, 'src/main/index.js', { dirname: 'main-folder' }, 'iife')
+    expect(runBundles(dir, [{ text, format: 'iife' }]).out).toEqual({ one: 'one, with two', two: 'two', again: 'one, with two', main: true, filename: `${MAIN_DIRNAME}/index.js`, kept: 3 })
   })
 
   it.each(FORMATS)('source-folder gives each module its own folder, mirrored under the app path (%s)', async (format) => {
