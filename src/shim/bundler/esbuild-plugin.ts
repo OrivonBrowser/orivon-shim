@@ -26,10 +26,12 @@ import { requireMembersStep } from './require-members.ts'
 import { registerRequireEsm } from './require-esm.ts'
 import { registerNodeDefaultExport } from './node-default-export.ts'
 import { registerSourcePass } from './source-pass.ts'
+import type { SourceStep } from './source-pass.ts'
 import { compiledAhead } from './precompiled.ts'
 import { escapeFilter, exactly, registerBareHooks } from './resolve-filters.ts'
 import { needsOf, registerSyncHold } from './sync-agent.ts'
 import { adapted, helperFiles, withEnvironment } from './other-builds.ts'
+import { napiRuntimeSource as napiSource, napiRuntimeFile as napiFile, NAPI_SHARED, napiResolveFrom as resolveNapiFrom, napiHalfFor as halfFor, napiParents } from './napi-runtime.ts'
 import { registerWorkerRuntimeFile } from './worker-runtime-file.ts'
 import { pageScripts as scriptsOfPage } from './page-scripts.ts'
 import { listPackaged, holdsChildProcess } from './packaged-programs.ts'
@@ -47,6 +49,26 @@ const SHIM_ELECTRON_DIR = fileURLToPath(new URL('../../shim-electron/', import.m
 /** The package's own directory: this repository, a checkout of Orivon, or `node_modules/orivon-shim/`. Its package.json names the shim's packages. */
 const PACKAGE_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const TABLE: AliasTable = JSON.parse(readFileSync(`${HERE}alias-table.generated.json`, 'utf8'))
+
+/** Whether `file` is one that `napiRuntimeSource` may change, for a bundler's filter (napi-runtime.ts). */
+export function napiRuntimeFile (file: string): boolean {
+  return napiFile(file)
+}
+
+/** `source` of `file` as a page's bundle takes it, or undefined where it is left as it is (napi-runtime.ts). */
+export function napiRuntimeSource (source: string, file: string): string | undefined {
+  return napiSource(source, file)
+}
+
+/** Where a package's WebAssembly half takes `@emnapi/*` from, in place of its own folder (napi-runtime.ts). */
+export function napiResolveFrom (request: string, importer: string): string | undefined {
+  return resolveNapiFrom(request, importer)
+}
+
+/** What a page takes for a napi-rs package that names no build for it (napi-runtime.ts). */
+export function napiHalfFor (request: string, folder: string): { readonly name: string, readonly from: string } | undefined {
+  return halfFor(request, folder)
+}
 
 /** The directory every Node-shaped path in an app agrees on (virtual-root.ts). */
 export const virtualRoot: string = TABLE.virtualRoot
@@ -668,6 +690,23 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       // Where this plugin builds the threads' scripts, for Node, beside a page that would take its browser builds.
       const pooled = options.builds === undefined && options.dirname === undefined && options.forks !== false && !takesNodeBuilds(options.builds, options.role) && build.initialOptions.platform !== 'node'
       const pools = pooled ? [registerThreadPools(build)] : []
+      // A package's WebAssembly half takes emnapi from where the runtime that instantiates it does (napi-runtime.ts).
+      build.onResolve({ filter: NAPI_SHARED }, async (args) => {
+        const from = resolveNapiFrom(args.path, args.importer)
+        if (from === undefined) return undefined
+        const found = await build.resolve(args.path, { kind: args.kind, resolveDir: from })
+        return found.errors.length > 0 ? undefined : { path: found.path }
+      })
+      // A napi-rs package with no build for a page is taken as its WebAssembly half (napi-runtime.ts).
+      const parents = build.initialOptions.platform === 'node' ? [] : napiParents(build.initialOptions.absWorkingDir ?? process.cwd())
+      if (parents.length > 0) {
+        build.onResolve({ filter: exactly(parents) }, async (args) => {
+          const half = args.resolveDir === '' ? undefined : halfFor(args.path, args.resolveDir)
+          if (half === undefined) return undefined
+          const found = await build.resolve(half.name, { kind: args.kind, resolveDir: half.from })
+          return found.errors.length > 0 ? undefined : { path: found.path }
+        })
+      }
       // Before the hooks below, which would look for an installed package of these names.
       build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join(SHIM_DIR, FEATURE_MODULES[args.path as keyof typeof FEATURE_MODULES]) } : undefined)
       // What a package name may be besides what esbuild finds: an optional one that is missing, an ES module that
@@ -731,7 +770,9 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       const workerRuntimeUse = options.workerRuntimeUse ?? { found: false }
       const forked = options.dirname === undefined ? [registerChildModules(build, { ...options, workerRuntimeUse }, TABLE.virtualRoot, join(SHIM_DIR, 'child-signals-install.ts'), (each) => [orivonShimPlugin(each)], apart).step] : []
       const warned = options.builds === undefined && !takesNodeBuilds(options.builds, options.role) ? [registerBrowserBuildsWarning(build, isShimTree, pooled ? THREAD_POOLS : undefined)] : []
-      registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...(options.dirname === undefined && options.role !== 'preload' ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : []), namedFeaturesStep(build, options.modules === 'shared', isShimTree), globalBindingsStep(build, isShimTree), ...(bare ? [bareGlobalsStep(build, isShimTree, options.shared === undefined)] : []), requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree, replaced, apart), ...(context.step === undefined ? [] : [context.step]), ...pools, requireEsm.step])
+      // A page's bundle of emnapi (napi-runtime.ts). It comes before the steps that give a file Node's globals.
+      const napi: SourceStep[] = build.initialOptions.platform === 'node' ? [] : [{ wants: (source, file) => napiFile(file) && source.includes('emnapi'), apply: async (source, file) => napiSource(source, file) }]
+      registerSourcePass(build, PACKAGE_SOURCES, [...napi, ...warned, ...optional.steps, ...forked, ...(options.dirname === undefined && options.role !== 'preload' ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : []), namedFeaturesStep(build, options.modules === 'shared', isShimTree), globalBindingsStep(build, isShimTree), ...(bare ? [bareGlobalsStep(build, isShimTree, options.shared === undefined)] : []), requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree, replaced, apart), ...(context.step === undefined ? [] : [context.step]), ...pools, requireEsm.step])
       // After the children's `onEnd`: a child's bundle may be the only one that starts a Worker.
       if (options.workerRuntime === 'file' && options.modules !== 'shared') {
         build.initialOptions.metafile = true

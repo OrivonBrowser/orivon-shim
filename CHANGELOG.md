@@ -2,6 +2,15 @@
 
 What changes for a developer using this package, newest first.
 
+## 0.17.3 - 2027-01-02
+
+### Added
+
+- Packages compiled with napi-rs run in a page, where the developer installs the package's `-wasm32-wasi` half beside it
+  (or the package's `browser` field names it): `@node-rs/argon2`, `bcrypt`, `crc32`, `xxhash` and `jieba`, `snappy`,
+  `@napi-rs/image`, `lzma` and `pinyin`, `oxc-parser` and more. A call failed with "e.once is not a function": their loader
+  took the page for Node. The plugins for esbuild, Vite and webpack do it.
+
 ## 0.17.2 - 2027-01-02
 
 ### Changed

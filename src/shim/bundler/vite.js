@@ -12,9 +12,9 @@
 
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join, posix, relative, resolve as resolvePath } from 'node:path'
+import { dirname, join, posix, relative, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { adaptSource, carryMapped, liveEnvironment, packagedPrograms, pageScripts, shimAssets, siteHelpers, siteNeeds, startsPrograms } from './index.js'
+import { adaptSource, carryMapped, napiHalfFor, napiResolveFrom, napiRuntimeSource, liveEnvironment, packagedPrograms, pageScripts, shimAssets, siteHelpers, siteNeeds, startsPrograms } from './index.js'
 
 const CARRIER = fileURLToPath(new URL('./carrier.generated.js', import.meta.url))
 const SCRIPT = /\.(?:[cm]?[jt]s|[jt]sx|vue|svelte)$/
@@ -38,8 +38,10 @@ const esbuildOptimizer = {
   setup (build) {
     build.onLoad({ filter: /\.[cm]?js$/ }, (args) => {
       const warnings = []
-      const done = carry(readFileSync(args.path, 'utf8'), args.path, (text) => warnings.push({ text }))
-      return done === undefined ? { warnings } : { contents: done.code, loader: 'js' }
+      const source = readFileSync(args.path, 'utf8')
+      const page = napiRuntimeSource(source, args.path)
+      const done = carry(page ?? source, args.path, (text) => warnings.push({ text }))
+      return done === undefined && page === undefined ? { warnings } : { contents: done?.code ?? page, loader: 'js' }
     })
   }
 }
@@ -49,8 +51,10 @@ const rolldownOptimizer = {
   transform (code, id) {
     const file = fileOf(id)
     if (!/\.[cm]?js$/.test(file)) return null
-    const done = carry(code, file, (text) => this.warn(text))
-    return done === undefined ? null : { code: done.code, map: mapOf(code, file, done) }
+    const page = napiRuntimeSource(code, file)
+    const done = carry(page ?? code, file, (text) => this.warn(text))
+    if (done !== undefined) return { code: done.code, map: mapOf(page ?? code, file, done) }
+    return page === undefined ? null : { code: page, map: null }
   }
 }
 
@@ -285,6 +289,15 @@ function contextPlugin () {
     // The shell, utilities and font a WASIX program asks for where the site ships none: served in development, and laid
     // beside the build of a site that holds `child_process`.
     configResolved (config) { root = config.root },
+    // A package's WebAssembly half takes emnapi from where the runtime that instantiates it does (napi-runtime.ts).
+    async resolveId (source, importer, options) {
+      if (importer === undefined) return null
+      const page = !(options?.ssr === true || this.environment?.config?.consumer === 'server')
+      const from = napiResolveFrom(source, fileOf(importer))
+      if (from !== undefined) return await this.resolve(source, join(from, 'package.json'), { ...options, skipSelf: true })
+      const half = page ? napiHalfFor(source, dirname(fileOf(importer))) : undefined
+      return half === undefined ? null : await this.resolve(half.name, join(half.from, 'package.json'), { ...options, skipSelf: true })
+    },
     configureServer (server) {
       const files = new Map([...packagedPrograms(), ...siteHelpers(server.config.root)].flatMap((file) => [`/${file.name}`, `${server.config.base}${file.name}`].map((name) => [name, file.path])))
       server.middlewares.use((request, response, next) => {
@@ -301,11 +314,14 @@ function contextPlugin () {
       if (![...this.getModuleIds()].some((id) => startsPrograms(fileOf(id)))) return
       for (const file of [...packagedPrograms(), ...siteHelpers(root)]) if (bundle[file.name] === undefined) this.emitFile({ type: 'asset', fileName: file.name, source: readFileSync(file.path) })
     },
-    transform (code, id) {
+    transform (code, id, options) {
       const file = fileOf(id)
       if (id.startsWith('\0') || !SCRIPT.test(file)) return null
-      const done = carry(code, file, (text) => this.warn(text))
-      return done === undefined ? null : { code: done.code, map: mapOf(code, file, done) }
+      const server = options?.ssr === true || this.environment?.config?.consumer === 'server'
+      const page = server ? undefined : napiRuntimeSource(code, file)
+      const done = carry(page ?? code, file, (text) => this.warn(text))
+      if (done !== undefined) return { code: done.code, map: mapOf(page ?? code, file, done) }
+      return page === undefined ? null : { code: page, map: null }
     }
   }
 }
