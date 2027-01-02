@@ -2,7 +2,7 @@
 
 What changes for a developer using this package, newest first.
 
-## Unreleased
+## 0.17.6 - 2027-01-02
 
 ### Fixed
 
