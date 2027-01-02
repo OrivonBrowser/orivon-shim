@@ -49,6 +49,16 @@ What this plugin does and those two do not:
 | `replace`, `deferAddons`, `apart`, `standIns`, `forks`, `workerRuntime: 'file'` | the bundler's own aliases; the Worker runtime is in the bundle |
 | A module missing from the shim fails the build by name | left to the bundler |
 
+## A napi-rs package's WebAssembly half
+
+A napi-rs package's `-wasm32-wasi` half runs in a page through its own browser loader, over `@napi-rs/wasm-runtime` and
+emnapi. The plugin, `orivon-shim/vite` and the `orivon-shim/webpack` loader give emnapi what a page's bundle of it needs
+(`napi-runtime.ts`): its question whether the realm is Node, which the shim's `process` would answer yes to, so that it
+called `once` on a web Worker, is answered no, and its runtime gets the shim's `Buffer`. Both go by what a file holds, so
+a copy of emnapi inside a package (`@rolldown/browser`) is given them too. The plugin and Vite also take `@emnapi/core` and
+`@emnapi/runtime`, as the half asks for them, from where its `@napi-rs/wasm-runtime` does: a half that asks for a
+version of its own would otherwise make its context with one and be instantiated by another. Webpack does not.
+
 ## Using it from a port
 
 ```js

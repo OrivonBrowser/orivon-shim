@@ -1,5 +1,16 @@
 // Generated from esbuild-plugin.ts and the files it imports, which hold the comments, by tests/plugin-js.test.ts (ORIVON_WRITE_PLUGIN_JS=1). Do not edit.
 import type { Plugin } from 'esbuild';
+/** The files that `napiRuntimeSource` may change, for a bundler's filter (napi-runtime.ts). */
+export declare const NAPI_RUNTIME_FILES: RegExp;
+/** `source` of `file` as a page's bundle takes it, or undefined where it is left as it is (napi-runtime.ts). */
+export declare function napiRuntimeSource(source: string, file: string): string | undefined;
+/** Where a package's WebAssembly half takes `@emnapi/*` from, in place of its own folder (napi-runtime.ts). */
+export declare function napiResolveFrom(request: string, importer: string): string | undefined;
+/** What a page takes for a napi-rs package that names no build for it (napi-runtime.ts). */
+export declare function napiHalfFor(request: string, folder: string): {
+    readonly name: string;
+    readonly from: string;
+} | undefined;
 /** The directory every Node-shaped path in an app agrees on (virtual-root.ts). */
 export declare const virtualRoot: string;
 /**

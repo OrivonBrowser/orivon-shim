@@ -12,7 +12,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { adaptSource, carryMapped, packagedPrograms, siteHelpers, siteNeeds, startsPrograms } from './index.js'
+import { adaptSource, carryMapped, napiRuntimeSource, packagedPrograms, siteHelpers, siteNeeds, startsPrograms } from './index.js'
 
 const CARRIER = fileURLToPath(new URL('./carrier.generated.js', import.meta.url))
 const SELF = fileURLToPath(import.meta.url)
@@ -142,7 +142,10 @@ export default function orivonShimLoader (source, inputMap) {
   const forNode = this._compiler?.options.externalsPresets?.node === true
   Promise.resolve(forNode ? undefined : forPage(this, source)).then((adapted) => {
     if (adapted?.whole !== undefined) done(null, adapted.whole)
-    else carried(this, adapted?.source ?? source, inputMap, done)
+    else {
+      const given = adapted?.source ?? source
+      carried(this, forNode ? given : napiRuntimeSource(given, this.resourcePath) ?? given, inputMap, done)
+    }
   }).catch(done)
 }
 
