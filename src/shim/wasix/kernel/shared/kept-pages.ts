@@ -7,6 +7,7 @@ import { collectNow } from '../../collect.js'
 const PAGE = 65_536
 /** The last page stays unused, as in every memory here: what ends there ends at address 0 for whoever counts in 32 bits. */
 const MOST_PAGES = 65_535
+const AHEAD_PAGES = 256
 
 interface Run { at: number, pages: number }
 
@@ -42,8 +43,12 @@ export function takeKept (bytes: number): Kept {
     if (run.pages === 0) free = free.filter((one) => one !== run)
   } else {
     if (top + pages > MOST_PAGES) throw new RangeError('no room left in the memory of unmapped files')
-    const more = top + pages - from.grow(0)
-    if (more > 0) from.grow(more)
+    const have = from.grow(0)
+    const need = top + pages - have
+    if (need > 0) {
+      // Ahead of what is asked, as a program's memory is (memory-size.ts).
+      try { from.grow(Math.min(MOST_PAGES - have, Math.max(need, AHEAD_PAGES))) } catch { from.grow(need) }
+    }
     top += pages
   }
   return { memory: from, address: at * PAGE, length: pages * PAGE }

@@ -1,5 +1,7 @@
 // What a page counts of what its renderer can hold, and that a start's row goes back whole.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { followOwnGrowth } from '../memory-bounds.js'
+import { made, program } from './support/growing-program.js'
 import { Holdings } from '../kernel/holdings.js'
 import type { Kernel } from '../kernel/types.js'
 import { SharedReads } from '../shared-reads.js'
@@ -205,6 +207,27 @@ describe('what a family holds', () => {
     process.status = 0
     held.look()
     expect(room - share.room).toBe(16)
+    held.stop()
+    expect(share.room).toBe(room)
+  })
+
+  it('has of a program what that one has, not what its memory was grown ahead', () => {
+    const share = new TabShare(tabForStart(16))
+    const { memory, sizePage, exports } = made(followOwnGrowth(program(65_536, 1)), 65_536)
+    const process = { status: undefined, rawMemory: memory, program: { info: { sizePage } }, memory: {}, threads: new Map([[1, { channel: { bell: 1 } }]]), fds: {} }
+    const held = new Holdings({ processes: new Map([[1, process]]) } as unknown as Kernel, () => share)
+    // Less than a memory can have is left.
+    share.resize(36_000)
+    const { room } = share
+    held.look()
+    const later = Date.now() + 1000
+    vi.spyOn(Date, 'now').mockReturnValue(later)
+    for (let page = 4; page < 9000; page++) exports.grow(1)
+    expect(memory.grow(0)).toBeGreaterThan(9000)
+    held.look()
+    expect(room - share.room).toBe(9000)
+    // It may have all the rest, to the page, and the engine's memory goes no further than that.
+    expect([exports.grow(share.room + 1), exports.grow(share.room), exports.grow(1), memory.grow(0)]).toEqual([-1, 9000, -1, room])
     held.stop()
     expect(share.room).toBe(room)
   })

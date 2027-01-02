@@ -18,6 +18,7 @@ import { asksForPreemption } from '../../preempt-checks.js'
 import { useLinkFs } from '../../../fs/link-store.js'
 import { refresh } from '../../../fs/links.js'
 import { markPrograms } from './executable.js'
+import { pastHeldByNode } from './past-held.js'
 import { memberNet } from './member-net.js'
 import { confined } from '../../../tests/support/confined.js'
 import { foldingDisk } from '../../../tests/support/folding-disk.js'
@@ -64,7 +65,7 @@ export function guestFile (source: string): string {
   if (file !== undefined && existsSync(file)) return file
   if (scripts === undefined || !existsSync(scripts)) {
     const made = scripts = mkdtempSync(join(tmpdir(), 'orivon-wasix-guest-'))
-    process.once('exit', () => { rmSync(made, { recursive: true, force: true }) })
+    process.once('exit', () => { pastHeldByNode(() => { rmSync(made, { recursive: true, force: true }) }) })
   }
   file = join(scripts, `${createHash('sha256').update(source).digest('hex').slice(0, 16)}.cjs`)
   writeFileSync(file, DRESSED + source)
@@ -338,6 +339,6 @@ export async function runProgram (bytes: Uint8Array, options: RunOptions): Promi
     throw error
   } finally {
     disk.leave()
-    if (temporary !== undefined) rmSync(temporary, { recursive: true, force: true })
+    if (temporary !== undefined) pastHeldByNode(() => { rmSync(temporary, { recursive: true, force: true }) })
   }
 }

@@ -14,22 +14,33 @@
 
 static volatile int runs;
 static void say(const char *text) { write(1, text, strlen(text)); }
-static void count(int signal) { (void)signal; say("handler\n"); }
+static int told[2];
+static void count(int signal) { (void)signal; write(told[1], "h", 1); }
 
-/* A handled signal runs the handler, one that writes too, and the sleep goes on until its time. */
+/* A handled signal runs the handler, one that writes too, and ends the sleep. Nobody can tell from outside that the child sleeps already, so it is
+   sent the signal until it has ended: a sleep of ten minutes ends by that or not in time. */
 static int sleeping(void) {
+  int ready[2];
+  char byte;
+  pipe(told);
+  pipe(ready);
   int pid = fork();
   if (pid == 0) {
     signal(SIGUSR1, count);
-    struct timespec ask = {3, 0};
+    write(ready[1], "r", 1);
+    struct timespec ask = {600, 0};
     time_t from = time(0);
     int result = nanosleep(&ask, 0);
-    printf("result=%d full=%d\n", result, time(0) - from >= 2);
+    signal(SIGUSR1, SIG_IGN);
+    if (read(told[0], &byte, 1) == 1) say("handler\n");
+    printf("result=%d full=%d\n", result, time(0) - from >= 600);
     exit(0);
   }
-  sleep(1);
-  kill(pid, SIGUSR1);
-  waitpid(pid, 0, 0);
+  read(ready[0], &byte, 1);
+  while (waitpid(pid, 0, WNOHANG) == 0) {
+    kill(pid, SIGUSR1);
+    usleep(100000);
+  }
   return 0;
 }
 

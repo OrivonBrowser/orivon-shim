@@ -56,6 +56,38 @@ export function heldAWhileSync (tried: number, pause: (ms: number) => void): boo
   return true
 }
 
+/**
+ * A call on a file the shim keeps for itself (a record, a mark, the link store's own), made again on Windows for a second at most while
+ * somebody has the file open. Elsewhere, and after that second, the refusal is the answer, as it came.
+ */
+export async function pastHeldRecord<T> (run: () => Promise<T>): Promise<T> {
+  for (let tried = 0; ; tried++) {
+    try {
+      return await run()
+    } catch (error) {
+      if (!onWindows() || !isHeld(error) || !await heldAWhile(tried)) throw error
+    }
+  }
+}
+
+/** The waits of several calls that share one second: how many of them are spent. */
+export interface SharedWaits { tried: number }
+
+/** What is given for a call that is made once. */
+export const noWaits = (): SharedWaits => ({ tried: WAITS_MS.length })
+
+/** `pastHeldRecord` for calls that block; `pause` blocks too. Calls given the same `waits` wait for a second between them. */
+export function pastHeldRecordSync<T> (run: () => T, pause: (ms: number) => void, waits: SharedWaits = { tried: 0 }): T {
+  for (;;) {
+    try {
+      return run()
+    } catch (error) {
+      if (!onWindows() || !isHeld(error) || !heldAWhileSync(waits.tried, pause)) throw error
+      waits.tried++
+    }
+  }
+}
+
 /** What a caller gets that waited for nothing: the system's own refusal, and not that of the site's permission, which `denied` reads as (node-errors.ts). */
 function stillHeld (error: unknown): Error {
   const { message, platformCode = 'EPERM' } = error as { message?: unknown, platformCode?: string }

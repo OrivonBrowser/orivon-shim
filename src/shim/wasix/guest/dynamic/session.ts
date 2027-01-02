@@ -5,7 +5,7 @@ import { readModuleInfo } from '../../module-info.js'
 import { addArena } from '../../arena/rewrite.js'
 import { allowCallCasts, allowsCasts } from '../../call-casts.js'
 import { exportByTable } from '../../export-table.js'
-import { followMemoryGrowth } from '../../memory-bounds.js'
+import { followIn } from '../../memory-bounds.js'
 import type { AnyCallName } from '../../abi.js'
 import { Flag } from '../../channel.js'
 import type { PlacedLibrary } from '../../messages.js'
@@ -391,7 +391,7 @@ export class Session {
       // A program with the arena has libraries that reach it too.
       // A library's calls allow another type where the program's do.
       const own = this.#guest.run.arena === undefined ? bytes : addArena(bytes)
-      const followed = followMemoryGrowth(own, this.#guest.run.info.sizePage)
+      const followed = followIn(this.#guest.run.memory, own, this.#guest.run.info.sizePage)
       const runnable = allowsCasts(this.#guest.run.info) ? allowCallCasts(followed) : followed
       // The names are the library's as it came; what is compiled is what the rewriters made of it.
       const info = readModuleInfo(own)

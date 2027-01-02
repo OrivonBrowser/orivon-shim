@@ -11,6 +11,8 @@ import { SYNCHRONOUS } from '../../worker/sync-channel.js'
 import { loadShim, unloadShim } from './support/shim-on-disk.js'
 
 type Hold = 'shared' | 'alone'
+/** How often a call is refused at least before what is in its way is let go of, however slow the machine: that it asks more than once or twice is what is looked for. */
+const LEAST_REFUSED = 4
 type Member = (...args: never[]) => unknown
 type Files = Record<string, Member>
 
@@ -38,7 +40,7 @@ async function start (realm: (typeof REALMS)[number], linked: boolean) {
   vi.stubGlobal('navigator', { platform: 'Win32' })
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   const { fs, disk } = await loadShim(realm === 'a page' ? undefined : 'page')
-  /** What somebody else has open: `alone` lets nobody move or remove it either. It is let go of `ms` after the first of them was in the way, so that a slow start of the call does not outlast it. */
+  /** What somebody else has open: `alone` lets nobody move or remove it either. It is let go of `ms` after the first of them was in the way, and not before `LEAST_REFUSED`, so that neither a slow start of the call nor slow tries outlast it. */
   const others = new Map<string, { readonly hold: Hold, readonly ms: number, until?: number }>()
   let refusals = 0
   const lock = join(disk.root, '.orivon-shim-links/lock')
@@ -46,7 +48,7 @@ async function start (realm: (typeof REALMS)[number], linked: boolean) {
     const held = others.get(path)
     if (held === undefined || (moved && held.hold === 'shared')) return
     for (const each of others.values()) each.until ??= performance.now() + each.ms
-    if ((held.until as number) < performance.now()) return
+    if ((held.until as number) < performance.now() && refusals >= LEAST_REFUSED) return
     refusals++
     throw Object.assign(new Error('the filesystem operation failed'), { name: 'OrivonError', code: 'denied' })
   }
@@ -116,7 +118,7 @@ describe.each([['with no link', false], ['with links', true]] as const)('on a si
         const on = await start(realm, linked)
         for (const path of held) on.hold(path, hold, 400)
         expect(await on.call(rename, 'from', 'to')).toBeUndefined()
-        expect(on.refused()).toBeGreaterThan(3)
+        expect(on.refused()).toBeGreaterThanOrEqual(LEAST_REFUSED)
         expect(on.text('to')).toBe('new')
         expect(on.names()).toEqual(['to'])
       })

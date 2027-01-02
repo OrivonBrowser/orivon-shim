@@ -68,13 +68,12 @@ describe('a thread\'s own side of the host', () => {
 describe('a fork', () => {
   // Another thread grows the memory between two looks at it: the second look is longer than the copy made for the first.
   it('copies what was there when it looked', async () => {
-    const small = new SharedArrayBuffer(65536)
+    // Another thread grows it after its size was asked.
     const grown = new SharedArrayBuffer(131072)
     new Uint8Array(grown)[70000] = 1
-    let looks = 0
     const process = {
       program: { info: { imports: [] } },
-      rawMemory: { get buffer () { return looks++ === 0 ? small : grown } },
+      rawMemory: { grow: () => 1, buffer: grown },
       signals: { ignored: new Set() }
     }
     const call = {

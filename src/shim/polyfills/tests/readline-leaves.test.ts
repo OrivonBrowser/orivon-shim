@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import nodeReadline from 'node:readline'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { loadShim, unloadShim } from '../../fs/tests/support/shim-on-disk.js'
 import { clearLine, clearScreenDown, cursorTo, moveCursor } from '../readline-callbacks.js'
 import { emitKeypressEvents } from '../readline-keypress.js'
@@ -496,6 +496,8 @@ describe('ReplHistory', () => {
           history.addHistory(false, false)
           context.emit('line', line)
           await sleep(60)
+          // A loaded machine takes its time over the write; what is compared is what stands once it is done.
+          await vi.waitFor(() => { expect(history.isFlushing).toBe(false) }, { timeout: 30_000, interval: 10 })
         }
         const afterLines = await read()
         const flushing = history.isFlushing

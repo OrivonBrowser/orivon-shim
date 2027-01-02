@@ -10,7 +10,7 @@ import { allowCallCasts, engineHasCasts } from '../../call-casts.js'
 import { placedFunctions } from '../../casts-table.js'
 import { catchesAll } from '../../catch-all.js'
 import { exportByTable } from '../../export-table.js'
-import { followOwnGrowth } from '../../memory-bounds.js'
+import { followOwnGrowth, growAhead } from '../../memory-bounds.js'
 import { type ModuleInfo, readModuleInfo } from '../../module-info.js'
 import { addPreemptionChecks } from '../../preempt-checks.js'
 import { armsTimers } from '../../preempt-marked.js'
@@ -37,18 +37,18 @@ export async function digestOf (bytes: Uint8Array): Promise<string> {
 }
 
 function rewritten (bytes: Uint8Array, shares: boolean, checks: boolean): Uint8Array {
-  let own = importOwnMemory(bytes)
+  let own = importOwnMemory(growAhead(bytes))
   if (checks) own = addNullChecks(own)
   return followOwnGrowth(shares || sharesMemory(own, readModuleInfo(own)) ? addArena(own) : own)
 }
 
 /**
  * The bytes to publish in place of `bytes`: rewritten once here, calls of another type allowed too, and compiled as they are
- * by every start. A program that would take the arena at its first thread has it in these bytes. The same bytes where they
- * are that already. An engine without WebAssembly GC compiles none that has such calls.
+ * by every start. A program that would take the arena at its first thread has it in these bytes. Bytes that are that
+ * already stay as they are, but for the two functions an older host gave them to grow their memory by (memory-bounds.ts). An engine without WebAssembly GC compiles none that has such calls.
  */
 export function runnable (bytes: Uint8Array): Uint8Array {
-  return isRunnable(bytes) ? bytes : marked(allowCallCasts(rewritten(bytes, movesAtFirstThread(readModuleInfo(bytes)), false)))
+  return isRunnable(bytes) ? growAhead(bytes) : marked(allowCallCasts(rewritten(bytes, movesAtFirstThread(readModuleInfo(bytes)), false)))
 }
 
 /**
@@ -58,7 +58,7 @@ export function runnable (bytes: Uint8Array): Uint8Array {
  */
 export async function compileRunnable (bytes: Uint8Array, wasm: typeof WebAssembly, shares = false, casts = false, checks = false, preempt?: boolean): Promise<Compiled> {
   const asMarked = !shares && !checks && isRunnable(bytes)
-  const plain = asMarked ? bytes : rewritten(bytes, shares, checks)
+  const plain = asMarked ? growAhead(bytes) : rewritten(bytes, shares, checks)
   // What it adds reaches no memory, so it comes after what rewrites memory accesses, marked bytes' among them.
   let ready = casts && engineHasCasts(wasm) ? allowCallCasts(plain) : plain
   // Last: what it adds reads the thread's own word, which no other rewriter is to check or redirect.

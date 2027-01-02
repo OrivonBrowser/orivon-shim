@@ -9,47 +9,12 @@ import { followMemoryGrowth, followOwnGrowth } from '../memory-bounds.js'
 import { boundMemory, growMemory, wordAt } from '../memory-size.js'
 import { readModuleInfo } from '../module-info.js'
 import { joined, leb } from '../wasm-code.js'
+import { type Exports, made, MOST, PAGES, program, TOLD, withGrow } from './support/growing-program.js'
 
 const PAGE = 65_536
-const PAGES = 3
-const MOST = 4000
-/** Enough that the thread is among them, and at none of the places where an engine catches up, when the memory grows. */
-const LOOKS = 20_000
-const TOLD = 1024
 
 beforeAll(() => { setFlagsFromString('--wasm-enforce-bounds-checks') })
 afterAll(() => { setFlagsFromString('--no-wasm-enforce-bounds-checks') })
-
-/**
- * `use()` looks for an address at TOLD, LOOKS times and without a loop, then stores 7 there and loads it: what it answers, or -1
- * when it was told none. `grow` and `size` are the program's own `memory.grow` and `memory.size`.
- */
-function program (most = MOST): Uint8Array {
-  const text = (name: string): number[] => [name.length, ...new TextEncoder().encode(name)]
-  const section = (id: number, body: readonly number[]): number[] => [id, ...leb(body.length), ...body]
-  const body = (code: readonly number[]): number[] => [...leb(code.length), ...code]
-  const look = [0x41, ...leb(TOLD), 0xfe, 0x10, 2, 0, 0x22, 0, 0x0d, 0]
-  const use = [1, 1, 0x7f, 0x02, 0x40, ...Array.from({ length: LOOKS }, () => look).flat(), 0x41, 0x7f, 0x0f, 0x0b, 0x20, 0, 0x41, 7, 0x36, 2, 0, 0x20, 0, 0x28, 2, 0, 0x0b]
-  return joined([
-    [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0],
-    section(1, [2, 0x60, 0, 1, 0x7f, 0x60, 1, 0x7f, 1, 0x7f]),
-    section(2, [1, ...text('env'), ...text('memory'), 2, 3, ...leb(PAGES), ...leb(most)]),
-    section(3, [3, 0, 1, 0]),
-    section(7, [3, ...text('use'), 0, 0, ...text('grow'), 0, 1, ...text('size'), 0, 2]),
-    section(10, [3, ...body(use), ...body([0, 0x20, 0, 0x40, 0, 0x0b]), ...body([0, 0x3f, 0, 0x0b])])
-  ])
-}
-
-interface Exports { readonly use: () => number, readonly grow: (pages: number) => number, readonly size: () => number }
-
-function made (bytes: Uint8Array): { memory: WebAssembly.Memory, module: WebAssembly.Module, exports: Exports, sizePage: number | undefined } {
-  const { imports, sizePage } = readModuleInfo(bytes)
-  const imported = imports.find((entry) => entry.kind === 'memory')
-  if (imported?.kind !== 'memory') throw new Error('it imports no memory')
-  const memory = new WebAssembly.Memory({ initial: imported.limits.minimum, maximum: MOST, shared: true })
-  const module = new WebAssembly.Module(bytes as Uint8Array<ArrayBuffer>)
-  return { memory, module, sizePage, exports: new WebAssembly.Instance(module, { env: { memory } }).exports as unknown as Exports }
-}
 
 const THREAD = `const { workerData: { memory, module }, parentPort } = require('node:worker_threads')
 const { use } = new WebAssembly.Instance(module, { env: { memory } }).exports
@@ -91,6 +56,25 @@ describe('memory another thread grew', () => {
     const bytes = followOwnGrowth(program())
     expect(await told(bytes, 150, ({ exports }) => exports.grow(2))).toEqual(new Set([7]))
     expect(await told(bytes, 150, ({ memory, sizePage }) => growMemory(memory, 2, sizePage))).toEqual(new Set([7]))
+  })
+
+  it('is known to a thread that asks for the size by growing by nothing', async () => {
+    // Loads the last word of the memory it is told of.
+    const bytes = followOwnGrowth(withGrow(65_536, [0, 0x20, 0, 0x40, 0, 0x41, 0x80, 0x80, 4, 0x6c, 0x41, 4, 0x6b, 0x28, 2, 0, 0x0b]))
+    const at = made(bytes, 65_536)
+    const ended = new Int32Array(new SharedArrayBuffer(4))
+    const worker = new Worker(`const { workerData: { memory, module, ended }, parentPort } = require('node:worker_threads')
+const { grow } = new WebAssembly.Instance(module, { env: { memory } }).exports
+parentPort.postMessage('ready')
+let said = 'nothing'
+try { while (Atomics.load(ended, 0) === 0) grow(0) } catch (error) { said = error.message }
+parentPort.postMessage(said)`, { eval: true, workerData: { memory: at.memory, module: at.module, ended } })
+    const next = async (): Promise<unknown> => await new Promise((resolve, reject) => { worker.once('message', resolve).once('error', reject) })
+    await next()
+    const said = next()
+    for (let pages = 0; pages < 20_000; pages++) growMemory(at.memory, 1, at.sizePage)
+    Atomics.store(ended, 0, 1)
+    expect(await said).toBe('nothing')
   })
 
   it('is known to a module of code the program made', async () => {

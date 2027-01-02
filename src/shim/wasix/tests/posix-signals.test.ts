@@ -14,7 +14,6 @@ const run = async (which: string): Promise<RunResult> =>
   await runProgram(fixture('posix-signals', 'asyncify'), { guestSource, args: ['posix-signals.wasm', which] })
 
 describe('a signal in a sleep or a handler, and mapping a file', () => {
-  // The C library turns any error of a sleep into ENOTSUP, so a handler runs and the sleep goes on, as in Wasmer.
   it('ends a sleep with EINTR after a handler that writes', async () => {
     const result = await run('sleep')
     expect(result.stdout).toBe('handler\nresult=-1 full=0\n')

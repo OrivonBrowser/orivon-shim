@@ -16,7 +16,7 @@ the preview1 host (`../wasi/`). It translates; it holds no authority.
 | `kernel/database/` | The locks of a database file towards `node:sqlite` of the site, "File locks" below |
 | `kernel/shared/` | Which parts of it each process has mapped: anonymous memory, files, System V segments, robust locks |
 | `memory-bounds.ts` | A module rewritten so that a thread sees what another thread grew |
-| `memory-size.ts` | The word that holds the size of a program's memory for its threads, and the page it lies in |
+| `memory-size.ts` | The word that holds the size of a program's memory for its threads, the page it lies in, and how far the engine's memory is ahead of it |
 | `tab-share.ts` | What all the programs of a page take of the memory and the mappings its renderer may have, counted in one shared block |
 | `catch-all.ts` | Whether a program has code that acts on every exception that passes, read from its bytes |
 | `call-casts.ts`, `casts-stubs.ts`, `casts-table.ts`, `casts-choice.ts`, `casts-late.ts` | A module rewritten so that a call through a pointer of another type runs as on Linux, unless its first program is started with `ORIVON_CALL_CASTS=0`. A number of another kind is given as its bits, as the stack of a 32-bit Linux holds it, never converted: a width is cut, or extended with zeros, and a small integer read as a floating-point number is next to nothing. A floating-point result asked for in the other size is the same number. The likeliest callees of each call have a branch in the module; any other goes through a small module the host makes at the first such call and keeps |
@@ -443,6 +443,24 @@ other way) or a `node:` module outside `tests/`.
   memory writes its size to a word (`memory-size.ts`) in a page of the host's behind the program's first ones: `memory.size`
   does not tell of that page until the memory grows, and is one more from then on. `GuestMemory` brings the size up to date
   before it says a pointer is bad.
+- **Memory grown in steps.** That word is the program's size, which its `memory.size` and `memory.grow` answer by. The engine's memory is
+  grown ahead of it by about an eighth of what it has, 1 MiB at the least and 32 MiB at the most, and by what was asked where that is more or
+  no step fits: on Windows and macOS an engine gives the whole memory its rights again at each growth, so 64 KiB at a time would cost the
+  square of the size. `/proc`, `getrusage`, a fork's copy and what a page counts of a program go by the word; the bounds of a call's pointers, and of a
+  load or a store, are the engine's. So one just past the program's size reads zeros where it trapped or answered `EFAULT`; what it writes
+  there is found by the next growth, which a program takes to be zeros. The memories of the host's own (`kernel/shared/arena.ts`, `kept-pages.ts`,
+  `kernel/vfs/thread-copies.ts`) grow ahead too; the one a family shares is cleared as it is handed out.
+- **Which memory is grown ahead.** An engine's own `memory.grow` starts where the engine's memory ends, past what was ahead, and what it takes
+  would be given out again. So a memory is grown ahead only where all that grows it goes by the word. A rewritten program says so in its
+  section `orivon.size`, and the host then sets a second word beside the first (`stepsAhead`), which the program's `memory.grow`, that of every
+  library and module it loads, and the host's (`growMemory`) look at each time. Where it is not set each growth is what was asked and starts at
+  the engine's end, and the word follows it. It is not set for a program an older host rewrote that is compiled as it arrives, and it is taken
+  back (`stepsNoMore`) when code is loaded that the rewriter cannot read. One thread at a time has the engine take a step, never past what the
+  host allows.
+- **A program rewritten ahead by an older host** (`wasix-runnable.mjs`) has its two functions made anew (`growAhead`) where the host compiles it
+  from its bytes: run from a file, or started by another program. A page that starts one with `inPage` compiles it as it arrives, which is not
+  done a second time: that one grows its memory as it asks until it is published again with this version's `wasix-runnable.mjs`. One without the
+  word (it has no atomic instruction that reads and loads no library) always does.
 - **Memory cleared again.** A `memory.fill` of 1 MiB or more with zeros writes only the pages that hold something else
   (`memory-bounds.ts`): a program that reserves half a gigabyte twice, which its C library clears the second time, takes none of the
   computer's memory for it on Linux (Windows and macOS take a page that is only read as well). Clearing zeros takes no longer than writing them, and clearing what was used a little longer.

@@ -159,7 +159,8 @@ describe('watchFile of a path that is created, grown and removed', () => {
       const heard: boolean[] = []
       side.watchFile(side.at('dir'), { interval: 20, persistent: false }, (curr: Stats, prev: Stats) => { heard.push(curr.isDirectory() && prev.isDirectory() && curr.mtimeMs > prev.mtimeMs) })
       await firstPolled(side)
-      put(join(side.folder, 'dir'), 'x', 'x')
+      // One change of the folder: a file made by `put` is two, and a look between them hears both.
+      nodeFs.mkdirSync(join(side.folder, 'dir', 'x'))
       await heardAll(heard, 1)
       side.unwatchFile(side.at('dir'))
       return heard
@@ -351,7 +352,8 @@ describe('the poll', () => {
     const side = await shimSide()
     put(side.folder, 'p.txt', 'x')
     side.watchFile('p.txt', () => {})
-    await sleep(60)
+    await vi.waitFor(() => { expect(delays).not.toEqual([]) }, { timeout: 30_000, interval: 5 })
+    await sleep(50)
     expect(delays).toHaveLength(1)
     expect(delays[0]).toBeGreaterThan(4900)
     expect(delays[0]).toBeLessThanOrEqual(5007)
@@ -366,12 +368,19 @@ describe('the poll', () => {
       return made
     })
     put(side.folder, 's.txt', 'x')
-    side.watchFile('s.txt', { interval: 30, persistent: false }, () => {})
-    await sleep(15)
+    const counted = async (most: number): Promise<void> => { await vi.waitFor(() => { expect(stats).toBeGreaterThanOrEqual(most) }, { timeout: 30_000, interval: 5 }) }
+    // At once: an interval is a minute, which the wait for the first is not.
+    side.watchFile('s.txt', { interval: 60_000, persistent: false }, () => {})
+    await counted(1)
+    await sleep(50)
     expect(stats).toBe(1)
-    await sleep(200)
-    expect(stats).toBeGreaterThanOrEqual(4)
-    expect(stats).toBeLessThanOrEqual(9)
+    side.unwatchFile('s.txt')
+    stats = 0
+    const began = performance.now()
+    side.watchFile('s.txt', { interval: 30, persistent: false }, () => {})
+    await counted(5)
+    // Four intervals, of which a timer may end each a moment early; a slow machine only takes longer.
+    expect(performance.now() - began).toBeGreaterThan(4 * 25)
     side.unwatchFile('s.txt')
     await sleep(30)
     const after = stats

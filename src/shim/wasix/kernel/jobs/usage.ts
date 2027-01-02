@@ -1,6 +1,7 @@
 // What a process used, as `struct rusage` has it: time outside calls (all of it counted as user time), the size of its
 // memory, and nothing for what a browser does not tell.
 
+import { bytesHeld } from '../../memory-size.js'
 import type { KernelProcess } from '../process.js'
 import type { Call, Kernel } from '../types.js'
 
@@ -8,7 +9,7 @@ import type { Call, Kernel } from '../types.js'
 export const RUSAGE_BYTES = 32 + 30 * 4
 
 export const memoryKb = (process: KernelProcess): number =>
-  process.status === undefined ? Math.ceil(process.rawMemory.buffer.byteLength / 1024) : 0
+  process.status === undefined ? Math.ceil(bytesHeld(process) / 1024) : 0
 
 export function writeUsageOf (call: Call, at: number, milliseconds: number, maxKb: number): void {
   call.memory.bytes(at, RUSAGE_BYTES).fill(0)

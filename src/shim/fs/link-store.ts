@@ -19,8 +19,9 @@ import { entryNameFor } from './link-entry-name.js'
 import { LINK_DIR, TRASH_NAME } from './store-keys.js'
 import { toFsError } from './errors.js'
 import { ownBytes } from './own-bytes.js'
-import { retriedSync, type SyncFileHandleWire, type SyncOrivonFs } from './sync-orivon.js'
+import { pauseSync, retriedSync, type SyncFileHandleWire, type SyncOrivonFs } from './sync-orivon.js'
 import { appFs } from './disk-names.js'
+import { pastHeldRecord, pastHeldRecordSync, type SharedWaits } from './while-held.js'
 
 /** The store's folder. Nothing lists the root, so no listing shows it. */
 export { LINK_DIR }
@@ -207,7 +208,10 @@ export function isExists (error: unknown): boolean {
   return codeIs(error, 'exists', 'EEXIST')
 }
 
-const asked = async <T>(run: () => Promise<T>): Promise<T> => await storeQueue(async () => await retryLimited(run))
+const admitted = async <T>(run: () => Promise<T>): Promise<T> => await storeQueue(async () => await retryLimited(run))
+/** A call by a file's name. Another realm may have that file open, or be putting one in its place: the wait for it is made without a place in the queue. */
+const asked = async <T>(run: () => Promise<T>): Promise<T> => await pastHeldRecord(async () => await admitted(run))
+const askedSync = <T>(run: () => T, waits?: SharedWaits): T => pastHeldRecordSync(() => retriedSync(run), pauseSync, waits)
 
 // ---- Asynchronous ---------------------------------------------------------------------------------------------------
 
@@ -261,7 +265,7 @@ export async function readEntry (name: string): Promise<LinkEntry | undefined> {
 export async function writeAll (handle: FileHandle, data: Uint8Array): Promise<void> {
   let written = 0
   while (written < data.length) {
-    const wrote = await asked(async () => await handle.write({ position: written, data: ownBytes(data.subarray(written)) }))
+    const wrote = await admitted(async () => await handle.write({ position: written, data: ownBytes(data.subarray(written)) }))
     if (wrote <= 0) throw new Error('the shim could not write a link entry')
     written += wrote
   }
@@ -271,7 +275,7 @@ export async function writeAll (handle: FileHandle, data: Uint8Array): Promise<v
 
 export function listStoreSync (twin: SyncOrivonFs): readonly string[] {
   try {
-    return swept(retriedSync(() => twin.readdir(LINK_DIR)))
+    return swept(askedSync(() => twin.readdir(LINK_DIR)))
   } catch (error) {
     if (isNoFolder(error)) return []
     throw storeError(error)
@@ -280,7 +284,7 @@ export function listStoreSync (twin: SyncOrivonFs): readonly string[] {
 
 function readRawSync (twin: SyncOrivonFs, name: string): LinkEntry | undefined {
   try {
-    return parseEntry(retriedSync(() => twin.readFile(pathOf(name))))
+    return parseEntry(askedSync(() => twin.readFile(pathOf(name))))
   } catch (error) {
     if (isMissing(error)) return undefined
     throw error
@@ -315,55 +319,82 @@ export async function readRecordFile (name: string): Promise<{ readonly path: st
   }
 }
 
-export function readRecordFileSync (twin: SyncOrivonFs, name: string): { readonly path: string, readonly record: FileRecord } | undefined {
+/** Reads that are given the same `waits` wait for a second between them, and no longer, where the files are held. */
+export function readRecordFileSync (twin: SyncOrivonFs, name: string, waits?: SharedWaits): { readonly path: string, readonly record: FileRecord } | undefined {
   try {
-    return parseRecord(retriedSync(() => twin.readFile(pathOf(name))))
+    return parseRecord(askedSync(() => twin.readFile(pathOf(name)), waits))
   } catch (error) {
     if (isMissing(error)) return undefined
     throw storeError(error)
   }
 }
 
-export async function writeRecordFile (name: string, data: Uint8Array): Promise<void> {
-  const write = async (): Promise<void> => { await asked(async () => { await storeFs().writeFile(pathOf(name), data) }) }
+/**
+ * The last change of each record file this realm has begun and not ended. One that waits its turn, or for a file that is held, may be
+ * overtaken by a call that blocks: it is not made then, since what the later one wrote is what holds.
+ */
+const begun = new Map<string, symbol>()
+
+/** Runs `change`, whose calls go by `isLast`, and answers whether it was the last one of the file to begin. */
+async function inOrder (name: string, change: (isLast: () => boolean) => Promise<void>): Promise<boolean> {
+  const own = Symbol(name)
+  begun.set(name, own)
+  const isLast = (): boolean => begun.get(name) === own
   try {
+    await change(isLast)
+    return isLast()
+  } catch (error) {
+    if (isLast()) throw storeError(error)
+    return false
+  } finally {
+    if (isLast()) begun.delete(name)
+  }
+}
+
+/** False where a later change of the same record was made meanwhile, so that this one holds no more. */
+export async function writeRecordFile (name: string, data: Uint8Array): Promise<boolean> {
+  return await inOrder(name, async (isLast) => {
+    const write = async (): Promise<void> => { await asked(async () => { if (isLast()) await storeFs().writeFile(pathOf(name), data) }) }
     await write().catch(async (error: unknown) => {
       if (!isMissing(error)) throw error
       await asked(async () => { await storeFs().mkdir(LINK_DIR, { recursive: true }) })
       await write()
     })
-  } catch (error) {
-    throw storeError(error)
-  }
+  })
 }
 
 export function writeRecordFileSync (twin: SyncOrivonFs, name: string, data: Uint8Array): void {
-  const write = (): void => { retriedSync(() => { twin.writeFile(pathOf(name), data) }) }
+  const write = (): void => { askedSync(() => { twin.writeFile(pathOf(name), data) }) }
   try {
     try {
       write()
     } catch (error) {
       if (!isMissing(error)) throw error
-      retriedSync(() => { twin.mkdir(LINK_DIR, { recursive: true }) })
+      askedSync(() => { twin.mkdir(LINK_DIR, { recursive: true }) })
       write()
     }
   } catch (error) {
     throw storeError(error)
   }
+  begun.delete(name)
 }
 
-export async function removeRecordFile (name: string): Promise<void> {
-  try {
-    await asked(async () => { await storeFs().rm(pathOf(name)) })
-  } catch (error) {
-    if (!isMissing(error)) throw storeError(error)
-  }
+/** `writeRecordFile` for a record that goes. */
+export async function removeRecordFile (name: string): Promise<boolean> {
+  return await inOrder(name, async (isLast) => {
+    try {
+      await asked(async () => { if (isLast()) await storeFs().rm(pathOf(name)) })
+    } catch (error) {
+      if (!isMissing(error)) throw error
+    }
+  })
 }
 
 export function removeRecordFileSync (twin: SyncOrivonFs, name: string): void {
   try {
-    retriedSync(() => { twin.rm(pathOf(name)) })
+    askedSync(() => { twin.rm(pathOf(name)) })
   } catch (error) {
     if (!isMissing(error)) throw storeError(error)
   }
+  begun.delete(name)
 }

@@ -45,6 +45,9 @@ export const LEFT_ALONE_MS = 10_000
 /** After this many copies given up at a turn, the reads that a new one takes do not double any more. */
 const MOST_DOUBLED = 8
 
+/** The most the memory of the copies grows by beyond what is asked. */
+const MOST_AHEAD = 32 << 20
+
 /** A file's stat, and at which count of the family's changes it was answered. */
 interface Known { readonly stat: FileStat, readonly changes: number }
 
@@ -68,8 +71,13 @@ class Room {
     const last = this.#free.at(-1)
     const start = last !== undefined && last[1] === end ? last[0] : end
     if (start + wanted > growing.maxByteLength) return undefined
-    try { growing.grow(start + wanted) } catch { return undefined }
+    // Ahead of what is asked, as a program's memory is (../../memory-size.ts). A program that reads one small file takes no more than that.
+    const ahead = Math.min(growing.maxByteLength, end + Math.min(MOST_AHEAD, end >> 4 << 3))
+    try { growing.grow(Math.max(start + wanted, ahead)) } catch {
+      try { growing.grow(start + wanted) } catch { return undefined }
+    }
     if (start < end) this.#free.pop()
+    if (start + wanted < growing.byteLength) this.#free.push([start + wanted, growing.byteLength])
     return start
   }
 

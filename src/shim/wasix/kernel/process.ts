@@ -9,6 +9,7 @@ import { USER } from '../../user.js'
 import { ARENA_IMPORT, OWN_PAGES } from '../arena/layout.js'
 import type { KernelChannel } from '../channel.js'
 import type { Entry, GuestWorker, PlacedLibrary } from '../messages.js'
+import { stepsAhead } from '../memory-size.js'
 import { Changes } from './changes.js'
 import type { Waiter } from './call.js'
 import { E, fail } from './errno.js'
@@ -189,7 +190,9 @@ export function createMemory (program: Program, wasm: typeof WebAssembly): WebAs
   if (imported === undefined || imported.kind !== 'memory' || !imported.limits.shared) throw notAProgram('the program has no memory for its calls to read')
   const { minimum, maximum } = imported.limits
   try {
-    return new wasm.Memory({ initial: minimum, maximum: maximumFor(program, maximum), shared: true })
+    const memory = new wasm.Memory({ initial: minimum, maximum: maximumFor(program, maximum), shared: true })
+    stepsAhead(memory, program.info)
+    return memory
   } catch {
     throw fail(E.NOMEM)
   }

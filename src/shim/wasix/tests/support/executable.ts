@@ -1,9 +1,11 @@
 // `chmod +x` for what a test puts among a site's files: the record the store keeps of the mode.
 
-import { closeSync, type Dirent, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, statSync, type Stats, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { closeSync, type Dirent, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, type Stats, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { encodeRecord } from '../../../fs/link-store.js'
 import { LINK_DIR, recordNameFor } from '../../../fs/store-keys.js'
+import { pastHeldByNode } from './past-held.js'
 
 export function makeExecutable (root: string, key: string): void {
   recordMode(root, key, 0o755, 'w')
@@ -16,21 +18,26 @@ function recordMode (root: string, key: string, mode: number, flag: 'w' | 'wx'):
   if (!lstatSync(store).isDirectory()) throw new Error(`${store} is not a folder: the store of modes and links is one`)
   const file = join(store, recordNameFor(key))
   try {
-    if (flag === 'wx') writeFileSync(file, encodeRecord(key, { mode }), { flag })
+    if (flag === 'wx') pastHeldByNode(() => { writeFileSync(file, encodeRecord(key, { mode }), { flag }) })
     else {
-      // Renamed into place: a link left at the name is replaced, not written through.
-      const writing = `${file}.${process.pid}`
+      // Renamed into place: a link left at the name is replaced, not written through. Another run may be doing the same to the same record.
+      const writing = `${file}.${randomUUID()}`
       writeFileSync(writing, encodeRecord(key, { mode }), { flag: 'wx' })
-      renameSync(writing, file)
+      try {
+        pastHeldByNode(() => { renameSync(writing, file) })
+      } catch (error) {
+        try { rmSync(writing) } catch {}
+        throw error
+      }
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
   }
 }
 
-/** What the disk refuses to say of one name (gone meanwhile, a link that loops, a file this user may not read) is left to the program that asks. */
+/** What the disk refuses to say of one name (gone meanwhile, a link that loops, a file this user may not read or that another program keeps to itself) is left to the program that asks. */
 function unreadable (error: unknown): boolean {
-  return ['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'EPERM', 'ENAMETOOLONG'].includes((error as NodeJS.ErrnoException).code ?? '')
+  return ['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'EPERM', 'EBUSY', 'ENAMETOOLONG'].includes((error as NodeJS.ErrnoException).code ?? '')
 }
 
 function aboutOf (path: string): Stats | undefined {
@@ -42,11 +49,15 @@ function aboutOf (path: string): Stats | undefined {
   }
 }
 
+/** Windows' refusal of a file that is open elsewhere and shared with nobody. */
+const KEPT: ReadonlySet<unknown> = new Set(['EBUSY'])
+
 /** The first four bytes, without reading a module of megabytes whole; empty for one that cannot be read. */
 function headOf (path: string): string {
   let fd: number
   try {
-    fd = openSync(path, 'r')
+    // EPERM is most often a file this user may not read, which no wait ends.
+    fd = pastHeldByNode(() => openSync(path, 'r'), KEPT)
   } catch (error) {
     if (unreadable(error)) return ''
     throw error

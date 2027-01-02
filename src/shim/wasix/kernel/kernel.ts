@@ -13,6 +13,7 @@ import { createWarnOnce } from '../../warn-once.js'
 import { canWaitAsync, createChannel, Flag, KernelChannel, type PendingCall, type PostedWrite } from '../channel.js'
 import { programFoldersAnywhere } from './programs/served.js'
 import type { Entry, FromGuest, RunMessage } from '../messages.js'
+import { bytesHeld } from '../memory-size.js'
 import { infoForThread } from '../module-info.js'
 import { WASIX } from '../abi.js'
 import { Gone, waitFor } from './call.js'
@@ -735,7 +736,7 @@ class FamilyKernel implements RunningKernel {
     const own = process as KernelProcess
     if (own.status !== undefined) return
     own.status = status
-    own.attributes.childMaxKb = Math.max(own.attributes.childMaxKb, Math.ceil(own.rawMemory.buffer.byteLength / 1024))
+    own.attributes.childMaxKb = Math.max(own.attributes.childMaxKb, Math.ceil(bytesHeld(own) / 1024))
     const threads = [...own.threads.values()] as KernelThread[]
     for (const thread of threads) this.#stop(thread)
     this.#sayFault(own)
