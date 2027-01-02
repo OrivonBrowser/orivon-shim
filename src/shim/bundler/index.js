@@ -1764,7 +1764,21 @@ function registerOptions(build, options, shimTree, packageSources, virtualRoot2)
     standIn: options.standIns === void 0 ? void 0 : registerStandIns(build, options.standIns)
   };
 }
+var PAGE_ONLY = ["contextBridge", "ipcRenderer", "webFrame", "webUtils"];
+function mainOnly(all) {
+  return [
+    `const page = new Set(${JSON.stringify(PAGE_ONLY)})`,
+    `module.exports = new Proxy(${all}, {`,
+    "  get: (all, name) => page.has(name) ? undefined : all[name],",
+    "  has: (all, name) => !page.has(name) && name in all,",
+    "  ownKeys: (all) => Reflect.ownKeys(all).filter((name) => !page.has(name)),",
+    "  getOwnPropertyDescriptor: (all, name) => page.has(name) ? undefined : Reflect.getOwnPropertyDescriptor(all, name)",
+    "})",
+    ""
+  ].join("\n");
+}
 function stubSource(specifier, role) {
+  if (role === "main" && (specifier === "electron" || specifier === "electron/main")) return mainOnly(`${RUNTIME_GLOBAL}.runtime.require(${JSON.stringify(specifier)})`);
   return specifier === "process" || specifier === "console" && role === "main" ? `module.exports = ${specifier}
 ` : `module.exports = ${RUNTIME_GLOBAL}.runtime.require(${JSON.stringify(specifier)})
 `;

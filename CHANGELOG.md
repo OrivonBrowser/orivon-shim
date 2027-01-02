@@ -9,6 +9,10 @@ What changes for a developer using this package, newest first.
 - `app.getVersion()` answers the version in the app's own `package.json`, as Electron does, and the site's version only
   where that file says none or `0.0.0`. It answered the site's version, and an app whose updater holds it to semver
   (`electron-updater`) stopped at its start on a site of four numbers, `2.105.0.1`.
+- `require('electron')` in an app's main process has no `ipcRenderer`, `contextBridge`, `webFrame` or `webUtils`, as in Electron. A
+  package that tells by `ipcRenderer` that it runs in a page (`electron-store` up to 8.2) took main for one, and stopped it at
+  `sendSync`.
+- A `<webview>` the browser shows itself no longer reports `Cannot redefine property: src` in the page as it starts.
 - With `dirname: 'main-folder'`, packages whose files have one name stay apart in a build whose program reads
   `require.cache`: each `index.js` was kept under one path, and a `require` was answered with another package's exports.
   `require.resolve()` of a bundled file answers its place in the app there.

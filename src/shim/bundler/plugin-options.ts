@@ -70,13 +70,32 @@ export function registerOptions (build: PluginBuild, options: ShimPluginOptions,
 
 // ---- modules: 'shared', and role
 
+/** What `electron` has in a page and not in main (generated/electron-exports.json, which a test holds this equal to). */
+export const PAGE_ONLY: readonly string[] = ['contextBridge', 'ipcRenderer', 'webFrame', 'webUtils']
+
+/** A module that is `all`, read and written through, with none of `PAGE_ONLY`. */
+function mainOnly (all: string): string {
+  return [
+    `const page = new Set(${JSON.stringify(PAGE_ONLY)})`,
+    `module.exports = new Proxy(${all}, {`,
+    '  get: (all, name) => page.has(name) ? undefined : all[name],',
+    '  has: (all, name) => !page.has(name) && name in all,',
+    '  ownKeys: (all) => Reflect.ownKeys(all).filter((name) => !page.has(name)),',
+    '  getOwnPropertyDescriptor: (all, name) => page.has(name) ? undefined : Reflect.getOwnPropertyDescriptor(all, name)',
+    '})',
+    ''
+  ].join('\n')
+}
+
 /**
  * A module of the runtime, in place of the module itself: `require()` gets the very object the runtime holds, and an
  * `import` reads each name that object owns off it when the name is used. It is CommonJS, which esbuild evaluates at
  * the first `require()` or at the importing module's start, not when the bundle loads. The `process` module is the
- * bundle's own `process`, and main's `console` module main's own `console`: the free names below.
+ * bundle's own `process`, and main's `console` module main's own `console`: the free names below. Main's `electron` is
+ * that one module without the names only a page has: a package tells by `ipcRenderer` that it runs in a page.
  */
 function stubSource (specifier: string, role: BundleRole): string {
+  if (role === 'main' && (specifier === 'electron' || specifier === 'electron/main')) return mainOnly(`${RUNTIME_GLOBAL}.runtime.require(${JSON.stringify(specifier)})`)
   return specifier === 'process' || (specifier === 'console' && role === 'main') ? `module.exports = ${specifier}\n` : `module.exports = ${RUNTIME_GLOBAL}.runtime.require(${JSON.stringify(specifier)})\n`
 }
 
