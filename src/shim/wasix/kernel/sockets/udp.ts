@@ -166,7 +166,8 @@ export class UdpSocket extends Socket {
   disconnect (): void {
     this.#peer = undefined
     this.#source = undefined
-    if (this.#local !== undefined && !this.#portNamed) {
+    if (this.#local === undefined || this.#portNamed) this.#outside?.loosen()
+    else {
       this.#unbind()
       this.#withdraw = this.#releaseHold = this.#outside = this.#local = undefined
     }
@@ -372,7 +373,7 @@ export class UdpSocket extends Socket {
 
   #fault (errno: number): void {
     this.pending = errno
-    this.notify()
+    this.newInput()
   }
 
   #arrived (data: Uint8Array, sender: Endpoint, packet: PacketInfo): void {
@@ -401,6 +402,7 @@ export class UdpSocket extends Socket {
     if (isOffline() && !broadcast && !isMulticast(real) && await tellsNoCard(this.net) && await isElsewhere(this.net, real)) fail('NETUNREACH')
     const order = this.#local === undefined && asksOrder(to)
     await this.#autobind()
+    this.#outside?.loosen()
     this.#peer = isUnspecified(real) ? { address: seenBy(this.#ip(), loopbackAddress(familyOf(real))), port: to.port } : to
     // Datagrams from anyone else are no longer this socket's.
     const peer = this.#peer
@@ -507,7 +509,7 @@ export class UdpSocket extends Socket {
     const known = this.#destination(outside, host, to.port)
     await this.#room(call, flags)
     if (ttl !== undefined && !this.#takesTtl) warn('IP_TTL on a datagram', 'this browser sends it with the usual one')
-    for (const datagram of datagrams) this.#hand({ data: datagram.slice(), address: host, port: to.port, family: to.address.tag === 'ipv4' ? 'IPv4' : 'IPv6', ...(ttl === undefined ? {} : { ttl }) })
+    for (const datagram of datagrams) this.#hand({ data: datagram.slice(), address: host, port: to.port, family: to.address.tag === 'ipv4' ? 'IPv4' : 'IPv6', ...(ttl === undefined ? {} : { ttl }) }, undefined, this.#peer !== undefined && this.#talksOnlyTo(known))
     if (isOffline() && await isElsewhere(this.net, to.address)) {
       // A proxy of this computer may still carry it, so the browser's word is waited for.
       const refused = await outside.refusalWithin(known, OFFLINE_WAIT_MS)
@@ -559,12 +561,12 @@ export class UdpSocket extends Socket {
     }
   }
 
-  #hand (datagram: Outgoing, many?: ToMany): void {
+  #hand (datagram: Outgoing, many?: ToMany, toPeer = false): void {
     const outside = this.#outside
     // Another thread disconnected the socket meanwhile: the datagram is lost, as one on its way is.
     if (outside === undefined) return
     this.#inFlight++
-    void outside.write(datagram, many)
+    void outside.write(datagram, many, toPeer)
       .catch((error: unknown) => { this.#fault(socketErrno(error)) })
       .finally(() => {
         this.#inFlight--
@@ -584,7 +586,8 @@ export class UdpSocket extends Socket {
     return {
       inputEdge: this.inputEdge,
       outputEdge: this.outputEdge,
-      readable: first !== undefined || this.pending !== 0 || this.#readShut,
+      // An error alone is no input, as Linux has it: `poll` answers POLLERR without POLLIN.
+      readable: first !== undefined || this.#readShut,
       writable: this.#inFlight < SEND_WINDOW,
       hangup: false,
       error: this.pending,

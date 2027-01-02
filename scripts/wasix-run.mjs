@@ -9,9 +9,10 @@
 // page's console. Without it only a terminal gets it, so that stderr read by a script or a test is the program's own.
 // ORIVON_WASIX_STALL=<seconds> writes what every thread waits for there once nothing has moved for that long, and at each
 // SIGUSR2.
-// --members gives it a browser with the newer calls of `orivon.net`: multicast groups, this computer's addresses, and DNS
-// records, answered from a table (tests/support/fake-dns.ts, the zone `records.test`), so that no name server is asked;
-// --real-names is --members with this computer's name servers asked instead. Its listeners and UDP sockets are IPv4 alone.
+// --members gives it a browser with the newer calls of `orivon.net`: multicast groups, this computer's addresses, a UDP
+// socket that is told of a closed port, and DNS records, answered from a table (tests/support/fake-dns.ts, the zone
+// `records.test`), so that no name server is asked; --real-names is --members with this computer's name servers asked
+// instead. Its listeners and UDP sockets are IPv4 alone.
 // --folds has the folder's disk take `A` for `a`, as that system's does, and the browser be on that system.
 // --fd3 passes this process's own descriptor 3 on, a two-way stream as `spawn` with `stdio[3] = 'overlapped'` makes one: the
 // program has a stream there too, as one a site starts with 'pipe'. The two are the same but on Windows, where one made with

@@ -1,5 +1,5 @@
-// orivon.net as a browser with the newer members holds it, over this computer's sockets: groups and `reuseAddress` on
-// UDP, `address` on `listen` and `udpBind`, `localPort` on `connect`, `TcpSocket.reset` and `resolve`. A network
+// orivon.net as a browser with the newer members holds it, over this computer's sockets: groups, `reuseAddress` and
+// `connect` on UDP, `address` on `listen` and `udpBind`, `localPort` on `connect`, `TcpSocket.reset` and `resolve`. A network
 // scope binds every interface here, as a test of multicast needs.
 
 import { createSocket } from 'node:dgram'
@@ -103,9 +103,33 @@ async function udpBind (place: Place & { readonly reuseAddress?: boolean }, gran
     write: async (datagram: Datagram & { ttl?: number }) => {
       if (datagram.ttl !== undefined) raw.setMulticastTTL(datagram.ttl)
       else raw.setMulticastTTL(1)
-      await new Promise<void>((resolve, reject) => { raw.send(datagram.data, datagram.port, datagram.address, (error) => { error === null ? resolve() : reject(failed(error)) }) })
+      const { address, port } = datagram
+      const back = peer
+      const elsewhere = back !== undefined && (back.address !== address || back.port !== port)
+      if (elsewhere) raw.disconnect()
+      const send = async (): Promise<void> => await new Promise<void>((resolve, reject) => {
+        const done = (error: Error | null): void => { error == null ? resolve() : reject(error) }
+        if (back === undefined || elsewhere) raw.send(datagram.data, port, address, done)
+        else raw.send(datagram.data, done)
+      })
+      try {
+        // The word on an earlier datagram comes in place of sending this one.
+        await send().catch(async (error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ECONNREFUSED') throw failed(error)
+          refused()
+          await send().catch(() => {})
+        })
+      } finally {
+        if (elsewhere) await to(back)
+      }
     }
   })
+  /** Whom it is connected to, which is told of a closed port. */
+  let peer: { readonly address: string, readonly port: number } | undefined
+  let refusals!: ReadableStreamDefaultController<SendRefusal>
+  const refused = (): void => { if (open && peer !== undefined) refusals.enqueue({ ...peer, code: 'unreachable', ...{ platformCode: 'ECONNREFUSED' } }) }
+  raw.on('error', (error: NodeJS.ErrnoException) => { if (error.code === 'ECONNREFUSED') refused() })
+  const to = async ({ address, port }: { readonly address: string, readonly port: number }): Promise<void> => { await new Promise<void>((resolve) => { raw.connect(port, address, resolve) }) }
   const member = (what: 'addMembership' | 'dropMembership') => async (group: string, options?: { address?: string }): Promise<void> => {
     if (grants.discovery === false) throw Object.assign(new Error('denied'), { code: 'denied' })
     // Without an address every real interface takes the group; loopback where there is no other.
@@ -120,14 +144,22 @@ async function udpBind (place: Place & { readonly reuseAddress?: boolean }, gran
     close: async () => { if (open) { open = false; raw.close() } },
     readable,
     writable,
-    refusals: new ReadableStream<SendRefusal>({ start () {} }),
+    refusals: new ReadableStream<SendRefusal>({ start (c) { refusals = c } }),
     localAddress: at.address,
     localPort: at.port,
     droppedInbound: 0,
     droppedOutbound: 0,
     datagramTtl: true,
     joinGroup: member('addMembership'),
-    leaveGroup: member('dropMembership')
+    leaveGroup: member('dropMembership'),
+    connect: async (wanted: { address: string, port: number }) => {
+      if (peer !== undefined) raw.disconnect()
+      await to(peer = { address: wanted.address, port: wanted.port })
+    },
+    disconnect: async () => {
+      if (peer !== undefined) raw.disconnect()
+      peer = undefined
+    }
   } as UdpSocket
 }
 
