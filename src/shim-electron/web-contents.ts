@@ -130,24 +130,10 @@ function throughWebFrame<T> (state: State, use: (webFrame: WebFrameLike) => T): 
   }
 }
 
-/** The features with which `window.open` asks for a window of its own, where a browser would otherwise open a tab. */
-/**
- * Puts the windows the page asks for, in it and in its frames (`window-asks.ts`), to the handler main set. `deny`
- * opens nothing (`window.open` answers `null`, the click or the form is cancelled). `allow`, as no handler does, opens a page of the
- * app's own in a `BrowserWindow` (`window-open.ts`) and leaves any other address to the browser, which opens a tab or
- * refuses a popup by its own rule. For a window the handler itself opens while it is being asked
- * (`shell.openExternal(url)`, then `deny`), the browser is asked directly. Installed once per realm: as the page
- * starts where the app has a boot, else on the first handler.
- */
-function watchOpens (state: State): void {
-  const page = state.seat.realm() as PageWindow | undefined
-  // Before what follows wraps `open`, and whether or not main ever asks about a window.
-  keepTopTargets(page)
-  if ((state.opener === undefined && state.env.openPage === undefined) || page === undefined || state.watched === page) return
-  state.watched = page
+/** What becomes of a window `page` asks for: `null` is denied, `undefined` is the browser's, and `view` is the `window` of one the app made. */
+function decider (state: State, page: RealmGlobal): (request: OpenRequest) => { readonly view: object | null } | null | undefined {
   let asking = false
-  /** What becomes of a window asked for: `null` is denied, `undefined` is the browser's, and `view` is the `window` of one the app made. */
-  const decide = (request: OpenRequest): { readonly view: object | null } | null | undefined => {
+  return (request) => {
     if (asking) return undefined
     const handler = state.opener
     const referrer = { url: state.url(), policy: 'strict-origin-when-cross-origin' }
@@ -169,8 +155,29 @@ function watchOpens (state: State): void {
     }
     return state.env.openPage?.(state.contents, page, { ...request, referrer, answer: answer as object | undefined })
   }
+}
 
-  askAboutWindows(page, decide)
+/** Puts the windows `page`, another site's shown with no document here, asks for to the handler of `contents`. */
+export function askOfShown (contents: WebContents, page: RealmGlobal): void {
+  askAboutWindows(page, decider(contents[STATE], page))
+}
+
+/** The features with which `window.open` asks for a window of its own, where a browser would otherwise open a tab. */
+/**
+ * Puts the windows the page asks for, in it and in its frames (`window-asks.ts`), to the handler main set. `deny`
+ * opens nothing (`window.open` answers `null`, the click or the form is cancelled). `allow`, as no handler does, opens a page of the
+ * app's own in a `BrowserWindow` (`window-open.ts`) and leaves any other address to the browser, which opens a tab or
+ * refuses a popup by its own rule. For a window the handler itself opens while it is being asked
+ * (`shell.openExternal(url)`, then `deny`), the browser is asked directly. Installed once per realm: as the page
+ * starts where the app has a boot, else on the first handler.
+ */
+function watchOpens (state: State): void {
+  const page = state.seat.realm() as PageWindow | undefined
+  // Before what follows wraps `open`, and whether or not main ever asks about a window.
+  keepTopTargets(page)
+  if ((state.opener === undefined && state.env.openPage === undefined) || page === undefined || state.watched === page) return
+  state.watched = page
+  askAboutWindows(page, decider(state, page))
 }
 
 /** A session's member for a download one of its pages asks for (`session.ts`). */

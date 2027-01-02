@@ -46,6 +46,7 @@ import { WindowStack, type Area, type PaintedWindow, type Rectangle } from './wi
 import { tabFocusMoved } from './tab-window-events.js'
 import { addStyle } from './insert-css.js'
 import { siteUrl } from './page-hold.js'
+import { tellPageOrigin } from './page-origin.js'
 import { createReplaceableSeat } from './page-seat.js'
 import { heardBy } from './scheme-hooks.js'
 import type { ServedPages } from './served-page.js'
@@ -922,5 +923,6 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     },
     onChange: (listener) => { placed.push(listener) }
   })
+  tellPageOrigin(env.global, () => model.all()[0]?.webContents.getURL())
   return model
 }) satisfies CreateWindowModel

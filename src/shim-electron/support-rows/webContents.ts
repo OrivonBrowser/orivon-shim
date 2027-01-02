@@ -56,7 +56,8 @@ export const MEMBERS: readonly SupportRow[] = [
     '`file:` or `about:`; a form\'s fields go only to a handler, and a form that posts to another site or a window of its own is refused by name. The text of a script the app\'s own scheme serves can be read by the page that names it. ' +
     '`sendInputEvent` reaches it, though `before-input-event` and the menu\'s accelerators do not hear its keys; `findInPage` and zoom of its text do not reach it, and a page no build gave the runtime runs no code of main\'s, nor does ' +
     'one of a Web3site served from `127.0.0.1`, where Chromium refuses the runtime to a frame of no origin. Of the options only `baseURLForDataURL` is read, for a `data:` address: it is the page\'s `<base>` and the origin its requests are sent as, never ' +
-    'the page\'s own origin or address.', 'loads the pages the build lists', { level: 'partial', limit: 'Only a page the build lists, `about:blank`, a `data:` page or an allowed other site can load, and the tab\'s own page cannot be replaced.', fix: 'core' }),
+    'the page\'s own origin or address. A WebSocket of the app\'s own page to a server in the main process says the origin the first window\'s address has in Electron (`Origin: file://`); a `fetch`, and a ' +
+    'server in another process, hear the site\'s.', 'loads the pages the build lists', { level: 'partial', limit: 'Only a page the build lists, `about:blank`, a `data:` page or an allowed other site can load, and the tab\'s own page cannot be replaced.', fix: 'core' }),
   ...each('webContents')('different', 'send postMessage',
     'Reach the page\'s `ipcRenderer` listeners of the channel in a later task, queued until the page\'s `dom-ready`. The arguments arrive ' +
     'copied, as Electron\'s IPC copies them.',

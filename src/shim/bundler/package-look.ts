@@ -13,7 +13,9 @@ const EXTENSIONS = ['.tsx', '.ts', '.jsx', '.js', '.css', '.json']
 const ENTRY_FIELDS = ['main', 'module', 'browser', 'jsnext:main']
 
 type Json = Record<string, unknown>
-interface Redirects { readonly patterns: ReadonlyArray<readonly [string, string, boolean]>, readonly bases: readonly string[], readonly unknown: boolean }
+/** One name of tsconfig `paths`: what stands before and after its `*`, where its targets start from, and the targets. */
+interface Pattern { readonly before: string, readonly after: string, readonly star: boolean, readonly folder: string, readonly targets: readonly string[] }
+interface Redirects { readonly patterns: readonly Pattern[], readonly bases: readonly string[], readonly unknown: boolean }
 
 const NOWHERE: Redirects = { patterns: [], bases: [], unknown: false }
 
@@ -100,9 +102,10 @@ export function packageLook (options: BuildOptions): {
     if (!isObject(given)) return NOWHERE
     const { paths, baseUrl } = given
     const patterns = isObject(paths)
-      ? Object.keys(paths).map((key): readonly [string, string, boolean] => {
+      ? Object.entries(paths).map(([key, value]): Pattern => {
         const star = key.indexOf('*')
-        return star === -1 ? [key, '', false] : [key.slice(0, star), key.slice(star + 1), true]
+        const [before, after] = star === -1 ? [key, ''] : [key.slice(0, star), key.slice(star + 1)]
+        return { before, after, star: star !== -1, folder, targets: leaves(value) }
       })
       : []
     const base = typeof baseUrl === 'string' ? baseUrl : undefined
@@ -156,6 +159,18 @@ export function packageLook (options: BuildOptions): {
     return { name: parts.slice(0, taken).join('/'), subpath: parts.slice(taken).join('/') }
   }
 
+  /** Whether a file may be where a pattern sends the request: where none is, esbuild goes on to `node_modules`. */
+  const sentBy = ({ before, after, star, folder, targets }: Pattern, request: string, bases: readonly string[]): boolean => {
+    if (star ? request.length < before.length + after.length || !request.startsWith(before) || !request.endsWith(after) : request !== before) return false
+    const middle = request.slice(before.length, request.length - after.length)
+    return targets.some((target) => target.includes('$') || [folder, ...bases].some((base) => {
+      const path = resolve(base, star ? target.replaceAll('*', () => middle) : target)
+      // `./a.js` may be written as `a.ts`, so the name is looked for without its ending.
+      const stem = basename(path).replace(/\.[cm]?jsx?$/, '')
+      return [...names(dirname(path))].some((entry) => entry === stem || entry.startsWith(`${stem}.`))
+    }))
+  }
+
   const elsewhere = (request: string, name: string, dir: string): boolean => {
     if (request.startsWith('#') || name === '') return true
     if (Object.keys(options.alias ?? {}).some((key) => request === key || request.startsWith(`${key}/`))) return true
@@ -163,7 +178,7 @@ export function packageLook (options: BuildOptions): {
     const first = request.split('/')[0] as string
     return pnp || redirects.unknown || own.has(name) ||
       [...mapped].some((key) => { const bare = key.replace(/\.[cm]?js$/, ''); return request === bare || request === key || request.startsWith(`${bare}/`) }) ||
-      redirects.patterns.some(([before, after, star]) => star ? request.startsWith(before) && request.endsWith(after) : request === before) ||
+      redirects.patterns.some((pattern) => sentBy(pattern, request, redirects.bases)) ||
       redirects.bases.some((base) => [first, ...extensions.map((extension) => `${first}${extension}`)].some((entry) => names(base).has(entry)))
   }
 

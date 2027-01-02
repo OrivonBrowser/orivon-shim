@@ -188,6 +188,10 @@ icon, hash and focus to the tab, `frame-box.ts` lays the element out and zooms i
 `<webview>` under `web.embed`, with no preload and no Node (`shown-page.ts`). What only a browser shows (navigation of
 the element, layout, focus, history) is not in the unit tests.
 
+**A frame of another site in the tab's page (`site-frames.ts`).** The site's policy frames no other site. Where
+`web.embed` covers a frame's origin, the frame stays in the document, not displayed, with a `<webview>` of its address
+beside it. No observer exists until a first frame is there, which its `load` tells: a blocked frame loads too.
+
 **Which address goes which way (`answer-source.ts`).** A document has the Web3site's origin, and with it the app, its
 `orivon`, its storage and the preload's bridge, only where its bytes are the app's own and the app serves them under a
 scheme of its own. One whose bytes came from another site, one a handler of `http` or `https` makes, and one of a `data:`
