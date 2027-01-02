@@ -2,6 +2,15 @@
 
 What changes for a developer using this package, newest first.
 
+## 0.18.0 - 2027-01-02
+
+### Added
+
+- A connected UDP socket is told that nobody listens where it sends, in a browser whose `orivon.net` UDP socket can be
+  connected. A `dgram` socket emits `error` with `recvmsg ECONNREFUSED`, and a WebAssembly program's next call on the
+  socket answers `ECONNREFUSED`, both as on Linux. On Windows, through a proxy or a tunnel, and in another browser,
+  nothing is told, as before.
+
 ## 0.17.5 - 2027-01-02
 
 ### Added
