@@ -145,20 +145,6 @@ export function groupsOf (handle: UdpSocket): GroupMembers | undefined {
   return members as GroupMembers
 }
 
-/**
- * A datagram socket the computer knows the peer of, which alone is told of a closed port: a refusal whose `platformCode`
- * is `ECONNREFUSED`, for a datagram that was sent. A datagram for another address still leaves.
- */
-export interface PeerMembers {
-  connect: (peer: { readonly address: string, readonly port: number }) => Promise<void>
-  disconnect: () => Promise<void>
-}
-
-export function peersOf (handle: UdpSocket): PeerMembers | undefined {
-  const members = handle as unknown as Partial<PeerMembers>
-  return typeof members.connect === 'function' && typeof members.disconnect === 'function' ? members as PeerMembers : undefined
-}
-
 /** `address` on `listen` and `udpBind`. */
 export const bindPlace = (address: IpAddress): { readonly address?: string } =>
   isUnspecified(address) ? {} : { address: formatAddress(address) }

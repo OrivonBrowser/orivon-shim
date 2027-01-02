@@ -23,6 +23,12 @@ system's usual limit: a limit that cuts no path short is left off, because a dat
 person's proxy or tunnel. The two buffer sizes check their arguments and the socket's state as Node does and change
 nothing.
 
+**A connected dgram socket** ([`dgram-peer.ts`](dgram-peer.ts)) keeps its peer in the shim. Where the browser's socket
+has `connect` it is connected too, before `'connect'` is emitted, so that a closed port is told on `refusals`: the socket
+emits `error` with `recvmsg ECONNREFUSED`, as Node does on Linux. A `connect` the browser refuses leaves the socket
+connected in the shim alone. The member's name is provisional: it follows `orivon.net`'s types once this package's copy
+of them has it.
+
 **Multicast, broadcast and shared ports** ([`dgram-multicast.ts`](dgram-multicast.ts)), in a browser whose datagram
 sockets have `joinGroup`, for a site with the `net.udp.discovery` permission and a socket bound on every interface.
 `addMembership`, `addSourceSpecificMembership` and their drops keep the socket's memberships and throw what Node throws

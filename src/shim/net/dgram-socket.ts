@@ -1,8 +1,9 @@
 // dgram.Socket over orivon.net.udpBind's UdpSocket (handles.ts), following the states and argument rules of Node 24's
 // `lib/dgram.js` (MIT). Node's dgram.Socket is an EventEmitter, not a stream: one packet in, one 'message' event out.
 //
-// A connected socket is the shim's own: `orivon.net` has no connected datagram socket, so `connect` keeps the peer,
-// `send` goes to it, and only a datagram from it is delivered, as the system does for a connected UDP socket.
+// A connected socket keeps its peer here: `send` goes to it, and only a datagram from it is delivered, as the system
+// does for a connected UDP socket. Where the browser's socket can be connected it is too, and a closed port is then the
+// socket's `error`, as on Linux (`dgram-peer.ts`).
 //
 // DENIAL DOES NOT REJECT A SEND, matching handle-contracts.md's UdpSocket section: `writable.write()` never rejects for
 // a destination outside the grant, only `droppedOutbound`/`refusals` report it, and the Socket surfaces neither: no
@@ -23,6 +24,7 @@ import { peerPort, readSend, validateNumber, validateString, validateUint32, typ
 import { lookup } from './dns-lookup.js'
 import * as options from './dgram-options.js'
 import { notRunning, type SocketState } from './dgram-options.js'
+import { Peering } from './dgram-peer.js'
 import { DISCOVERY_PORTS, Multicast, discoveryOf, multicastHops } from './dgram-multicast.js'
 import { refusedOpen } from './refused.js'
 import { bindTarget, chosenEndpoints, ipFamilies, mappedIpv4, openBound, type BindTarget } from '../bind-scope.js'
@@ -159,6 +161,7 @@ export class Socket extends adoptable(EventEmitter) {
   private bindPort = 0
   private connectState: 'disconnected' | 'connecting' | 'connected' = 'disconnected'
   private peer: Peer | null = null
+  private readonly peering = new Peering(() => { this.peerRefused() })
   private writer: Writer | null = null
   /** The calls waiting for the bind to finish, in order. */
   private queue: Array<() => void> | undefined
@@ -375,10 +378,21 @@ export class Socket extends adoptable(EventEmitter) {
         })
         return
       }
-      this.connectState = 'connected'
-      this.peer = { address: canonical(ip), port, family: familyOf(ip) }
-      queueMicrotask(() => { fromEventLoop(() => { this.emit('connect') }) })
+      const connected = (): void => {
+        this.connectState = 'connected'
+        this.peer = { address: canonical(ip), port, family: familyOf(ip) }
+        queueMicrotask(() => { fromEventLoop(() => { this.emit('connect') }) })
+      }
+      const asked = this.handle === null ? undefined : this.peering.connect(this.handle, { address: to as string, port })
+      if (asked === undefined) connected()
+      else void asked.then(() => { if (!this.closing) fromEventLoop(connected) })
     })
+  }
+
+  /** Node's word for a datagram that met a closed port: the next receive of the connected socket fails with it. */
+  private peerRefused (): void {
+    if (this.closing || this.connectState !== 'connected') return
+    callIn(this.made, () => { this.emit('error', systemError('ECONNREFUSED', 'recvmsg')) })
   }
 
   /**
@@ -398,6 +412,7 @@ export class Socket extends adoptable(EventEmitter) {
     if (this.connectState !== 'connected') throw codedError(Error, 'ERR_SOCKET_DGRAM_NOT_CONNECTED', 'Not connected')
     this.connectState = 'disconnected'
     this.peer = null
+    if (this.handle !== null) this.peering.disconnect(this.handle)
   }
 
   private _pumpMessages (handle: UdpSocket): void {
