@@ -84,7 +84,7 @@ export interface ElectronApp extends EventEmitter, AppLike, ElectronAppLinks {
   /** `productName`, else `name`, of `<appPath>/package.json` (read once by `load()`), else the manifest's `name`; or what `setName` gave. */
   getName (): string
   setName (name: string): void
-  /** The manifest's `version`. */
+  /** `version` of that `package.json`, else the manifest's; the manifest's too where it is `0.0.0`, which stands for a version written later. */
   getVersion (): string
   /** The boot config's `appPath`, where the app's files are installed; the private folder in a page with no boot. */
   getAppPath (): string
@@ -287,19 +287,26 @@ function createCommandLine (): AppCommandLine {
   }
 }
 
-/** `productName`, else `name`, of `<appPath>/package.json`, as Electron names an app; `undefined` where there is no such file or neither is a string. */
-async function packageName (env: RuntimeEnv): Promise<string | undefined> {
-  if (env.config === null || !env.config.appPath.startsWith(`${ROOT}/`)) return undefined
+interface PackageSays { readonly name?: string, readonly version?: string }
+
+/**
+ * What `<appPath>/package.json` says of the app, as Electron reads it: `productName`, else `name`, and `version`. Each is left out
+ * where it is no text, and both where there is no such file. A site's own version may have four numbers, which an updater that
+ * holds `app.getVersion()` to semver refuses.
+ */
+async function packageSays (env: RuntimeEnv): Promise<PackageSays> {
+  if (env.config === null || !env.config.appPath.startsWith(`${ROOT}/`)) return {}
   try {
     const bytes = await env.orivon.fs.readFile(`${env.config.appPath.slice(ROOT.length + 1)}/package.json`)
-    const json = JSON.parse(new TextDecoder().decode(bytes)) as { productName?: unknown, name?: unknown } | null
-    for (const value of [json?.productName, json?.name]) {
-      if (typeof value === 'string' && value.trim() !== '') return value.trim()
-    }
+    const json = JSON.parse(new TextDecoder().decode(bytes)) as { productName?: unknown, name?: unknown, version?: unknown } | null
+    const text = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined)
+    const name = text(json?.productName) ?? text(json?.name)
+    const version = text(json?.version)
+    return { ...(name === undefined ? {} : { name }), ...(version === undefined || version === '0.0.0' ? {} : { version }) }
   } catch {
-    // No package.json among the app's files: the manifest names the app.
+    // No package.json among the app's files: the manifest speaks for the app.
+    return {}
   }
-  return undefined
 }
 
 /**
@@ -320,7 +327,7 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
   const defaults = new Set<string>()
   const seen = new WeakSet<object>()
   let manifest: Manifest | undefined
-  let fromPackage: string | undefined
+  let fromPackage: PackageSays = {}
   let renamed: string | undefined
   let agent: string | undefined
   let requested = false
@@ -399,9 +406,9 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
 
     isReady (): boolean { return isReady }
     whenReady (): Promise<void> { return whenReady }
-    getName (): string { return renamed ?? fromPackage ?? fetched('app.getName').name }
+    getName (): string { return renamed ?? fromPackage.name ?? fetched('app.getName').name }
     setName (name: string): void { renamed = String(name) }
-    getVersion (): string { return fetched('app.getVersion').version }
+    getVersion (): string { return fromPackage.version ?? fetched('app.getVersion').version }
     getAppPath (): string { return env.config?.appPath ?? ROOT }
     getPath (name: string): string { return paths.get(String(name)) }
     setPath (name: string, path: string): void { paths.set(String(name), path) }
@@ -499,7 +506,7 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
       takeOver: () => { lock.takeOver() },
       release: () => { lock.release() }
     },
-    name: () => renamed ?? fromPackage ?? manifest?.name ?? 'The app',
+    name: () => renamed ?? fromPackage.name ?? manifest?.name ?? 'The app',
     boots: env.config !== null,
     isReady: () => isReady,
     report: env.report
@@ -512,9 +519,9 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
         const arrived = await env.orivon.app.manifest().catch((error: unknown) => unlisted(env, error))
         await lock.acquire()
         lock.listen(({ argv, cwd, additionalData }) => { second(argv, cwd, additionalData) }, () => { quitting.quit() })
-        const [held, named] = await Promise.all([currentDefaults(env.orivon, arrived.capabilities.protocols ?? []), packageName(env)])
+        const [held, says] = await Promise.all([currentDefaults(env.orivon, arrived.capabilities.protocols ?? []), packageSays(env)])
         for (const scheme of held) defaults.add(scheme)
-        fromPackage = named
+        fromPackage = says
         manifest = arrived
       })()
       return loading

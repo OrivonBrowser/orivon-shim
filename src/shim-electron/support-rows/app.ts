@@ -3,8 +3,8 @@
 import { ELSEWHERE, LISTEN, of, type SupportRow } from '../support-row.ts'
 import { EMITTER } from './shared.ts'
 
-const NAME_AND_VERSION = 'Answer before `ready`. `getVersion` is the version in the manifest. `getName` is `productName` or `name` of the app\'s ' +
-  '`package.json`, else the name in the manifest, until `setName` gives another. In a page with no main, each throws an error that names it ' +
+const NAME_AND_VERSION = 'Answer before `ready`. `getVersion` is `version` of the app\'s `package.json`, else the version in the manifest. `getName` is ' +
+  '`productName` or `name` of the same file, else the name in the manifest, until `setName` gives another. In a page with no main, each throws an error that names it ' +
   'until `whenReady()` has resolved.'
 
 /** The `about` of the export's module in `support.json`. */

@@ -179,13 +179,13 @@ function placeIn (build: PluginBuild, mode: ShimPluginOptions['dirname'], appRoo
     if (mode === undefined) {
       const filename = `${virtualRoot}/${path}`
       const url = new URL(`file://${filename.replace(URL_ESCAPED, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`)}`)
-      return { filename: JSON.stringify(filename), dirname: JSON.stringify(folder === '' ? virtualRoot : `${virtualRoot}/${folder}`), url: JSON.stringify(url.href) }
+      return { filename: JSON.stringify(filename), dirname: JSON.stringify(folder === '' ? virtualRoot : `${virtualRoot}/${folder}`), url: JSON.stringify(url.href), id: JSON.stringify(filename) }
     }
     const main = mode === 'main-folder'
     const base = main ? `${config}.mainDirname` : `${config}.appPath`
     const below = (part: string): string => part === '' ? base : `${base} + ${JSON.stringify(`/${part}`)}`
     const filename = below(main ? basename(file) : path)
-    return { filename, dirname: below(main ? '' : folder), url: `new URL("file://" + encodeURI(${filename})).href` }
+    return { filename, dirname: below(main ? '' : folder), url: `new URL("file://" + encodeURI(${filename})).href`, id: main ? `${config}.appPath + ${JSON.stringify(`/${path}`)}` : filename }
   }
 }
 

@@ -90,8 +90,7 @@ describe('a view\'s empty page at another site\'s origin', () => {
     await expect(Promise.all([webContents.executeJavaScript('new Promise((r) => setTimeout(r, 5, 1))'), webContents.executeJavaScript('2')])).resolves.toEqual([1, 2])
     await expect(webContents.insertCSS('a {}')).rejects.toThrow('web.contexts')
     webContents.close()
-    await new Promise((resolve) => setTimeout(resolve, CLOSES_IN * 2))
-    expect(contexts[0]?.closed).toBe(true)
+    await vi.waitFor(() => { expect(contexts[0]?.closed).toBe(true) })
     expect(webContents.isDestroyed()).toBe(true)
   })
 
@@ -104,15 +103,13 @@ describe('a view\'s empty page at another site\'s origin', () => {
     // The one before is closed by the time the next opens, against the limit of how many may be at once.
     expect(contexts.map((context) => (context as { openAtOpen?: number }).openAtOpen)).toEqual([0, 0])
     await view.webContents.loadURL('about:blank')
-    await new Promise((resolve) => setTimeout(resolve, CLOSES_IN * 2))
-    expect(contexts.map((context) => context.closed)).toEqual([true, true])
+    await vi.waitFor(() => { expect(contexts.map((context) => context.closed)).toEqual([true, true]) })
 
     const early = new electron.WebContentsView()
     const loading = early.webContents.loadURL(EMPTY, BASE)
     early.webContents.close()
     await expect(loading).rejects.toThrow()
-    await new Promise((resolve) => setTimeout(resolve, CLOSES_IN * 3))
-    expect(contexts.every((context) => context.closed)).toBe(true)
+    await vi.waitFor(() => { expect(contexts.every((context) => context.closed)).toBe(true) })
   })
 
   it('tells main that a context ended by itself, as a renderer that is gone', async () => {
@@ -124,8 +121,7 @@ describe('a view\'s empty page at another site\'s origin', () => {
     electron.app.on('render-process-gone', () => { told.push('app') })
     expect(view.webContents.isCrashed()).toBe(false)
     contexts[0]?.end()
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect([view.webContents.isCrashed(), told]).toEqual([true, ['contents', 'app']])
+    await vi.waitFor(() => { expect([view.webContents.isCrashed(), told]).toEqual([true, ['contents', 'app']]) })
   })
 
   it('closes a context whose session takes a proxy', async () => {
@@ -135,8 +131,7 @@ describe('a view\'s empty page at another site\'s origin', () => {
     await view.webContents.loadURL(EMPTY, BASE)
     proxyOn(session)
     sweepShown(session)
-    await new Promise((resolve) => setTimeout(resolve, CLOSES_IN * 2))
-    expect([contexts[0]?.closed, view.webContents.isCrashed()]).toEqual([true, true])
+    await vi.waitFor(() => { expect([contexts[0]?.closed, view.webContents.isCrashed()]).toEqual([true, true]) })
     // It is no page of another site, which `clearData` would warn it keeps.
     expect(hasShown(session)).toBe(false)
   })

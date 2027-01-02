@@ -6929,7 +6929,7 @@
         {
           "level": "different",
           "members": ["getVersion"],
-          "note": "Answer before `ready`. `getVersion` is the version in the manifest. `getName` is `productName` or `name` of the app's `package.json`, else the name in the manifest, until `setName` gives another. In a page with no main, each throws an error that names it until `whenReady()` has resolved.",
+          "note": "Answer before `ready`. `getVersion` is `version` of the app's `package.json`, else the version in the manifest. `getName` is `productName` or `name` of the same file, else the name in the manifest, until `setName` gives another. In a page with no main, each throws an error that names it until `whenReady()` has resolved.",
           "report": "answers from the manifest",
           "absent": false,
           "behaviour": "different",
@@ -6939,7 +6939,7 @@
         {
           "level": "different",
           "members": ["getName"],
-          "note": "Answer before `ready`. `getVersion` is the version in the manifest. `getName` is `productName` or `name` of the app's `package.json`, else the name in the manifest, until `setName` gives another. In a page with no main, each throws an error that names it until `whenReady()` has resolved.",
+          "note": "Answer before `ready`. `getVersion` is `version` of the app's `package.json`, else the version in the manifest. `getName` is `productName` or `name` of the same file, else the name in the manifest, until `setName` gives another. In a page with no main, each throws an error that names it until `whenReady()` has resolved.",
           "report": "answers from package.json, else from the manifest",
           "absent": false,
           "behaviour": "different",

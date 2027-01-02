@@ -170,7 +170,7 @@ describe('app before ready', () => {
       documents: '/orivon/app/Documents',
       appPath: '/orivon/app/.orivon/install/app',
       name: 'Toy App',
-      version: '1.2.3',
+      version: '9.9.9',
       packaged: true,
       lock: true,
       locale: 'pt-BR',
@@ -322,10 +322,13 @@ describe('app name, version and identity', () => {
     expect([app.getName(), app.name]).toEqual(['Again', 'Again'])
   })
 
-  it('getVersion is the manifest version', async () => {
-    const { core, app } = setup({ packageJson: { version: '0.0.0' } })
-    await core.load()
-    expect(app.getVersion()).toBe('1.2.3')
+  it('getVersion is the version of its package.json, and the manifest version where that says none or the stand-in 0.0.0', async () => {
+    const versions: Array<[unknown, string]> = [[{ version: '2.105.0' }, '2.105.0'], [{ version: '0.0.0' }, '1.2.3'], [{ version: 7 }, '1.2.3'], [{ name: 'toy' }, '1.2.3'], ['not json', '1.2.3'], [undefined, '1.2.3']]
+    for (const [packageJson, version] of versions) {
+      const { core, app } = packageJson === undefined ? setup() : setup({ packageJson: packageJson as object })
+      await core.load()
+      expect(app.getVersion(), JSON.stringify(packageJson)).toBe(version)
+    }
   })
 
   it('isPackaged is true, dock is absent as on Linux, and userAgentFallback reads the page agent until assigned', () => {

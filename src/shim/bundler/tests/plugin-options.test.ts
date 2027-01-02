@@ -282,6 +282,16 @@ describe('dirname', () => {
     })
   })
 
+  it('main-folder keeps packages apart whose files have one name, where the program reads require.cache', async () => {
+    const root = app('dirname-main-same-name/app', {
+      'src/main/index.js': "const main = require.main\nglobalThis.out = { one: require('one')(), two: require('two')(), again: require('one')(), main: main === module, filename: main.filename, kept: Object.keys(require.cache).length }\n",
+      'node_modules/one/index.js': "const two = require('two')\nmodule.exports = () => `one, with ${two()}`\n",
+      'node_modules/two/index.js': "module.exports = () => 'two'\n"
+    })
+    const { text } = await bundle(root, 'src/main/index.js', { dirname: 'main-folder' }, 'iife')
+    expect(runBundles(dir, [{ text, format: 'iife' }]).out).toEqual({ one: 'one, with two', two: 'two', again: 'one, with two', main: true, filename: `${MAIN_DIRNAME}/index.js`, kept: 3 })
+  })
+
   it.each(FORMATS)('source-folder gives each module its own folder, mirrored under the app path (%s)', async (format) => {
     const root = app(`dirname-source-${format}/app`, FILES)
     const { text } = await bundle(root, 'src/main/index.js', { dirname: 'source-folder', appRoot: root }, format)

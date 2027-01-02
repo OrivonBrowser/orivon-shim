@@ -23,6 +23,7 @@ import { CURRENT_SCRIPT } from './program-identity.ts'
 import { CHILD_FOLDER, registerChildModules } from './child-modules.ts'
 import { NODE_EXPORT_EVERYWHERE, nodeExportOf, registerAbsentOptional, registerThreadPools, THREAD_POOLS, takesNodeBuilds, useNodeBuilds } from './program-platform.ts'
 import { requireMembersStep } from './require-members.ts'
+import { askLess } from './resolve-cache.ts'
 import { registerRequireEsm } from './require-esm.ts'
 import { registerNodeDefaultExport } from './node-default-export.ts'
 import { registerSourcePass } from './source-pass.ts'
@@ -661,11 +662,18 @@ export interface ShimPluginOptions {
   readonly children?: Array<{ readonly name: string, readonly path: string }> | undefined
 }
 
+/** A package name one of the plugin's hooks answers by itself, whoever imports it: the alias table's, and the few beside it. */
+function answeredByName (name: string): boolean {
+  return name === 'better-sqlite3' || name === REMOTE_MAIN || name === '@sqlite.org/sqlite-wasm' || name.startsWith('orivon-node-shim/') || TABLE.entries.some((entry) => entry.specifier === name)
+}
+
 export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
   return {
     name: 'orivon-shim',
-    setup (build) {
-      if (takesNodeBuilds(options.builds, options.role)) useNodeBuilds(build.initialOptions)
+    setup (given) {
+      if (takesNodeBuilds(options.builds, options.role)) useNodeBuilds(given.initialOptions)
+      // Every question this plugin asks esbuild goes through here (resolve-cache.ts).
+      const { build, mayReach } = askLess(given, answeredByName, (request) => Object.hasOwn(options.replace ?? {}, request), isShimTree)
       build.onResolve({ filter: NODE_EXPORT_EVERYWHERE }, (args) => {
         const dir = installedAt(args.path, args.resolveDir)
         const file = dir === undefined ? undefined : nodeExportOf(dir)
@@ -714,8 +722,8 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       // default export only Node has.
       const absent = registerAbsentOptional(build, installedAt)
       renameModules(build, options.appRoot)
-      const requireEsm = registerRequireEsm(build, isShimTree)
-      registerBareHooks(build, [absent, requireEsm.bare, registerNodeDefaultExport(build)])
+      const requireEsm = registerRequireEsm(build, isShimTree, mayReach)
+      registerBareHooks(build, [absent, requireEsm.bare, registerNodeDefaultExport(build, mayReach)])
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))
       const context = registerContext(build, options.asyncContext ?? (options.modules === 'shared' ? true : 'auto'), PACKAGE_SOURCES, specifiers, (plugin) => plugin.name === 'orivon-shim', replaced, apart)
       const optional = registerOptions(build, options, isShimTree, PACKAGE_SOURCES, TABLE.virtualRoot)
