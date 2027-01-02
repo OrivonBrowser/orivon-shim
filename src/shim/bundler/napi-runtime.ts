@@ -30,12 +30,17 @@ const COPY_OF_RUNTIME = /\bemnapi_create_memory_view\b/
 const ASKS_BUFFER = /\btypeof Buffer\b/
 const ES_MODULE = /^\s*(?:export\b|import\s*['"{*]|import\s+[\w$])/m
 
-/** The files `napiRuntimeSource` may change, for a bundler's filter. */
-export const NAPI_RUNTIME_FILES = /[\\/]node_modules[\\/].*\.[cm]?js$/
+const SCRIPT = /\.[cm]?js$/
+const OF_A_PACKAGE = /[\\/]node_modules[\\/]/
+
+/** Whether `file` is one `napiRuntimeSource` may change, for a bundler's filter. */
+export function napiRuntimeFile (file: string): boolean {
+  return SCRIPT.test(file) && OF_A_PACKAGE.test(file)
+}
 
 /** `source` of `file` as a page's bundle takes it, or undefined where it is left as it is. */
 export function napiRuntimeSource (source: string, file: string): string | undefined {
-  if (!NAPI_RUNTIME_FILES.test(file) || !OF_EMNAPI.test(source)) return undefined
+  if (!napiRuntimeFile(file) || !OF_EMNAPI.test(source)) return undefined
   // The answer keeps the declaration's lines, so no line of the file moves.
   let changed = source.replace(NODE_QUESTION, (whole: string, kind: string) => `${kind} ENVIRONMENT_IS_NODE = false;${'\n'.repeat(whole.split('\n').length - 1)}`)
   if (ASKS_BUFFER.test(changed) && (RUNTIME.test(file) || COPY_OF_RUNTIME.test(changed))) {
@@ -46,14 +51,18 @@ export function napiRuntimeSource (source: string, file: string): string | undef
 
 /** The requests `napiResolveFrom` may answer, for a bundler's filter. */
 export const NAPI_SHARED = /^@emnapi\/(?:core|runtime)(?:\/|$)/
-const HALF = /[\\/]node_modules[\\/](?:@[^\\/]+[\\/])?[^\\/]*-wasm32-wasi[^\\/]*[\\/][^\\/]*$/
+/** Whether `file` lies in the folder of an installed package that is a WebAssembly half, by its name. */
+function inHalf (file: string): boolean {
+  const [holder, scope, name] = file.split(/[\\/]/).slice(-4)
+  return name !== undefined && name.includes('-wasm32-wasi') && (scope === 'node_modules' || (scope?.startsWith('@') === true && holder === 'node_modules'))
+}
 
 /**
  * The folder to resolve `request` from in place of `importer`'s: that of the `@napi-rs/wasm-runtime` a package's
  * WebAssembly half runs on, where `importer` is a file of such a half and one is installed. Undefined otherwise.
  */
 export function napiResolveFrom (request: string, importer: string): string | undefined {
-  if (!NAPI_SHARED.test(request) || !HALF.test(importer)) return undefined
+  if (!NAPI_SHARED.test(request) || !inHalf(importer)) return undefined
   for (let folder = dirname(importer); ; folder = dirname(folder)) {
     const found = join(folder, 'node_modules', '@napi-rs', 'wasm-runtime')
     if (existsSync(join(found, 'package.json'))) return realpathSync(found)

@@ -3320,9 +3320,13 @@ var OF_EMNAPI = /emnapi/;
 var COPY_OF_RUNTIME = /\bemnapi_create_memory_view\b/;
 var ASKS_BUFFER = /\btypeof Buffer\b/;
 var ES_MODULE = /^\s*(?:export\b|import\s*['"{*]|import\s+[\w$])/m;
-var NAPI_RUNTIME_FILES = /[\\/]node_modules[\\/].*\.[cm]?js$/;
+var SCRIPT3 = /\.[cm]?js$/;
+var OF_A_PACKAGE = /[\\/]node_modules[\\/]/;
+function napiRuntimeFile(file) {
+  return SCRIPT3.test(file) && OF_A_PACKAGE.test(file);
+}
 function napiRuntimeSource(source, file) {
-  if (!NAPI_RUNTIME_FILES.test(file) || !OF_EMNAPI.test(source)) return void 0;
+  if (!napiRuntimeFile(file) || !OF_EMNAPI.test(source)) return void 0;
   let changed = source.replace(NODE_QUESTION, (whole, kind) => `${kind} ENVIRONMENT_IS_NODE = false;${"\n".repeat(whole.split("\n").length - 1)}`);
   if (ASKS_BUFFER.test(changed) && (RUNTIME2.test(file) || COPY_OF_RUNTIME.test(changed))) {
     changed = afterPrologue(changed, ES_MODULE.test(changed) ? 'import { Buffer } from "buffer";' : 'var Buffer = require("buffer").Buffer;');
@@ -3330,9 +3334,12 @@ function napiRuntimeSource(source, file) {
   return changed === source ? void 0 : changed;
 }
 var NAPI_SHARED = /^@emnapi\/(?:core|runtime)(?:\/|$)/;
-var HALF = /[\\/]node_modules[\\/](?:@[^\\/]+[\\/])?[^\\/]*-wasm32-wasi[^\\/]*[\\/][^\\/]*$/;
+function inHalf(file) {
+  const [holder, scope, name] = file.split(/[\\/]/).slice(-4);
+  return name !== void 0 && name.includes("-wasm32-wasi") && (scope === "node_modules" || scope?.startsWith("@") === true && holder === "node_modules");
+}
 function napiResolveFrom(request, importer) {
-  if (!NAPI_SHARED.test(request) || !HALF.test(importer)) return void 0;
+  if (!NAPI_SHARED.test(request) || !inHalf(importer)) return void 0;
   for (let folder = dirname14(importer); ; folder = dirname14(folder)) {
     const found = join12(folder, "node_modules", "@napi-rs", "wasm-runtime");
     if (existsSync8(join12(found, "package.json"))) return realpathSync8(found);
@@ -3643,7 +3650,9 @@ var SHIM_DIR2 = fileURLToPath7(new URL("../", import.meta.url));
 var SHIM_ELECTRON_DIR = fileURLToPath7(new URL("../../shim-electron/", import.meta.url));
 var PACKAGE_ROOT2 = fileURLToPath7(new URL("../../../", import.meta.url));
 var TABLE = JSON.parse(readFileSync16(`${HERE2}alias-table.generated.json`, "utf8"));
-var NAPI_RUNTIME_FILES2 = NAPI_RUNTIME_FILES;
+function napiRuntimeFile2(file) {
+  return napiRuntimeFile(file);
+}
 function napiRuntimeSource2(source, file) {
   return napiRuntimeSource(source, file);
 }
@@ -4038,7 +4047,7 @@ function orivonShimPlugin(options = {}) {
       const workerRuntimeUse = options.workerRuntimeUse ?? { found: false };
       const forked = options.dirname === void 0 ? [registerChildModules(build, { ...options, workerRuntimeUse }, TABLE.virtualRoot, join16(SHIM_DIR2, "child-signals-install.ts"), (each) => [orivonShimPlugin(each)], apart).step] : [];
       const warned = options.builds === void 0 && !takesNodeBuilds(options.builds, options.role) ? [registerBrowserBuildsWarning(build, isShimTree, pooled ? THREAD_POOLS : void 0)] : [];
-      const napi = build.initialOptions.platform === "node" ? [] : [{ wants: (source, file) => NAPI_RUNTIME_FILES.test(file) && source.includes("emnapi"), apply: async (source, file) => napiRuntimeSource(source, file) }];
+      const napi = build.initialOptions.platform === "node" ? [] : [{ wants: (source, file) => napiRuntimeFile(file) && source.includes("emnapi"), apply: async (source, file) => napiRuntimeSource(source, file) }];
       registerSourcePass(build, PACKAGE_SOURCES, [...napi, ...warned, ...optional.steps, ...forked, ...options.dirname === void 0 && options.role !== "preload" ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : [], namedFeaturesStep(build, options.modules === "shared", isShimTree), globalBindingsStep(build, isShimTree), ...bare2 ? [bareGlobalsStep(build, isShimTree, options.shared === void 0)] : [], requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree, replaced, apart), ...context.step === void 0 ? [] : [context.step], ...pools, requireEsm.step]);
       if (options.workerRuntime === "file" && options.modules !== "shared") {
         build.initialOptions.metafile = true;
@@ -4143,7 +4152,6 @@ module.exports = (typeof shaped === 'function' || (typeof shaped === 'object' &&
   };
 }
 export {
-  NAPI_RUNTIME_FILES2 as NAPI_RUNTIME_FILES,
   adaptSource,
   browserRule,
   carryContext2 as carryContext,
@@ -4151,6 +4159,7 @@ export {
   liveEnvironment,
   napiHalfFor2 as napiHalfFor,
   napiResolveFrom2 as napiResolveFrom,
+  napiRuntimeFile2 as napiRuntimeFile,
   napiRuntimeSource2 as napiRuntimeSource,
   orivonShimPlugin,
   packageOf2 as packageOf,

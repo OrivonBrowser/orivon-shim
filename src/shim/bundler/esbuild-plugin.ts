@@ -31,7 +31,7 @@ import { compiledAhead } from './precompiled.ts'
 import { escapeFilter, exactly, registerBareHooks } from './resolve-filters.ts'
 import { needsOf, registerSyncHold } from './sync-agent.ts'
 import { adapted, helperFiles, withEnvironment } from './other-builds.ts'
-import { napiRuntimeSource as napiSource, NAPI_RUNTIME_FILES as NAPI_FILES, NAPI_SHARED, napiResolveFrom as resolveNapiFrom, napiHalfFor as halfFor, napiParents } from './napi-runtime.ts'
+import { napiRuntimeSource as napiSource, napiRuntimeFile as napiFile, NAPI_SHARED, napiResolveFrom as resolveNapiFrom, napiHalfFor as halfFor, napiParents } from './napi-runtime.ts'
 import { registerWorkerRuntimeFile } from './worker-runtime-file.ts'
 import { pageScripts as scriptsOfPage } from './page-scripts.ts'
 import { listPackaged, holdsChildProcess } from './packaged-programs.ts'
@@ -50,8 +50,10 @@ const SHIM_ELECTRON_DIR = fileURLToPath(new URL('../../shim-electron/', import.m
 const PACKAGE_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const TABLE: AliasTable = JSON.parse(readFileSync(`${HERE}alias-table.generated.json`, 'utf8'))
 
-/** The files that `napiRuntimeSource` may change, for a bundler's filter (napi-runtime.ts). */
-export const NAPI_RUNTIME_FILES: RegExp = NAPI_FILES
+/** Whether `file` is one that `napiRuntimeSource` may change, for a bundler's filter (napi-runtime.ts). */
+export function napiRuntimeFile (file: string): boolean {
+  return napiFile(file)
+}
 
 /** `source` of `file` as a page's bundle takes it, or undefined where it is left as it is (napi-runtime.ts). */
 export function napiRuntimeSource (source: string, file: string): string | undefined {
@@ -769,7 +771,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       const forked = options.dirname === undefined ? [registerChildModules(build, { ...options, workerRuntimeUse }, TABLE.virtualRoot, join(SHIM_DIR, 'child-signals-install.ts'), (each) => [orivonShimPlugin(each)], apart).step] : []
       const warned = options.builds === undefined && !takesNodeBuilds(options.builds, options.role) ? [registerBrowserBuildsWarning(build, isShimTree, pooled ? THREAD_POOLS : undefined)] : []
       // A page's bundle of emnapi (napi-runtime.ts). It comes before the steps that give a file Node's globals.
-      const napi: SourceStep[] = build.initialOptions.platform === 'node' ? [] : [{ wants: (source, file) => NAPI_FILES.test(file) && source.includes('emnapi'), apply: async (source, file) => napiSource(source, file) }]
+      const napi: SourceStep[] = build.initialOptions.platform === 'node' ? [] : [{ wants: (source, file) => napiFile(file) && source.includes('emnapi'), apply: async (source, file) => napiSource(source, file) }]
       registerSourcePass(build, PACKAGE_SOURCES, [...napi, ...warned, ...optional.steps, ...forked, ...(options.dirname === undefined && options.role !== 'preload' ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : []), namedFeaturesStep(build, options.modules === 'shared', isShimTree), globalBindingsStep(build, isShimTree), ...(bare ? [bareGlobalsStep(build, isShimTree, options.shared === undefined)] : []), requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree, replaced, apart), ...(context.step === undefined ? [] : [context.step]), ...pools, requireEsm.step])
       // After the children's `onEnd`: a child's bundle may be the only one that starts a Worker.
       if (options.workerRuntime === 'file' && options.modules !== 'shared') {
