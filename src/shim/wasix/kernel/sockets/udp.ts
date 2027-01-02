@@ -586,8 +586,9 @@ export class UdpSocket extends Socket {
     return {
       inputEdge: this.inputEdge,
       outputEdge: this.outputEdge,
-      // An error alone is no input, as Linux has it: `poll` answers POLLERR without POLLIN.
-      readable: first !== undefined || this.#readShut,
+      // A closed port alone is no input, as Linux has it: `poll` answers POLLERR without POLLIN. Any other error is of a
+      // datagram that did not leave, which Linux fails in the send itself, so a program that waits for input is woken.
+      readable: first !== undefined || this.#readShut || (this.pending !== 0 && this.pending !== E.CONNREFUSED),
       writable: this.#inFlight < SEND_WINDOW,
       hangup: false,
       error: this.pending,

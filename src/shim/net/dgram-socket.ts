@@ -378,14 +378,10 @@ export class Socket extends adoptable(EventEmitter) {
         })
         return
       }
-      const connected = (): void => {
-        this.connectState = 'connected'
-        this.peer = { address: canonical(ip), port, family: familyOf(ip) }
-        queueMicrotask(() => { fromEventLoop(() => { this.emit('connect') }) })
-      }
-      const asked = this.handle === null ? undefined : this.peering.connect(this.handle, { address: to as string, port })
-      if (asked === undefined) connected()
-      else void asked.then(() => { if (!this.closing) fromEventLoop(connected) })
+      this.connectState = 'connected'
+      this.peer = { address: canonical(ip), port, family: familyOf(ip) }
+      if (this.handle !== null) this.peering.connect(this.handle, { address: to as string, port })
+      queueMicrotask(() => { fromEventLoop(() => { this.emit('connect') }) })
     })
   }
 
@@ -489,9 +485,12 @@ export class Socket extends adoptable(EventEmitter) {
       const ttl = options.isGroup(to) ? multicastHops(to, this.multicast.ttl) : this.ttl !== undefined && this.ttl < DEFAULT_TTL ? this.ttl : undefined
       const hops = ttl !== undefined && this.handle?.datagramTtl === true ? { ttl } : {}
       const data = Buffer.concat(list)
-      this.multicast.after(() => {
-        ;(this.writer as Writer).write({ data, address: to, port, family: familyOf(to), ...hops })
-          .then(() => { report(null) }, (error: unknown) => { report(toNodeError(error, context)) })
+      // Behind the browser's connect or disconnect, so that what it hears is set before the datagram leaves.
+      this.peering.after(() => {
+        this.multicast.after(() => {
+          ;(this.writer as Writer).write({ data, address: to, port, family: familyOf(to), ...hops })
+            .then(() => { report(null) }, (error: unknown) => { report(toNodeError(error, context)) })
+        })
       })
     }
     if (peer !== null) { put(peer.address); return }
@@ -520,10 +519,12 @@ export class Socket extends adoptable(EventEmitter) {
     // Node emits 'close' exactly once and throws ERR_SOCKET_DGRAM_NOT_RUNNING on a second call.
     this.healthCheck()
     this.closing = true
+    this.peering.close()
     const handle = this.handle
+    // Behind a datagram still waiting for a multicast call, or for the browser's connect, to be answered.
+    const shut = async (bound: UdpSocket): Promise<void> => await (this.multicast.pending?.then(async () => { await bound.close() }) ?? bound.close())
     const pending = handle !== null
-      // Behind a datagram still waiting for a multicast call to be answered.
-      ? (this[kShare]?.keep(handle) === true ? Promise.resolve() : this.multicast.pending?.then(async () => { await handle.close() }) ?? handle.close())
+      ? (this[kShare]?.keep(handle) === true ? Promise.resolve() : this.peering.pending?.then(async () => { await shut(handle) }) ?? shut(handle))
       : (this.bindPromise?.then(async (bound) => { await bound?.close() }) ?? Promise.resolve())
     const released = pending.catch(() => {})
     // A bind on this port in this realm waits until the broker has let it go.

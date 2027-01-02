@@ -10,6 +10,7 @@ import type { Endpoint } from '../kernel/sockets/address.js'
 import { NONBLOCK } from '../kernel/sockets/socket.js'
 import { UdpSocket } from '../kernel/sockets/udp.js'
 import type { Call } from '../kernel/types.js'
+import { bitsOf, EPOLL, Epoll } from '../kernel/waiting/epoll.js'
 import { errnoOf } from './support/kernel-call.js'
 
 const call = undefined as unknown as Call
@@ -122,5 +123,21 @@ describe('on a computer with no network', () => {
     const { net, sent } = fake({})
     expect(await open(net).send(at(1))).toBe(0)
     expect(sent).toEqual(['192.0.2.1:9'])
+  })
+})
+
+describe('a program that waits for input alone', () => {
+  it.each(['denied', 'unreachable'] as const)('is woken by a datagram the browser did not send (%s): edge-triggered epoll and poll', async (code) => {
+    const { net } = fake({ '192.0.2.1': code })
+    const { socket, send } = open(net)
+    await socket.connect(call, at(1))
+    const epoll = new Epoll()
+    epoll.add(3, socket, EPOLL.IN | EPOLL.ET, { ptr: 0, fd: 3, data1: 0, data2: 0n }, () => true)
+    expect(epoll.take(10)).toEqual([])
+    expect(await send()).toBe(0)
+    await turn()
+    expect(epoll.take(10).map((report) => report.events & (EPOLL.IN | EPOLL.ERR))).toEqual([EPOLL.IN | EPOLL.ERR])
+    // What `ppoll` answers a POLLIN request from.
+    expect(bitsOf({ events: EPOLL.IN, file: socket }, socket.readiness())).toBe(EPOLL.IN | EPOLL.ERR)
   })
 })

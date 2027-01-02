@@ -11,6 +11,12 @@ What changes for a developer using this package, newest first.
   socket answers `ECONNREFUSED`, both as on Linux. On Windows, through a proxy or a tunnel, and in another browser,
   nothing is told, as before.
 
+### Changed
+
+- In such a browser, a connected `dgram` socket that sends to a closed port now gets an `error`. As in Node, an `error`
+  with no listener ends a program: listen for it. What the socket sends after `connect` or `disconnect` is written once
+  the browser has answered.
+
 ## 0.17.5 - 2027-01-02
 
 ### Added

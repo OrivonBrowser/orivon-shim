@@ -24,9 +24,10 @@ person's proxy or tunnel. The two buffer sizes check their arguments and the soc
 nothing.
 
 **A connected dgram socket** ([`dgram-peer.ts`](dgram-peer.ts)) keeps its peer in the shim. Where the browser's socket
-has `connect` it is connected too, before `'connect'` is emitted, so that a closed port is told on `refusals`: the socket
-emits `error` with `recvmsg ECONNREFUSED`, as Node does on Linux. A `connect` the browser refuses leaves the socket
-connected in the shim alone. The member's name is provisional: it follows `orivon.net`'s types once this package's copy
+has `connect` it is asked to connect too, so that a closed port is told on `refusals`: the socket emits `error` with
+`recvmsg ECONNREFUSED`, as Node does on Linux. The socket is connected in the shim at once; what it sends after `connect`
+or `disconnect` is written once the browser has answered, or after a second without an answer. A `connect` the browser
+refuses leaves the socket connected in the shim alone. The member's name is provisional: it follows `orivon.net`'s types once this package's copy
 of them has it.
 
 **Multicast, broadcast and shared ports** ([`dgram-multicast.ts`](dgram-multicast.ts)), in a browser whose datagram
@@ -260,8 +261,8 @@ reports.
 
 **[`dgram-socket.ts`](dgram-socket.ts) follows the states of Node's `lib/dgram.js`**, and [`dgram-args.ts`](dgram-args.ts)
 validates a `send` before the broker sees it: the broker's write path drops a malformed datagram silently. A send, a
-`connect` or a `close` made before the bind has finished waits for it, in order. `orivon.net` has no connected datagram
-socket, so a connected socket keeps its peer itself: it sends there, and delivers only what comes from that address and port.
+`connect` or a `close` made before the bind has finished waits for it, in order. A connected socket keeps its peer itself,
+in every browser: it sends there, and delivers only what comes from that address and port.
 
 **`BlockList`, `SocketAddress` and `_normalizeArgs` are pure computation and ask for no permission.**
 [`ip-address.ts`](ip-address.ts) reads an address text as libuv does (`uv_ip4_addr`, `uv_ip6_addr`: no leading zero in an

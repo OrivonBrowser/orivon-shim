@@ -90,6 +90,11 @@ export class DatagramNames {
     return { resend: waiting.map((each) => ({ ...each, address: name })) }
   }
 
+  /** Whether what is sent to `address` has one address to answer from: it is an address, or a name known to have one. */
+  hearsOne (address: string): boolean {
+    return parseAddress(address) !== undefined || this.names.addressesOf(address) === 1
+  }
+
   /** The address the program knows a sender by. */
   sender (address: string, port: number): string {
     const parsed = parseAddress(address)

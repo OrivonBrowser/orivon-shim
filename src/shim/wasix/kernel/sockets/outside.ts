@@ -8,6 +8,7 @@ import { formatAddress, isLoopback, isUnspecified, parseAddress, type IpAddress 
 import { releasingPort } from '../../../port-releases.js'
 import type { DatagramNames } from '../../../wasi-p2/by-name.js'
 import { peersOf } from '../../../net/dgram-peer.js'
+import { retryLimited } from '../../../limit-retry.js'
 import { groupsOf, type IpFamily } from '../browser-members.js'
 import type { AcceptQueue, Incoming } from './accept-queue.js'
 import { isStandIn, sameAddress, unmapped } from './address.js'
@@ -194,6 +195,8 @@ export class UdpOutside {
   /** Whom the browser's socket was asked to be connected to. */
   #aimed: string | undefined
   #receiving = false
+  /** Set once the handle is to be closed. */
+  #over = false
 
   /** The errno a datagram to this destination was refused with a moment ago; 0 where none was. */
   refusal (to: string): number {
@@ -271,13 +274,17 @@ export class UdpOutside {
   /**
    * Connects the browser's socket to `peer`, which it must be to be told that nobody listens there. Only with the first
    * datagram, since many a program connects and sends nothing, and only for a socket that has the port to itself: it
-   * hears nobody else from then on. Refused, or in a browser without it, the peer's silence is all there is, as before.
+   * hears nobody else from then on. Nor to a name of several addresses, any of which may answer. Refused, or in a browser
+   * without it, the peer's silence is all there is, as before.
    */
   #aim ({ address, port }: Datagram): void {
     const members = this.#members.length === 1 && this.#joins.size === 0 ? peersOf(this.handle) : undefined
     const aim = `${address} ${port}`
     if (members === undefined || this.#aimed === aim) return
+    // The browser may keep the peer it has where it refuses the next.
+    this.loosen()
     this.#aimed = aim
+    if (!this.names.hearsOne(address)) return
     this.#change(async () => { await members.connect({ address, port }).catch(() => {}) })
   }
 
@@ -285,7 +292,8 @@ export class UdpOutside {
   loosen (): void {
     if (this.#aimed === undefined) return
     this.#aimed = undefined
-    this.#change(async () => { await peersOf(this.handle)?.disconnect().catch(() => {}) })
+    // Refused for the call budget, it is asked again: a socket left connected would hear nobody else.
+    this.#change(async () => { await retryLimited(async () => { if (!this.#over) await peersOf(this.handle)?.disconnect() }).catch(() => {}) })
   }
 
   /**
@@ -420,6 +428,7 @@ export class UdpOutside {
   }
 
   async #close (): Promise<void> {
+    this.#over = true
     if (this.sending !== undefined) {
       await this.sending
       await new Promise<void>((resolve) => setTimeout(resolve, FENCE_MS))

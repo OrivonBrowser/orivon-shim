@@ -15,7 +15,7 @@ type Report = SendRefusal & { readonly platformCode?: string }
 const sleep = async (ms = 20): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, ms)) }
 
 /** Sockets on 127.0.0.1 where a datagram to a port nobody holds is told to a socket connected to it. */
-function fakeNetwork ({ connects = true, allows = true } = {}): { bind: UdpBindFn, said: string[], tell: (report: Report) => void } {
+function fakeNetwork ({ connects = true, allows = true, busy = 0, hangs = false, slow = 1 } = {}): { bind: UdpBindFn, said: string[], tell: (report: Report) => void } {
   const bound = new Map<number, (datagram: Datagram) => void>()
   const said: string[] = []
   let last!: ReadableStreamDefaultController<Report>
@@ -30,6 +30,7 @@ function fakeNetwork ({ connects = true, allows = true } = {}): { bind: UdpBindF
     bound.set(own, push)
     const writable = new WritableStream<Datagram>({
       write (datagram) {
+        said.push(`send ${datagram.port}`)
         const there = bound.get(datagram.port)
         if (there !== undefined) there({ ...datagram, address: '127.0.0.1', port: own, data: datagram.data.slice() })
         // The word comes back from there, after the datagram has left.
@@ -38,12 +39,18 @@ function fakeNetwork ({ connects = true, allows = true } = {}): { bind: UdpBindF
     })
     const members = {
       connect: async (wanted: { address: string, port: number }) => {
-        await sleep(1)
+        await sleep(slow)
+        if (hangs) await new Promise(() => {})
         said.push(`connect ${wanted.address} ${wanted.port}`)
         if (!allows) throw Object.assign(new Error('no'), { code: 'denied' })
         peer = `${wanted.address} ${wanted.port}`
       },
-      disconnect: async () => { said.push('disconnect'); peer = undefined }
+      disconnect: async () => {
+        await sleep(slow)
+        if (busy > 0) { busy--; said.push('disconnect refused'); throw Object.assign(new Error('too many calls'), { code: 'limit' }) }
+        said.push('disconnect')
+        peer = undefined
+      }
     }
     return { localAddress: '0.0.0.0', localPort: own, readable, writable, refusals, close: async () => { bound.delete(own) }, ...(connects ? members : {}) } as never
   }
@@ -89,7 +96,7 @@ describe('a connected dgram socket sending to a closed port', () => {
     const { bind, said } = fakeNetwork()
     const seen = await program(() => shimMake(bind))
     expect(seen.map((each) => Array.isArray(each) ? [each[0], each[2]] : each)).toEqual([['sent', undefined], ['error', 'ECONNREFUSED'], ['sent', undefined], ['error', 'ECONNREFUSED'], true])
-    expect(said).toHaveLength(1)
+    expect(said.filter((each) => each.startsWith('connect'))).toHaveLength(1)
   })
 
   it.each([['has no connect', { connects: false }], ['refuses it', { allows: false }]])('hears nothing where the browser %s', async (_name, browser) => {
@@ -120,18 +127,83 @@ describe('a connected dgram socket sending to a closed port', () => {
     tell({ address: '127.0.0.1', port: 9, code: 'unreachable', platformCode: 'ECONNREFUSED' })
     await connected(client, 10)
     await sleep()
-    expect([said, errors]).toEqual([['connect 127.0.0.1 9', 'disconnect', 'connect 127.0.0.1 10'], []])
+    expect([said.filter((each) => !each.startsWith('send')), errors]).toEqual([['connect 127.0.0.1 9', 'disconnect', 'connect 127.0.0.1 10'], []])
     client.close()
   })
 
-  it('emits no connect on a socket closed while the browser connects', async () => {
-    const { bind } = fakeNetwork()
+  const bound = async (socket: nodeDgram.Socket): Promise<void> => { await new Promise<void>((resolve) => { socket.bind(0, resolve) }) }
+
+  it('is connected a tick after connect, as before, and sends once the browser\'s socket is', async () => {
+    const { bind, said } = fakeNetwork({ slow: 30 })
     const client = shimMake(bind)
-    await new Promise<void>((resolve) => { client.bind(0, resolve) })
+    // Port 9 is held by nobody, which this test is not about.
+    client.on('error', () => {})
+    await bound(client)
     let heard = false
     client.connect(9, () => { heard = true })
-    await new Promise<void>((resolve) => { queueMicrotask(() => { client.close(resolve) }) })
+    await sleep(0)
+    expect([heard, client.remoteAddress().port]).toEqual([true, 9])
+    client.send('a')
+    await sleep(60)
+    expect(said).toEqual(['connect 127.0.0.1 9', 'send 9'])
+    client.close()
+  })
+
+  it('lets nothing sent after disconnect overtake it', async () => {
+    const { bind, said } = fakeNetwork({ slow: 30 })
+    const client = shimMake(bind)
+    await bound(client)
+    await connected(client, 9)
+    client.disconnect()
+    client.send('a', 10, '127.0.0.1')
+    await sleep(100)
+    expect(said).toEqual(['connect 127.0.0.1 9', 'disconnect', 'send 10'])
+    client.close()
+  })
+
+  it('sends after a second where the browser never answers the connect', async () => {
+    const { bind, said } = fakeNetwork({ hangs: true })
+    const client = shimMake(bind)
+    await connected(client, 9)
+    client.send('a')
+    await sleep(1300)
+    expect(said).toEqual(['send 9'])
+    client.close()
+  })
+
+  it('writes what was sent before close', async () => {
+    const { bind, said } = fakeNetwork({ slow: 30 })
+    const client = shimMake(bind)
+    await bound(client)
+    await connected(client, 9)
+    let failed: unknown = 'no callback'
+    client.send('a', (error) => { failed = error })
+    await new Promise<void>((resolve) => { client.close(resolve) })
     await sleep()
-    expect(heard).toBe(false)
+    expect([said, failed]).toEqual([['connect 127.0.0.1 9', 'send 9'], null])
+  })
+
+  it('asks a disconnect the call budget refused again, before what is sent next', async () => {
+    const { bind, said } = fakeNetwork({ busy: 2 })
+    const client = shimMake(bind)
+    await connected(client, 9)
+    client.disconnect()
+    client.send('a', 10, '127.0.0.1')
+    await sleep(150)
+    expect(said).toEqual(['connect 127.0.0.1 9', 'disconnect refused', 'disconnect refused', 'disconnect', 'send 10'])
+    client.close()
+  })
+
+  it('gives that disconnect up when the socket closes', async () => {
+    const { bind, said } = fakeNetwork({ busy: 1000 })
+    const client = shimMake(bind)
+    await connected(client, 9)
+    client.disconnect()
+    await sleep(40)
+    await new Promise<void>((resolve) => { client.close(resolve) })
+    await sleep(900)
+    const asked = said.length
+    await sleep(900)
+    expect(said).toHaveLength(asked)
   })
 })

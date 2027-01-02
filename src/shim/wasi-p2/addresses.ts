@@ -165,6 +165,13 @@ export class ResolvedNames {
     if (this.#names.size > REMEMBERED_ADDRESSES) this.#names.delete(this.#names.keys().next().value as string)
   }
 
+  /** How many addresses `name` is known to have resolved to. */
+  addressesOf (name: string): number {
+    let found = 0
+    for (const names of this.#names.values()) if (names.includes(name)) found++
+    return found
+  }
+
   namesFor (address: IpAddress): readonly string[] {
     return this.#names.get(formatAddress(address)) ?? []
   }
