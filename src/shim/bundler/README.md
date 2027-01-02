@@ -402,7 +402,8 @@ is read off the object where the code uses it, and the default import and `requi
 member one bundle replaces (`fs.readFile = wrapped`) is what the others read. A module with no listed name
 (`events`, `string_decoder`) resolves to the stub alone. So does `electron`, under each of its names: the runtime's
 module owns every name its namespace exports, `getOrivon` and `ElectronShimError` among them. So does `process`: an
-import of it reads the `process` of the bundle's role. A name Node's module does not have is not listed, and an
+import of it reads the `process` of the bundle's role. Main is given `electron` through one object of its own, which reads and writes
+through and has no `ipcRenderer`, `contextBridge`, `webFrame` or `webUtils`: a package tells by them that it runs in a page. A name Node's module does not have is not listed, and an
 import of it reads `undefined`: a module's namespace holds Node's names and a few helpers one file of the shim exports for
 another (`tls.connectTls`), which `tests/namespace-names.test.ts` lists and fails on any other. `tests/shared-names.test.ts` reads every name of every module in a
 shared bundle and in one that carries the modules, calls each name to read, and fails when the file is stale;

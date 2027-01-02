@@ -73,11 +73,14 @@ export function registerOptions (build: PluginBuild, options: ShimPluginOptions,
 /** What `electron` has in a page and not in main (generated/electron-exports.json, which a test holds this equal to). */
 export const PAGE_ONLY: readonly string[] = ['contextBridge', 'ipcRenderer', 'webFrame', 'webUtils']
 
-/** A module that is `all`, read and written through, with none of `PAGE_ONLY`. */
+/** The names main asks for that module by. They are one object, in every bundle of main. */
+const MAIN_NAMES = ['electron', 'electron/main', 'electron/common', '@electron/remote']
+
+/** A module that is `all`, read and written through, with none of `PAGE_ONLY`; the first that is made is kept for the rest. */
 function mainOnly (all: string): string {
   return [
     `const page = new Set(${JSON.stringify(PAGE_ONLY)})`,
-    `module.exports = new Proxy(${all}, {`,
+    `module.exports = globalThis[Symbol.for('orivon.shim.main-electron')] ??= new Proxy(${all}, {`,
     '  get: (all, name) => page.has(name) ? undefined : all[name],',
     '  has: (all, name) => !page.has(name) && name in all,',
     '  ownKeys: (all) => Reflect.ownKeys(all).filter((name) => !page.has(name)),',
@@ -95,7 +98,7 @@ function mainOnly (all: string): string {
  * that one module without the names only a page has: a package tells by `ipcRenderer` that it runs in a page.
  */
 function stubSource (specifier: string, role: BundleRole): string {
-  if (role === 'main' && (specifier === 'electron' || specifier === 'electron/main')) return mainOnly(`${RUNTIME_GLOBAL}.runtime.require(${JSON.stringify(specifier)})`)
+  if (role === 'main' && MAIN_NAMES.includes(specifier)) return mainOnly(`${RUNTIME_GLOBAL}.runtime.require(${JSON.stringify(specifier)})`)
   return specifier === 'process' || (specifier === 'console' && role === 'main') ? `module.exports = ${specifier}\n` : `module.exports = ${RUNTIME_GLOBAL}.runtime.require(${JSON.stringify(specifier)})\n`
 }
 

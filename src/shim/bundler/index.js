@@ -1765,10 +1765,11 @@ function registerOptions(build, options, shimTree, packageSources, virtualRoot2)
   };
 }
 var PAGE_ONLY = ["contextBridge", "ipcRenderer", "webFrame", "webUtils"];
+var MAIN_NAMES = ["electron", "electron/main", "electron/common", "@electron/remote"];
 function mainOnly(all) {
   return [
     `const page = new Set(${JSON.stringify(PAGE_ONLY)})`,
-    `module.exports = new Proxy(${all}, {`,
+    `module.exports = globalThis[Symbol.for('orivon.shim.main-electron')] ??= new Proxy(${all}, {`,
     "  get: (all, name) => page.has(name) ? undefined : all[name],",
     "  has: (all, name) => !page.has(name) && name in all,",
     "  ownKeys: (all) => Reflect.ownKeys(all).filter((name) => !page.has(name)),",
@@ -1778,7 +1779,7 @@ function mainOnly(all) {
   ].join("\n");
 }
 function stubSource(specifier, role) {
-  if (role === "main" && (specifier === "electron" || specifier === "electron/main")) return mainOnly(`${RUNTIME_GLOBAL}.runtime.require(${JSON.stringify(specifier)})`);
+  if (role === "main" && MAIN_NAMES.includes(specifier)) return mainOnly(`${RUNTIME_GLOBAL}.runtime.require(${JSON.stringify(specifier)})`);
   return specifier === "process" || specifier === "console" && role === "main" ? `module.exports = ${specifier}
 ` : `module.exports = ${RUNTIME_GLOBAL}.runtime.require(${JSON.stringify(specifier)})
 `;

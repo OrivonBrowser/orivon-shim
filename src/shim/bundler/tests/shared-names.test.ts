@@ -326,6 +326,7 @@ describe('every name a module\'s namespace exports', () => {
 // ---- What stays as it was
 
 describe('a module of the runtime, in a shared bundle', () => {
+  // Main's `electron` alone is an object of its own over the runtime's, without what only a page has: one, by any of its names.
   it('is the very object the runtime holds for require() and for a default import, a function where the module is one', async () => {
     const source = [
       "import EventEmitter from 'events'",
@@ -339,13 +340,14 @@ describe('a module of the runtime, in a shared bundle', () => {
       "  assert: [typeof require('assert'), require('assert') === held('assert'), assert === held('assert')],",
       "  process: [require('process') === process, process === globalThis.__orivonElectron.runtime.process('main')],",
       "  fs: [require('fs') === held('fs'), fs === held('fs'), require('node:fs') === fs],",
-      "  electron: [require('electron') === held('electron'), electron === held('electron'), require('@electron/remote') === electron, remoteMain === held('@electron/remote/main')]",
+      "  electron: [require('electron') === electron, require('electron/main') === electron, require('@electron/remote') === electron, remoteMain === held('@electron/remote/main')],",
+      "  through: [electron === held('electron'), (electron.mark = held, held('electron').mark === held), (held('electron').other = held, electron.other === held)]",
       '}'
     ].join('\n')
     for (const entry of ['main.js', 'main.mjs']) {
       for (const out of await sharedOut(`objects-${entry.replace('.', '-')}`, source, entry)) {
         expect(out, entry).toEqual({
-          events: ['function', true, true, 'function'], assert: ['function', true, true], process: [true, true], fs: [true, true, true], electron: [true, true, true, true]
+          events: ['function', true, true, 'function'], assert: ['function', true, true], process: [true, true], fs: [true, true, true], electron: [true, true, true, true], through: [false, true, true]
         })
       }
     }

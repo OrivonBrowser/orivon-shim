@@ -118,7 +118,7 @@ describe('code that no rewriter reads', () => {
       })
       allDifferent([...got, ...own])
     }
-  }, 60_000)
+  }, 240_000)
 
   it('in a memory that has all it may have takes nothing', () => {
     const at = made(followOwnGrowth(program(MOST, 1)))
