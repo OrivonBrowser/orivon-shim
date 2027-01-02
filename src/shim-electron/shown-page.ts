@@ -38,7 +38,7 @@ export interface ShownPage {
 export const shimWebviews = new WeakSet<Element>()
 
 /** Whether `origin` is one the grant lists: exactly, `*`, or a `*.` pattern of a `localhost` name. */
-function listed (origins: readonly string[], origin: string): boolean {
+export function listed (origins: readonly string[], origin: string): boolean {
   return origins.some((entry) => entry === '*' || entry === origin ||
     (entry.includes('*.') && new RegExp(`^${entry.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '[^./:]+')}$`).test(origin)))
 }
@@ -62,11 +62,11 @@ export function sayProxyFailed (realm: RealmGlobal, element: HTMLElement, addres
 }
 
 /**
- * Puts a `<webview>` of `address` in the tab, styled by `lay`; `popup` hears the windows the page asks for. With the
+ * Puts a `<webview>` of `address` in the tab, styled by `lay` and placed by `put`; `popup` hears the windows the page asks for. With the
  * `session` it is shown in, it is taken down once that session has a proxy for where it is: as `setProxy` resolves, or
  * as it is heard to have moved there, by when the browser has sent that move's first request.
  */
-export function openShownPage (tab: RealmGlobal, address: string, lay: (element: HTMLElement) => void, session?: unknown): ShownPage {
+export function openShownPage (tab: RealmGlobal, address: string, lay: (element: HTMLElement) => void, session?: unknown, put?: (element: HTMLElement) => void): ShownPage {
   const document = tab.document as Document
   const element = document.createElement('webview') as WebviewLike
   // Where the browser gave the page no such element, one of that name loads nothing and says nothing.
@@ -115,7 +115,8 @@ export function openShownPage (tab: RealmGlobal, address: string, lay: (element:
     ;(global as unknown as { open: (...args: unknown[]) => unknown }).open(asked.url, name || '_blank')
   })
   element.setAttribute('src', address)
-  document.documentElement.appendChild(element)
+  if (put === undefined) document.documentElement.appendChild(element)
+  else put(element)
   let unwatch = (): void => {}
   if (session !== undefined) {
     const takeDown = (at: string): void => {

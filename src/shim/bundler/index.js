@@ -2894,9 +2894,10 @@ function packageLook(options) {
   const compilerRedirects = (given2, folder) => {
     if (!isObject(given2)) return NOWHERE;
     const { paths, baseUrl } = given2;
-    const patterns = isObject(paths) ? Object.keys(paths).map((key) => {
+    const patterns = isObject(paths) ? Object.entries(paths).map(([key, value]) => {
       const star = key.indexOf("*");
-      return star === -1 ? [key, "", false] : [key.slice(0, star), key.slice(star + 1), true];
+      const [before, after] = star === -1 ? [key, ""] : [key.slice(0, star), key.slice(star + 1)];
+      return { before, after, star: star !== -1, folder, targets: leaves2(value) };
     }) : [];
     const base = typeof baseUrl === "string" ? baseUrl : void 0;
     return { patterns, bases: base === void 0 || base.includes("$") ? [] : [resolve8(folder, base)], unknown: base?.includes("$") === true };
@@ -2947,6 +2948,15 @@ function packageLook(options) {
     const taken = request.startsWith("@") ? 2 : 1;
     return { name: parts.slice(0, taken).join("/"), subpath: parts.slice(taken).join("/") };
   };
+  const sentBy = ({ before, after, star, folder, targets }, request, bases) => {
+    if (star ? request.length < before.length + after.length || !request.startsWith(before) || !request.endsWith(after) : request !== before) return false;
+    const middle = request.slice(before.length, request.length - after.length);
+    return targets.some((target) => target.includes("$") || [folder, ...bases].some((base) => {
+      const path = resolve8(base, star ? target.replaceAll("*", () => middle) : target);
+      const stem = basename2(path).replace(/\.[cm]?jsx?$/, "");
+      return [...names(dirname10(path))].some((entry) => entry === stem || entry.startsWith(`${stem}.`));
+    }));
+  };
   const elsewhere = (request, name, dir) => {
     if (request.startsWith("#") || name === "") return true;
     if (Object.keys(options.alias ?? {}).some((key) => request === key || request.startsWith(`${key}/`))) return true;
@@ -2955,7 +2965,7 @@ function packageLook(options) {
     return pnp || redirects.unknown || own.has(name) || [...mapped].some((key) => {
       const bare2 = key.replace(/\.[cm]?js$/, "");
       return request === bare2 || request === key || request.startsWith(`${bare2}/`);
-    }) || redirects.patterns.some(([before, after, star]) => star ? request.startsWith(before) && request.endsWith(after) : request === before) || redirects.bases.some((base) => [first, ...extensions.map((extension) => `${first}${extension}`)].some((entry) => names(base).has(entry)));
+    }) || redirects.patterns.some((pattern) => sentBy(pattern, request, redirects.bases)) || redirects.bases.some((base) => [first, ...extensions.map((extension) => `${first}${extension}`)].some((entry) => names(base).has(entry)));
   };
   const packagesFor = (request, resolveDir) => {
     const { name } = split(request);

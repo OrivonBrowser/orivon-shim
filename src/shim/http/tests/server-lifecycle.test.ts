@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import { request } from 'node:http'
 import { Server as NetServer } from '../../net/server.js'
@@ -122,6 +122,29 @@ describe('upgrade and CONNECT', () => {
     expect(client.headers['sec-websocket-accept']).toBe('s3pPLMBiTxaQ9kYGzzhZRbK+xOo=')
     expect(client.echoed).toBe('echo:frame-1')
     expect(seen).toMatchObject({ method: 'GET', url: '/socket', upgrade: true, isBytes: true })
+  })
+
+  it("gives a WebSocket of an Electron app's own page the origin its page has on a desktop, and every other request its own", async () => {
+    const origins = new Map<string, unknown>()
+    const note = (kind: string, req: IncomingMessage): void => { origins.set(`${kind} ${String(req.url)}`, [req.headers.origin, req.rawHeaders[req.rawHeaders.indexOf('Origin') + 1]]) }
+    const { server, port } = await startServer((req, res) => { note('request', req); res.end() })
+    server.on('upgrade', (req, socket) => { note('upgrade', req); socket.end('HTTP/1.1 400 no\r\n\r\n') })
+    const ask = async (path: string, origin: string, upgrade: boolean): Promise<unknown> => await rawExchange(port, `GET ${path} HTTP/1.1\r\nHost: x\r\nOrigin: ${origin}\r\n${upgrade ? 'Connection: Upgrade\r\nUpgrade: websocket' : 'Connection: close'}\r\n\r\n`)
+    vi.stubGlobal('location', { origin: 'https://app.example' })
+    await ask('/no-electron', 'https://app.example', true)
+    let page: string | undefined = 'file://'
+    vi.stubGlobal(Symbol.for('orivon.electron.pageOrigin') as unknown as string, () => page)
+    await ask('/own', 'https://app.example', true)
+    await ask('/other', 'https://elsewhere.example', true)
+    await ask('/fetch', 'https://app.example', false)
+    page = undefined
+    await ask('/before-a-load', 'https://app.example', true)
+    vi.unstubAllGlobals()
+    const own = ['https://app.example', 'https://app.example']
+    expect(Object.fromEntries(origins)).toEqual({
+      'upgrade /no-electron': own, 'upgrade /own': ['file://', 'file://'], 'upgrade /other': ['https://elsewhere.example', 'https://elsewhere.example'],
+      'request /fetch': own, 'upgrade /before-a-load': own
+    })
   })
 
   it('passes bytes sent right behind the upgrade head, and delivers nothing until the app listens', async () => {

@@ -15,19 +15,24 @@ import { eventPath, placeOf } from '../kernel/vfs/places.js'
 let disk: RealDiskFs
 let folder = ''
 let kernel: Kernel
-let calls = 0
+/** How often a watched folder was looked at. */
+let looks: { count: number }
+/** What this test watches by, released after it. */
+const watched: Inotify[] = []
 
 beforeEach(async () => {
   disk = await createRealDiskFs()
   folder = join(disk.root, 'orivon', 'picked', 'id')
   mkdirSync(join(folder, 'inner'), { recursive: true })
   writeFileSync(join(folder, 'kept.txt'), 'one')
-  calls = 0
+  // A count of this test's own: a look that an earlier one began may end while this one runs.
+  const mine = looks = { count: 0 }
   const { stat, readdir } = disk.orivon.fs
-  const fs = { ...disk.orivon.fs, stat: async (path: string) => { calls++; return await stat(path) }, readdir: async (path: string) => { calls++; return await readdir(path) } }
+  const fs = { ...disk.orivon.fs, stat: async (path: string) => { mine.count++; return await stat(path) }, readdir: async (path: string) => { mine.count++; return await readdir(path) } }
   kernel = { options: { fs }, processes: new Map() } as unknown as Kernel
 })
 afterEach(async () => {
+  for (const instance of watched.splice(0)) instance.release()
   vi.useRealTimers()
   await disk.cleanup()
 })
@@ -37,6 +42,7 @@ const call = { wait: async (_sources: unknown, check: () => unknown) => check() 
 /** Watches `path`; `heard()` answers what was told since, as `<mask in hex> <name>`. */
 async function watching (path: string): Promise<{ readonly heard: () => Promise<string[]>, readonly instance: Inotify }> {
   const instance = new Inotify(true)
+  watched.push(instance)
   const place = placeOf(path)
   const made = vfsFor(kernel).events.watch(instance, eventPath(place) as string, true, IN.CREATE | IN.DELETE | IN.MODIFY | IN.CLOSE_WRITE | IN.DELETE_SELF)
   if (made === 'exists') throw new Error('it was watched before')
@@ -110,9 +116,9 @@ describe('a watched folder the person picked', () => {
     expect(await other.heard()).toEqual(['100 more.txt'])
     other.instance.release()
     await pass(4500)
-    const looked = calls
+    const looked = looks.count
     await pass(10_000)
-    expect(calls).toBe(looked)
+    expect(looks.count).toBe(looked)
   }, 30_000)
 
   it('leaves the app\'s own files to those who change them', async () => {
@@ -122,6 +128,6 @@ describe('a watched folder the person picked', () => {
     writeFileSync(join(disk.root, 'own', 'new.txt'), 'new')
     await pass(4500)
     expect(await heard()).toEqual([])
-    expect(calls).toBe(0)
+    expect(looks.count).toBe(0)
   }, 30_000)
 })

@@ -2,6 +2,22 @@
 
 What changes for a developer using this package, newest first.
 
+## 0.17.5 - 2027-01-02
+
+### Added
+
+- An `<iframe>` of another site in an Electron app's tab, which the page's policy blocks, is shown in a `<webview>` where
+  `web.embed` covers its origin.
+- The package holds `scripts/wasix-runnable.mjs`: whoever publishes a WebAssembly program prepares it with the shim that is
+  installed, `node node_modules/orivon-shim/scripts/wasix-runnable.mjs <program.wasm>`.
+
+### Fixed
+
+- A WebSocket an Electron app's page opens to a server in the app's main process says `Origin: file://` there, as on a
+  desktop, or the scheme and host its window was loaded with. It said the site's origin, and a server that lets in its own
+  page alone refused it with 403.
+- A project whose `tsconfig.json` sends every name somewhere (`"paths": { "*": ["./*"] }`) builds as fast as any other.
+
 ## 0.17.4 - 2027-01-02
 
 ### Fixed

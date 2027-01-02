@@ -80,6 +80,24 @@ function refusalFor (code: string | undefined): string {
   return `HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`
 }
 
+/** Where the `electron` package says the origin its window's page has on a desktop (`src/shim-electron/page-origin.ts`). */
+const PAGE_ORIGIN = Symbol.for('orivon.electron.pageOrigin')
+
+/**
+ * A WebSocket an Electron app's own page opens to a server of the app says `Origin: file://` there, which is what the server
+ * may look for; from here the browser says the site's. Only an upgrade is told so: a `fetch` of the page is held to the
+ * origin it has, and a server that echoes another in its CORS answer would be refused.
+ */
+function fromOwnPage (head: ParsedRequestHead): ParsedRequestHead {
+  const realm = globalThis as { location?: { origin?: string }, [PAGE_ORIGIN]?: () => string | undefined }
+  const own = head.headers.origin
+  if (own === undefined || own !== realm.location?.origin) return head
+  const origin = realm[PAGE_ORIGIN]?.()
+  if (origin === undefined) return head
+  const rawHeaders = head.rawHeaders.map((value, at) => at % 2 === 1 && head.rawHeaders[at - 1]?.toLowerCase() === 'origin' ? origin : value)
+  return { ...head, headers: { ...head.headers, origin }, rawHeaders }
+}
+
 export class HttpConnection {
   private parser: HttpRequestParser | null = null
   /** The requests whose responses have not finished, oldest first. */
@@ -224,7 +242,7 @@ export class HttpConnection {
     if (head.method === 'CONNECT') return true
     if (head.headers.upgrade === undefined || !CONNECTION_UPGRADE.test(String(head.headers.connection ?? ''))) return false
     if (this.host.shouldUpgradeCallback === undefined) return this.host.listenerCount('upgrade') > 0
-    this.upgradeRequest = this.requestOf(head)
+    this.upgradeRequest = this.requestOf(fromOwnPage(head))
     return Boolean(this.host.shouldUpgradeCallback(this.upgradeRequest))
   }
 
@@ -324,7 +342,7 @@ export class HttpConnection {
     // Node hands the socket over unread: nothing is delivered until the app attaches a listener or resumes it.
     const state = (socket as unknown as { _readableState?: { flowing: boolean | null } })._readableState
     if (state !== undefined) state.flowing = null
-    const req = this.upgradeRequest ?? this.requestOf(head)
+    const req = this.upgradeRequest ?? this.requestOf(fromOwnPage(head))
     this.upgradeRequest = null
     req.upgrade = true
     req._pushEnd()

@@ -41,7 +41,10 @@ export const OWN: readonly SupportRow[] = [
     '`webSecurity: false` the window\'s page reads other sites\' answers, as in Electron: its `fetch`, and its asynchronous `XMLHttpRequest`, send a ' +
     'request to another origin through the shim\'s `http` or `https`, which needs the network permission of the host and carries the cookies of the ' +
     'window\'s session, never the person\'s, through its `webRequest` hooks. A request body is read whole before it leaves, and `cache`, `integrity` ' +
-    'and `keepalive` are not applied. The tab\'s page is also main\'s, so main\'s `fetch` goes the same way.' + SYSTEM, 'the tab, then windows painted in it or of the system', { level: 'partial', limit: 'The first window is the tab: its size, frame and most other options are ignored, and a window cannot leave the tab except as a browser window the person allows.', fix: 'core' })
+    'and `keepalive` are not applied. The tab\'s page is also main\'s, so main\'s `fetch` goes the same way. In the tab\'s page, an `<iframe>` of another site whose origin `web.embed` covers, '  +
+    'or with a `srcdoc` loading scripts of covered sites alone, is not displayed and a `<webview>` of it stands beside it, with its class, style, title and size; the frame hears `load`, ' +
+    'and its windows go to `setWindowOpenHandler`. No message passes between the two (`contentWindow.postMessage` does not reach the shown page), the app\'s CSS for `iframe` does not ' +
+    'apply to the element, and a frame in a later window, or one `sandbox` gives no script, is left blocked.' + SYSTEM, 'the tab, then windows painted in it or of the system', { level: 'partial', limit: 'The first window is the tab: its size, frame and most other options are ignored, and a window cannot leave the tab except as a browser window the person allows.', fix: 'core' })
 ]
 
 /** The rows of its members. */

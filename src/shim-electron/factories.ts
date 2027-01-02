@@ -67,7 +67,8 @@ import { createUnlisted } from './unlisted.js'
 import { preloadFile } from './preload-file.js'
 import { listedProcesses, unlistedPreload, utilityProcessModule } from './utility-process.js'
 import { refuse } from './errors.js'
-import { realmOf, dropDocument } from './web-contents.js'
+import { askOfShown, realmOf, dropDocument, type WebContents } from './web-contents.js'
+import { installSiteFrames } from './site-frames.js'
 import { createWebFrame } from './web-frame.js'
 import { createWebFrameMain, type WebFrameMain } from './web-frame-main.js'
 import { pageRuntimeOf } from './runtime.js'
@@ -391,7 +392,18 @@ const windowModel: CreateWindowModel = (env) => {
   sessionPages.set(env.global, of)
   const model = createWindowModel(env, {
     served: createServedPages(env, identityStep),
-    pageRealm: (realm, contents) => { emulatePage(realm, () => contents.session); pages.add(realm, contents); of.add(realm, contents); MIRRORS.get(env.global)?.follow(realm) },
+    pageRealm: (realm, contents) => {
+      emulatePage(realm, () => contents.session); pages.add(realm, contents); of.add(realm, contents); MIRRORS.get(env.global)?.follow(realm)
+      // The browser gives the tab's page alone a `<webview>` of its own.
+      if (realm !== env.global) return
+      installSiteFrames(realm, {
+        orivon: env.orivon,
+        session: () => contents.session,
+        served: (url) => schemesOf(env.electron)?.handles(url) === true,
+        opens: (page) => { askOfShown(contents as WebContents, page) },
+        report: env.report
+      })
+    },
     schemes: () => schemesOf(env.electron),
     ...(env.config === null ? {} : { preload: (path: string) => preloadBundle(env.global, env.config!, '<webview preload>', path),
       // A window's own preload is the bundle the build made, unless it names a file that is not one of the app's install.

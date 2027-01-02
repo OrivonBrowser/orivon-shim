@@ -116,6 +116,28 @@ describe('what the plugin asks esbuild', () => {
     expect(once.text).toContain('?default.mjs')
   }, 60_000)
 
+  it('asks no more for a name that `paths` takes only where its file is there', async () => {
+    const names = ['first', 'second', 'third']
+    const files: Record<string, string> = { 'app/main.js': `${names.map((each) => `import ${each} from '${each}'`).join('\n')}\nconsole.log(${names.join(', ')})\n` }
+    for (const each of names) {
+      files[`node_modules/${each}/package.json`] = JSON.stringify({ name: each, type: 'module', main: 'index.js' })
+      files[`node_modules/${each}/index.js`] = `export default 'the package ${each}'\n`
+    }
+    const root = tree(files)
+    const plain = await bundle(root, false)
+    writeFileSync(join(root, 'app/tsconfig.json'), '{ "compilerOptions": { "paths": { "*": ["./*", "./types/*"] } } }')
+    const none = await bundle(root, false)
+    expect(none.text).toBe((await bundle(root, true)).text)
+    expect(none.asked).toBe(plain.asked)
+    // A file of that name, in TypeScript though the target says nothing of it, takes the package's place.
+    mkdirSync(join(root, 'app/types'))
+    writeFileSync(join(root, 'app/types/first.ts'), 'export default "paths" as string\n')
+    const taken = await bundle(root, false)
+    expect(taken.text).toBe((await bundle(root, true)).text)
+    expect(taken.text).toContain('"paths"')
+    expect(taken.text).not.toContain('the package first')
+  }, 60_000)
+
   it('asks for each importer where a package is replaced, since the module that replaces it may import the package itself', async () => {
     const root = tree({
       'node_modules/thing/package.json': '{ "name": "thing", "type": "module", "main": "index.js" }',
