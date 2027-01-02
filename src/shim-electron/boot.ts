@@ -39,6 +39,7 @@
 // The window's load may release the frame's page only once these are done.
 
 import { askForProgram, programStep } from './program-step.js'
+import { answerTo } from './answer-to.js'
 import { drawNotice } from './error-overlay.js'
 import { tabOf, type TabOf } from './hidden-frame.js'
 import { identityStep } from './identity.js'
@@ -95,7 +96,7 @@ const AFTER_GRANT = 'It starts over when the page is reloaded after the grant.'
 async function needsFiles (global: RealmGlobal, config: BootConfig): Promise<boolean> {
   if (config.files !== null) return true
   try {
-    const { capabilities } = await (global.orivon as Orivon).app.manifest()
+    const { capabilities } = await answerTo(async () => await (global.orivon as Orivon).app.manifest())
     return capabilities.fs !== undefined
   } catch {
     return true
@@ -107,7 +108,8 @@ async function heldFor (global: RealmGlobal, config: BootConfig): Promise<string
   if (global.orivon === undefined) return 'it is not open in Orivon (it has no window.orivon). It starts when Orivon opens it.'
   if (global.process === undefined) return `this Web3site has no process until its permissions are granted. ${AFTER_GRANT}`
   if (!await needsFiles(global, config)) return undefined
-  const grants = await global.orivon.app.grants()
+  const { app } = global.orivon
+  const grants = await answerTo(async () => await app.grants())
   return grants.some((grant) => grant.capability === 'fs') ? undefined : `this Web3site has not been granted the fs permission. ${AFTER_GRANT}`
 }
 

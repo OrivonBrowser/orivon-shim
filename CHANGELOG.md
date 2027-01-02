@@ -2,6 +2,13 @@
 
 What changes for a developer using this package, newest first.
 
+## Unreleased
+
+### Fixed
+
+- An Electron app starts on a slow or busy computer: where the browser answered the first questions of its start (the
+  site's manifest, its permissions) after their five seconds, the app stayed closed until the page was reloaded.
+
 ## 0.17.5 - 2027-01-02
 
 ### Added

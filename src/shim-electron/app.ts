@@ -13,6 +13,7 @@
 // handle-contracts.md's binding requirement 5: a synchronous member answers from a value captured at acquisition,
 // never from a cache an event fills in later. Acquisition is `load()`, which the boot awaits before main runs.
 
+import { answerTo } from './answer-to.js'
 import { badgeCountOf, setBadge, type MarksRealm } from './tab-marks.js'
 import { createAppQuit, type QuitWindow } from './app-quit.js'
 import { createAppLinks, currentDefaults, feedOpenUrl, type ElectronAppLinks } from './app-links.js'
@@ -516,7 +517,7 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
     app,
     load: () => {
       loading ??= (async () => {
-        const arrived = await env.orivon.app.manifest().catch((error: unknown) => unlisted(env, error))
+        const arrived = await answerTo(async () => await env.orivon.app.manifest()).catch((error: unknown) => unlisted(env, error))
         await lock.acquire()
         lock.listen(({ argv, cwd, additionalData }) => { second(argv, cwd, additionalData) }, () => { quitting.quit() })
         const [held, says] = await Promise.all([currentDefaults(env.orivon, arrived.capabilities.protocols ?? []), packageSays(env)])

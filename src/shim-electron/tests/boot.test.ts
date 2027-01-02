@@ -332,6 +332,27 @@ describe('the gate', () => {
   })
 })
 
+it('asks again when a busy browser lets the first questions run out of time, and stops at any other failure', async () => {
+  const late = Object.assign(new Error('control call exceeded its 5000ms budget'), { code: 'timeout' })
+  const slow = await site({ declares: { fs: {} } })
+  const app = (slow.held.global.orivon as Orivon).app
+  const manifest = vi.spyOn(app, 'manifest').mockRejectedValueOnce(late)
+  const grants = vi.spyOn(app, 'grants').mockRejectedValueOnce(late).mockRejectedValueOnce(late)
+  startBoot(slow.held.global, CONFIG, {})
+  slow.held.parsed()
+  slow.held.loaded()
+  await until('the load', () => slow.log.includes('main: loadURL resolved'))
+  expect(manifest.mock.calls.length).toBeGreaterThan(1)
+  expect(grants).toHaveBeenCalledTimes(3)
+  expect(overlayText(slow.held)).toBeUndefined()
+
+  const refused = await site({ declares: { fs: {} } })
+  vi.spyOn((refused.held.global.orivon as Orivon).app, 'grants').mockRejectedValue(Object.assign(new Error('no answer'), { code: 'internal' }))
+  await startBoot(refused.held.global, CONFIG, {}).done
+  expect(overlayText(refused.held)).toContain('no answer')
+  expect(refused.log).not.toContain('main: ready')
+})
+
 describe('the links that fetch the held scripts', () => {
   /** A built page: a held link ahead of each held script, beside a link of the page's own and two the boot leaves alone. */
   const html = `<!doctype html>
