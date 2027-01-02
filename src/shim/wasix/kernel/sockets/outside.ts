@@ -7,6 +7,8 @@ import type { Datagram, TcpServer, TcpSocket, UdpSocket as NetUdp } from '../../
 import { formatAddress, isLoopback, isUnspecified, parseAddress, type IpAddress } from '../../../wasi-p2/addresses.js'
 import { releasingPort } from '../../../port-releases.js'
 import type { DatagramNames } from '../../../wasi-p2/by-name.js'
+import { peersOf } from '../../../net/dgram-peer.js'
+import { retryLimited } from '../../../limit-retry.js'
 import { groupsOf, type IpFamily } from '../browser-members.js'
 import type { AcceptQueue, Incoming } from './accept-queue.js'
 import { isStandIn, sameAddress, unmapped } from './address.js'
@@ -190,7 +192,11 @@ export class UdpOutside {
   #card: string | undefined
   #loop = true
   #changing: Promise<void> | undefined
+  /** Whom the browser's socket was asked to be connected to. */
+  #aimed: string | undefined
   #receiving = false
+  /** Set once the handle is to be closed. */
+  #over = false
 
   /** The errno a datagram to this destination was refused with a moment ago; 0 where none was. */
   refusal (to: string): number {
@@ -225,6 +231,7 @@ export class UdpOutside {
 
   /** Reading starts with the first member, so nothing is heard before there is one to hear it. */
   join (member: UdpMember): void {
+    this.loosen()
     this.#members.push(member)
     if (!this.#receiving) { this.#receiving = true; void this.#receive() }
   }
@@ -256,14 +263,51 @@ export class UdpOutside {
     return members
   }
 
-  /** Writes one datagram; `many` is given where it goes to many, so its own copy is known when it comes back. */
-  async write (datagram: Datagram, many?: ToMany): Promise<void> {
+  /** Asks for `change` of the browser's socket after what was written before; what is written next waits for it. */
+  #change (change: () => Promise<void>): void {
+    const changing = Promise.all([this.#changing, this.sending]).then(change).then(() => {
+      if (this.#changing === changing) this.#changing = undefined
+    })
+    this.#changing = changing
+  }
+
+  /**
+   * Connects the browser's socket to `peer`, which it must be to be told that nobody listens there. Only with the first
+   * datagram, since many a program connects and sends nothing, and only for a socket that has the port to itself: it
+   * hears nobody else from then on. Nor to a name of several addresses, any of which may answer. Refused, or in a browser
+   * without it, the peer's silence is all there is, as before.
+   */
+  #aim ({ address, port }: Datagram): void {
+    const members = this.#members.length === 1 && this.#joins.size === 0 ? peersOf(this.handle) : undefined
+    const aim = `${address} ${port}`
+    if (members === undefined || this.#aimed === aim) return
+    // The browser may keep the peer it has where it refuses the next.
+    this.loosen()
+    this.#aimed = aim
+    if (!this.names.hearsOne(address)) return
+    this.#change(async () => { await members.connect({ address, port }).catch(() => {}) })
+  }
+
+  /** Anyone is heard again: the socket has another peer or none, or another needs what it hears. */
+  loosen (): void {
+    if (this.#aimed === undefined) return
+    this.#aimed = undefined
+    // Refused for the call budget, it is asked again: a socket left connected would hear nobody else.
+    this.#change(async () => { await retryLimited(async () => { if (!this.#over) await peersOf(this.handle)?.disconnect() }).catch(() => {}) })
+  }
+
+  /**
+   * Writes one datagram; `many` is given where it goes to many, so its own copy is known when it comes back, and
+   * `toPeer` where it goes to the one its socket is connected to.
+   */
+  async write (datagram: Datagram, many?: ToMany, toPeer = false): Promise<void> {
     if (many !== undefined) {
       this.echoes.push({ data: datagram.data, port: this.handle.localPort, own: many.own, until: performance.now() + ECHO_MS })
       this.echoes.splice(0, this.echoes.length - MOST_ECHOES)
       if (many.group !== undefined) this.#choose(many.own, many.group.card, many.group.loop)
     }
     const named = this.names.addressed(datagram)
+    if (toPeer) this.#aim(named)
     const sending = this.#changing === undefined ? this.writer.write(named) : this.#changing.then(async () => { await this.writer.write(named) })
     this.sending = sending.catch(() => {})
     await sending
@@ -281,15 +325,14 @@ export class UdpOutside {
     this.#loop = loop
     const members = groupsOf(this.handle)
     // What was written before goes as it was asked then. A refusal leaves the socket as it was, as in a browser without these.
-    const changing = (this.sending ?? Promise.resolve()).then(async () => {
+    this.#change(async () => {
       if (newCard !== undefined) await members?.setMulticastInterface?.(newCard).catch(() => {})
       if (newLoop !== undefined) await members?.setMulticastLoopback?.(newLoop).catch(() => {})
-      if (this.#changing === changing) this.#changing = undefined
     })
-    this.#changing = changing
   }
 
   async joinGroup (membership: Membership): Promise<void> {
+    this.loosen()
     const key = groupKey(membership.group, membership.on)
     const there = this.#joins.get(key)
     if (there !== undefined) { there.count++; await there.joined; return }
@@ -366,9 +409,14 @@ export class UdpOutside {
           for (const datagram of asked.resend) this.writer.write(datagram).catch((error: unknown) => { for (const each of [...this.#members]) each.fault(socketErrno(error)) })
           continue
         }
+        const to = `${asked.report.address}:${asked.report.port}`
+        // Of a datagram that did leave, and said to a connected socket alone, as Linux does.
+        if ((asked.report as { readonly platformCode?: string }).platformCode === 'ECONNREFUSED') {
+          for (const each of [...this.#members]) if (each.connectedTo() !== undefined) each.fault(E.CONNREFUSED as number, to)
+          continue
+        }
         // A datagram that cannot leave has no route: Linux says ENETUNREACH of it, and the browser says no more than `unreachable`.
         const errno = asked.report.code === 'unreachable' ? E.NETUNREACH as number : socketErrno(asked.report)
-        const to = `${asked.report.address}:${asked.report.port}`
         if (errno === E.ACCES || errno === E.NETUNREACH) {
           if (this.#refused.size >= MOST_REFUSED) this.#refused.delete(this.#refused.keys().next().value as string)
           this.#refused.set(to, { errno, until: Date.now() + REFUSED_MS })
@@ -380,6 +428,7 @@ export class UdpOutside {
   }
 
   async #close (): Promise<void> {
+    this.#over = true
     if (this.sending !== undefined) {
       await this.sending
       await new Promise<void>((resolve) => setTimeout(resolve, FENCE_MS))

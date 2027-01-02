@@ -286,7 +286,8 @@ export function bitsOf ({ events, file }: { readonly events: number, readonly fi
 
 function isNew (interest: Interest, now: Readiness, state: number): boolean {
   const { reported, events } = interest
-  return ((events & EPOLL.IN) !== 0 && now.inputEdge !== reported.input) ||
+  // A second error is news too, though the first was told.
+  return (((events & EPOLL.IN) | (state & EPOLL.ERR)) !== 0 && now.inputEdge !== reported.input) ||
     ((events & EPOLL.OUT) !== 0 && now.outputEdge !== reported.output) ||
     (state & ~reported.state) !== 0
 }

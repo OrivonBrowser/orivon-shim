@@ -357,6 +357,7 @@ the kernel does what it did before. Their names are provisional.
 | Listens or binds on `::` or `::1` | `family` (`'both'`, `'ipv6'`) on `listen` and `udpBind`; without it, IPv4 under any address, and UDP over IPv6 stays in the family |
 | Names an IPv4 address on an IPv6 socket (`::ffff:a.b.c.d`) | The IPv4 address, always: a site may reach it, and is refused it, exactly as when it is written short, and no IPv6 is needed |
 | Sets a TTL or hop limit and sends a datagram | `ttl` on that datagram, as it was at the send, applied where the socket says `datagramTtl` |
+| Sends a datagram on a connected socket | `UdpSocket.connect` with the first one, where the socket has its port to itself and is in no group, so that a closed port is told: the next call answers `ECONNREFUSED`. Without the member, on Windows, and through a tunnel or a proxy, the socket hears nothing of it |
 | `getifaddrs`, netlink, `/proc/net` | `net.localAddresses()`; loopback alone where the page lacks it or the site may not ask (`::1` only where the computer has IPv6), and one stand-in private address beside it where the page tells none though the computer is online (a tunnel, a proxy), so that a program does not take itself for offline (a datagram socket on the stand-in opens on every address; where the family holds the port on loopback, one socket then serves both). It gives no card names or prefix lengths, so every other address is on `eth0`, alone (32 or 128). Netlink also tells a default route on `eth0` for each version it has: without one libtorrent takes a private IPv4 card beside a global IPv6 address for a local network, and keeps its DHT off it |
 | Lists a folder | `readdir` with `kinds: true`, which spares a look at each entry for its type |
 | `rmdir` | `fs.rmdir`, one call for three |
@@ -372,7 +373,7 @@ the kernel does what it did before. Their names are provisional.
 |---|---|
 | Sends urgent data: `send` with `MSG_OOB` | `EOPNOTSUPP`, and `recv` with it `EINVAL` as when none has come: `orivon.net` carries no urgent byte, and a connection inside the family is made the same way |
 | Sends a datagram where the site may not, or where no route goes | The send answers its length, since the browser says so only afterwards. The next send there within a second fails, `EACCES` or `ENETUNREACH`; so does any next call on a socket connected there, or on one that was never bound and sent nowhere else. A server hears of it by no other call. While the computer is on no network the send waits up to 200 ms for the browser's word and fails itself, and `connect` fails at once where the site may ask for the computer's addresses |
-| Sends a datagram to a port nobody listens on | Nothing: a connected socket gets no `ECONNREFUSED` and `MSG_ERRQUEUE` stays empty. `orivon.net` has no connected UDP socket, which is what would hear the refusal |
+| Reads why a datagram failed from the error queue: `recvmsg` with `MSG_ERRQUEUE` | The queue is always empty: `orivon.net` tells of a closed port, but hands over no ICMP message |
 
 ## Depends on, never imports
 
